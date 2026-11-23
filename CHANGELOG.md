@@ -11,6 +11,12 @@ version until 1.0.
 A fix for AMD cards in the 1.4 long-term support line, the same as in 1.6.6. No database change. **Update the agents**
 of machines with AMD cards: the fix is in the agent.
 
+### Changed
+
+- Development only: the gateway tests hold their stand-in engines until a test releases them, not for a fixed time,
+  so a loaded machine cannot change which request gets the slot (backported from 1.5.x, #226; FY-RT-003 failed that
+  way on the 1.4.7 branch).
+
 ### Fixed
 
 - **A ROCm engine in a container saw no AMD card.** The agent gave every container without NVIDIA cards
