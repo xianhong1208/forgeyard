@@ -18,12 +18,15 @@ enterprise edition. Without a team, keys, deployments and usage work as in 1.6.0
 
 ### Upgrade notes
 
-- **Two migrations run on start**, `0022_teams` and `0023_gpu_usage`:
+- **Three migrations run on start**, `0022_teams`, `0023_gpu_usage` and `0024_stable_ids`:
   - `0022_teams` adds the tables `teams` and `team_members`, the columns `api_keys.team_id`, `api_keys.created_by`,
     `deployments.team_id` and `usage_daily.team_id` (0 on every existing row, with an index on team and day), and
     makes `api_keys.user_id` nullable. On SQLite the `api_keys` table is rebuilt; nothing references it.
   - `0023_gpu_usage` adds the table `gpu_usage_daily` (day, deployment, team, machine, vendor, GPU model, `gpu_ms`,
     `ram_mib_ms`, `busy_ms`; unique on day, deployment, team, machine and GPU model; no foreign keys).
+  - `0024_stable_ids` (SQLite only; nothing happens on PostgreSQL) rebuilds eleven tables with `AUTOINCREMENT` so
+    a deleted row's id is never given out again; each starts above the highest id it or the history ever used. No
+    column, row, foreign key, cascade rule or index changes; it takes about 0.1 s on a database of 10,000 rows.
 
   No existing row changes meaning. Back up before upgrading as always
   ([how](docs/guide/how-to.md#back-up-and-restore)). **To go back to 1.6.0**, restore that backup. The migrations
@@ -116,6 +119,12 @@ an extension the answers they already read stay the same.
 - The totals on **Usage** → **GPU hours** share the row between their two or three cards (one per row on a phone), so
   each card's note stays on one line. In Traditional Chinese the notes broke mid-word in a narrow card
   (「保留的記／憶體」, 「處理請／求」).
+- **SQLite never hands a deleted row's id to a new one** (#314). The id of a deleted deployment, API key, person,
+  team or machine (and of a deleted catalog model, download, provider, provider model, gateway route or workload)
+  was given to the next one made. Rows that keep an id without a foreign key then mixed the two up: GPU hours summed
+  a deleted deployment's time and a new one's into one row, a new key took over a deleted key's usage, and a
+  deployment pinned to a removed machine could follow its id to the next machine that joined. PostgreSQL was not
+  affected. **History recorded before 1.6.1 may already hold rows of two things under one id; they cannot be split.**
 
 ## [1.6.0] — 2026-11-26
 

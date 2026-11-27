@@ -531,6 +531,8 @@ Two migrations (`0020_two_factor`, `0021_single_sign_on`) add tables and session
 3. ✅ **An extension interface** (#308, for #190): internal and versioned to the exact release, so a separately
    distributed package can add API routes, checks before placement and before each request, and console pages.
    It is not a stable plugin API.
+4. ✅ **Ids are never reused on SQLite** (#314): a deleted deployment's, key's, person's, team's or machine's id is
+   no longer given to the next one, so GPU hours, usage and a pinned machine no longer mix two things up.
 
 Two migrations (`0022_teams`, `0023_gpu_usage`) add tables and columns; without a team nothing changes, and GPU hours
 count from the first start of 1.6.1. The agents need no update: no agent code changed. Quotas (GPU hours, tokens),
