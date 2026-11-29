@@ -6,6 +6,13 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Migration `0024_stable_ids` waits for a writer instead of failing** (SQLite). It began its rebuild with a
+  deferred transaction, so a write that was being committed at the same moment (the usage recorder writes every
+  5 s; an extension's migration can run while the server serves) made it stop at once with "database is locked".
+  It now takes the write lock first and waits for the writer. Seen once in the test suite.
+
 ## [1.6.1] — 2026-11-27
 
 Teams and GPU hours (#190), both in the community edition. A team shares API keys, deployments and a monthly cloud
