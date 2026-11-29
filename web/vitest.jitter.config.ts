@@ -5,5 +5,8 @@ import { defineConfig } from "vitest/config";
 // (src/test/fetchJitter.ts).
 export default defineConfig({
   plugins: [react()],
-  test: { environment: "jsdom", include: ["src/**/*.test.{ts,tsx}"], setupFiles: ["./src/test/fetchJitter.ts"] },
+  test: {
+    environment: "jsdom", include: ["src/**/*.test.{ts,tsx}"], testTimeout: 15000,
+    setupFiles: ["./src/test/setup.ts", "./src/test/fetchJitter.ts"],
+  },
 });
