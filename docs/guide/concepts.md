@@ -563,6 +563,11 @@ answer of `/v1` carries an `X-Request-Id` that names its row, so a person can qu
   200,000 wait in memory and then the oldest are dropped, counted and shown in Setup health. Usage still counts every
   request, so totals, budgets and quotas are never affected.
 
+**Requests** (next to Usage) shows the rows newest first with filters, every field of one request, a box that finds
+a request by its `X-Request-Id`, and a download of the current filter as CSV or JSON lines (at most 100,000 rows; each
+download is in the audit log). An API key, a deployment, a machine and a team's keys link to their own recent
+requests. How to use it: [Find a request](how-to.md#find-a-request).
+
 The fields, the settings and the API: [The request log](reference.md#the-request-log).
 
 ## Routing, tiers and cloud providers

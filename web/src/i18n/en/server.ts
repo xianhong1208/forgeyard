@@ -28,6 +28,8 @@ export default {
   "server.code.passphrase_mismatch": "The two passphrases are not the same.",
   "server.code.weak_passphrase": "That passphrase is too weak: {message}",
   "server.code.mfa_code_invalid": "That code is not right.",
+  "server.code.request_not_found": "No request with this id that you may see.",
+  "server.code.bad_request_id": "That is not a request id.",
   "server.code.mfa_code_required": "Type the code your authenticator app shows now.",
   "server.code.mfa_challenge_expired": "That sign-in took too long or had too many wrong codes. Sign in again.",
   "server.code.mfa_new_code_invalid": "That code does not match the new authenticator. Check the time on the phone, and type the code it shows now.",

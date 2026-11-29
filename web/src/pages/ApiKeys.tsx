@@ -1,6 +1,6 @@
-import { IconChevronDown, IconChevronUp, IconKey, IconLock, IconPlus } from "@tabler/icons-react";
+import { IconChevronDown, IconChevronUp, IconKey, IconListSearch, IconLock, IconPlus } from "@tabler/icons-react";
 import { useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 
 import { AdvisorBanner } from "../components/Advisor";
 import { useAuth } from "../auth";
@@ -14,6 +14,7 @@ import { budgetInput, LEVEL_LABEL, parseBudget, resetText } from "../lib/budgets
 import { exact, when } from "../lib/format";
 import { foldLabel, keyLimits, keyModels, num, snippets, splitKeys } from "../lib/gateway";
 import { CLOUD_POLICIES, customHelp, policyOf, policyValue, type CloudPolicy } from "../lib/cloudPolicy";
+import { requestsLink } from "../lib/requests";
 import { CLOUD_HELP, CLOUD_LABEL, CLOUD_LEVELS, cloudAbove } from "../lib/routing";
 import type { ApiKey, CloudLevel, CloudSettings, KeyLimits, KeysResponse, NewKeyResponse } from "../lib/types";
 import { useApi } from "../lib/useApi";
@@ -346,6 +347,10 @@ function KeyRow({ k, everyone, isAdmin, limits, cloud, editing, onEdit, onSaved,
             <button type="button" className="btn btn-quiet btn-small" aria-expanded={editing} onClick={onEdit}>{t("keys.limitsButton")}</button>
           )}
           {active && <button type="button" className="btn btn-danger btn-small" onClick={onRevoke}>{t("keys.revoke")}</button>}
+          {/* 1.6.3 (#40): this key's rows in the request log (admins: whoever owns it; a team key: the team's). */}
+          <Link className="btn btn-quiet btn-small" to={requestsLink({ key: k.id }, { admin: isAdmin, team: k.team?.name })}>
+            <IconListSearch size={14} aria-hidden="true" /> {t("requests.recent")}
+          </Link>
         </td>
       </tr>
       {editing && (

@@ -56,6 +56,8 @@ export function Layout() {
     { to: "/playground", label: t("shell.nav.playground") },
     { to: "/keys", label: t("shell.nav.keys") },
     { to: "/usage", label: t("shell.nav.usage") },
+    // 1.6.3 (#40): the request log, for everyone (each person sees what Usage shows them).
+    { to: "/requests", label: t("shell.nav.requests") },
     ...(showTeams ? [{ to: "/teams", label: t("shell.nav.teams") }] : []),
     ...(admin
       ? [

@@ -1,4 +1,4 @@
-import { IconArrowLeft, IconPencil, IconPlus, IconTrash, IconUsersGroup } from "@tabler/icons-react";
+import { IconArrowLeft, IconListSearch, IconPencil, IconPlus, IconTrash, IconUsersGroup } from "@tabler/icons-react";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
@@ -12,6 +12,7 @@ import { api, errorText } from "../lib/api";
 import { budgetInput, parseBudget, resetText } from "../lib/budgets";
 import { exact, when } from "../lib/format";
 import { shown, useInfo } from "../lib/info";
+import { requestsLink } from "../lib/requests";
 import type { Team, TeamResponse, TeamRole, TeamsResponse } from "../lib/types";
 import { useApi } from "../lib/useApi";
 
@@ -340,7 +341,11 @@ function TeamKeys({ team }: { team: Team }) {
     <section className="panel" aria-labelledby="team-keys-title">
       <div className="panel-head">
         <h2 id="team-keys-title">{t("teams.keys.title")}</h2>
-        <Link to={`/keys?team=${encodeURIComponent(team.name)}`} className="btn btn-small"><IconPlus size={14} aria-hidden="true" /> {t("teams.keys.make")}</Link>
+        <span className="row-gap">
+          {/* 1.6.3 (#40): the team keys' rows in the request log. */}
+          <Link to={requestsLink({}, { team: team.name })} className="btn btn-quiet btn-small"><IconListSearch size={14} aria-hidden="true" /> {t("requests.recent")}</Link>
+          <Link to={`/keys?team=${encodeURIComponent(team.name)}`} className="btn btn-small"><IconPlus size={14} aria-hidden="true" /> {t("teams.keys.make")}</Link>
+        </span>
       </div>
       <p className="muted small">{t("teams.keys.lead")}</p>
       {live.length === 0 ? <p className="muted small">{t("teams.keys.none")}</p> : (

@@ -1,4 +1,4 @@
-import { IconAdjustments, IconArrowLeft, IconMoon, IconPlayerPlay, IconPlayerStop, IconSend, IconTrash } from "@tabler/icons-react";
+import { IconAdjustments, IconArrowLeft, IconListSearch, IconMoon, IconPlayerPlay, IconPlayerStop, IconSend, IconTrash } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 
@@ -12,6 +12,7 @@ import { deploymentRuns } from "../lib/engines";
 import { MODEL_KIND, modelKind } from "../lib/fleet";
 import { exact, imageTag, when } from "../lib/format";
 import { ms, num } from "../lib/gateway";
+import { requestsLink } from "../lib/requests";
 import { FALLBACK_ANCHOR, OLD_FALLBACK_ANCHOR, routeHome, targetName, tiers } from "../lib/routing";
 import { bytes } from "../lib/machines";
 import { API_LABEL, downloadFraction, downloadText, gib } from "../lib/models";
@@ -233,6 +234,7 @@ function WhenNotInUse({ d, canManage }: { d: Deployment; canManage: boolean }) {
 
 function Gateway({ d }: { d: Deployment }) {
   const t = useT();
+  const { user } = useAuth();
   const base = `${window.location.origin}/v1`;
   const path = d.route ? (API_LABEL[d.route.api] ?? "/v1").replace(/^\/v1/, "") : "";
   const u = d.usage?.total;
@@ -266,6 +268,12 @@ function Gateway({ d }: { d: Deployment }) {
       <p className="muted small gw-how">
         {t.rich("deployment.gw.how", { key: (text) => <Link to="/keys">{text}</Link>, play: (text) => <Link to="/playground">{text}</Link>,
           baseUrl: <code>base_url</code>, base: <code>{base}</code> })}
+      </p>
+      {/* 1.6.3 (#40): its rows in the request log (admins: everyone's; others: their own). */}
+      <p className="gw-requests">
+        <Link to={requestsLink({ deployment: d.id }, { admin: user?.role === "admin" })} className="btn btn-quiet btn-small">
+          <IconListSearch size={14} aria-hidden="true" /> {t("requests.recent")}
+        </Link>
       </p>
       {u && (
         <dl className="fleet gw-usage" aria-label={t("deployment.gw.lastDays", { days: d.usage?.days ?? 7 })}>
