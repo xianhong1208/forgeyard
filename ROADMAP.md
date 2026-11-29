@@ -539,6 +539,23 @@ count from the first start of 1.6.1. The agents need no update: no agent code ch
 machine pools per team, priced cost reports and statements, organisations above teams, SCIM and group-to-team sync are
 in the enterprise edition.
 
+## Shipped: 1.6.2 (2026-11-29), extension checks per team and a tidier console
+
+1. ✅ **An extension's placement check knows the team and what a placement adds** (#313, for #190): the estimate,
+   the deploy's preview and an edit that moves a deployment ask for the right team, and a replica placed again (a
+   rolling restart, a move) adds nothing, so a quota at its limit no longer stops a running model. A gateway refusal
+   may carry extra fields, such as when a quota resets. The interface stays internal and versioned to the release.
+2. ✅ **A move to another team honours an extension's refusal** (#320, for #190): an edit that only changes a running
+   deployment's team now answers 409 when the plan for the new team is refused.
+3. ✅ **The catalog lists only downloads that need you** (#315): one under way, or one that failed in the last day;
+   the model's page lists the latest download to each machine. Engine cards wrap their text instead of cutting it.
+4. ✅ **The top bar fits narrower windows** (#315): below 1120 px its links go behind the menu button, so the bar no
+   longer pushes admin pages sideways between 761 and 1,100 px.
+5. ✅ **Migration `0024_stable_ids` waits for a writer** (#319) instead of failing with "database is locked" (SQLite).
+
+No migration. The agents need no update: no agent code changed. Without an extension, placement and the gateway
+answer as in 1.6.1.
+
 ## Community and enterprise editions
 
 Forgeyard is open source under the Apache License 2.0, and this repository is its **community edition**.
@@ -570,9 +587,9 @@ the rest one release at a time.
 
 | Version | What you get |
 |---|---|
-| **1.6.2: request log and audit export** *(enterprise edition)* | **A request log with metadata only** (time, key, model, where it was served, tokens; never the content), so you can tell which key sent what where. The audit log and the request log can be sent out (syslog, OpenTelemetry), with tamper evidence (#40). |
-| **1.6.3: notifications and alerts** | Alerts (machine offline, GPU errors and temperature, failing deployments, budgets at 80% and 100%, setup health errors) sent as **notifications to Discord, Slack, Telegram, LINE, email or any webhook**. Each kind of event goes to the channels chosen for it (#191). |
-| **1.6.4: Batch API** | An **OpenAI-compatible Batch API:** large jobs run at quiet times (#192). |
+| **1.6.3: request log and audit export** *(enterprise edition)* | **A request log with metadata only** (time, key, model, where it was served, tokens; never the content), so you can tell which key sent what where. The audit log and the request log can be sent out (syslog, OpenTelemetry), with tamper evidence (#40). |
+| **1.6.4: notifications and alerts** | Alerts (machine offline, GPU errors and temperature, failing deployments, budgets at 80% and 100%, setup health errors) sent as **notifications to Discord, Slack, Telegram, LINE, email or any webhook**. Each kind of event goes to the channels chosen for it (#191). |
+| **1.6.5: Batch API** | An **OpenAI-compatible Batch API:** large jobs run at quiet times (#192). |
 | **1.7.0: PII masking** *(enterprise edition)* | Personal data is masked in requests that go to a cloud tier, by a built-in filter or your own DLP hook. An optional, encrypted audit of request content (#193). |
 | **1.7.1: machines behind NAT** *(enterprise edition)* | A machine with no inbound ports serves through a **reverse tunnel**: requests travel over the agent's own outbound connection, so machines at other sites can join. Machines on the server's network keep being reached directly, as today, in the community edition (#194). |
 | **1.7.2: backups and safe upgrades** | Scheduled backup and restore of the server's data, and a check before an upgrade that says what it will change (migrations, agents to update; #195). |
@@ -599,7 +616,7 @@ first-class **single-machine LoRA / QLoRA fine-tune** flow:
 
 Training holds whole GPUs for hours, so on shared machines it needs priorities against serving
 (preemptible jobs, quiet-hours windows). That is why it comes after 1.5.0 (deployments that free
-their GPUs) and 1.6.3 (alerts). The details are designed then; multi-machine distributed training is
+their GPUs) and 1.6.4 (alerts). The details are designed then; multi-machine distributed training is
 much later.
 
 ## Later, when there is a need

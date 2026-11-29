@@ -42,6 +42,8 @@
 
 1.6.1 加入**團隊**和 **GPU 時數**，兩者都屬於社群版。團隊共用 API 金鑰、部署和每月的雲端預算；團隊的管理者不必是操作員，也能管理團隊的部署，團隊金鑰在建立它的人離開後仍然有效（[作法](docs/guide/zh-TW/how-to.md#share-models-with-a-team)）。**用量** → **GPU 時數** 會顯示每個部署、團隊、機器和 GPU 型號占用了多少 GPU 時間，從第一次啟動 1.6.1 開始計算（[作法](docs/guide/zh-TW/how-to.md#see-who-holds-the-gpus)）。啟動時會執行兩個資料庫遷移；沒有建立團隊就什麼都不會變，agent 也不必更新（[版本說明](CHANGELOG.md#161--2026-11-27)（英文））。
 
+1.6.2 讓主控台更整齊：目錄只列出進行中或過去一天內失敗的下載，模型的頁面會列出每台機器最近一次的下載，推論引擎卡片上的文字改成換行、不再被截斷，寬度不到 1120 px 時頂端列的連結會收進選單按鈕。這一版也變更了內部的擴充介面（為 1.6.1 建置的擴充必須重新建置）。沒有資料庫遷移，agent 也不必更新（[版本說明](CHANGELOG.md#162--2026-11-29)（英文））。
+
 ## 1.5 的新功能
 
 1.5.0 只在需要時使用 GPU。部署可以**閒置時休眠**，把記憶體還回來；下一個請求會喚醒它，不論同時來了多少個請求都只喚醒一次，
@@ -86,7 +88,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.1
+  docker.io/tonyhuang1101/forgeyard:1.6.2
 sudo docker logs forgeyard
 ```
 
@@ -129,7 +131,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.1
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.2
 ```
 
 加入權杖只能用一次，而且 15 分鐘內有效。AMD、純 CPU 與 Windows 機器：

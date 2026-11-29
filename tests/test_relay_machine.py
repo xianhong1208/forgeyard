@@ -479,7 +479,7 @@ def test_fy_rfm_015_a_source_that_stalls_or_sends_too_much_ends_the_answer_short
             sent = 0
             for chunk in chunks:
                 if sent > length // 2:
-                    time.sleep(4)
+                    time.sleep(9)   # far longer than STALL: a cut short after STALL cannot be mistaken for it
                     raise relay_client.SendStopped("the test stopped")
                 sent += len(chunk)
                 yield chunk
@@ -493,8 +493,10 @@ def test_fy_rfm_015_a_source_that_stalls_or_sends_too_much_ends_the_answer_short
         status, _, body = get(w, f"/agent/v1/relay/download/{uid}/model/m.gguf", w.tgt["credential"])
         # (what arrived, less the last piece, which is held back: a whole file is hashed on its way)
         assert status == 200 and 0 < len(body) < len(DATA) and body == DATA[:len(body)]
-        assert time.monotonic() - t0 < 3.5
-    wait_until(lambda: peers._pipes == {} and peers._sending == {}, "the pipe closed")
+        # Ended after STALL (1 s) plus the setup, not after the source's 9 s. 3.5 s was too tight on a loaded shared host
+        # (3.56 s once, load average 10-12, 2026-11-29).
+        assert time.monotonic() - t0 < 7.0
+    wait_until(lambda: peers._pipes == {} and peers._sending == {}, "the pipe closed", timeout=20)
     # Longer than announced (a server below that does not enforce Content-Length): stopped there.
     pipe = peers.Pipe("T" * 32, 7, "seven", 10)
     peers._pipes[pipe.ticket] = pipe
