@@ -523,3 +523,20 @@ def test_fy_ext_019_a_gateway_refusal_carries_its_extra_fields(sample, gw, vid):
     r = make(vid.api)
     assert r.status_code == 402 and err(r)["code"] == "sample_quota_exhausted", r.text
     assert err(r)["resets_at"] == "2026-12-01T00:00:00Z" and err(r)["limit_tokens"] == 1000
+
+
+def test_fy_ext_020_a_move_to_another_team_that_an_extension_refuses_is_not_applied(teams):
+    """FY-EXT-020: an edit that only moves a running deployment to another team restarts nothing, but it is placement
+    for the new team: when the extension refuses the plan the edit answers 409 with the extension's code and the team
+    stays; a move it does not refuse is applied."""
+    c = teams.c
+    d = deploy(c, "chat", **CPU_BODY, team="red")["deployment"]
+    path = f"/api/deployments/{d['id']}"
+    ext_sample.REFUSE_PLACEMENT.add("chat")
+    r = c.patch(path, json={"team": "blue"})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "sample_quota", r.text
+    assert c.get(path).json()["deployment"]["team"]["name"] == "red"
+    ext_sample.REFUSE_PLACEMENT.discard("chat")
+    r = c.patch(path, json={"team": "blue"})
+    assert r.status_code == 200, r.text
+    assert c.get(path).json()["deployment"]["team"]["name"] == "blue"

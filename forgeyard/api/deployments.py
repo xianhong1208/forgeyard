@@ -810,7 +810,10 @@ def edit_deployment(dep_id: int, body: DeploymentEdit, caller: Caller = Depends(
            "outage": outage(db, d, w, recipe, switched=switched, auto_on=auto.on) if mode == "all" else None}
     if body.dry_run:
         return out
-    if running and (restart or replicas > len(w.replicas)) and not plan["fits"] and not body.wait:
+    # A move to another team is placement for that team even when nothing restarts: an extension that refuses it (a
+    # team quota) is honoured (#190). Without an extension a plan is never refused, so nothing changes then.
+    moved_refused = team_changed and bool(plan.get("refused"))
+    if running and (restart or replicas > len(w.replicas) or moved_refused) and not plan["fits"] and not body.wait:
         raise fail(409, scheduler.refusal_code(plan), plan["summary"], machines=plan["machines"], estimate=ctx.estimate.as_dict())
     if not changes:
         return {**out, "deployment": deployment_out(db, d, caller)}
