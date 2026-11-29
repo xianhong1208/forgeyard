@@ -6,6 +6,42 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Added
+
+- **A request log, metadata only** (#40, community edition). One row for each gateway request (`/v1` and the
+  Playground) and each finished video job: when, the answer's `X-Request-Id`, the key, team and person, the endpoint
+  and model, the deployment, machine and replica or the provider model that answered, the tier and why it spilled,
+  the status and Forgeyard's own error code, tokens, latency, first byte, time spent waiting, body sizes and cost.
+  Never the prompt, messages, files, the output, any header, query strings, the OpenAI `user` field, tools,
+  `metadata` or an error's text. On by default, kept 7 days; the client's address only when an admin turns it on
+  (audited as `request_log.settings_changed`). Who sees which rows is the Usage page's rule. Rows wait in memory (at
+  most 200,000) and are written every 5 seconds after the usage, in their own transactions; when the database cannot
+  take them the oldest are dropped and counted, never a request. An hourly job deletes rows past the retention,
+  10,000 at a time. See [The request log](docs/guide/reference.md#the-request-log). The Requests page comes next.
+- **`X-Request-Id` on every `/v1` answer** (#40), errors included (the host check's 421, a 401, a 429, an
+  unexpected 500): a 26-character ULID, sortable by time.
+- **Setup health:** `request-log-dropped` (a warning when the request log dropped rows since the server started) and
+  `request-log-large` (a note when the log passes about 5 GiB on SQLite).
+
+### Migrations
+
+- **`0025_request_log`** adds the table `request_log` (no foreign keys; AUTOINCREMENT on SQLite, so an id is never
+  given out twice) with indexes on `(at)`, `(key_id, at)` and `(team_id, at)`. No existing table or row changes.
+  Going down drops the table and its rows. Its settings are `server_settings` rows (`request_log.enabled`,
+  `request_log.retention_days`, `request_log.ip`), written only when an admin changes them.
+
+### API changes
+
+Old clients see one change: every `/v1` answer (and the Playground's) has a new header, `X-Request-Id`, which HTTP
+clients ignore. Every other answer stays the same.
+
+- `GET /api/requests` (signed in): the request log, newest first, paged with `limit` and `before` / `next_before`;
+  `everyone=true` (admins) and `team=<name>` (admins and the team's managers) as on Usage; filters `since`, `until`,
+  `key`, `user`, `model`, `deployment`, `machine`, `status`, `error_code`. Rows hold `ip` for admins only. The answer
+  has `settings` and `not_logged` (rows dropped since the server started).
+- `GET` and `PUT /api/requests/settings` (admins): `enabled`, `retention_days` (1–365), `ip`.
+- `/metrics` gains `forgeyard_request_log_rows_total` and `forgeyard_request_log_dropped_total`.
+
 ## [1.6.2] — 2026-11-29
 
 A tidier console, and the internal extension interface asks its placement check for the right team (#190). The

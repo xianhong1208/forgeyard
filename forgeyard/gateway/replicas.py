@@ -116,8 +116,9 @@ class ReplicaSending:
             if can_move_on:
                 return Failed("waking", waking.waking_error(route.served_name, sleepy))
             try:
-                fresh = await waking.until_awake(self.request.receive, f"{route.served_name}#{tier.index}",
-                                                 route.served_name, tier.locals, sleepy, by)
+                with self.waiting():   # 1.6.3 (#40): the request log's wait_ms
+                    fresh = await waking.until_awake(self.request.receive, f"{route.served_name}#{tier.index}",
+                                                     route.served_name, tier.locals, sleepy, by)
             except ClientGone:
                 return self.gone()
             tier = Tier(tier.index, fresh, list(tier.clouds))
@@ -218,7 +219,8 @@ class ReplicaSending:
                         continue    # in line: look once more, so a slot freed meanwhile is not missed
                 if left > 0 and self._place is not None:
                     try:
-                        await unless_gone(self.request.receive, line.wait(self._place, left))
+                        with self.waiting():   # 1.6.3 (#40): the request log's wait_ms
+                            await unless_gone(self.request.receive, line.wait(self._place, left))
                     except ClientGone:
                         return self.gone()
                     continue

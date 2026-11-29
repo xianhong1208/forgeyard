@@ -19,6 +19,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -783,6 +784,54 @@ class GpuUsageDaily(Base):
 
     __table_args__ = (
         Index("ix_gpu_usage_daily_slot", "day", "deployment_id", "team_id", "node_id", "gpu_model", unique=True),
+    )
+
+
+class RequestLog(Base):
+    """One row per gateway request (1.6.3, #40; forgeyard/gateway/requestlog.py): who sent it, which model, where it was
+    served, how it ended, its tokens and timings. Metadata only: never the prompt, the output, a header, a query
+    string, the OpenAI `user` field or an error's text (only Forgeyard's own error code). Written in batches every few
+    seconds; pruned after the retention days. No foreign keys, like usage_daily: rows outlive keys, teams, people,
+    deployments and machines. Ids are never reused (AUTOINCREMENT on SQLite) and grow in the order rows were written:
+    one writer, one transaction at a time."""
+
+    __tablename__ = "request_log"
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))                    # when the answer ended
+    request_id: Mapped[str] = mapped_column(String(26))                              # the answer's X-Request-Id
+    source: Mapped[str] = mapped_column(String(8))                                   # api | console
+    key_id: Mapped[int] = mapped_column(Integer, default=0)                          # 0: the Playground
+    team_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)           # a team key's team
+    user_id: Mapped[int] = mapped_column(Integer, default=0)                         # the key's owner, or who is signed in
+    endpoint: Mapped[str] = mapped_column(String(24))                                # chat/completions, embeddings, …
+    model: Mapped[str] = mapped_column(String(128))                                  # the served name asked for
+    deployment_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    node_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)           # the machine that answered
+    replica_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    target: Mapped[str] = mapped_column(String(32), default="local")                 # local | pm:<provider model id>
+    tier: Mapped[Optional[int]] = mapped_column(SmallInteger, nullable=True)         # the route's tier (0: the first)
+    spilled: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)        # why it left the first tier
+    stream: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[int] = mapped_column(SmallInteger)                                # HTTP status (499: client went away)
+    error_code: Mapped[Optional[str]] = mapped_column(String(48), nullable=True)     # Forgeyard's own code, never text
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cached_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    reasoning_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    first_byte_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    wait_ms: Mapped[int] = mapped_column(Integer, default=0)                         # in line, in a queue, for a wake
+    bytes_in: Mapped[int] = mapped_column(BigInteger, default=0)
+    bytes_out: Mapped[int] = mapped_column(BigInteger, default=0)
+    cost_micros: Mapped[int] = mapped_column(BigInteger, default=0)                  # 0 for local targets
+    ip: Mapped[Optional[str]] = mapped_column(String(45), nullable=True)             # only while an admin turned it on
+
+    __table_args__ = (
+        Index("ix_request_log_at", "at"),
+        Index("ix_request_log_key_at", "key_id", "at"),
+        Index("ix_request_log_team_at", "team_id", "at"),
+        STABLE_IDS,
     )
 
 

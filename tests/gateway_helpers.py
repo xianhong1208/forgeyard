@@ -40,6 +40,7 @@ class FakeEngine:
         self.usage = usage or USAGE
         self.status: Optional[int] = None   # answer every request with this status instead
         self.retry_after: Optional[str] = None  # sent with `status`
+        self.error_message = "engine says no"   # the message of that answer (1.6.3: an engine may repeat the prompt)
         self.cut_after: Optional[int] = None  # a stream breaks off after this many chunks (1.2)
         self.first_delay = 0.0      # a stream's headers go out at once, its first chunk after this (1.4.5)
         self.gate_streams = False   # `gate` holds streams too, before their headers (1.4.5)
@@ -84,7 +85,7 @@ class FakeEngine:
                     engine.refused += 1
                     return self._json(401, {"error": "Unauthorized"})
                 if engine.status:
-                    return self._json(engine.status, {"error": {"message": "engine says no", "type": "BadRequestError",
+                    return self._json(engine.status, {"error": {"message": engine.error_message, "type": "BadRequestError",
                                                                 "code": engine.status}},
                                       {"Retry-After": engine.retry_after} if engine.retry_after else None)
                 body = entry["body"] or {}

@@ -1345,6 +1345,51 @@ def keys_idle(ctx: Context) -> Iterator[Finding]:
                       pages=("keys",))
 
 
+# --- the request log (1.6.3, #40)
+REQUEST_LOG_LARGE = 5 * GIB          # on SQLite, past this the log is pointed at PostgreSQL or a shorter retention
+REQUEST_LOG_ROW_BYTES = 287          # a row with its indexes on SQLite, measured (1.6.3 research)
+
+
+@check
+def request_log_dropped(ctx: Context) -> Iterator[Finding]:
+    """Rows the request log's full memory queue dropped since this server started (the requests were answered)."""
+    from forgeyard.gateway import requestlog
+
+    d = requestlog.queue.drops()
+    if d["dropped"]:
+        yield Finding("request-log-dropped", "warning",
+                      f"The request log missed {_plural(d['dropped'], 'request')}",
+                      f"Between {d['first_dropped_at']:%Y-%m-%d %H:%M} and {d['last_dropped_at']:%Y-%m-%d %H:%M} UTC "
+                      f"{_plural(d['dropped'], 'request')} were answered but not written to the request log: its "
+                      "queue in memory was full because the database could not keep up or could not be written to. "
+                      "Usage counted them. Check the server log for errors writing the request log; on a busy server "
+                      "use PostgreSQL.", "/guide/en/reference#the-request-log", "Open the reference",
+                      scope="request-log")
+
+
+@check
+def request_log_large(ctx: Context) -> Iterator[Finding]:
+    """SQLite: the request log is past REQUEST_LOG_LARGE (estimated from its id range, which never has holes inside
+    the kept days)."""
+    if not ctx.s.db_url.startswith("sqlite"):
+        return
+    from sqlalchemy import func
+
+    from forgeyard.db import RequestLog
+    from forgeyard.gateway import requestlog
+
+    lo, hi = ctx.db.execute(select(func.min(RequestLog.id), func.max(RequestLog.id))).one()
+    if lo is None:
+        return
+    size = (hi - lo + 1) * REQUEST_LOG_ROW_BYTES
+    if size >= REQUEST_LOG_LARGE:
+        days = requestlog.current.value.retention_days
+        yield Finding("request-log-large", "info", f"The request log takes about {_size(size)} of the SQLite database",
+                      f"It keeps {_plural(days, 'day')} of requests. A SQLite file does not shrink, and every write "
+                      "of the log holds its lock: use PostgreSQL (DATABASE_URL) for a server this busy, or keep fewer "
+                      "days.", "/guide/en/reference#the-request-log", "Open the reference", scope="request-log")
+
+
 # ------------------------------------------------------------------ running them
 ORDER = {s: i for i, s in enumerate(SEVERITIES)}
 

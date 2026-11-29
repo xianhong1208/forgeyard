@@ -264,12 +264,19 @@ class Recorder:
             return len(pending)
 
     async def run_forever(self, interval: float) -> None:
+        from forgeyard.gateway import requestlog
+
         while True:
             await asyncio.sleep(interval)
             try:
                 await asyncio.to_thread(self.flush)
             except Exception:  # a locked database now and then must not stop the counting
                 log.exception("Writing gateway usage failed; trying again")
+            # 1.6.3 (#40): the request log after the usage rows, in its own transactions (its failure never loses usage).
+            try:
+                await asyncio.to_thread(requestlog.write_and_refresh)
+            except Exception:
+                log.exception("Writing the request log failed; its rows wait in memory for the next try")
 
 
 recorder = Recorder()

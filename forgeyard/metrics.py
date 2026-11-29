@@ -88,6 +88,13 @@ GPU_SECONDS = Counter("forgeyard_gpu_seconds", "GPU time model replicas held (GP
                       "each card), per deployment and GPU model, as written to the GPU hours", ("deployment", "gpu_model"),
                       registry=REGISTRY)
 
+# 1.6.3 (#40): the request log (forgeyard/gateway/requestlog.py). No labels.
+REQUEST_LOG_ROWS = Counter("forgeyard_request_log_rows", "Rows written to the request log (one per gateway request)",
+                           registry=REGISTRY)
+REQUEST_LOG_DROPPED = Counter("forgeyard_request_log_dropped", "Requests the request log dropped because its memory "
+                              "queue was full (the database could not keep up, or could not be written to); the "
+                              "requests themselves were answered and are in Usage", registry=REGISTRY)
+
 SPILL_REASONS = frozenset({"unavailable", "busy", "waking", "refused", "too_long", "budget"})
 WOKEN_BY = frozenset({"request", "person"})
 SOURCES = frozenset({"api", "console"})
@@ -422,3 +429,17 @@ def reset() -> None:
     """Tests: forget the label values seen (the counters themselves are cumulative, as Prometheus expects)."""
     with _seen_lock:
         _seen.clear()
+
+
+def request_log_rows(n: int) -> None:
+    try:
+        REQUEST_LOG_ROWS.inc(n)
+    except Exception:  # never fail a request over a metric
+        log.exception("Counting a metric failed")
+
+
+def request_log_dropped(n: int) -> None:
+    try:
+        REQUEST_LOG_DROPPED.inc(n)
+    except Exception:
+        log.exception("Counting a metric failed")
