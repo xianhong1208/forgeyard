@@ -194,8 +194,9 @@ describe("team keys and usage", () => {
     });
     mount("/keys");
     fireEvent.click(await screen.findByRole("button", { name: "New key" }));
+    const name = await screen.findByLabelText("Name");                   // the form is open (it renders after the click)
     expect(screen.queryByLabelText("Belongs to")).toBeNull();              // no team to make keys for: as before
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "laptop" } });
+    fireEvent.change(name, { target: { value: "laptop" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create key" })));
     expect("team" in sent(fetch2, "POST")[0].body).toBe(false);
   });
