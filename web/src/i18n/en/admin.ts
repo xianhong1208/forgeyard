@@ -138,6 +138,7 @@ export default {
   "admin.action.machine.gpu_keys_changed": "GPU keys changed",
   "admin.action.node.gpus_changed": "GPUs added or removed",
   "admin.action.mfa_policy.changed": "Two-factor requirement changed",
+  "admin.action.request_log.settings_changed": "Request log settings changed",
   "admin.action.machine.join_refused": "Join refused",
   "admin.action.machine.join_token_cancelled": "Join token cancelled",
   "admin.action.machine.join_token_created": "Join token created",

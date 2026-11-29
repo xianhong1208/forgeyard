@@ -88,6 +88,12 @@ them where they fit, and every program calls them at `/v1` with an API key.
   moment an engine starts until its cards are free again (not while it downloads or sleeps), with the busy share
   beside it. A shared card counts the reservation's share of it. On **Usage** → **GPU hours**, on a deployment's page
   and in `/metrics` ([how](docs/guide/how-to.md#see-who-holds-the-gpus)).
+- **A request log (1.6.3).** One row for each gateway request, kept 7 days: which key, team and person, which model,
+  the machine and replica or the provider that answered, the tier and why it spilled, the status and Forgeyard's own
+  error code, tokens and timings. Every `/v1` answer carries an `X-Request-Id` that finds its row. Metadata only: never
+  the prompt, the output, headers or error text, and the client's address only if an admin turns it on. Who sees which
+  rows follows Usage, and requests never wait for the log
+  ([what it records](docs/guide/concepts.md#the-request-log)).
 - **Machines without internet.** Engine images carried over as files run the built-in recipes as
   they are; the agent checks a loaded image against the pinned one before it runs it. Placement
   prefers machines that already have the model and engine, avoids one that could not reach Hugging

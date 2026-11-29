@@ -135,6 +135,7 @@ export default {
   "admin.action.machine.gpu_keys_changed": "GPU 識別碼已變更",
   "admin.action.node.gpus_changed": "GPU 加裝或拆下",
   "admin.action.mfa_policy.changed": "已變更雙重驗證的要求",
+  "admin.action.request_log.settings_changed": "已變更請求紀錄的設定",
   "admin.action.machine.join_refused": "加入被拒絕",
   "admin.action.machine.join_token_cancelled": "加入權杖已取消",
   "admin.action.machine.join_token_created": "加入權杖已建立",
