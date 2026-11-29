@@ -108,11 +108,14 @@ async def lifespan(_app: FastAPI):
     scaler = asyncio.create_task(autoscale.run_forever())  # 1.5.0: automatic replicas follow the gateway's load
     trial_runs = asyncio.create_task(trials.run_forever())  # 1.5.2 (#95): engine trials move on
     request_prune = asyncio.create_task(requestlog.prune_forever())  # 1.6.3 (#40): rows past the retention go hourly
+    # 1.6.3 (#40): an extension's jobs (exporters, checkpoints); none without one
+    jobs = [asyncio.create_task(extensions.run_background(fn, seconds))
+            for fn, seconds in extensions.registry.background_jobs]
     try:
         yield
     finally:
         hub.close_all(CLOSE_RESTART, "server restarting")  # agents reconnect on their own
-        for task in (sweeper, usage_writer, renewer, alerts, videos, sleeper, scaler, trial_runs, request_prune):
+        for task in (sweeper, usage_writer, renewer, alerts, videos, sleeper, scaler, trial_runs, request_prune, *jobs):
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task

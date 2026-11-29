@@ -77,8 +77,8 @@ names the one Forgeyard version it was built for, and the server refuses to star
   version), optionally `edition`, and `register(reg)`. The hooks add API routers (after the community's), an Alembic
   branch of migrations (startup runs `upgrade heads`), a machine filter and a check before placement, a check of each
   gateway request (from memory, before the rate limits), an observer of the usage the recorder writes, Setup health
-  findings, the features and audit prefixes `GET /api/info` lists, and the engine-switch policy. Without an extension
-  every hook gives the community default, `GET /api/info` says `"edition": "community"` and nothing else changes. A
+  findings, the features and audit prefixes `GET /api/info` lists, the engine-switch policy, background jobs and a
+  retention floor for the request log (1.6.3). Without an extension every hook gives the community default, `GET /api/info` says `"edition": "community"` and nothing else changes. A
   hook that raises is logged and allows: an extension's bug never stops models from serving.
 - **Console** (`web/src/ext/index.ts`): empty lists of pages, menu links, Usage tabs and Setup health cards, which
   the community pages render. An extension's build replaces that file; each entry names a feature and shows only
@@ -101,6 +101,19 @@ names the one Forgeyard version it was built for, and the server refuses to star
 - **GPU hours** are read, not observed: an extension that enforces GPU-hour quotas calls
   `forgeyard.workloads.gpu_hours.month_total(db, team_id=…)` from its placement check (this UTC month's `gpu_ms`, from
   the database, at most 5 seconds behind). The usage observer gets request rows only.
+- **Background jobs and reading the logs** (1.6.3, #40): `reg.background(fn, seconds)` runs `fn(db)` every
+  `seconds` (the first time `seconds` after the start) in a worker thread, with a session of its own that is committed
+  when `fn` returns; a run that raises is logged and the job runs again next time. An exporter reads rows by cursor,
+  never through a hook: `forgeyard.gateway.requestlog.rows_after(db, after_id, limit)` and
+  `forgeyard.audit.rows_after(db, after_id, limit, horizon_s, recheck)` answer a `Page` of export events
+  (`forgeyard/exports.py`: `{"schema": 1, "stream", "id": "<install id>:<stream>:<row id>", "row": export_row(...)}`),
+  the next `cursor`, and for the audit log the ids still `missing`: pass them back as `recheck`. The audit log is
+  written in its callers' transactions, so on PostgreSQL a lower id can commit after a higher one; the helper reads
+  only rows older than the horizon (30 s) and answers a skipped id once it commits, giving it up 10 minutes after
+  the next row (a rolled-back transaction leaves a normal gap). `reg.retention_floor(fn(db, stream))` returns the
+  lowest request-log id the extension still needs (None: none): the hourly prune keeps rows from it up, until they
+  are 30 days past the retention (a floor that raises keeps every row, with the same limit). FY-EXT-021 to
+  FY-EXT-025 check them; FY-EXT-025 runs on PostgreSQL only.
 - Community code never checks a licence; it only asks the registry.
 
 ## Before a release
