@@ -97,7 +97,10 @@ def _foreign_keys_off(bind):
     was_on = raw.execute('PRAGMA foreign_keys').fetchone()[0]
     raw.execute('PRAGMA foreign_keys=OFF')
     try:
-        raw.execute('BEGIN')
+        # IMMEDIATE: take the write lock first. A deferred BEGIN reads and then asks for the write lock, which a
+        # writer waiting for that read to end can never give: SQLite answers that pair at once with SQLITE_BUSY
+        # ("database is locked") instead of waiting (FY-SID-011). With it, the rebuild waits for the writer.
+        raw.execute('BEGIN IMMEDIATE')
         try:
             before = set(raw.execute('PRAGMA foreign_key_check').fetchall())
             yield raw

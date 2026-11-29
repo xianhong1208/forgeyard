@@ -153,7 +153,7 @@ command here runs in that distribution's shell (type `wsl` in PowerShell to open
      -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
      -e FORGEYARD_JOIN_TOKEN=fyj_… \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.1
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.2
    ```
 
    It is the NVIDIA command without the `$(for d in /dev/nvidia…)` line: WSL2 passes the GPU through
@@ -228,7 +228,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.1
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.2
 ```
 
 The `$(for d in …)` line passes each NVIDIA device node of the host (`/dev/nvidiactl`, `/dev/nvidia-uvm`,
@@ -270,7 +270,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.1
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.2
 ```
 
 The host's ROCm is mounted read-only so the agent can use `amdsmi`, `amd-smi` and `rocm-smi` to
@@ -285,7 +285,7 @@ To check what the agent sees before it joins, run its `inventory` command with t
 sudo docker run --rm --device /dev/kfd --device /dev/dri \
   --group-add "$(getent group video | cut -d: -f3)" --group-add "$(getent group render | cut -d: -f3)" \
   -v /opt/rocm:/opt/rocm:ro \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.1 inventory
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.2 inventory
 ```
 
 ### CPU only
@@ -299,7 +299,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.1
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.2
 ```
 
 ### Why these options
@@ -332,8 +332,8 @@ internet access, or a DNS filter) gets the image as a file. On a machine that ca
 it:
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.1 && \
-  sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.1 | gzip > forgeyard-agent.tar.gz
+sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.2 && \
+  sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.2 | gzip > forgeyard-agent.tar.gz
 ```
 
 Copy `forgeyard-agent.tar.gz` to the new machine (`scp`, a USB disk) and load it there:
@@ -352,18 +352,18 @@ Or build the image on that machine, in a Forgeyard checkout of the server's vers
 name:
 
 ```bash
-sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent:1.6.1 .
+sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent:1.6.2 .
 ```
 
 A server that names no published image ([Container images](reference.md#container-images)) puts a
-local build, `forgeyard-agent:1.6.1`, in the command, and the page shows that `docker build` as its
+local build, `forgeyard-agent:1.6.2`, in the command, and the page shows that `docker build` as its
 first step.
 
 ### Move an installed agent into Docker
 
 A machine that already joined keeps its identity if the container gets its state directory:
 
-1. Pull the image: `sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.1` (or bring it
+1. Pull the image: `sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.2` (or bring it
    over, as above).
 2. Stop the old agent: `sudo systemctl disable --now forgeyard-agent` (installed), or stop the
    process you started. Its models in containers keep running.
@@ -377,7 +377,7 @@ A machine that already joined keeps its identity if the container gets its state
      -v /var/lib/forgeyard-agent:/var/lib/forgeyard-agent \
      -v /srv/forgeyard-models:/srv/forgeyard-models \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.1
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.2
    ```
 
 4. `sudo docker logs -f forgeyard-agent` shows `Adopted replica …` for every running model: the new
@@ -462,10 +462,10 @@ comes through the server, from one of two places:
 
 Which one it was shows in several places:
 
-- the progress, on the deployment's page, under the model in the catalog and on the machine's page:
-  *Downloading the model via the server: … of …* from the internet, *Downloading the model via the
-  server, from gpu-01: … of …* from that machine's cache, then *Downloaded … via the server* or
-  *Downloaded … via the server, from gpu-01* when it is done;
+- the progress, on the deployment's page, under the model in the catalog, on the model's page and on the
+  machine's page: *Downloading the model via the server: … of …* from the internet, *Downloading the model
+  via the server, from gpu-01: … of …* from that machine's cache, then, on the model's and the machine's
+  pages, *Downloaded … via the server* or *Downloaded … via the server, from gpu-01* when it is done;
 - **Download to…**, before you start: *via the server*, or *via the server, from gpu-01*, on the
   machine's line;
 - the downloads API: `via` is `direct`, `server` or `machine`, with the sending machine in `source`
@@ -504,8 +504,8 @@ carries the agent image instead of pulling it. Run its first step on a machine t
 (replace `USER`, and the host name if you reach the machine by another):
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.1 && \
-sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.1 | gzip | ssh USER@amd-01 'gunzip -c | sudo docker load'
+sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.2 && \
+sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.2 | gzip | ssh USER@amd-01 'gunzip -c | sudo docker load'
 ```
 
 Then run its second step on `amd-01`: the `docker rm -f` and the same `docker run` on the loaded image.
@@ -1855,7 +1855,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.1
+  docker.io/tonyhuang1101/forgeyard:1.6.2
 sudo docker logs forgeyard
 ```
 
@@ -1889,7 +1889,7 @@ To read the token again later: `sudo docker logs forgeyard 2>&1 | grep -A 2 "set
 ```bash
 sudo docker stop forgeyard
 sudo docker run --rm --user 0 -v forgeyard-data:/data:ro -v "$PWD":/backup \
-  docker.io/tonyhuang1101/forgeyard:1.6.1 tar czf /backup/forgeyard-data.tar.gz -C /data .
+  docker.io/tonyhuang1101/forgeyard:1.6.2 tar czf /backup/forgeyard-data.tar.gz -C /data .
 sudo docker start forgeyard
 ```
 
@@ -1898,7 +1898,7 @@ owner, the server's account):
 
 ```bash
 sudo docker run --rm --user 0 -v forgeyard-data:/data -v "$PWD":/backup \
-  docker.io/tonyhuang1101/forgeyard:1.6.1 tar xzf /backup/forgeyard-data.tar.gz -C /data
+  docker.io/tonyhuang1101/forgeyard:1.6.2 tar xzf /backup/forgeyard-data.tar.gz -C /data
 ```
 
 As with any backup, keep `secret.key` apart from the database ([why](#back-up-and-restore)).
@@ -1907,23 +1907,23 @@ As with any backup, keep `secret.key` apart from the database ([why](#back-up-an
 volume keeps everything, and database changes run on start:
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard:1.6.1
+sudo docker pull docker.io/tonyhuang1101/forgeyard:1.6.2
 sudo docker rm -f forgeyard
 sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.1
+  docker.io/tonyhuang1101/forgeyard:1.6.2
 ```
 
-`1.6.1` is exactly that release, `1.6` follows its newest patch release and `latest` the newest
+`1.6.2` is exactly that release, `1.6` follows its newest patch release and `latest` the newest
 release. Prefer an exact version: the agents' commands use the server's version, so upgrade them
 right after it ([how](#upgrade-the-server-and-the-agents)).
 
 **Pin a digest** when a tag must never change under you. Look it up:
 
 ```bash
-sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.6.1
+sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.6.2
 ```
 
 It prints, among other lines, `Digest: sha256:…`: run `docker.io/tonyhuang1101/forgeyard@sha256:…` instead of the tag. For
@@ -1931,7 +1931,7 @@ the agents, set `AGENT_IMAGE=docker.io/tonyhuang1101/forgeyard-agent@sha256:…`
 digest in every agent's command. Each image also carries its build provenance and an SBOM
 (`docker buildx imagetools inspect --format '{{ json .SBOM }}' …`).
 
-**Build it yourself**, from a checkout: `sudo docker build -f Dockerfile.server -t forgeyard:1.6.1 .`
+**Build it yourself**, from a checkout: `sudo docker build -f Dockerfile.server -t forgeyard:1.6.2 .`
 
 ## Run the server as a service
 
@@ -2024,7 +2024,7 @@ that machine's agent to the server's version, made from what the agent reported 
   of the server's version, removes the old container and starts the same one on the new image:
 
    ```bash
-   sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.1 && \
+   sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.2 && \
    sudo docker rm -f forgeyard-agent && \
    sudo docker run -d \
      --name forgeyard-agent \
@@ -2039,7 +2039,7 @@ that machine's agent to the server's version, made from what the agent reported 
      -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
      -e HF_TOKEN="$HF_TOKEN" \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.1
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.2
    ```
 
    On an NVIDIA machine the command also passes the GPU device nodes with `--device` next to `--gpus all`, so the
@@ -2135,7 +2135,7 @@ saying so. The groups, in the order they run:
 | `relay` | models through the server: with the CPU machine's **Internet access for downloads** set to **Always through the server**, **Download to…** of a small GGUF (26 MB) arrives through the server; then a second machine (`--relay-second-machine`, default the second CPU machine, else the GPU machine) gets it from the first machine's cache. Both machines' setting goes back, and the model leaves their caches |
 | `images` | on a machine with Docker or Podman (`--engine-machine`, default the GPU machine): its engine images; an image file of a few KB that the script builds is uploaded, copied to a second machine that takes images (`--second-engine-machine`), and removed with **Remove engine image** (a recipe names it for a few seconds, since only images a recipe names may be removed) |
 | `scale` | sleep when idle, waking (by a request, **Wake now**, the Playground), spill while waking, `model_waking`, `cannot_wake`, **Stop**, automatic replicas with draining, start times and their metrics ([below](#check-sleep-waking-and-automatic-replicas)) |
-| `console` | every main page as an admin and as a plain user, at 1440 and 390 px: it loads, names itself in the tab, has no errors and no sideways scroll |
+| `console` | every main page as an admin and as a plain user, at 1440, 1100, 900 and 390 px: it loads, names itself in the tab, has no errors and no sideways scroll, and nothing on an engine card shows outside the card |
 
 `--only gateway,cloud` or `--skip console` choose groups; `gateway` and `cloud` deploy the models
 they need even when `models` is not chosen. The exit code is 0 when nothing failed, 1 when a check
@@ -2629,9 +2629,10 @@ Admins and operators can do it.
    it. Untick it to download the model only.
 4. Click **Download to N machines**.
 
-The progress shows under the model's row in the catalog and on each machine's page, with the same
-words and bar as a deployment's download. A finished one says when and how the model came
-(*Downloaded 9 d ago via the server*). Whether the engine image is on a machine is not part of that
+The progress shows under the model's row in the catalog, on the model's page and on each machine's
+page, with the same words and bar as a deployment's download. The catalog lists a download only while it
+is under way, or for a day after it failed; the model's page keeps the latest one for each machine. A
+finished one says when and how the model came (*Downloaded 9 d ago via the server*). Whether the engine image is on a machine is not part of that
 line: it can be removed or replaced later, so the engine's page and the deploy page show it as it is now. **Cancel** stops it at once on that machine; what is on
 disk is kept, and **Download to…** again goes on from there. A download on a machine that goes
 offline waits and goes on when its agent is back. When it is done, the machine's **Models in cache**
@@ -2666,8 +2667,9 @@ see [Run a machine without internet access](#run-a-machine-without-internet-acce
      directly, so there is no wait for a failure first.
    - **Direct only**: never through the server.
 2. Deploy, or use **Download to…**, as usual. The progress says *Downloading the model via the server:
-   … of …* on the deployment's page, under the model in the Catalog and on the machine's page, and a
-   finished download says *Downloaded … via the server*. The **Download to…** dialog says *via the
+   … of …* on the deployment's page, under the model in the Catalog, on the model's page and on the
+   machine's page, and a finished download says *Downloaded … via the server* on the model's and the
+   machine's pages. The **Download to…** dialog says *via the
    server* for a machine set to always use it.
 
 What stays the same: the agent resumes a download from what is on disk after a break (the server
