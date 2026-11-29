@@ -327,12 +327,13 @@ def test_fy_rfm_003_not_found_busy_or_silent_sources_are_skipped_then_the_intern
     url = f"/agent/v1/relay/download/{uid}/model/m.gguf"
     real = share.Sender.send
     plan = {}
+    released = threading.Event()   # a silent source stays silent until the test lets it go, not for a fixed time
 
     def scripted(self, message, cancel=None):
         name = "src" if self.cache is w.cache else "src2"
         what = plan.get(name, "send")
         if what == "silent":
-            time.sleep(2.0)
+            released.wait(60)
             return {"ok": False, "code": "failed", "reason": "too late"}
         if what in ("not_found", "busy"):
             return {"ok": False, "code": what, "reason": "scripted"}
@@ -357,7 +358,8 @@ def test_fy_rfm_003_not_found_busy_or_silent_sources_are_skipped_then_the_intern
         t0 = time.monotonic()
         status, _, body = get(w, url, w.tgt["credential"])
         assert status == 200 and body == DATA and cdn(w) == [None, None]
-        assert time.monotonic() - t0 < 6
+        assert time.monotonic() - t0 < 30   # SOURCE_TIMEOUT (1 s) for each, not the silent sources' 60 s
+        released.set()
         key = "hub/models--acme--shared@" + REV + "/m.gguf"
         assert peers.marked(w.src["node_id"], key) and peers.marked(w.src2["node_id"], key)
         plan.clear()
@@ -422,7 +424,7 @@ def test_fy_rfm_005_limits_per_source_and_cancel_during_a_send(world, monkeypatc
         def trickle():
             for chunk in chunks:
                 for i in range(0, len(chunk), 8192):
-                    time.sleep(0.05)
+                    time.sleep(0.2)   # the whole file takes about 15 s: far longer than a cancel within RECHECK
                     record["sent"] += len(chunk[i:i + 8192])
                     yield chunk[i:i + 8192]
         try:
@@ -455,13 +457,13 @@ def test_fy_rfm_005_limits_per_source_and_cancel_during_a_send(world, monkeypatc
                 pass
         except (OSError, http.client.HTTPException):
             pass
-        assert time.monotonic() - t0 < 5
+        assert time.monotonic() - t0 < 8   # within RECHECK (0.2 s), not when the rest of the file is sent (over 10 s)
         conn.close()
         wait_until(lambda: peers._sending == {} and peers._pipes == {} and relay.slots.by_node == {},
                    "every slot and ticket given back")
         wait_until(lambda: sends and sends[-1]["ended"], "the source's send ended", 10)
         assert sends[-1]["error"] is not None and sends[-1]["sent"] < len(DATA) // 2, sends[-1]
-        assert sends[-1]["ended"] - t0 < 5
+        assert sends[-1]["ended"] - t0 < 8
         wait_until(lambda: any("no longer wanted" in m and "from src" in m for m in caplog.messages), "the log line")
     assert cdn(w) == [None]  # the cancelled one never went to the internet
 

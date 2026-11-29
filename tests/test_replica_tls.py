@@ -683,16 +683,18 @@ def test_fy_rtls_020_the_agent_asks_installs_and_renews(tmp_path, monkeypatch):
             first = ws.sent[0]
             assert first["type"] == "cert_request" and first["csr"].startswith("-----BEGIN CERTIFICATE REQUEST")
             # Unanswered: sent again (a new key) after ANSWER_WAIT; the late answer to the first is ignored.
-            await until(lambda: len(ws.sent) == 2, timeout=3)
+            await until(lambda: len(ws.sent) == 2, timeout=10)
             second = ws.sent[1]
             chain, _ = replica_tls.issue(n, first["csr"])
             agent._certificate({"request_id": first["request_id"], "ok": True, "chain": chain})
             assert sup.tls.info is None and sup.tls.refused_at == 0.0 and sup.tls.answers(second["request_id"])
             # Refused: nothing more until RETRY_AFTER.
             agent._certificate({"request_id": second["request_id"], "ok": False, "code": "failed", "reason": "x"})
-            await asyncio.sleep(0.5)
-            assert len(ws.sent) == 2
-            await until(lambda: len(ws.sent) == 3, timeout=3)
+            refused = time.monotonic()
+            await until(lambda: len(ws.sent) == 3, timeout=10)
+            # Not before RETRY_AFTER (0.8 s; without it the loop asks again within CHECK_EVERY, 0.2 s). A lower
+            # bound: a busy host only makes the wait longer (a fixed sleep then "nothing yet" failed when it overran).
+            assert time.monotonic() - refused >= agent_tls.RETRY_AFTER - 0.05
             third = ws.sent[2]
             chain, info = replica_tls.issue(n, third["csr"])
             agent._certificate({"request_id": third["request_id"], "ok": True, "chain": chain})
@@ -702,7 +704,7 @@ def test_fy_rtls_020_the_agent_asks_installs_and_renews(tmp_path, monkeypatch):
             # It gets old: renewed.
             sup.tls.info = {**sup.tls.info, "not_after": (dt.datetime.now(dt.timezone.utc)
                                                           + dt.timedelta(days=2)).isoformat()}
-            await until(lambda: len(ws.sent) == 4, timeout=3)
+            await until(lambda: len(ws.sent) == 4, timeout=10)
         finally:
             loop.cancel()
             await asyncio.gather(loop, return_exceptions=True)

@@ -433,7 +433,7 @@ def test_fy_sup_016_settle_fails_instead_of_waiting_for_ever(tmp_path):
         started = time.monotonic()
         with pytest.raises(TimeoutError) as caught:
             await sup.settle(timeout=0.3)
-        assert time.monotonic() - started < 2
+        assert time.monotonic() - started < 10   # its 0.3 s timeout, not waiting for an operation that never ends
         text = str(caught.value)
         assert "still running after 0.3 s" in text and "operation r9:" in text and "stuck_forever" in text
         sup.ops["r9"].cancel()
