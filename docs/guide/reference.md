@@ -1005,7 +1005,7 @@ What it records and what it never records: [The request log](concepts.md#the-req
 | `key`, `team`, `user` | The API key (`id`, `name`, `prefix`; none for the Playground), a team key's team, and the key's owner or the person signed in. A name is `null` once what it names was deleted |
 | `endpoint`, `model` | `chat/completions`, `embeddings`, `videos`, …, and the model name the request asked for |
 | `deployment`, `machine`, `replica_id` | Where it was served locally |
-| `target`, `tier`, `spilled` | `local`, or `pm:<provider model id>` for a provider; the route's tier it was last tried in (0: the first); why it left the first tier (`unavailable`, `busy`, `waking`, `refused`, `too_long`, `budget`) |
+| `target`, `target_name`, `tier`, `spilled` | `local`, or `pm:<provider model id>` for a provider; that provider model as `<provider>/<model>` (`null` for local answers and once it was deleted); the route's tier it was last tried in (0: the first); why it left the first tier (`unavailable`, `busy`, `waking`, `refused`, `too_long`, `budget`) |
 | `stream` | The client asked for a stream |
 | `status`, `error_code` | The HTTP status (499: the client went away) and Forgeyard's own error `code` ([Errors](#errors)); `null` when the error came from the engine or provider (their text is never kept) |
 | `prompt_tokens`, `completion_tokens`, `cached_tokens`, `reasoning_tokens` | As the engine or provider reported them |
@@ -1035,10 +1035,31 @@ the size of one retention period. At 10 requests a second, 7 days take about 2 G
 | `key` | An API key's id |
 | `user` | A person's username |
 | `model`, `deployment`, `machine`, `status`, `error_code` | A model name, a deployment's id, a machine's id, an HTTP status, an error code |
+| `errors=true` | Only answers with a status of 400 or above |
 | `limit`, `before` | Up to `limit` rows (100 by default, at most 1,000) with an id below `before`: pass the answer's `next_before` for the next page (`null` on the last) |
 
-A filter only narrows what you may see. Sign in once with a cookie jar, as for the other console APIs. The answer also holds `settings` and `not_logged` (`dropped`, and the first and
-last time a row was dropped since the server started).
+A filter only narrows what you may see. Sign in once with a cookie jar, as for the other console APIs. The answer also holds `settings`, `not_logged` (`dropped`, and the first and
+last time a row was dropped since the server started) and `teams` (the teams whose rows you may ask for: every team for
+admins, the teams you manage for others).
+
+`GET /api/requests/<request id>` (1.6.3) answers `{"request": …}`: the row of one `X-Request-Id` (any case), among
+every row you may see: your own, the teams you manage, and everyone's for admins. Anything else, including an id
+older than the retention or someone else's, is 404 `request_not_found`; something that is not a request id is 422
+`bad_request_id`. It reads only rows that ended within a day of the time the id names, so it stays fast on a large
+log.
+
+`GET /api/requests/download?format=csv` (or `format=jsonl`) takes the same parameters as the list (not `limit` or
+`before`) and answers a file with the newest rows of the filter, at most 100,000. `X-Forgeyard-Rows` says how many
+rows it holds, and `X-Forgeyard-More` is `true` when the filter has older rows it leaves out. CSV has a header row; JSON
+lines have one object per row. Both hold each row as stored, with the same fields in this order (the format an extension's export uses too):
+`row_id`, `at` (UTC, `YYYY-MM-DDTHH:MM:SS.ffffffZ`), `request_id`, `source`, `key_id`, `team_id`, `user_id`,
+`endpoint`, `model`, `deployment_id`, `node_id` (the machine), `replica_id`, `target`, `tier`, `spilled`, `stream`,
+`status`, `error_code`, `prompt_tokens`, `completion_tokens`, `cached_tokens`, `reasoning_tokens`, `latency_ms`,
+`first_byte_ms`, `wait_ms`, `bytes_in`, `bytes_out`, `cost_micros`, and `ip` for admins only. They are ids, not names
+(`key_id` is the key's number inside Forgeyard, 0 for the Playground): the page and `GET /api/requests` show the names.
+In CSV an empty cell is `null`, `true` and `false` are written as such, and a text cell that a spreadsheet would run as
+a formula (it starts with `=`, `+`, `-` or `@`; only the model name can) gets a leading `'`. Each download is in the audit log as `request_log.downloaded`, with the format, the filter and the number of
+rows, never the rows.
 
 Admins read and change the settings with `GET /api/requests/settings` and `PUT /api/requests/settings` (a field left
 out keeps its value); each change is in the audit log as `request_log.settings_changed`, with the values before and
@@ -1057,6 +1078,10 @@ curl -s --cacert forgeyard-ca.pem -c fy.cookies -H "X-Forgeyard: 1" -H "Content-
 # The last 20 requests for the model chat that ended in 503
 curl -s --cacert forgeyard-ca.pem -b fy.cookies "$SERVER/api/requests?everyone=true&model=chat&status=503&limit=20" \
   | jq '.requests[] | {at, request_id, key: .key.name, error_code, machine: .machine.name}'
+# One request a person quoted, then a day of errors as a spreadsheet
+curl -s --cacert forgeyard-ca.pem -b fy.cookies "$SERVER/api/requests/01JD8M5Q2W7R9X3K4Z6V0B1N2P" | jq .request
+curl -s --cacert forgeyard-ca.pem -b fy.cookies -o errors.csv \
+  "$SERVER/api/requests/download?format=csv&everyone=true&errors=true&since=2026-11-28T00:00:00Z"
 rm fy.cookies
 ```
 

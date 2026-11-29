@@ -17,7 +17,19 @@ version until 1.0.
   (audited as `request_log.settings_changed`). Who sees which rows is the Usage page's rule. Rows wait in memory (at
   most 200,000) and are written every 5 seconds after the usage, in their own transactions; when the database cannot
   take them the oldest are dropped and counted, never a request. An hourly job deletes rows past the retention,
-  10,000 at a time. See [The request log](docs/guide/reference.md#the-request-log). The Requests page comes next.
+  10,000 at a time. See [The request log](docs/guide/reference.md#the-request-log).
+- **The Requests page** (#40, community edition), next to Usage in the menu, for everyone (each person sees the rows
+  Usage would show them). Rows newest first with older pages; a filter in the address (period, key, person, model,
+  deployment, machine, status or every error, error code); a row's every field with its X-Request-Id to copy and links
+  to its key, team, deployment and machine; **Find a request id**; a line when rows were not logged; the retention in
+  use. **Recent requests** on an API key, a deployment's page, a machine's page and a team's keys opens it with that
+  filter. **Download CSV** and **Download JSON lines** save the current filter (at most 100,000 rows, the newest), both
+  through the request log's one serialiser `export_row` (the ids, not names; the client address for admins only),
+  each download audited as `request_log.downloaded` (the format,
+  the filter and the row count, never the rows). Admins change the log's settings on the same page. English and
+  Traditional Chinese; guide: [Find a request](docs/guide/how-to.md#find-a-request).
+- The menu fits twelve links: on screens of 1,171 px and wider the links sit a little closer; below that they are
+  behind the menu button (was 1,120 px).
 - **`X-Request-Id` on every `/v1` answer** (#40), errors included (the host check's 421, a 401, a 429, an
   unexpected 500): a 26-character ULID, sortable by time.
 - **Extension interface: reading the logs** (#40, for the enterprise edition's export; `forgeyard/extensions.py`).
@@ -50,6 +62,12 @@ clients ignore. Every other answer stays the same.
   `key`, `user`, `model`, `deployment`, `machine`, `status`, `error_code`. Rows hold `ip` for admins only. The answer
   has `settings` and `not_logged` (rows dropped since the server started).
 - `GET` and `PUT /api/requests/settings` (admins): `enabled`, `retention_days` (1–365), `ip`.
+- `GET /api/requests` also takes `errors=true` (status 400 and above); each row has `target_name` (a cloud model's
+  `<provider>/<model>`), and the answer has `teams` (the teams whose rows the caller may ask for).
+- `GET /api/requests/<request id>`: one request's row among those the caller may see; 404 `request_not_found`
+  otherwise, 422 `bad_request_id` for something that is not an id.
+- `GET /api/requests/download?format=csv|jsonl` with the list's filter: at most 100,000 rows, `X-Forgeyard-Rows`
+  and `X-Forgeyard-More` headers; audited as `request_log.downloaded`.
 - `/metrics` gains `forgeyard_request_log_rows_total` and `forgeyard_request_log_dropped_total`.
 
 ## [1.6.2] — 2026-11-29

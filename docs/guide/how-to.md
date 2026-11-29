@@ -1567,6 +1567,32 @@ GPU hours (1.6.1) show which deployments, teams and machines hold the cards, and
 For a dashboard, `/metrics` has `forgeyard_gpu_seconds_total{deployment, gpu_model}`
 ([Metrics](reference.md#metrics)). Time while the server was down is not counted.
 
+## Find a request
+
+The request log (1.6.3) keeps one row for each request through the gateway and the Playground, 7 days by default:
+which key sent it, where it was served and how it ended. See [The request log](concepts.md#the-request-log) for
+what is kept and what never is.
+
+1. Ask for the answer's `X-Request-Id` (every `/v1` answer has one, errors included), or the time and the key.
+   With curl, `curl -i` shows it; the OpenAI Python SDK reads it into `_request_id` on every answer and on errors.
+2. Open **Requests** (next to **Usage**). Paste the id into **Find a request id** and choose **Find**: its row opens
+   with every field: the key, team and person, the model asked for, the deployment, machine and replica or the cloud
+   model that answered, the tier and why it spilled, the status and Forgeyard's error code, tokens, timings and sizes.
+   You find your own requests and those of the teams you manage; admins find anyone's.
+3. Without an id, filter: **Period**, **API key**, **Person** (admins on **Everyone**, or a team), **Model**,
+   **Deployment**, **Machine**, **Status** (**Errors** for 400 and above) and **Error code**, then **Apply**.
+   Rows come newest first; **Older requests** loads more. **Details** shows a row's every field.
+4. **Recent requests** on an API key, a deployment's page, a machine's page and a team's keys opens the page with
+   that filter. The address holds the filter, so a link to it shows the same rows to someone who may see them.
+5. **Download CSV** or **Download JSON lines** saves the rows of the current filter, newest first, at most 100,000.
+   Both files have the same fields ([The request log](reference.md#the-request-log)). Each download is in the audit
+   log as `request_log.downloaded`, with the filter and the number of rows.
+
+Admins change the log under **Request log settings** on the same page: turn it off, keep rows for 1 to 365 days, and
+keep the client's address (off by default: it is personal data). Each change is in the audit log. A line on the
+page says when rows were not logged because the database could not keep up; those requests were answered and are
+counted in Usage.
+
 ## Turn on two-factor sign-in
 
 With two-factor sign-in (1.6.0), signing in asks for your password and a 6-digit code from an authenticator app on

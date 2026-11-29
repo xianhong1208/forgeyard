@@ -102,3 +102,17 @@ describe("GPU access on a machine's page", () => {
     expect(within(card).queryByRole("button", { name: "Change GPU access" })).toBeNull();
   });
 });
+
+describe("recent requests (1.6.3, #40)", () => {
+  it("FY-WEB-1071 a machine's page links to the requests it answered: everyone's for admins, your own for others", async () => {
+    server((url) => (url === "/api/machines" ? { status: 200, body: structuredClone(machinesFixture) } : undefined));
+    mount("/machines/1");
+    expect((await screen.findByRole("link", { name: "Recent requests" })).getAttribute("href")).toBe("/requests?everyone=true&machine=1");
+    cleanup();
+    server((url) => (url === "/api/machines" ? { status: 200, body: { ...structuredClone(machinesFixture), can_manage: false } } : undefined),
+      { ...OWNER, role: "user", is_owner: false });
+    mount("/machines/1");
+    expect((await screen.findByRole("link", { name: "Recent requests" })).getAttribute("href")).toBe("/requests?machine=1");
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+  });
+});

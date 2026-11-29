@@ -23,6 +23,7 @@ import enMachines from "./en/machines";
 import enMfa from "./en/mfa";
 import enModelpage from "./en/modelpage";
 import enPlayground from "./en/playground";
+import enRequests from "./en/requests";
 import enServer from "./en/server";
 import enServing from "./en/serving";
 import enShell from "./en/shell";
@@ -51,6 +52,7 @@ import zhMachines from "./zh-TW/machines";
 import zhMfa from "./zh-TW/mfa";
 import zhModelpage from "./zh-TW/modelpage";
 import zhPlayground from "./zh-TW/playground";
+import zhRequests from "./zh-TW/requests";
 import zhServer from "./zh-TW/server";
 import zhServing from "./zh-TW/serving";
 import zhShell from "./zh-TW/shell";
@@ -70,6 +72,8 @@ export const EN_MODULES = {
   mfa: enMfa, sso: enSso,
   // Teams (1.6.1, #190)
   teams: enTeams,
+  // The request log (1.6.3, #40)
+  requests: enRequests,
 };
 export const ZH_TW_MODULES: Record<keyof typeof EN_MODULES, Record<string, string>> = {
   admin: zhAdmin, cloud: zhCloud, keys: zhKeys,
@@ -79,6 +83,7 @@ export const ZH_TW_MODULES: Record<keyof typeof EN_MODULES, Record<string, strin
   playground: zhPlayground, usage: zhUsage,
   mfa: zhMfa, sso: zhSso,
   teams: zhTeams,
+  requests: zhRequests,
 };
 
 export const en = {
@@ -88,6 +93,7 @@ export const en = {
   ...enPlayground, ...enUsage,
   ...enMfa, ...enSso,
   ...enTeams,
+  ...enRequests,
 };
 export type Key = keyof typeof en;
 
@@ -99,4 +105,5 @@ export const zhTW: Record<Key, string> = {
   ...zhPlayground, ...zhUsage,
   ...zhMfa, ...zhSso,
   ...zhTeams,
+  ...zhRequests,
 };

@@ -28,6 +28,7 @@ import { PlaygroundPage } from "./pages/Playground";
 import { CloudPage, ProviderDetailPage } from "./pages/Providers";
 import { OldProviders, OldRoute, RouteDetailPage } from "./pages/RouteDetail";
 import { RegisterPage } from "./pages/Register";
+import { RequestsPage } from "./pages/Requests";
 import { SetPasswordPage } from "./pages/SetPassword";
 import { OldDeploy, OldDeployment, ServingPage } from "./pages/Serving";
 import { SetupPage } from "./pages/Setup";
@@ -109,6 +110,8 @@ export default function App() {
         <Route path="/playground" element={<PlaygroundPage />} />
         <Route path="/keys" element={<ApiKeysPage />} />
         <Route path="/usage" element={<UsagePage />} />
+        {/* 1.6.3 (#40): the request log; the API answers each person with the rows they may see, as on Usage. */}
+        <Route path="/requests" element={<RequestsPage />} />
         {/* 1.6.1 (#190): teams; the API answers each person with what they may see. */}
         <Route path="/teams" element={<TeamsPage />} />
         <Route path="/teams/:name" element={<TeamPage />} />

@@ -783,7 +783,7 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 | `key`、`team`、`user` | API 金鑰（`id`、`name`、`prefix`；試用區沒有）、團隊金鑰所屬的團隊，以及金鑰的擁有者或登入的人。對象被刪除後，名稱會是 `null` |
 | `endpoint`、`model` | `chat/completions`、`embeddings`、`videos` 等，以及請求指定的模型名稱 |
 | `deployment`、`machine`、`replica_id` | 在本機由哪裡處理 |
-| `target`、`tier`、`spilled` | `local`，或供應商的 `pm:<供應商模型 id>`；最後嘗試的路由層（0：第一層）；離開第一層的原因（`unavailable`、`busy`、`waking`、`refused`、`too_long`、`budget`） |
+| `target`、`target_name`、`tier`、`spilled` | `local`，或供應商的 `pm:<供應商模型 id>`；該供應商模型的 `<供應商>/<模型>`（本機回應或已刪除時為 `null`）；最後嘗試的路由層（0：第一層）；離開第一層的原因（`unavailable`、`busy`、`waking`、`refused`、`too_long`、`budget`） |
 | `stream` | 用戶端要求串流 |
 | `status`、`error_code` | HTTP 狀態碼（499：用戶端中途離開）和 Forgeyard 自己的錯誤 `code`（[錯誤](#errors)）；錯誤來自推論引擎或供應商時為 `null`（它們的文字絕不保留） |
 | `prompt_tokens`、`completion_tokens`、`cached_tokens`、`reasoning_tokens` | 推論引擎或供應商回報的數字 |
@@ -809,9 +809,14 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 | `key` | API 金鑰的 id |
 | `user` | 某個人的使用者名稱 |
 | `model`、`deployment`、`machine`、`status`、`error_code` | 模型名稱、部署的 id、機器的 id、HTTP 狀態碼、錯誤代碼 |
+| `errors=true` | 只列出狀態碼 400 以上的回應 |
 | `limit`、`before` | 最多 `limit` 列（預設 100，最多 1,000），編號小於 `before`：下一頁就傳回應裡的 `next_before`（最後一頁為 `null`） |
 
-篩選條件只會縮小你能看到的範圍。和其他主控台 API 一樣，先用 cookie 檔登入一次。回應裡還有 `settings` 和 `not_logged`（伺服器啟動以來捨棄的列數 `dropped`，以及第一次和最後一次捨棄的時間）。
+篩選條件只會縮小你能看到的範圍。和其他主控台 API 一樣，先用 cookie 檔登入一次。回應裡還有 `settings`、`not_logged`（伺服器啟動以來捨棄的列數 `dropped`，以及第一次和最後一次捨棄的時間）和 `teams`（你可以查看哪些團隊的列：管理員是所有團隊，其他人是自己管理的團隊）。
+
+`GET /api/requests/<請求 ID>`（1.6.3）回應 `{"request": …}`：在你看得到的所有列中（你自己的、你管理的團隊的，管理員則是所有人的），找出某個 `X-Request-Id`（大小寫皆可）的那一列。其他情況，包括超過保留天數或別人的 ID，都回應 404 `request_not_found`；不是請求 ID 的字串回應 422 `bad_request_id`。它只讀取在 ID 所標示的時間之後一天內結束的列，所以紀錄再大也一樣快。
+
+`GET /api/requests/download?format=csv`（或 `format=jsonl`）接受和列表相同的參數（`limit` 和 `before` 除外），回應一個檔案，內容是篩選出的最新紀錄，最多 100,000 列。`X-Forgeyard-Rows` 是檔案裡的列數，`X-Forgeyard-More` 為 `true` 表示篩選結果還有更舊的列沒有放進來。CSV 有標題列；JSON Lines 每列一個物件。兩者都照原樣保存每一列，欄位相同、順序也相同（擴充功能匯出時也是這個格式）：`row_id`、`at`（UTC，`YYYY-MM-DDTHH:MM:SS.ffffffZ`）、`request_id`、`source`、`key_id`、`team_id`、`user_id`、`endpoint`、`model`、`deployment_id`、`node_id`（機器）、`replica_id`、`target`、`tier`、`spilled`、`stream`、`status`、`error_code`、`prompt_tokens`、`completion_tokens`、`cached_tokens`、`reasoning_tokens`、`latency_ms`、`first_byte_ms`、`wait_ms`、`bytes_in`、`bytes_out`、`cost_micros`，以及只有管理員下載時才有的 `ip`。這些都是 ID 而不是名稱（`key_id` 是金鑰在 Forgeyard 內部的編號，試用區為 0）：名稱請看頁面或 `GET /api/requests`。在 CSV 裡，空白儲存格代表 `null`，`true` 和 `false` 照原樣寫出；試算表會當成公式執行的文字（以 `=`、`+`、`-` 或 `@` 開頭，只有模型名稱可能如此）前面會加上 `'`。每次下載都會以 `request_log.downloaded` 記入稽核紀錄，連同格式、篩選條件和列數，絕不包含紀錄內容。
 
 管理員用 `GET /api/requests/settings` 和 `PUT /api/requests/settings` 讀取和變更設定（沒有送的欄位維持原值）；每次變更都會記錄在稽核紀錄裡，動作是 `request_log.settings_changed`，附上變更前後的值：
 
@@ -828,6 +833,10 @@ curl -s --cacert forgeyard-ca.pem -c fy.cookies -H "X-Forgeyard: 1" -H "Content-
 # The last 20 requests for the model chat that ended in 503
 curl -s --cacert forgeyard-ca.pem -b fy.cookies "$SERVER/api/requests?everyone=true&model=chat&status=503&limit=20" \
   | jq '.requests[] | {at, request_id, key: .key.name, error_code, machine: .machine.name}'
+# One request a person quoted, then a day of errors as a spreadsheet
+curl -s --cacert forgeyard-ca.pem -b fy.cookies "$SERVER/api/requests/01JD8M5Q2W7R9X3K4Z6V0B1N2P" | jq .request
+curl -s --cacert forgeyard-ca.pem -b fy.cookies -o errors.csv \
+  "$SERVER/api/requests/download?format=csv&everyone=true&errors=true&since=2026-11-28T00:00:00Z"
 rm fy.cookies
 ```
 
