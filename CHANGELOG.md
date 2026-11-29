@@ -6,32 +6,97 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.6.2] — 2026-11-29
+
+A tidier console, and the internal extension interface asks its placement check for the right team (#190). The
+catalog lists only the downloads that need you (one under way, or one that failed in the last day), and a model's
+page lists the latest download to each machine, finished ones too. Engine cards wrap their text instead of cutting
+it, and the top bar's links go behind the menu button below 1120 px, so the bar no longer pushes admin pages
+sideways in windows 761 to 1,100 px wide. An extension's placement check now gets the deployment's team and what a placement
+adds, an edit that only moves a running deployment to another team honours an extension's refusal, and migration
+`0024_stable_ids` waits for a writer instead of failing with "database is locked". Without an extension, deploying,
+editing and the gateway answer as in 1.6.1.
+
+### Upgrade notes
+
+- **No migration.** The database is not changed; going back to 1.6.1 needs no restore.
+- **The agents need no update.** Nothing the agent runs changed since 1.6.1:
+  `git diff v1.6.1 v1.6.2 -- forgeyard/agent Dockerfile.agent images/` is empty. Of the 52 modules the agent's code
+  can import, none changed. A 1.6.1 agent works unchanged. The machine page still offers **Update the agent**,
+  because the agent's version differs from the server's. The vision image pin stays at `forgeyard-vision` 1.5.4rc1:
+  the vision image's source did not change.
+- **No new dependency**: `pyproject.toml` and `uv.lock` change only in the version.
+- **An extension built for 1.6.1 must be rebuilt for 1.6.2.** The extension interface is internal and versioned to
+  the exact release: its placement check is now called as `fn(db, ctx, ask)` (see *Changed*), and the server refuses
+  to start with an extension built for another version, with a message that names it. An install without an
+  extension (every community install) is not affected.
+- **The top bar in windows 761 to 1,119 px wide** shows its links behind the menu button, as on a phone. Wider
+  windows keep the links in the bar.
+
+### API changes
+
+Without an extension, no answer changes. With one:
+
+- `POST /api/deployments/estimate` and the deploy's preview ask the extension for the team the request names (`team`),
+  and an edit's preview that moves the deployment asks for the new team. The plan's `refused: {code, message}` now
+  follows that team; before, an estimate and a deploy's preview had no team, and an edit's preview had the old one.
+- `PATCH /api/deployments/{id}` that only moves a running deployment to another team answers **409** with the
+  extension's code (and `machines` and `estimate`, as other refused edits) when the plan for the new team is refused.
+  Before, the move was applied.
+- A gateway request an extension refuses may carry more fields in its `error` object (a quota's `resets_at`, for
+  example), next to `message`, `type`, `param` and `code`, which they cannot replace. Chat and the other endpoints,
+  and video jobs.
+
 ### Changed
 
-- **What an extension's placement check is asked** (#190; the internal extension interface, so an extension built
-  for 1.6.1 must be rebuilt). The check is now `fn(db, ctx, ask)`: `ctx.team_id` is the deployment's team (the one a
-  deploy or an estimate names, and the new one in an edit's preview when the edit moves it; the machine filter gets it
-  too), and `ask` says what the placement adds: `adding` (every replica for a deploy or an estimate, the replicas
-  beyond the ones an edit releases, 1 for a replica started, 0 for one placed again), `release` (the replica ids an
-  edit's preview releases) and `replacing` (an edit's rolling restart, an offline move, a failed download, no free
-  port, a removed machine). Before, an estimate and a deploy's preview had no team, an edit's preview had the old
-  team, and a replica placed again looked like a new one, so a quota at its limit would have stopped a running model
-  on its next rolling restart. Without an extension nothing changes. See
-  [docs/development.md](docs/development.md#extensions).
-- **An extension's gateway check may add fields to its error** (#190, the same interface): it may answer
-  `(status, code, text, extra)`, and the dict's fields (a quota's `resets_at`, for example) go into the error body
-  next to `message`, `type`, `param` and `code`, which they cannot replace. A 3-tuple works as before.
+- **What an extension's placement check is asked** (#190, #313). The check is now `fn(db, ctx, ask)`, with `ask` a `forgeyard.extensions.Ask`:
+  - `ctx.team_id` is the deployment's team: the one a deploy or an estimate names, and the new one in an edit's
+    preview when the edit moves it. The machine filter gets it too.
+  - `ask` says what the placement adds: `adding` (every replica for a deploy or an estimate, the replicas beyond the
+    ones an edit releases, 1 for a replica started, 0 for one placed again), `release` (the replica ids an edit's
+    preview releases) and `replacing` (an edit's rolling restart, an offline move, a failed download, no free port, a
+    removed machine).
+  - Before, an estimate and a deploy's preview had no team, an edit's preview had the old team, and a replica placed
+    again looked like a new one, so a quota at its limit would have stopped a running model on its next rolling
+    restart.
 
-### Added
+  Without an extension nothing changes. See [docs/development.md](docs/development.md#extensions).
+- **An extension's gateway check may add fields to its error** (#190, #313): it may answer
+  `(status, code, text, extra)`, and the dict's fields go into the error body next to `message`, `type`, `param` and
+  `code`, which they cannot replace. A 3-tuple works as before.
+- **The catalog lists only downloads that need you** (#315): a download under way (its progress and **Cancel**) or
+  one that failed in the last day. A failure followed by a newer download to the same machine leaves with it. Finished
+  and cancelled downloads moved to the model's page, which now lists the latest download to each machine, finished
+  ones too (before, it showed only one under way).
+- **A finished download no longer carries a green *done* chip** (#315), on every download list: *Downloaded 2 d ago*
+  already says it. Queued, downloading, failed and cancelled keep theirs.
+- **The top bar's links go behind the menu button below 1120 px** (#315; was 760 px). An admin's eleven links, Setup
+  health and the user menu need about 1,100 px in English.
+- **The acceptance run's `console` group checks every page at 1440, 1100, 900 and 390 px** (#315; was 1440 and 390),
+  and that nothing on an engine card shows outside the card, with **Details** closed and open. `/models/engines` is
+  one of its pages.
+
 ### Fixed
 
-- **An edit that only moves a running deployment to another team honours an extension's refusal** (#190). It
-  restarts nothing, so the refused plan was not checked and the move was applied; a team quota could be passed by
+- **An edit that only moves a running deployment to another team honours an extension's refusal** (#190, #320). It
+  restarts nothing, so the refused plan was not checked and the move was applied: a team quota could be passed by
   moving a deployment in. Without an extension nothing changes.
-- **Migration `0024_stable_ids` waits for a writer instead of failing** (SQLite). It began its rebuild with a
-  deferred transaction, so a write that was being committed at the same moment (the usage recorder writes every
-  5 s; an extension's migration can run while the server serves) made it stop at once with "database is locked".
-  It now takes the write lock first and waits for the writer. Seen once in the test suite.
+- **The top bar no longer pushes admin pages sideways between 761 and 1,100 px** (#315): at 900 px they were 200 px
+  too wide in English and 26 px in Traditional Chinese.
+- **Engine cards no longer cut or squeeze their text** (#315):
+  - the name and the version chip wrap to a second line instead of cutting the version
+    (*stable-diffusion.cpp master-10…*), and a chip wider than the card wraps inside itself;
+  - the image line is cut once at most, at its start, so the tag stays readable (it had two ellipses:
+    *ghcr.io/leejet/stable-dif… :master-cu…*);
+  - **Details** and the update and trial badges no longer touch or overlap (at 390 px the badge covered *Details* by
+    31 px); badges that do not fit go to the next line, on the right;
+  - an open **Details** takes the card's whole width (beside two badges it was 46 px wide, and its **Copy** button
+    stood up to 51 px outside the card);
+  - the engine cards on a model's page (*Engines that run it*) wrap a long version too.
+- **Migration `0024_stable_ids` waits for a writer instead of failing** (#319, SQLite). It began its rebuild with a
+  deferred transaction, so a write being committed at the same moment (the usage recorder writes every 5 s; an
+  extension's migration can run while the server serves) made it stop at once with "database is locked". It now
+  takes the write lock first (`BEGIN IMMEDIATE`) and waits for the writer. Seen once in the test suite.
 
 ## [1.6.1] — 2026-11-27
 
@@ -139,26 +204,8 @@ an extension the answers they already read stay the same.
 - **The engine-switch policy comes from the extension interface**, which replaces `trials.switch_policy`; without an
   extension it is the same as before.
 
-### Changed
-
-- **The catalog lists only downloads that need you**: a download under way (its progress and **Cancel**) or
-  one that failed in the last day. Finished downloads moved to the model's page, which now lists the latest download
-  to each machine, finished ones too (before, it showed only one under way). A finished download no longer carries a
-  green *done* chip: *Downloaded 2 d ago* already says it; queued, downloading, failed and cancelled keep theirs.
-- **The top bar's links go behind the menu button below 1120 px** (was 760 px): an admin's eleven links, Setup
-  health and the user menu need about 1,100 px in English, and between 761 and 1,100 px they pushed every page
-  sideways.
-
 ### Fixed
 
-- **Engine cards no longer cut or squeeze their text**. The name and the version chip wrap to a second line
-  instead of cutting the version (*stable-diffusion.cpp master-10…*); the image line has one ellipsis at most, at its
-  start, so the tag stays readable (it had two: *ghcr.io/leejet/stable-dif… :master-cu…*); **Details** and the
-  update and trial badges no longer touch or overlap (at 390 px the badge covered *Details*), badges that do not fit
-  go to the next line; an open **Details** takes the card's whole width (beside two badges it was a few characters
-  wide and its **Copy** button stood outside the card). The engine cards on a model's page wrap a long version too.
-  The acceptance run's `console` group now checks 1100 and 900 px as well and that nothing on an engine card shows
-  outside it, with **Details** closed and open.
 - A team's manager no longer sees "engine arguments" in the **Advanced** summary of a deployment's **Change** page,
   whose field is hidden for them.
 - The totals on **Usage** → **GPU hours** share the row between their two or three cards (one per row on a phone), so

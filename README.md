@@ -111,6 +111,11 @@ much GPU time each deployment, team, machine and GPU model held, counted from th
 ([how](docs/guide/how-to.md#see-who-holds-the-gpus)). Two migrations run on start; without a team nothing changes, and
 the agents need no update ([release notes](CHANGELOG.md#161--2026-11-27)).
 
+1.6.2 tidies the console: the catalog lists only downloads under way or failed in the last day, a model's page lists
+the latest download to each machine, engine cards wrap their text instead of cutting it, and below 1120 px the top
+bar's links go behind the menu button. It also changes the internal extension interface (an extension built for 1.6.1
+must be rebuilt). No migration, and the agents need no update ([release notes](CHANGELOG.md#162--2026-11-29)).
+
 ## What's new in 1.5
 
 1.5.0 uses GPUs only while they are needed. A deployment can **sleep when idle** and give its memory back; the
@@ -196,7 +201,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.1
+  docker.io/tonyhuang1101/forgeyard:1.6.2
 sudo docker logs forgeyard
 ```
 
@@ -242,7 +247,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.1
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.2
 ```
 
 The join token works once, within 15 minutes. AMD, CPU-only and Windows machines:
