@@ -17,6 +17,7 @@ from forgeyard.gateway.balancer import balancer
 from forgeyard.gateway.budgets import ledger
 from forgeyard.gateway.limits import key_limiter
 from forgeyard.gateway.proxy import forget_ceiling
+from forgeyard.gateway import requestlog
 from forgeyard.gateway.usage import recorder
 from forgeyard.machines import imagecopy, relay, upload
 from forgeyard.models import reach, signatures, trials
@@ -120,14 +121,14 @@ def isolated(tmp_path, monkeypatch):
         monkeypatch.setenv("DATABASE_URL", PG_URL)
     get_settings.cache_clear()
     reset_engine()
-    for state in (limiter, balancer, key_limiter, recorder, ledger, hub, crypto, tls.live, reach, relay, upload, imagecopy, idle, waking, autoscaler, pins, signatures, trials.runner, sso.pending, oidc.cache, extension_registry):  # in-memory state of one server
+    for state in (limiter, balancer, key_limiter, recorder, ledger, hub, crypto, tls.live, reach, relay, upload, imagecopy, idle, waking, autoscaler, pins, signatures, trials.runner, sso.pending, oidc.cache, extension_registry, requestlog):  # in-memory state of one server
         state.reset()
     forget_ceiling()
     yield
     _close_sessions()  # tests open sessions with next(get_db()); PostgreSQL would keep their locks
     reset_engine()
     get_settings.cache_clear()
-    for state in (limiter, balancer, key_limiter, recorder, ledger, hub, crypto, tls.live, reach, relay, upload, imagecopy, idle, waking, autoscaler, pins, signatures, trials.runner, sso.pending, oidc.cache, extension_registry):
+    for state in (limiter, balancer, key_limiter, recorder, ledger, hub, crypto, tls.live, reach, relay, upload, imagecopy, idle, waking, autoscaler, pins, signatures, trials.runner, sso.pending, oidc.cache, extension_registry, requestlog):
         state.reset()
 
 

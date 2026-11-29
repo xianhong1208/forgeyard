@@ -90,6 +90,8 @@ export default {
   "advisor.finding.machine-offline-with-replicas": "有機器離線，但上面還有副本",
   "advisor.finding.machine-simulated": "有機器回報的是模擬的硬體",
   "advisor.finding.model-cache-full": "有機器的模型快取快滿了",
+  "advisor.finding.request-log-dropped": "請求紀錄漏記了一些請求",
+  "advisor.finding.request-log-large": "請求紀錄在 SQLite 上已經很大",
   "advisor.finding.prices-stale": "模型價格已經很久沒更新",
   "advisor.finding.private-hosts-allowed": "請求可以連到私有位址",
   "advisor.finding.process-workloads-off": "有機器關閉了行程執行",

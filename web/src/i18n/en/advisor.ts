@@ -91,6 +91,8 @@ export default {
   "advisor.finding.machine-offline-with-replicas": "A machine is offline with replicas on it",
   "advisor.finding.machine-simulated": "A machine reports simulated hardware",
   "advisor.finding.model-cache-full": "A machine's model cache is nearly full",
+  "advisor.finding.request-log-dropped": "The request log missed requests",
+  "advisor.finding.request-log-large": "The request log is large for SQLite",
   "advisor.finding.prices-stale": "Model prices are old",
   "advisor.finding.private-hosts-allowed": "Requests may reach private addresses",
   "advisor.finding.process-workloads-off": "Processes are off on a machine",

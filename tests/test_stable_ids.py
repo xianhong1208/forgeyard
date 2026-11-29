@@ -174,6 +174,7 @@ def test_fy_sid_005_the_migration_changes_only_how_ids_are_given(team):  # noqa:
     written, and every key keeps answering."""
     personal = new_key(team.mia, "mine")["key"]
     recorder.flush()
+    migrate("0024_stable_ids")   # the tables this migration is about (0025 adds request_log, a table of its own)
     up_sql = _stored_sql()
     assert {t for t, s in up_sql.items() if "AUTOINCREMENT" in (s or "")} == STABLE
     before = _schema()
@@ -187,7 +188,7 @@ def test_fy_sid_005_the_migration_changes_only_how_ids_are_given(team):  # noqa:
                 .replace("\n\tPRIMARY KEY (id), ", "").replace(", \n\tPRIMARY KEY (id)\n)", "\n)"))
 
     assert {t: plain(s, t) for t, s in up_sql.items() if s} == {t: plain(s, t) for t, s in down_sql.items() if s}
-    upgrade()
+    migrate("0024_stable_ids", command.upgrade)
     assert _schema() == before and _stored_sql() == up_sql
     migrate("0023_gpu_usage")
     assert _stored_sql() == down_sql            # down twice: the same text both times
@@ -346,7 +347,7 @@ def test_fy_sid_008_new_installs_make_the_tables_with_autoincrement():
 
     made = {t.name for t in Base.metadata.sorted_tables
             if "AUTOINCREMENT" in str(CreateTable(t).compile(dialect=sqlite.dialect()))}
-    assert made == STABLE
+    assert made == STABLE | {"request_log"}    # 1.6.3: the request log's ids are never given out twice either
     assert Deployment.__table__.dialect_options["sqlite"]["autoincrement"] is True
 
 
@@ -365,7 +366,7 @@ def test_fy_sid_009_a_reference_broken_before_the_upgrade_does_not_stop_it(team)
     upgrade()
     with get_engine().connect() as conn:
         assert conn.exec_driver_sql("SELECT count(*) FROM team_members WHERE team_id = 777").scalar() == 1
-        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar() == "0024_stable_ids"
+        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar() == "0025_request_log"
 
 
 @sqlite_only

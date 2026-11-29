@@ -96,6 +96,7 @@ forgeyard.gateway.proxy keeps working.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 from typing import Optional, Union
@@ -106,7 +107,7 @@ from starlette.responses import Response
 
 from forgeyard import extensions, metrics
 from forgeyard.config import get_settings
-from forgeyard.gateway import budgets, imagegen, pricing, quirks, speech, waiting
+from forgeyard.gateway import budgets, imagegen, pricing, quirks, requestlog, speech, waiting
 from forgeyard.gateway.answer import Answering
 from forgeyard.gateway.balancer import balancer
 from forgeyard.gateway.body import (CEILING_TTL, USAGE_ENDPOINTS, Parsed, _ceiling, body_ceiling, forget_ceiling,
@@ -211,6 +212,11 @@ class Job(ReplicaSending, CloudSending, Answering):
         # 1.5.0: something was done for it (sent to a replica or provider, waited, woke the model), so it counts as
         # use of its deployments; a request the gateway refused at once (stopped, cannot wake, no target) does not.
         self.used = False
+        # 1.6.3 (#40), the request log: the tier it was last tried in, the seconds it waited (in line, in the image
+        # queue, for a wake, for a provider's short Retry-After) and Forgeyard's own error code, if it ends in one.
+        self.tier_index: Optional[int] = None
+        self.waited = 0.0
+        self.error_code: Optional[str] = None
 
     # -------------------------------------------------------------- bookkeeping
     def finish(self, status: int, usage) -> None:
@@ -228,11 +234,15 @@ class Job(ReplicaSending, CloudSending, Answering):
         self.cost = pricing.cost_of(u, c.prices if c else None, cloud=c is not None and c.external,
                                     served=served, reports_cached=quirks.get(c.kind).reports_cached if c else True)
 
+        where = self.answering[1] if self.answering is not None and c is None else None
+
         def count() -> None:
             record(self.caller, self.route.served_name, self.deployment_id, status, self.started, u.prompt,
                    u.completion, target=self.target, cached=u.cached, reasoning=u.reasoning,
                    spilled=self.spilled is not None, cost=self.cost, units=self.units(served), endpoint=self.endpoint,
-                   first_byte=self.first_byte_at, spill_reason=self.spilled)
+                   first_byte=self.first_byte_at, spill_reason=self.spilled, error_code=self.error_code,
+                   node_id=where.node_id if where else None, replica_id=where.replica_id if where else None,
+                   tier=self.tier_index, stream=streams(self.parsed), waited=self.waited)
 
         hold, self.hold = self.hold, None
         if c is None or not c.external:
@@ -322,7 +332,17 @@ class Job(ReplicaSending, CloudSending, Answering):
         return Response(status_code=CLIENT_CLOSED)
 
     async def pause(self, seconds: float) -> None:
-        await unless_gone(self.request.receive, asyncio.sleep(seconds))
+        with self.waiting():
+            await unless_gone(self.request.receive, asyncio.sleep(seconds))
+
+    @contextlib.contextmanager
+    def waiting(self):
+        """Time spent inside counts as waiting (the request log's wait_ms, 1.6.3), however it ends."""
+        began = time.monotonic()
+        try:
+            yield
+        finally:
+            self.waited += time.monotonic() - began
 
     # -------------------------------------------------------------- the tiers
     async def run(self, tiers: list[Tier]) -> Response:
@@ -340,6 +360,7 @@ class Job(ReplicaSending, CloudSending, Answering):
             # Nothing after the busy (or waking, 1.5.0) tier could take it either: it waits for a local slot, or for
             # the model to wake, after all.
             self.spilled = None
+            self.tier_index = busy.index
             result = await self.local(busy, can_move_on=False)
             if isinstance(result, Response):
                 return result
@@ -352,6 +373,7 @@ class Job(ReplicaSending, CloudSending, Answering):
 
     async def tier(self, tier: Tier, more: bool) -> Union[Response, Failed]:
         failed: Optional[Failed] = None
+        self.tier_index = tier.index
         if tier.locals:
             result = await self.local(tier, can_move_on=more or bool(tier.clouds))
             if isinstance(result, Response):
@@ -379,13 +401,15 @@ async def forward(request: Request, *, caller: KeyCaller, route: Route, endpoint
     admission: Optional[Admission] = None
     if why := extensions.registry.gateway_refused(caller, route):
         # 1.6.1 (#190): an extension refuses it (a quota), from memory; before the rate limits, so it takes no slot.
-        record(caller, route.served_name, route.deployment_id, why[0], started, endpoint=endpoint)
+        record(caller, route.served_name, route.deployment_id, why[0], started, endpoint=endpoint, error_code=why[1],
+               stream=streams(parsed))
         raise GatewayError(*why[:3], extra=why[3])   # 1.6.2: with the extension's extra fields
     if caller.source == "api":
         verdict = key_limiter.admit(caller.key_id, caller.rpm, caller.tpm, parsed.max_tokens)
         if isinstance(verdict, Refusal):
             what = "requests" if verdict.which == "rpm" else "tokens"
-            record(caller, route.served_name, route.deployment_id, 429, started, limited=True, endpoint=endpoint)
+            record(caller, route.served_name, route.deployment_id, 429, started, limited=True, endpoint=endpoint,
+                   error_code="rate_limit_exceeded", stream=streams(parsed))
             raise GatewayError(429, "rate_limit_exceeded",
                                f"This API key may use {verdict.limit} {what} per minute; try again in "
                                f"{verdict.retry_after} s.", retry_after=verdict.retry_after)
@@ -423,6 +447,7 @@ async def forward(request: Request, *, caller: KeyCaller, route: Route, endpoint
         if e.status == 402 and job.budget_target is not None and job.sent_to is None:
             job.target, _ = job.budget_target  # counted under the provider, at no cost
             job.deployment_id = None
+        job.error_code = e.code
         job.finish(e.status, None)
         raise
     except BaseException:
@@ -436,9 +461,13 @@ def record(caller: KeyCaller, model: str, deployment_id: Optional[int], status: 
            prompt: int = 0, completion: int = 0, limited: bool = False, *, target: str = "local", cached: int = 0,
            reasoning: int = 0, spilled: bool = False, cost: Optional[pricing.Cost] = None,
            units: Optional[dict] = None, endpoint: str = "", known: bool = True, first_byte: Optional[float] = None,
-           spill_reason: Optional[str] = None) -> None:
-    """Usage, and /metrics (1.4.5, #165). `known`: `model` is a route the gateway has (not only a name a client
-    sent); `first_byte`: when the answer's first bytes came (monotonic)."""
+           spill_reason: Optional[str] = None, error_code: Optional[str] = None, node_id: Optional[int] = None,
+           replica_id: Optional[int] = None, tier: Optional[int] = None, stream: bool = False,
+           waited: float = 0.0) -> None:
+    """Usage, /metrics (1.4.5, #165) and the request log (1.6.3, #40). `known`: `model` is a route the gateway has (not
+    only a name a client sent); `first_byte`: when the answer's first bytes came (monotonic); `error_code`: Forgeyard's
+    own code of the error it answered (never a message); `node_id`/`replica_id`: the replica that answered; `tier`:
+    the route's tier it was last tried in; `waited`: seconds it waited for a slot, in a queue or for a wake."""
     cost = cost or pricing.Cost(0, pricing.NONE)
     now = time.monotonic()
     metrics.request(endpoint=endpoint, model=model, known=known, status=status, source=caller.source, target=target,
@@ -450,3 +479,11 @@ def record(caller: KeyCaller, model: str, deployment_id: Optional[int], status: 
                     completion_tokens=completion, limited=limited, target=target, cached_tokens=cached,
                     reasoning_tokens=reasoning, spilled=spilled, cost_picos=cost.picos, cost_method=cost.method,
                     units=units)
+    requestlog.note(source=caller.source, key_id=caller.key_id,
+                    team_id=(caller.team_id or None) if caller.source == "api" else None, user_id=caller.user_id,
+                    endpoint=endpoint, model=model, deployment_id=deployment_id, status=status,
+                    latency_ms=(now - started) * 1000, prompt_tokens=prompt, completion_tokens=completion,
+                    cached_tokens=cached, reasoning_tokens=reasoning, target=target, spilled=spill_reason,
+                    error_code=error_code, node_id=node_id, replica_id=replica_id, tier=tier, stream=stream,
+                    first_byte_ms=None if first_byte is None else (first_byte - started) * 1000, wait_ms=waited * 1000,
+                    cost_micros=pricing.micros_of(cost.picos) if cost.picos else 0)
