@@ -25,7 +25,7 @@ def line_len() -> int:
     return len(waiting.line("chat#0"))
 
 
-def test_fy_fw_001_the_line_in_order_and_who_may_take_a_slot():
+def test_fy_fw_001_the_line_in_order_and_who_may_take_a_slot(monkeypatch):
     """FY-FW-001: the line keeps the order requests came in; a request not in line may take a slot only
     while nobody waits, one in line only when it is first; leaving wakes the next first; a full line
     takes nobody more."""
@@ -45,12 +45,13 @@ def test_fy_fw_001_the_line_in_order_and_who_may_take_a_slot():
         assert ln.may_try(None)
         d = ln.join()
         started = time.monotonic()
-        await ln.wait(d, 5.0)            # nobody wakes it: it looks again after RECHECK
-        assert waiting.RECHECK - 0.05 <= time.monotonic() - started < waiting.RECHECK + 0.5
+        await ln.wait(d, 60.0)           # nobody wakes it: it looks again after RECHECK
+        assert waiting.RECHECK - 0.05 <= time.monotonic() - started < 30   # RECHECK, not the 60 s it was given
+        monkeypatch.setattr(waiting, "RECHECK", 60.0)   # so only the wake-up can end the next wait soon
         threading.Timer(0.1, ln.wake_first).start()   # a wake-up from another thread, while it waits
         started = time.monotonic()
-        await ln.wait(d, 5.0)
-        assert time.monotonic() - started < 0.3
+        await ln.wait(d, 60.0)
+        assert time.monotonic() - started < 30   # woken (at 0.1 s), not the next look after RECHECK (60 s)
     asyncio.run(scenario())
 
 

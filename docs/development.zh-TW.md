@@ -122,10 +122,19 @@ CI 跑在小機器上（兩個核心、常常很忙；PostgreSQL 那個 job 最�
   會發現 sleep 之後的回應已經在那裡，就把它傳下去（FY-RT-006、FY-FA-006、FY-FA-010、FY-X-009）。下限只斷言程式保證的
   （「至少等了 `wait_ms`」）；上限只用來分辨「逾時」與「永遠不會」，要放寬，並在註解寫出理由。FY-RT-003 的 `< 1.5 秒`
   在 1.63 秒失敗過；現在改成檢查溢出到雲端的回應回來時，第一個請求仍被留著（#226）。
+- **經過時間的上限是用來分辨兩種情況：讓兩者離得很遠。** 先寫下快的情況（取消在 0.1 秒時結束它）和慢的情況（它等到
+  60 秒的 socket 逾時），再把上限放在中間，兩邊都留好幾秒。慢的情況太接近時，要在測試裡把它拉長（更久的停滯、
+  patch 過的 `RECHECK`、用 `Event` 留住的來源），不要把上限收緊：在負載很重的共用主機上，FY-FW-004 等了 2.08 秒、
+  上限 2.0 秒，FY-RFM-015 等了 3.56 秒、上限 3.5 秒。等某個狀態的期限也一樣（`wait_until(..., timeout=…)`、
+  `assert event.wait(…)`）。FY-TIME-001（`tests/timing_scan.py`）遇到任何低於 5 秒的這種上限都會失敗，除非同一行或
+  正上方的註解行有 `# timing:` 註解，寫出是哪兩種情況、為什麼這個餘裕夠用（FY-RG-020：直接中止的關閉，對上正常關閉
+  會等的 5 秒）。後面的檢查要靠背景迴圈先跑過時，等那個迴圈自己的次數（FY-GACC-007 數探測的次數），不要等固定的時間。
 - **UI 測試：API 的東西都比較晚到，而且順序不定。** 來自 fetch 的東西（資料到了才顯示的表單、另一個 endpoint 提供的
   select 選項、回應到達時才設定的值）一律用 `await screen.findBy…` 或 `waitFor`，`getBy…` 只用在已知已經在頁面上的東西。
   儲存之後，先等它的訊息出現再點下一步。`npm run test:jitter` 讓每個假 fetch 隨機延遲 0–150 ms 再回應
-  （`web/src/test/fetchJitter.ts`）：寫完 UI 測試後跑幾次。
+  （`web/src/test/fetchJitter.ts`）：寫完 UI 測試後跑幾次。`findBy…` 和 `waitFor` 等 5 秒才放棄
+  （`web/src/test/setup.ts`；Testing Library 預設的 1 秒，對兩個忙碌核心上的頁面太短，FY-WEB-361），而且每個測試結束前
+  會等還在路上的延遲回應都到齊，才換下一個，所以不會有回應在測試檔的頁面拆掉之後才到（「window is not defined」）。
 - **在 CI 之前先在負載下試**：把測試固定在兩個核心上並讓它們保持忙碌，例如
   `for i in 1 2 3 4; do taskset -c 2,3 sh -c 'while :; do :; done' & done`，再
   `taskset -c 2,3 uv run --no-sync python -m pytest -q`（或 `npx vitest run`），之後把那四個迴圈結束掉。

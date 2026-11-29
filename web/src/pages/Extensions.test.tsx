@@ -59,8 +59,9 @@ describe("extension slots", () => {
     mount("/quotas");
     expect(await screen.findByText("the quotas page")).toBeTruthy();
     const nav = screen.getByRole("navigation", { name: "Main" });
-    expect(within(nav).getByRole("link", { name: "Quotas" }).getAttribute("href")).toBe("/quotas");
-    expect(within(nav).getByRole("link", { name: "Licence" })).toBeTruthy();
+    // The menu's links come from another answer than the page's: wait for them too.
+    expect((await within(nav).findByRole("link", { name: "Quotas" })).getAttribute("href")).toBe("/quotas");
+    expect(await within(nav).findByRole("link", { name: "Licence" })).toBeTruthy();
     cleanup();
     server(["quotas"], USER);
     mount("/machines");
