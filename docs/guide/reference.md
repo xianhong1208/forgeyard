@@ -1051,14 +1051,14 @@ log.
 `GET /api/requests/download?format=csv` (or `format=jsonl`) takes the same parameters as the list (not `limit` or
 `before`) and answers a file with the newest rows of the filter, at most 100,000. `X-Forgeyard-Rows` says how many
 rows it holds, and `X-Forgeyard-More` is `true` when the filter has older rows it leaves out. CSV has a header row; JSON
-lines have one object per row. Both have the same fields, in this order: `id`, `at` (ISO 8601 UTC), `request_id`,
-`source`, `key` (the key's id), `key_name`, `key_prefix`, `team_id`, `team` (its name), `user_id`, `user`,
-`endpoint`, `model`, `deployment_id`, `deployment`, `machine_id`, `machine`, `replica_id`, `target`, `target_name`,
-`tier`, `spilled`, `stream`, `status`, `error_code`, `prompt_tokens`, `completion_tokens`, `cached_tokens`,
-`reasoning_tokens`, `latency_ms`, `first_byte_ms`, `wait_ms`, `bytes_in`, `bytes_out`, `cost_micros` and `ip` (empty
-except for admins). In CSV an empty cell is `null`, `true` and `false` are written as such, and a text cell that a
-spreadsheet would run as a formula (it starts with `=`, `+`, `-` or `@`; only the model name can) gets a leading
-`'`. Each download is in the audit log as `request_log.downloaded`, with the format, the filter and the number of
+lines have one object per row. Both hold each row as stored, with the same fields in this order (the format an extension's export uses too):
+`row_id`, `at` (UTC, `YYYY-MM-DDTHH:MM:SS.ffffffZ`), `request_id`, `source`, `key_id`, `team_id`, `user_id`,
+`endpoint`, `model`, `deployment_id`, `node_id` (the machine), `replica_id`, `target`, `tier`, `spilled`, `stream`,
+`status`, `error_code`, `prompt_tokens`, `completion_tokens`, `cached_tokens`, `reasoning_tokens`, `latency_ms`,
+`first_byte_ms`, `wait_ms`, `bytes_in`, `bytes_out`, `cost_micros`, and `ip` for admins only. They are ids, not names
+(`key_id` is the key's number inside Forgeyard, 0 for the Playground): the page and `GET /api/requests` show the names.
+In CSV an empty cell is `null`, `true` and `false` are written as such, and a text cell that a spreadsheet would run as
+a formula (it starts with `=`, `+`, `-` or `@`; only the model name can) gets a leading `'`. Each download is in the audit log as `request_log.downloaded`, with the format, the filter and the number of
 rows, never the rows.
 
 Admins read and change the settings with `GET /api/requests/settings` and `PUT /api/requests/settings` (a field left

@@ -10,7 +10,8 @@ teams they manage, everyone's for admins); 404 `request_not_found` otherwise, wh
 is someone else's.
 
 `GET /api/requests/download?format=csv|jsonl`: the current filter as a file, at most MAX_DOWNLOAD rows (the newest),
-each row through `requestlog.export_row`, so the two formats agree field for field. Every download is in the audit log
+each row through `requestlog.export_row` (the serialiser an extension's export uses too), so the two formats agree
+field for field; the client address is left out for anyone but admins. Every download is in the audit log
 (`request_log.downloaded`, with the filter and how many rows, never the rows).
 
 `GET /api/requests/settings` (admins): whether the log is on, how many days it keeps, whether it stores the client's
@@ -35,8 +36,9 @@ from sqlalchemy.orm import Session as DbSession
 from forgeyard import audit, teams as tm
 from forgeyard.api.deps import Caller, current, fail, require_admin
 from forgeyard.api.keys import _usage_team, _usage_teams
-from forgeyard.db import ApiKey, RequestLog, Team, User, as_utc, get_db, new_session
+from forgeyard.db import ApiKey, Deployment, Node, RequestLog, Team, User, as_utc, get_db, new_session
 from forgeyard.gateway import requestlog
+from forgeyard.gateway.usage import target_info
 
 router = APIRouter(prefix="/api/requests", tags=["requests"])
 
@@ -52,8 +54,50 @@ LOOKUP_AFTER = timedelta(days=1)
 _FORMULA = ("=", "+", "-", "@", "\t", "\r")
 
 
+@dataclass
+class Names:
+    """What the ids of some rows name, by id: keys, teams, people, deployments, machines (rows of forgeyard.db), and
+    a provider model's "<provider>/<model>" by target ("pm:<id>"; only provider models that still exist)."""
+
+    keys: dict
+    teams: dict
+    users: dict
+    deployments: dict
+    machines: dict
+    targets: dict
+
+
+def names_for(db: DbSession, rows) -> Names:
+    """The names of what `rows` point at, in six queries."""
+    def by_id(model, ids) -> dict:
+        ids = {i for i in ids if i}
+        return {r.id: r for r in db.scalars(select(model).where(model.id.in_(ids))).all()} if ids else {}
+
+    rows = list(rows)
+    return Names(keys=by_id(ApiKey, (r.key_id for r in rows)), teams=by_id(Team, (r.team_id for r in rows)),
+                 users=by_id(User, (r.user_id for r in rows)),
+                 deployments=by_id(Deployment, (r.deployment_id for r in rows)),
+                 machines=by_id(Node, (r.node_id for r in rows)),
+                 targets={t: i.name for t, i in target_info(db, {r.target for r in rows}).items()
+                          if t.startswith("pm:") and i.provider_id.startswith("p:")})
+
+
+_CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+
+def id_time(request_id: str) -> Optional[datetime]:
+    """When an X-Request-Id was made (its first ten characters), or None when it is not one of ours (requestlog.new_id:
+    26 Crockford base32 characters, the first one 0-7)."""
+    if len(request_id) != 26 or any(c not in _CROCKFORD for c in request_id) or request_id[0] not in "01234567":
+        return None
+    ms = 0
+    for ch in request_id[:10]:
+        ms = ms * 32 + _CROCKFORD.index(ch)
+    return datetime.fromtimestamp(ms / 1000, tz=timezone.utc)
+
+
 def _out(rows: list[RequestLog], db: DbSession, admin: bool) -> list[dict]:
-    n = requestlog.names_for(db, rows)
+    n = names_for(db, rows)
     out = []
     for r in rows:
         k, t, u = n.keys.get(r.key_id), n.teams.get(r.team_id), n.users.get(r.user_id)
@@ -69,7 +113,7 @@ def _out(rows: list[RequestLog], db: DbSession, admin: bool) -> list[dict]:
             "endpoint": r.endpoint, "model": r.model,
             "deployment": {"id": r.deployment_id, "name": d.name if d else None} if r.deployment_id else None,
             "machine": {"id": r.node_id, "name": m.name if m else None} if r.node_id else None,
-            "replica_id": r.replica_id, "target": r.target, "target_name": (n.targets or {}).get(r.target),
+            "replica_id": r.replica_id, "target": r.target, "target_name": n.targets.get(r.target),
             "tier": r.tier, "spilled": r.spilled, "stream": r.stream,
             "status": r.status, "error_code": r.error_code,
             "prompt_tokens": r.prompt_tokens, "completion_tokens": r.completion_tokens,
@@ -232,13 +276,18 @@ def _csv_cell(v) -> str:
     return str(v)
 
 
-def _csv(rows: list[dict], header: bool) -> str:
+def fields(admin: bool) -> list[str]:
+    """The download's columns: export_row's, in its order, without the client address for anyone but admins."""
+    return ["row_id", *(c for c in requestlog.COLUMNS if admin or c != "ip")]
+
+
+def _csv(rows: list[dict], header: Optional[list[str]], columns: list[str]) -> str:
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\r\n")
     if header:
-        w.writerow(requestlog.EXPORT_FIELDS)
+        w.writerow(header)
     for r in rows:
-        w.writerow([_csv_cell(r[k]) for k in requestlog.EXPORT_FIELDS])
+        w.writerow([_csv_cell(r[k]) for k in columns])
     return buf.getvalue()
 
 
@@ -270,9 +319,11 @@ def download(
     admin = s.admin
     stmt = None if top is None else s.stmt.where(RequestLog.id <= top)
 
+    columns = fields(admin)
+
     def chunks():
         if fmt == "csv":
-            yield _csv([], header=True)
+            yield _csv([], columns, columns)
         if stmt is None:
             return
         left, last = n, None
@@ -285,14 +336,13 @@ def download(
                 rows = own.scalars(page).all()
                 if not rows:
                     break
-                names = requestlog.names_for(own, rows)
                 out = []
                 for r in rows:
-                    d = requestlog.export_row(r, names)
+                    d = requestlog.export_row(r)
                     if not admin:
-                        d["ip"] = None   # the client address is for admins only, as on the page
+                        d.pop("ip", None)   # the client address is for admins only, as on the page
                     out.append(d)
-                yield _csv(out, header=False) if fmt == "csv" else _jsonl(out)
+                yield _csv(out, None, columns) if fmt == "csv" else _jsonl(out)
                 left -= len(rows)
                 last = rows[-1].id
                 own.expunge_all()
@@ -312,7 +362,7 @@ def download(
 def find_request(request_id: str, caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
     """The row of an X-Request-Id, if the caller may see it: their own, a team they manage, or (admins) anyone's."""
     rid = request_id.strip().upper()
-    started = requestlog.id_time(rid)
+    started = id_time(rid)
     if started is None:
         raise fail(422, "bad_request_id", "A request id is 26 letters and digits, as in the X-Request-Id header.")
     stmt = select(RequestLog).where(RequestLog.at >= started - LOOKUP_BEFORE, RequestLog.at < started + LOOKUP_AFTER,

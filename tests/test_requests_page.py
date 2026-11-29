@@ -94,8 +94,9 @@ def test_fy_reqp_002_the_list_names_the_teams_a_person_may_pick_and_errors_only(
 
 # ------------------------------------------------------------------ the download
 def test_fy_reqp_003_csv_and_json_lines_hold_the_same_rows_field_for_field(gw):  # noqa: F811
-    """FY-REQP-003: the download of a filter is the rows the page shows, newest first, every export field in both
-    formats with the same values (CSV: empty for null, true/false), as an attachment; X-Forgeyard-Rows says how many."""
+    """FY-REQP-003: the download of a filter is the rows the page shows, newest first, each row exactly as
+    requestlog.export_row gives it (an admin's: every field), the same values in both formats (CSV: empty for null,
+    true/false), as an attachment; X-Forgeyard-Rows says how many."""
     for _ in range(2):
         assert chat(gw.api).status_code == 200
     assert gw.api.post("/v1/embeddings", json={"model": "embed", "input": "x"}).status_code == 200
@@ -106,16 +107,20 @@ def test_fy_reqp_003_csv_and_json_lines_hold_the_same_rows_field_for_field(gw): 
     assert c.headers["content-disposition"].endswith('.csv"') and j.headers["content-disposition"].endswith('.jsonl"')
     assert c.headers["x-forgeyard-rows"] == j.headers["x-forgeyard-rows"] == "2"
     assert c.headers["x-forgeyard-more"] == "false"
-    assert c.text.splitlines()[0] == ",".join(requestlog.EXPORT_FIELDS)
     lines, cells = as_jsonl(j), as_csv(c)
     assert [x["request_id"] for x in lines] == [x["request_id"] for x in cells] == [s["request_id"] for s in shown]
+    db = new_session()
+    try:
+        stored = {r.request_id: requestlog.export_row(r) for r in db.scalars(select(RequestLog)).all()}
+    finally:
+        db.close()
     for line, cell, s in zip(lines, cells, shown):
-        assert list(line) == list(cell) == list(requestlog.EXPORT_FIELDS)
-        for k in requestlog.EXPORT_FIELDS:
-            v = line[k]
+        assert line == stored[s["request_id"]]               # the extension interface's one serialiser, as it is
+        assert list(line) == list(cell) == ["row_id", *requestlog.COLUMNS]
+        for k, v in line.items():
             assert cell[k] == ("" if v is None else ("true" if v else "false") if isinstance(v, bool) else str(v)), k
-        assert (line["key"], line["key_name"], line["user"]) == (s["key"]["id"], s["key"]["name"], "owner")
-        assert (line["deployment"], line["machine_id"], line["model"]) == ("chat", s["machine"]["id"], "chat")
+        assert (line["row_id"], line["user_id"], line["deployment_id"], line["node_id"]) == (
+            s["id"], s["user"]["id"], s["deployment"]["id"], s["machine"]["id"])
         assert line["at"].endswith("Z") and line["status"] == 200 and line["prompt_tokens"] == 10
 
 
@@ -162,8 +167,10 @@ def test_fy_reqp_006_the_download_shows_what_the_page_may_show(gw):  # noqa: F81
     mine = api_client(gw.owner, new_key(u, "ursula-key")["key"])
     assert chat(mine).status_code == 200
     got = as_jsonl(downloaded(u, "jsonl", everyone=True))
-    assert [x["user"] for x in got] == ["ursula"] and got[0]["ip"] is None
-    assert as_csv(downloaded(u, "csv"))[0]["ip"] == ""
+    [own] = rows(u)
+    assert len(got) == 1 and "ip" not in got[0]
+    assert (got[0]["request_id"], got[0]["user_id"]) == (own["request_id"], own["user"]["id"])
+    assert "ip" not in as_csv(downloaded(u, "csv"))[0]
     admin = as_jsonl(downloaded(gw.owner, "jsonl", everyone=True))
     assert len(admin) == 2 and {x["ip"] for x in admin} == {"testclient"}
     assert gw.owner.get("/api/requests/download", params={"format": "xlsx"}).status_code == 422
@@ -180,30 +187,9 @@ def test_fy_reqp_007_a_cell_a_spreadsheet_would_run_is_quoted_in_csv_only(gw):  
     assert cell["status"] == "404" and cell["error_code"] == "model_not_found"
 
 
-def test_fy_reqp_008_export_row_without_names_keeps_ids_and_every_field(gw):  # noqa: F811
-    """FY-REQP-008: export_row on a stored row with no names given has every export field: the ids and values as
-    stored, the names (and the key's public id) null."""
-    assert chat(gw.api).status_code == 200
-    requestlog.write()
-    db = new_session()
-    try:
-        row = db.scalars(select(RequestLog)).one()
-        out = requestlog.export_row(row)
-        named = requestlog.export_row(row, requestlog.names_for(db, [row]))
-    finally:
-        db.close()
-    assert tuple(out) == requestlog.EXPORT_FIELDS
-    assert (out["key"], out["key_name"], out["user"], out["deployment"], out["machine"]) == (None,) * 5
-    assert out["user_id"] == row.user_id and out["deployment_id"] == row.deployment_id and out["machine_id"] == row.node_id
-    assert named["user"] == "owner" and named["deployment"] == "chat"
-    assert {k: v for k, v in out.items() if v is not None} == {k: v for k, v in named.items()
-                                                               if v is not None and out[k] is not None}
-
-
 def test_fy_reqp_009_a_cloud_answer_names_its_provider_model_until_it_is_deleted(mixed):  # noqa: F811
-    """FY-REQP-009: a request a cloud model answered names it as "<provider>/<model>" on the page, in the lookup and in
-    both downloads; a local answer has no such name; once the provider is deleted the name is null and the target
-    (pm:<id>) stays."""
+    """FY-REQP-009: a request a cloud model answered names it as "<provider>/<model>" on the page and in the lookup; a
+    local answer has no such name; once the provider is deleted the name is null and the target (pm:<id>) stays."""
     assert chat(mixed.api).status_code == 200
     set_state("chat", 0, "starting")
     s = chat(mixed.api)
@@ -213,8 +199,6 @@ def test_fy_reqp_009_a_cloud_answer_names_its_provider_model_until_it_is_deleted
     assert (cloud["target"], cloud["target_name"]) == (f"pm:{mixed.pm}", "cloudy/gpt-mini")
     found = mixed.owner.get(f"/api/requests/{s.headers['x-request-id']}").json()["request"]
     assert found["target_name"] == "cloudy/gpt-mini"
-    assert [x["target_name"] for x in as_jsonl(downloaded(mixed.owner, "jsonl"))] == ["cloudy/gpt-mini", None]
-    assert [x["target_name"] for x in as_csv(downloaded(mixed.owner, "csv"))] == ["cloudy/gpt-mini", ""]
     set_tiers(mixed.owner, "chat", [[("local", mixed.dep)]])
     assert mixed.owner.delete(f"/api/providers/{mixed.provider['id']}").status_code in (200, 204)
     gone = rows(mixed.owner)[0]

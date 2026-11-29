@@ -24,7 +24,8 @@ version until 1.0.
   to its key, team, deployment and machine; **Find a request id**; a line when rows were not logged; the retention in
   use. **Recent requests** on an API key, a deployment's page, a machine's page and a team's keys opens it with that
   filter. **Download CSV** and **Download JSON lines** save the current filter (at most 100,000 rows, the newest), both
-  through one serialiser so they agree field for field, each download audited as `request_log.downloaded` (the format,
+  through the request log's one serialiser `export_row` (the ids, not names; the client address for admins only),
+  each download audited as `request_log.downloaded` (the format,
   the filter and the row count, never the rows). Admins change the log's settings on the same page. English and
   Traditional Chinese; guide: [Find a request](docs/guide/how-to.md#find-a-request).
 - The menu fits twelve links: on screens of 1,171 px and wider the links sit a little closer; below that they are
