@@ -25,6 +25,9 @@ version until 1.0.
 ### Added
 ### Fixed
 
+- **An edit that only moves a running deployment to another team honours an extension's refusal** (#190). It
+  restarts nothing, so the refused plan was not checked and the move was applied; a team quota could be passed by
+  moving a deployment in. Without an extension nothing changes.
 - **Migration `0024_stable_ids` waits for a writer instead of failing** (SQLite). It began its rebuild with a
   deferred transaction, so a write that was being committed at the same moment (the usage recorder writes every
   5 s; an extension's migration can run while the server serves) made it stop at once with "database is locked".
