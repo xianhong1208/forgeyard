@@ -388,3 +388,54 @@ def test_fy_sid_010_a_rebuild_that_breaks_a_reference_is_rolled_back(team):  # n
                             "VALUES (778, 1, 'member', '2026-11-01')")
         assert conn.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
         assert conn.exec_driver_sql("SELECT count(*) FROM team_members WHERE team_id = 778").scalar() == 0
+
+
+def test_fy_sid_011_the_rebuild_waits_for_a_writer_instead_of_failing(tmp_path):
+    """FY-SID-011: another connection that is writing while 0024 starts its rebuild (on a running server: the usage
+    recorder, every 5 s; an extension's migration runs while the server serves) makes the rebuild wait for it, not
+    fail with "database is locked". A deferred BEGIN read first and then could not get the write lock from a writer
+    that was itself waiting for that read to end: SQLite answers such a pair at once with SQLITE_BUSY."""
+    import importlib
+    import sqlite3
+    import threading
+    from types import SimpleNamespace
+
+    m = importlib.import_module("forgeyard.migrations.versions.0024_stable_ids")
+    path = str(tmp_path / "lock.db")
+    setup = sqlite3.connect(path)
+    setup.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)")
+    setup.commit()
+    setup.close()
+    read = threading.Event()
+    errors: list[BaseException] = []
+
+    def writer():                         # holds the write lock, then commits once the rebuild has read (or after 0.5 s)
+        w = sqlite3.connect(path, timeout=5, isolation_level=None)
+        try:
+            w.execute("BEGIN IMMEDIATE")
+            w.execute("INSERT INTO t (v) VALUES ('writer')")
+            started.set()
+            read.wait(0.5)
+            w.execute("COMMIT")
+        except BaseException as e:        # noqa: BLE001 (reported below)
+            errors.append(e)
+        finally:
+            w.close()
+
+    started = threading.Event()
+    t = threading.Thread(target=writer)
+    t.start()
+    started.wait(5)
+    raw = sqlite3.connect(path, timeout=5, isolation_level=None)
+    try:
+        with m._foreign_keys_off(SimpleNamespace(connection=SimpleNamespace(dbapi_connection=raw))) as c:
+            c.execute("SELECT count(*) FROM t").fetchone()
+            read.set()
+            c.execute("INSERT INTO t (v) VALUES ('rebuild')")
+    finally:
+        raw.close()
+        t.join()
+    assert not errors
+    check = sqlite3.connect(path)
+    assert sorted(v for (v,) in check.execute("SELECT v FROM t")) == ["rebuild", "writer"]
+    check.close()
