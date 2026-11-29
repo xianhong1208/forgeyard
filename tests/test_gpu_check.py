@@ -23,6 +23,7 @@ from forgeyard.machines.messages import GpuCheckIn, HelloIn
 from forgeyard.machines.protocol import FEATURE_GPU_CHECK, SERVER_FEATURES
 from tests.machines_helpers import connect, hello, joined, machine
 from tests.test_advisor import edit, findings, node
+from tests.waits import until
 from tests.workload_helpers import PROCESS_OK, container, make_node, task
 
 FAIL = {"ok": False, "at": "2026-11-22T01:00:00+00:00", "user": "forgeyard-run",
@@ -229,8 +230,10 @@ def test_fy_gacc_007_the_agent_reports_it_in_hello_and_sends_changes_to_servers_
     assert agent.hello(inv.full())["runtime_info"]["gpu_check"] == FAIL
     assert "gpu_check" not in Agent("http://127.0.0.1:9", "fym_x", inv).hello(inv.full()).get("runtime_info", {})
     results: list = []
+    probes = []
 
     def next_result(acc):
+        probes.append(1)
         return results.pop(0) if len(results) > 1 else results[0]
 
     monkeypatch.setattr(agent.gpu_check, "run", next_result)
@@ -244,8 +247,12 @@ def test_fy_gacc_007_the_agent_reports_it_in_hello_and_sends_changes_to_servers_
         agent.server_features = features
         agent.gpu_check.last = FAIL  # what hello carried
         agent.gpu_check_every = 0.01
+        probes.clear()
+        scripted = len(results)
         task_ = asyncio.create_task(agent._gpu_check_loop(Ws()))
-        await asyncio.sleep(0.3)
+        # Until every scripted result was probed and the last one twice more, not for a fixed 0.3 s (a busy host ran
+        # fewer rounds than that in it).
+        await until(lambda: len(probes) >= scripted + 2, "every scripted probe")
         task_.cancel()
         await asyncio.gather(task_, return_exceptions=True)
 

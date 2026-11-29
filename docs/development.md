@@ -163,12 +163,25 @@ fixed time for something to happen, or read a page before the data it needed had
   bound only to tell the timeout from "never", generous, with the reason in a comment. FY-RT-003's
   `< 1.5 s` failed at 1.63 s; it now checks that the first request was still held when the spill came back
   (#226).
+- **An upper bound on elapsed time tells two cases apart: keep them far apart.** Write down the fast case (the
+  cancel ended it at 0.1 s) and the slow one (it waited for the 60 s socket timeout), then put the bound in
+  between with seconds of room on both sides. When the slow case is close, make it longer in the test (a longer
+  stall, a patched `RECHECK`, a source held by an `Event`), not the bound tighter: FY-FW-004 waited 2.08 s against
+  2.0 s and FY-RFM-015 3.56 s against 3.5 s on a loaded shared host. The same goes for a deadline on a wait for a
+  state (`wait_until(..., timeout=…)`, `assert event.wait(…)`). FY-TIME-001 (`tests/timing_scan.py`) fails on any
+  such bound below 5 s unless a `# timing:` comment on its line, or in the comment lines right above it, says what
+  the two cases are and why the margin is enough (FY-RG-020: an aborted close vs the 5 s a graceful close waits).
+  Where a later check depends on a background loop having run, wait for the loop's own count (FY-GACC-007 counts
+  the probes), not for a fixed time.
 - **UI tests: everything from the API arrives later, and in any order.** Use `await screen.findBy…` or
   `waitFor` for anything that comes from a fetch (a form shown once its data is there, a select's
   options from another endpoint, a value set when an answer arrives), and `getBy…` only for what is
   already known to be on the page. After a save, wait for its message before the next click.
   `npm run test:jitter` runs the UI tests with every fake fetch answering after a random 0–150 ms
-  (`web/src/test/fetchJitter.ts`): run it a few times after writing UI tests.
+  (`web/src/test/fetchJitter.ts`): run it a few times after writing UI tests. `findBy…` and `waitFor` give up
+  after 5 s (`web/src/test/setup.ts`; Testing Library's own 1 s was too short for a page on two loaded cores,
+  FY-WEB-361), and each test waits for the jittered answers still on their way before the next one starts, so
+  none lands after its file's page is gone ("window is not defined").
 - **Try it under load before CI does**: pin the run to two cores and keep them busy, for example
   `for i in 1 2 3 4; do taskset -c 2,3 sh -c 'while :; do :; done' & done`, then
   `taskset -c 2,3 uv run --no-sync python -m pytest -q` (or `npx vitest run`), and kill the four

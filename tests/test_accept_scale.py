@@ -263,16 +263,21 @@ def test_fy_acs_011_agent_commands_return_when_the_shell_does(sc_mod, tmp_path):
     leaves a background job that keeps the shell's output open (`cd … && agent &`, which used to hold the call for
     the whole 120 s while the deployment went back to sleep); their output and exit code are still reported."""
     import os
+    import signal
     import time
 
     t0 = time.monotonic()
-    ok, how = sc_mod.Scale.agent_cmd(None, f"cd {tmp_path} && sleep 6 & echo $! > {tmp_path}/pid; echo started")
+    # `exec`: the background job is the sleep itself, so the test can end it (the leak check would SIGKILL its group,
+    # which is pytest's).
+    ok, how = sc_mod.Scale.agent_cmd(None, f"cd {tmp_path} && exec sleep 60 & echo $! > {tmp_path}/pid; echo started")
     took = time.monotonic() - t0
     pid = int((tmp_path / "pid").read_text())
     try:
-        assert ok and how == "exit 0: started" and took < 3, (ok, how, took)
+        # when the shell returns, not when the job that holds its output open ends (60 s)
+        assert ok and how == "exit 0: started" and took < 30, (ok, how, took)
         assert sc_mod.Scale.agent_cmd(None, "echo nope >&2; exit 3") == (False, "exit 3: nope")
-    finally:  # let the background job end by itself: the leak check would SIGKILL its group, which is pytest's
+    finally:
+        os.kill(pid, signal.SIGTERM)
         deadline = time.monotonic() + 10
         while os.path.exists(f"/proc/{pid}") and time.monotonic() < deadline:
             time.sleep(0.1)

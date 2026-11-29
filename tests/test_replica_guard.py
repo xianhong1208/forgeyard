@@ -166,8 +166,8 @@ def test_fy_rg_005_a_client_that_goes_away_closes_the_engines_connection(guarded
         got += chunk
     t0 = time.monotonic()
     s.close()
-    assert engine.gone.wait(5)
-    assert time.monotonic() - t0 < 3
+    assert engine.gone.wait(20)
+    assert time.monotonic() - t0 < 15   # right away, not never: /forever streams until its connection is closed
     wait_until(lambda: g.call(_conns(g.guard)) == 0, "the guard to drop the connection", timeout=5)
 
 
@@ -558,7 +558,9 @@ def test_fy_rg_020_close_does_not_wait_for_a_client_that_does_not_read():
 
     try:
         took, listening = asyncio.run(scenario())
-        assert not listening and took < 1.0, f"close took {took:.2f} s"
+        # timing: aborted at once (well under 0.1 s here) vs a graceful close, which waits the 5 s that Guard.close
+        # gives its connections; 3 s leaves 3 s of room for a loaded host and 2 s below the 5 s.
+        assert not listening and took < 3.0, f"close took {took:.2f} s"
     finally:
         engine.close()
 
@@ -689,7 +691,7 @@ def test_fy_rg_018_a_client_gone_before_the_first_byte_closes_the_engines_connec
         data = b""
         while b"\r\n\r\n" not in data:
             data += conn.recv(65536)
-        conn.settimeout(10)
+        conn.settimeout(60)   # far past the wait below: only the guard's close can end this soon
         try:
             while conn.recv(65536):
                 pass
@@ -707,7 +709,7 @@ def test_fy_rg_018_a_client_gone_before_the_first_byte_closes_the_engines_connec
         time.sleep(0.3)
         assert not closed.is_set()
         s.close()
-        assert closed.wait(3)
+        assert closed.wait(20)   # the guard closed it, not the engine's own 60 s timeout
     finally:
         g.close()
         engine.close()

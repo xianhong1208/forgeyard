@@ -8,5 +8,5 @@ export default defineConfig({
   plugins: [react()],
   build: { outDir: "../forgeyard/static", emptyOutDir: true },
   server: { proxy: { "/api": { target: "https://127.0.0.1:7860", secure: false } } },
-  test: { environment: "jsdom", include: ["src/**/*.test.{ts,tsx}"] },
+  test: { environment: "jsdom", include: ["src/**/*.test.{ts,tsx}"], setupFiles: ["./src/test/setup.ts"], testTimeout: 15000 },
 });

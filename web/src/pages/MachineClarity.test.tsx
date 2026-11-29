@@ -144,8 +144,9 @@ describe("engine images as current state (1.5.6, #282)", () => {
     const table = screen.getByRole("table");
     const strix = within(table).getByText("strix").closest("tr")!;
     await waitFor(() => expect(within(strix).getByText("fits on the CPU")).toBeTruthy());
-    // The APU's CPU side (31 GiB), not the 110 GiB its GPU has; the GPU's reason is not shown.
-    expect(within(strix).getByText("uses 1.45 GiB of its 31.00 GiB system memory (13.00 GiB free), not the GPU's 110.00 GiB")).toBeTruthy();
+    // The APU's CPU side (31 GiB), not the 110 GiB its GPU has; the GPU's reason is not shown. The GPU's part comes
+    // with the machines' answer, which can arrive after the verdict.
+    await waitFor(() => expect(within(strix).getByText("uses 1.45 GiB of its 31.00 GiB system memory (13.00 GiB free), not the GPU's 110.00 GiB")).toBeTruthy());
     expect(within(strix).queryByText(/no allowed GPU/)).toBeNull();
     expect(within(strix).getByRole("link", { name: "Deploy here (CPU)" }).getAttribute("href"))
       .toBe("/serving/deploy?model=faster-whisper-small&recipe=faster-whisper&machine=2&device=cpu");
@@ -160,7 +161,7 @@ describe("engine images as current state (1.5.6, #282)", () => {
     const zh = await screen.findByRole("table");
     const row = (await within(zh).findByText("strix")).closest("tr")!;
     await waitFor(() => expect(within(row).getByText("放得下（用 CPU）")).toBeTruthy());
-    expect(within(row).getByText("使用 31.00 GiB 系統記憶體中的 1.45 GiB（剩 13.00 GiB）；GPU 的 110.00 GiB 不算在內")).toBeTruthy();
+    await waitFor(() => expect(within(row).getByText("使用 31.00 GiB 系統記憶體中的 1.45 GiB（剩 13.00 GiB）；GPU 的 110.00 GiB 不算在內")).toBeTruthy());
     expect(within(row).getByRole("link", { name: "部署到這裡（用 CPU）" })).toBeTruthy();
   });
 

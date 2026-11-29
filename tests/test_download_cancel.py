@@ -69,7 +69,7 @@ def test_fy_dlc_002_the_cancel_is_set_when_the_desired_list_arrives(tmp_path):
     running replica (one `docker inspect` each: seconds on a busy machine), and only then cancelled
     downloads; meanwhile the download kept writing and held the lock. Now set_desired cancels at once,
     says why, and the download stops within a moment."""
-    big = Repo("acme/big", REV, {"w.safetensors": bytes(3_000_000), "config.json": b"{}"})
+    big = Repo("acme/big", REV, {"w.safetensors": bytes(30_000_000), "config.json": b"{}"})  # about 90 s at this rate
     hf = FakeHF(big, rate=16384)
     try:
         sup, fake = _ctr(tmp_path, hf)
@@ -88,13 +88,14 @@ def test_fy_dlc_002_the_cancel_is_set_when_the_desired_list_arrives(tmp_path):
             sup.set_desired(desired(revision=5))  # no reconcile_once from here on until it has stopped
             assert event.is_set() and sup.cancelled["c1"] == "cancelled: the deployment was removed"
             t0 = time.monotonic()
-            while sup.models.busy(key) and time.monotonic() - t0 < 5:
+            while sup.models.busy(key) and time.monotonic() - t0 < 20:
                 await asyncio.sleep(0.02)
             took = time.monotonic() - t0
             sizes = _parts(tmp_path / "cache")
             await asyncio.sleep(0.5)
             assert _parts(tmp_path / "cache") == sizes  # the .part stopped growing
-            assert took < 1.5 and not sup.models.busy(key)
+            # Stopped soon after the cancel, not when the 30 MB at 16 KiB per 0.05 s are done (about 90 s).
+            assert took < 10 and not sup.models.busy(key)
             assert sup.records["c1"].reason == "cancelled: the deployment was removed"
             await converge(sup, lambda s: not s.records, timeout=10)
             return sup.take_report()
@@ -121,7 +122,7 @@ def test_fy_dlc_003_a_cancel_ends_a_read_on_a_stalled_connection(tmp_path):
         t0 = time.monotonic()
         with pytest.raises(Cancelled):
             cache.ensure_model(model, cancel=cancel)
-        assert time.monotonic() - t0 < 3
+        assert time.monotonic() - t0 < 20   # the cancel, not the read's 60 s socket timeout
         assert not cache.busy(cache_key(model)) and _parts(tmp_path / "cache")
     finally:
         hf.close()
@@ -144,13 +145,14 @@ def test_fy_dlc_004_a_cancel_ends_a_retry_pause_and_a_checksum(tmp_path, monkeyp
             if seconds >= 1:  # the retry's pause (the watchdog polls the same event briefly)
                 pauses.append(seconds)
                 threading.Timer(0.1, cancel.set).start()
+                return real_wait(seconds * 30)  # a pause far longer than the cancel's 0.1 s: only the cancel ends it soon
             return real_wait(seconds)
 
         cancel.wait = wait
         t0 = time.monotonic()
         with pytest.raises(Cancelled):
             cache.ensure_model(model, cancel=cancel)
-        assert pauses == [2] and time.monotonic() - t0 < 1.5
+        assert pauses == [2] and time.monotonic() - t0 < 20   # the cancel at 0.1 s, not the 60 s pause
     finally:
         hf.close()
     part = tmp_path / "big.bin"
@@ -167,7 +169,7 @@ def test_fy_dlc_004_a_cancel_ends_a_retry_pause_and_a_checksum(tmp_path, monkeyp
 def test_fy_dlc_005_a_replica_waiting_for_the_lock_can_be_cancelled(tmp_path):
     """FY-DLC-005: a replica queued behind another one's download of the same model could not stop
     waiting (a plain lock). Now its cancel ends the wait; the download that holds the lock goes on."""
-    repo = Repo("acme/shared", REV, {"w.safetensors": os.urandom(400_000), "config.json": b"{}"})
+    repo = Repo("acme/shared", REV, {"w.safetensors": os.urandom(4_000_000), "config.json": b"{}"})
     hf = FakeHF(repo, rate=8192)
     try:
         cache = ModelCache(tmp_path / "cache", allow_private=True)
@@ -183,7 +185,8 @@ def test_fy_dlc_005_a_replica_waiting_for_the_lock_can_be_cancelled(tmp_path):
         t0 = time.monotonic()
         with pytest.raises(Cancelled):
             cache.ensure_model(model, cancel=second_cancel)
-        assert time.monotonic() - t0 < 1.5 and cache.busy(cache_key(model))
+        # the cancel at 0.3 s, not the end of the first download (4 MB at 8 KiB per 0.05 s: about 25 s)
+        assert time.monotonic() - t0 < 20 and cache.busy(cache_key(model))
         first_cancel.set()
         first.join(5)
         assert not first.is_alive() and not cache.busy(cache_key(model))
