@@ -16,6 +16,10 @@ from tests.gateway_helpers import LiveServer
 from tests.test_routing import background, chat, in_flight_soon, mixed  # noqa: F401  (the fixture)
 from tests.waits import wait_until
 
+# Upper bounds on a wait only have to tell "spilled after the route's wait" from "waited 10 s / forever". 2 s was
+# too tight on a loaded shared host (2.08 s once, load average 11-17, 2026-11-28); 8 s still tells them apart.
+SLOW_HOST = 8.0
+
 
 def line_len() -> int:
     return len(waiting.line("chat#0"))
@@ -101,7 +105,7 @@ def test_fy_fw_004_a_full_line_or_the_end_of_the_wait_still_spills(mixed, monkey
         wait_until(lambda: line_len() == 1, "one request in line")
         started = time.monotonic()
         r = chat(mixed.api)                      # the line is full: no waiting
-        assert time.monotonic() - started < 2.0
+        assert time.monotonic() - started < SLOW_HOST   # not the route's 10 s wait
         assert r.status_code == 200 and r.headers["x-forgeyard-spilled"] == "busy"
     finally:
         mixed.engine.gate.set()
@@ -120,7 +124,7 @@ def test_fy_fw_004_a_full_line_or_the_end_of_the_wait_still_spills(mixed, monkey
     finally:
         mixed.engine.gate.set()
     t0.join()
-    assert r.headers["x-forgeyard-spilled"] == "busy" and 0.35 <= waited < 2.0 and line_len() == 0
+    assert r.headers["x-forgeyard-spilled"] == "busy" and 0.35 <= waited < SLOW_HOST and line_len() == 0
 
 
 def test_fy_fw_005_a_client_that_goes_away_leaves_the_line(mixed):  # noqa: F811
@@ -224,7 +228,7 @@ def test_fy_fw_007_nobody_takes_a_free_slot_while_others_wait():
         finally:
             ln.leave(ahead)
     out, waited, seen, left = asyncio.run(scenario())
-    assert out.reason == "busy" and 0.25 <= waited < 2.0
+    assert out.reason == "busy" and 0.25 <= waited < SLOW_HOST
     assert seen == {"in_flight": 0, "served": 0} and left == 1     # only the one ahead is still in line
 
 
