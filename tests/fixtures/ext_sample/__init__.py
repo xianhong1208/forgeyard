@@ -6,16 +6,22 @@ REFUSE_PLACEMENT is refused (code `sample_quota`), one in REFUSE_ADDING only whe
 quota would: running replicas placed again keep serving), machines named in HIDDEN are left out of placement, and a
 request with an API key named in REFUSE_KEYS gets 402 `sample_quota_exhausted` (with the fields of EXTRA_FIELDS in its
 error body, when set: the 4th element a gateway check may answer). ASKED and FILTERED record what the
-placement check and the machine filter were given (1.6.2)."""
+placement check and the machine filter were given (1.6.2).
+
+Its background job (1.6.3) is an exporter in miniature: every JOB_SECONDS it reads the request log and the audit log
+after its cursors with the read helpers (while EXPORTING holds "on"), appends the events to EXPORTED, and stores a note in its own table (so a job's
+session is committed). Its retention floor keeps the request log's rows from FLOOR["requests"] up, when set."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 from fastapi import APIRouter
+from sqlalchemy import text
 
-from forgeyard import __version__
+from forgeyard import __version__, audit
 from forgeyard.advisor import Finding
+from forgeyard.gateway import requestlog
 
 REFUSE_PLACEMENT: set[str] = set()
 REFUSE_ADDING: set[str] = set()
@@ -26,6 +32,12 @@ RAISE: set[str] = set()            # hooks that raise, to check that a broken ex
 OBSERVED: list[dict] = []          # what the usage observer was given
 ASKED: list[dict] = []             # what each placement check was asked: the deployment's team and the Ask
 FILTERED: list[dict] = []          # what the machine filter was given
+JOB_SECONDS = 0.05
+EXPORTED: list[dict] = []          # the events the background job read, in order
+CURSORS: dict = {}                 # the job's cursors: "requests", "audit", and the audit ids to recheck
+RUNS: list[int] = []               # one entry per run of the background job
+EXPORTING: set[str] = set()        # "on": the job reads and writes (other tests leave the database to themselves)
+FLOOR: dict[str, int] = {}         # the retention floor per stream (none when absent)
 
 router = APIRouter(prefix="/api/ext/sample", tags=["sample extension"])
 
@@ -78,6 +90,27 @@ def switch_policy(db, deployment, recipe):
     return None
 
 
+def export_job(db):
+    RUNS.append(len(RUNS))
+    if "background" in RAISE and len(RUNS) == 1:
+        raise RuntimeError("sample background job is broken")
+    if "on" not in EXPORTING:
+        return
+    page = requestlog.rows_after(db, CURSORS.get("requests", 0), 100)
+    EXPORTED.extend(page.rows)
+    CURSORS["requests"] = page.cursor
+    page = audit.rows_after(db, CURSORS.get("audit", 0), 100, horizon_s=0, recheck=CURSORS.get("recheck", ()))
+    EXPORTED.extend(page.rows)
+    CURSORS["audit"], CURSORS["recheck"] = page.cursor, page.missing
+    db.execute(text("INSERT INTO ext_sample_notes (text) VALUES (:t)"), {"t": f"run {len(RUNS)}"})
+
+
+def retention_floor(db, stream):
+    if "retention_floor" in RAISE:
+        raise RuntimeError("sample retention floor is broken")
+    return FLOOR.get(stream)
+
+
 class SampleExtension:
     name = "sample"
     version = "0.1.0"
@@ -95,6 +128,8 @@ class SampleExtension:
         reg.features(["sample"])
         reg.audit_actions(["sample."])
         reg.switch_policy(switch_policy)
+        reg.background(export_job, JOB_SECONDS)
+        reg.retention_floor(retention_floor)
 
 
 def extension() -> SampleExtension:
@@ -103,7 +138,7 @@ def extension() -> SampleExtension:
 
 
 def reset() -> None:
-    for s in (REFUSE_PLACEMENT, REFUSE_ADDING, HIDDEN, REFUSE_KEYS, RAISE):
+    for s in (REFUSE_PLACEMENT, REFUSE_ADDING, HIDDEN, REFUSE_KEYS, RAISE, EXPORTING):
         s.clear()
-    for x in (OBSERVED, ASKED, FILTERED, EXTRA_FIELDS):
+    for x in (OBSERVED, ASKED, FILTERED, EXTRA_FIELDS, EXPORTED, CURSORS, RUNS, FLOOR):
         x.clear()

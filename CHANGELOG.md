@@ -20,6 +20,15 @@ version until 1.0.
   10,000 at a time. See [The request log](docs/guide/reference.md#the-request-log). The Requests page comes next.
 - **`X-Request-Id` on every `/v1` answer** (#40), errors included (the host check's 421, a 401, a 429, an
   unexpected 500): a 26-character ULID, sortable by time.
+- **Extension interface: reading the logs** (#40, for the enterprise edition's export; `forgeyard/extensions.py`).
+  Two new hooks: `background(fn, seconds)`, a job the server runs every `seconds` in a worker thread with its own
+  session (a run that raises is logged and the job runs again), and `retention_floor(fn)`, which keeps the request
+  log's rows from an id up when the hourly prune runs, at most 30 days past the retention (the prune logs how many
+  rows it deleted that a floor still asked for). Read helpers `requestlog.rows_after` and `audit.rows_after` give the
+  rows after a cursor as export events `{"schema": 1, "stream", "id": "<install id>:<stream>:<row id>", "row"}`
+  (`forgeyard/exports.py`); the audit helper also answers audit rows that PostgreSQL committed after a higher id. One
+  serialiser per log, `export_row`, gives a row's fields. Without an extension nothing changes: no job runs and the
+  prune deletes by age only.
 - **Setup health:** `request-log-dropped` (a warning when the request log dropped rows since the server started) and
   `request-log-large` (a note when the log passes about 5 GiB on SQLite).
 
@@ -28,7 +37,8 @@ version until 1.0.
 - **`0025_request_log`** adds the table `request_log` (no foreign keys; AUTOINCREMENT on SQLite, so an id is never
   given out twice) with indexes on `(at)`, `(key_id, at)` and `(team_id, at)`. No existing table or row changes.
   Going down drops the table and its rows. Its settings are `server_settings` rows (`request_log.enabled`,
-  `request_log.retention_days`, `request_log.ip`), written only when an admin changes them.
+  `request_log.retention_days`, `request_log.ip`), written only when an admin changes them. The setting
+  `server.install_id` (a random id in export events) is written the first time an extension reads a log.
 
 ### API changes
 

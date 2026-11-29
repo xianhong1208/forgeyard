@@ -59,7 +59,8 @@ Forgeyard 版本建置的，伺服器遇到其他版本就拒絕啟動。
 - **伺服器**（`forgeyard/extensions.py`，裡面列出每個 hook 以及呼叫它的地方）：啟動時載入 `forgeyard.extensions` 群組裡的每個
   entry point；它的物件有 `name`、`version`、`requires`（確切的 Forgeyard 版本）、可選的 `edition`，以及 `register(reg)`。這些 hook
   可以加上 API router（排在社群版的之後）、一個 Alembic 遷移分支（啟動時執行 `upgrade heads`）、放置前的機器篩選與檢查、對每個閘道請求的檢查
-  （只看記憶體裡的資料，在速率限制之前）、用量紀錄器寫入後的觀察者、設定健檢的項目、`GET /api/info` 列出的功能與稽核動作前綴，以及切換推論引擎版本的規則。
+  （只看記憶體裡的資料，在速率限制之前）、用量紀錄器寫入後的觀察者、設定健檢的項目、`GET /api/info` 列出的功能與稽核動作前綴、切換推論引擎版本的規則，
+  以及背景工作和請求紀錄的保留下限（1.6.3）。
   沒有擴充功能時，每個 hook 都回傳社群版的預設值，`GET /api/info` 回答 `"edition": "community"`，其他一切照舊。hook 拋出例外時會記錄下來並放行：
   擴充功能的錯誤絕不會讓模型停止服務。
 - **主控台**（`web/src/ext/index.ts`）：頁面、選單連結、用量分頁與設定健檢卡片的空清單，由社群版的頁面顯示。擴充功能的建置會換掉這個檔案；
@@ -74,6 +75,15 @@ Forgeyard 版本建置的，伺服器遇到其他版本就拒絕啟動。
   大於 0 時才拒絕，就絕不會讓正在服務的模型停下來。完整的表格在 `forgeyard/extensions.py`；FY-EXT-012 到 FY-EXT-018 在每個呼叫位置檢查它。
 - **閘道檢查可以附上額外的錯誤欄位**（1.6.2）：檢查可以回傳 `(status, code, text, extra)`；這個 dict 的欄位會放進錯誤內容，和
   `message`、`type`、`param`、`code` 並列（但不能取代這四個），就像預算的拒絕會附上它的數字，例如 `resets_at`。只回傳三個元素的寫法照樣可用（FY-EXT-019）。
+- **背景工作與讀取紀錄**（1.6.3，#40）：`reg.background(fn, seconds)` 每 `seconds` 秒（第一次在啟動後 `seconds` 秒）在背景執行緒裡執行
+  `fn(db)`，用它自己的資料庫連線階段，`fn` 正常結束就提交；某一次拋出例外時會記錄下來，下一次照常執行。匯出程式依游標讀取資料列，不經由 hook：
+  `forgeyard.gateway.requestlog.rows_after(db, after_id, limit)` 和 `forgeyard.audit.rows_after(db, after_id, limit, horizon_s, recheck)`
+  回傳一個 `Page`，內含匯出事件（`forgeyard/exports.py`：`{"schema": 1, "stream", "id": "<install id>:<stream>:<row id>", "row": export_row(...)}`）、
+  下一次的 `cursor`，稽核紀錄另外附上還沒出現的 id（`missing`），下一次當作 `recheck` 傳回去。稽核紀錄是在呼叫端的交易裡寫入的，所以在
+  PostgreSQL 上，較小的 id 可能比較大的 id 晚提交；這個函式只讀取比時間界線（30 秒）更早的資料列，被跳過的 id 一提交就會回傳，如果它後面那一筆
+  已經過了 10 分鐘仍沒出現，就當作從未提交（交易復原後留下空號是正常的）。`reg.retention_floor(fn(db, stream))` 回傳擴充功能還需要的最小請求紀錄 id
+  （None 表示沒有）：每小時的清理會保留從這個 id 起的資料列，但最多保留到超過保存天數 30 天為止（保留下限拋出例外時會保留全部資料列，上限相同）。
+  FY-EXT-021 到 FY-EXT-025 檢查這些行為；FY-EXT-025 只在 PostgreSQL 上執行。
 - 社群版的程式碼從不檢查授權，只詢問這份登錄表。
 
 ## 發布之前
