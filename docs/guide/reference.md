@@ -1050,7 +1050,7 @@ log.
 
 `GET /api/requests/download?format=csv` (or `format=jsonl`) takes the same parameters as the list (not `limit` or
 `before`) and answers a file with the newest rows of the filter, at most 100,000. `X-Forgeyard-Rows` says how many
-rows it holds and `X-Forgeyard-More: true` that the filter has older rows it leaves out. CSV has a header row; JSON
+rows it holds, and `X-Forgeyard-More` is `true` when the filter has older rows it leaves out. CSV has a header row; JSON
 lines have one object per row. Both have the same fields, in this order: `id`, `at` (ISO 8601 UTC), `request_id`,
 `source`, `key` (the key's id), `key_name`, `key_prefix`, `team_id`, `team` (its name), `user_id`, `user`,
 `endpoint`, `model`, `deployment_id`, `deployment`, `machine_id`, `machine`, `replica_id`, `target`, `target_name`,
