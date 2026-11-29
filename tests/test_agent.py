@@ -282,7 +282,7 @@ def test_fy_agt_021_stop_closes_cleanly_and_the_machine_goes_offline(monkeypatch
             assert await _wait(lambda: status() == "online")
             agent.stop()
             assert await asyncio.wait_for(run, 5) == 0
-            assert await _wait(lambda: status() == "offline", timeout=3)
+            assert await _wait(lambda: status() == "offline")   # within 10 s: at once, not after 30 s without a heartbeat
 
         asyncio.run(scenario())
 

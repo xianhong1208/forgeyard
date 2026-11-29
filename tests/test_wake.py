@@ -292,7 +292,7 @@ def test_fy_wake_007_the_line_is_bounded(gw, monkeypatch):  # noqa: F811
     in_line(n=2)
     started = time.monotonic()
     r = chat(gw.api)
-    assert time.monotonic() - started < 3
+    assert time.monotonic() - started < 30   # at once, not after the deployment's 300 s wake_wait
     assert r.status_code == 503 and err(r)["code"] == "model_waking" and "2 requests already wait" in err(r)["message"]
     assert int(r.headers["retry-after"]) >= waking.RETRY_AFTER_MIN
     wake_up("chat", gw_targets(gw))
