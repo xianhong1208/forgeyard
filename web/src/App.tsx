@@ -3,7 +3,9 @@ import { Navigate, Route, Routes, useLocation } from "react-router";
 
 import { useAuth } from "./auth";
 import { Layout } from "./components/Layout";
+import { ExtPage } from "./components/ExtPage";
 import { Splash } from "./components/Splash";
+import { routes as extRoutes } from "./ext";
 import { HtmlLang } from "./i18n/react";
 import { loginPath } from "./lib/nav";
 import { AccountPage } from "./pages/Account";
@@ -29,6 +31,7 @@ import { RegisterPage } from "./pages/Register";
 import { SetPasswordPage } from "./pages/SetPassword";
 import { OldDeploy, OldDeployment, ServingPage } from "./pages/Serving";
 import { SetupPage } from "./pages/Setup";
+import { TeamPage, TeamsPage } from "./pages/Teams";
 import { SsoCallbackPage } from "./pages/SsoCallback";
 import { TrustPage } from "./pages/Trust";
 import { UsagePage } from "./pages/Usage";
@@ -106,9 +109,14 @@ export default function App() {
         <Route path="/playground" element={<PlaygroundPage />} />
         <Route path="/keys" element={<ApiKeysPage />} />
         <Route path="/usage" element={<UsagePage />} />
+        {/* 1.6.1 (#190): teams; the API answers each person with what they may see. */}
+        <Route path="/teams" element={<TeamsPage />} />
+        <Route path="/teams/:name" element={<TeamPage />} />
         <Route path="/account" element={<AccountPage />} />
         <Route path="/users" element={<AdminOnly><UsersPage /></AdminOnly>} />
         <Route path="/audit" element={<AdminOnly><AuditPage /></AdminOnly>} />
+        {/* 1.6.1 (#190): an extension's pages (web/src/ext; none in the community edition). */}
+        {extRoutes.map((r) => <Route key={r.path} path={r.path} element={<ExtPage route={r}>{r.element}</ExtPage>} />)}
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>

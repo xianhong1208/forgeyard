@@ -35,12 +35,19 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+# Tables whose ids are kept by rows without a foreign key (usage, GPU hours, audit detail, pinned machines, snoozed
+# findings): on SQLite they use AUTOINCREMENT, so the id of a deleted row is never given to a new one (1.6.1, #190;
+# migration 0024). PostgreSQL's sequences never reuse an id; the option does nothing there.
+STABLE_IDS = {"sqlite_autoincrement": True}
+
+
 class Base(DeclarativeBase):
     pass
 
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = STABLE_IDS
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
@@ -63,6 +70,42 @@ class User(Base):
     budget_micros: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
 
     sessions: Mapped[list["Session"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+
+
+class Team(Base):
+    """A group of people who share API keys, deployments and a cloud budget (1.6.1, #190). Flat: no team inside
+    another, and no organisation above them (one install is one organisation). An install has none until an admin
+    makes one, and a key, deployment or usage row without a team works exactly as before."""
+
+    __tablename__ = "teams"
+    __table_args__ = STABLE_IDS
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True, index=True)  # like a username: [a-z0-9._-]
+    title: Mapped[str] = mapped_column(String(128))                         # shown; admins change it
+    # What the team's keys may cost at cloud providers per UTC calendar month, micro-USD (the ledger's scope
+    # "team", forgeyard/gateway/budgets.py). NULL: no budget. Only admins set it.
+    budget_micros: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    created_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class TeamMember(Base):
+    """A person in a team, as a member or a manager (who adds and removes members, makes the team's keys and stops,
+    starts and changes its deployments). A person may be in several teams."""
+
+    __tablename__ = "team_members"
+    __table_args__ = (UniqueConstraint("team_id", "user_id", name="uq_team_members_team_user"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    team_id: Mapped[int] = mapped_column(ForeignKey("teams.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    role: Mapped[str] = mapped_column(String(16), default="member")          # member | manager
+    added_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    team: Mapped[Team] = relationship()
+    user: Mapped["User"] = relationship()
 
 
 class Session(Base):
@@ -228,6 +271,7 @@ class Node(Base):
     """A machine, represented by its agent."""
 
     __tablename__ = "nodes"
+    __table_args__ = STABLE_IDS
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(128))
@@ -306,6 +350,7 @@ class Workload(Base):
     workload is a model deployment's (runtime "model"); apps, the others, were removed."""
 
     __tablename__ = "workloads"
+    __table_args__ = STABLE_IDS
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(48), unique=True)
@@ -398,6 +443,7 @@ class CatalogModel(Base):
     needs (from inspecting it once, when it was added)."""
 
     __tablename__ = "models"
+    __table_args__ = STABLE_IDS
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(64), unique=True)
@@ -434,6 +480,7 @@ class Deployment(Base):
     """A model served with a recipe: expands into one service workload and one gateway route."""
 
     __tablename__ = "deployments"
+    __table_args__ = STABLE_IDS
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(48), unique=True)
@@ -449,9 +496,14 @@ class Deployment(Base):
     hf_token: Mapped[Optional[str]] = mapped_column(EncryptedText("deployments.hf_token"), nullable=True)
     created_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # 1.6.1 (#190): the team it belongs to: that team's managers may stop, start and change it (admins and operators
+    # manage every deployment, as before). NULL: no team (every deployment from before 1.6.1).
+    team_id: Mapped[Optional[int]] = mapped_column(ForeignKey("teams.id"), index=True,
+                                                   nullable=True)
 
     model: Mapped[CatalogModel] = relationship()
     workload: Mapped[Workload] = relationship()
+    team: Mapped[Optional[Team]] = relationship()
 
 
 class GatewayRoute(Base):
@@ -462,6 +514,7 @@ class GatewayRoute(Base):
     it (a cloud model to spill to) or create routes without one (a cloud-only model)."""
 
     __tablename__ = "gateway_routes"
+    __table_args__ = STABLE_IDS
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     served_name: Mapped[str] = mapped_column(String(128), unique=True)
@@ -512,6 +565,7 @@ class Provider(Base):
     Anthropic, Gemini, Azure OpenAI, OpenRouter, or any OpenAI-compatible URL (a vLLM elsewhere)."""
 
     __tablename__ = "providers"
+    __table_args__ = STABLE_IDS
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(64), unique=True)
@@ -568,7 +622,7 @@ class ProviderModel(Base):
 
     provider: Mapped[Provider] = relationship(back_populates="models")
 
-    __table_args__ = (Index("ix_provider_models_name", "provider_id", "upstream_model", "api", unique=True),)
+    __table_args__ = (Index("ix_provider_models_name", "provider_id", "upstream_model", "api", unique=True), STABLE_IDS)
 
 
 class ApiKey(Base):
@@ -576,11 +630,22 @@ class ApiKey(Base):
     people see to tell their keys apart."""
 
     __tablename__ = "api_keys"
+    __table_args__ = STABLE_IDS
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     # What the UI and the API use to refer to a key; never the key or its hash.
     public_id: Mapped[str] = mapped_column(String(36), unique=True, default=lambda: str(uuid.uuid4()))
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    # The person a personal key belongs to (deleted with them). NULL for a team key (1.6.1, #190): it belongs to its
+    # team, and keeps working when the person who made it is disabled or deleted.
+    user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True,
+                                                   nullable=True)
+    # 1.6.1: the team a team key belongs to, fixed when it is made (its usage counts to that team). NULL: a personal
+    # key (every key from before 1.6.1). The database refuses to delete a team a key points at (NO ACTION, as
+    # RESTRICT; see migration 0022); the API answers 409 team_has_keys while one still works.
+    team_id: Mapped[Optional[int]] = mapped_column(ForeignKey("teams.id"), index=True,
+                                                   nullable=True)
+    # 1.6.1: who made it (username); NULL on keys from before 1.6.1.
+    created_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     name: Mapped[str] = mapped_column(String(64))
     prefix: Mapped[str] = mapped_column(String(16))                       # "fyk_" + 8 characters
     hash: Mapped[str] = mapped_column(String(64), unique=True)            # sha256(key) hex
@@ -606,7 +671,8 @@ class ApiKey(Base):
     revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
 
-    user: Mapped[User] = relationship()
+    user: Mapped[Optional[User]] = relationship()
+    team: Mapped[Optional[Team]] = relationship()
 
 
 class UsageDaily(Base):
@@ -660,11 +726,15 @@ class UsageDaily(Base):
     latency_ms_sum: Mapped[int] = mapped_column(BigInteger, default=0)
     # Request counts per latency bucket (forgeyard/gateway/usage.py: BUCKETS_MS), for p50 / p95.
     latency_buckets: Mapped[list] = mapped_column(JSON, default=list)
+    # 1.6.1 (#190): the team of the key that made the requests (a key's team is fixed, so the key already decides the
+    # row); 0: no team (personal keys, the Playground, and every row from before 1.6.1). Kept when the team goes.
+    team_id: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
     __table_args__ = (
         Index("ix_usage_daily_slot", "day", "source", "key_id", "user_id", "model", "target", unique=True),
         Index("ix_usage_daily_user_day", "user_id", "day"),
         Index("ix_usage_daily_deployment_day", "deployment_id", "day"),
+        Index("ix_usage_daily_team_day", "team_id", "day"),
     )
 
 
@@ -675,7 +745,7 @@ class BudgetAlert(Base):
     __tablename__ = "budget_alerts"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    scope: Mapped[str] = mapped_column(String(16))                        # key | person | provider
+    scope: Mapped[str] = mapped_column(String(16))                        # key | person | provider | team
     scope_id: Mapped[int] = mapped_column(Integer)
     month: Mapped[str] = mapped_column(String(7))                         # YYYY-MM, UTC
     threshold: Mapped[int] = mapped_column(Integer)                       # 80 | 100
@@ -684,6 +754,36 @@ class BudgetAlert(Base):
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     __table_args__ = (Index("ix_budget_alerts_once", "scope", "scope_id", "month", "threshold", unique=True),)
+
+
+class GpuUsageDaily(Base):
+    """GPU time per UTC day, deployment, team, machine and GPU model (1.6.1, #190; forgeyard/workloads/gpu_hours.py):
+    what the replicas held, counted by the usage recorder from the moment an engine starts until its reservation is
+    freed (not while it downloads, not while its deployment is asleep). Rows outlive deployments, teams and machines (no
+    foreign keys), so history stays readable; a deployment that moves to another team starts new rows.
+
+    - gpu_ms: GPU-milliseconds, weighted by the replica's share of each card: an exclusive card counts 1, a shared one
+      its reservation ÷ the card's memory (20 GiB of an 80 GiB card: 0.25).
+    - ram_mib_ms: a CPU replica's reserved RAM (MiB) × milliseconds (its gpu_ms is 0).
+    - busy_ms: of that time, the part with at least one request in flight through this server, weighted like the
+      allocation: GPU-milliseconds on GPU rows (busy share = busy_ms ÷ gpu_ms), plain milliseconds on CPU rows."""
+
+    __tablename__ = "gpu_usage_daily"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    day: Mapped[str] = mapped_column(String(10))                          # YYYY-MM-DD, UTC
+    deployment_id: Mapped[int] = mapped_column(Integer)
+    team_id: Mapped[int] = mapped_column(Integer, default=0)              # 0: no team
+    node_id: Mapped[int] = mapped_column(Integer)
+    vendor: Mapped[str] = mapped_column(String(16))                       # nvidia | amd | cpu
+    gpu_model: Mapped[str] = mapped_column(String(160))                   # the card's model; the CPU's on CPU rows
+    gpu_ms: Mapped[int] = mapped_column(BigInteger, default=0)
+    ram_mib_ms: Mapped[int] = mapped_column(BigInteger, default=0)
+    busy_ms: Mapped[int] = mapped_column(BigInteger, default=0)
+
+    __table_args__ = (
+        Index("ix_gpu_usage_daily_slot", "day", "deployment_id", "team_id", "node_id", "gpu_model", unique=True),
+    )
 
 
 class ServerSetting(Base):
@@ -757,6 +857,7 @@ class ModelDownload(Base):
     per machine."""
 
     __tablename__ = "model_downloads"
+    __table_args__ = STABLE_IDS
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     # What the agent knows it by. Random, like replicas.uid.

@@ -1,10 +1,12 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 
+import { useAuth } from "../auth";
 import { BreakdownTable, NAME, type BreakdownColumn } from "../components/BreakdownTable";
 import { BudgetMeter } from "../components/BudgetMeter";
 import { LineChart } from "../components/LineChart";
 import { Notice, PageHeader } from "../components/ui";
+import { usageTabs as extTabs } from "../ext";
 import { labels, t as tNow } from "../i18n/core";
 import { formatNumber } from "../i18n/format";
 import { getLang } from "../i18n/lang";
@@ -15,21 +17,23 @@ import { ms, num } from "../lib/gateway";
 import { STEP_WORD, assignSlots, isSeries, metricChoices, metricKind, METRICS, rowName, SPLITS, VIEWS, type SeriesResponse, type Split, type Step } from "../lib/charts";
 import { bytes } from "../lib/machines";
 import { share, usd } from "../lib/prices";
+import { shown, useInfo } from "../lib/info";
 import type { UsageResponse, UsageRow } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { usePoll } from "../lib/poll";
+import { UsageGpu } from "./UsageGpu";
 
 const DAYS = [1, 7, 30];
 // The words are read when shown, so they follow the language (#189).
 const GROUP_LABEL = labels({ model: "usage.group.model", key: "usage.group.key", user: "usage.group.user", day: "usage.group.day",
-  source: "usage.group.source", target: "usage.group.target", provider: "usage.group.provider" });
+  source: "usage.group.source", target: "usage.group.target", provider: "usage.group.provider", team: "usage.group.team" });
 type GroupId = keyof typeof GROUP_LABEL;
 const group = (id: GroupId, admin?: boolean) => ({ id, ...(admin ? { admin } : {}), get label() { return GROUP_LABEL[id]; } });
 const GROUPS: { id: string; label: string; admin?: boolean }[] = [
-  group("model"), group("key"), group("user", true), group("day"), group("source"), group("target"),
+  group("model"), group("key"), group("user", true), group("team", true), group("day"), group("source"), group("target"),
 ];
 const COST_GROUPS: { id: string; label: string; admin?: boolean }[] = [
-  group("day"), group("key"), group("user", true), group("model"), group("provider"),
+  group("day"), group("key"), group("user", true), group("team", true), group("model"), group("provider"),
 ];
 
 // The rows with the names the server gives a few groups in the reader's language.
@@ -42,13 +46,21 @@ function named<R extends { id: string; name: string }>(rows: R[]): R[] {
 
 export function UsagePage() {
   const t = useT();
-  const [tab, setTab] = useState<"requests" | "cost">("requests");
+  const [tab, setTab] = useState<string>("requests");
+  // 1.6.1 (#190): an extension's tabs after Requests, Cost and GPU hours, once /api/info lists their features.
+  const { user } = useAuth();
+  const info = useInfo(extTabs.length > 0);
+  const moreTabs = extTabs.filter((x) => shown(info, x, user?.role === "admin"));
+  const more = moreTabs.find((x) => x.id === tab);
   const [days, setDays] = useState(7);
   const [group, setGroup] = useState("model");
   const [costGroup, setCostGroup] = useState("day");
   const [everyone, setEveryone] = useState(false);
+  // 1.6.1 (#190): a team's usage (its keys' requests), for admins and the team's managers.
+  const [team, setTeam] = useState<string | null>(null);
   const by = tab === "cost" ? costGroup : group;
-  const { data, error, reload } = useApi<UsageResponse>(`/usage?days=${days}&group=${by}${everyone ? "&everyone=true" : ""}`);
+  const whose = team ? `&team=${encodeURIComponent(team)}` : everyone ? "&everyone=true" : "";
+  const { data, error, reload } = useApi<UsageResponse>(`/usage?days=${days}&group=${by}${whose}`);
   usePoll(reload, 10000);
   const sum = data?.total;
   // 1.3: the media column shows once there are images, audio or video in the period.
@@ -65,11 +77,25 @@ export function UsagePage() {
   const lengthLabel = speech && video ? t("usage.col.audioVideo") : video ? t("usage.video") : t("usage.col.audio");
   const busy = images || traffic || video;
   const nameLabel = GROUPS.find((g) => g.id === data?.group_by)?.label ?? t("usage.name");
-  const groups = (tab === "cost" ? COST_GROUPS : GROUPS).filter((g) => !g.admin || (data?.is_admin && everyone));
+  const groups = (tab === "cost" ? COST_GROUPS : GROUPS).filter((g) => !g.admin || (data?.is_admin && everyone && !team));
+  const teams = data?.teams ?? [];
+  // 1.6.1 (#190): GPU hours, for admins and operators (every deployment) and a team's managers (their team's).
+  const allGpu = user?.role === "admin" || user?.role === "operator";
+  const gpuTab = allGpu || teams.length > 0;
+  // Back from a view that had the person or team grouping: to a grouping every view has.
+  const plainGroups = () => {
+    if (group === "user" || group === "team") setGroup("model");
+    if (costGroup === "user" || costGroup === "team") setCostGroup("day");
+  };
+  const pickWhose = (all: boolean, name: string | null) => {
+    setEveryone(all);
+    setTeam(name);
+    if (!all || name) plainGroups();
+  };
   const setBy = tab === "cost" ? setCostGroup : setGroup;
   // The chart's view stays when switching tabs.
   const [chartView, setChartView] = useState<ChartView>({ step: "day", split: "none", metric: "requests" });
-  const chart = <UsageChart cost={tab === "cost"} everyone={everyone} admin={!!data?.is_admin} view={chartView} onChange={setChartView} />;
+  const chart = <UsageChart cost={tab === "cost"} everyone={everyone && !team} team={team} admin={!!data?.is_admin} view={chartView} onChange={setChartView} />;
   // The last step of the users' Get started list is opening this page.
   useEffect(() => {
     api("/onboarding/seen", { method: "POST", body: { step: "usage" } }).catch(() => undefined);
@@ -78,16 +104,24 @@ export function UsagePage() {
   return (
     <>
       <PageHeader index={t("usage.index")} title={t("usage.title")}
-        lead={data?.everyone ? t("usage.lead.everyone") : t("usage.lead.mine")} />
+        lead={tab === "gpu" && gpuTab ? t("usage.gpu.lead") : data?.team ? t("usage.lead.team", { name: data.team.title }) : data?.everyone ? t("usage.lead.everyone") : t("usage.lead.mine")} />
       {error && <Notice tone="error">{error}</Notice>}
       <div className="tabs" role="tablist" aria-label={t("usage.tabs")}>
-        {(["requests", "cost"] as const).map((id) => (
+        {(["requests", "cost", "gpu"] as const).filter((id) => id !== "gpu" || gpuTab).map((id) => (
           <button key={id} type="button" role="tab" id={`usage-tab-${id}`} aria-selected={tab === id} aria-controls="usage-panel"
             className={tab === id ? "on" : ""} onClick={() => setTab(id)}>
-            {id === "requests" ? t("usage.tab.requests") : t("usage.tab.cost")}
+            {id === "requests" ? t("usage.tab.requests") : id === "cost" ? t("usage.tab.cost") : t("usage.tab.gpu")}
+          </button>
+        ))}
+        {moreTabs.map((x) => (
+          <button key={x.id} type="button" role="tab" id={`usage-tab-${x.id}`} aria-selected={tab === x.id} aria-controls="usage-panel"
+            className={tab === x.id ? "on" : ""} onClick={() => setTab(x.id)}>
+            {x.label(t)}
           </button>
         ))}
       </div>
+      {more ? <div id="usage-panel" role="tabpanel" aria-labelledby={`usage-tab-${more.id}`}>{more.render()}</div>
+        : tab === "gpu" && gpuTab ? <div id="usage-panel" role="tabpanel" aria-labelledby="usage-tab-gpu"><UsageGpu days={days} onDays={setDays} teams={teams} everything={allGpu} /></div> : <>
       <div className="usage-controls">
         <div className="segmented" role="group" aria-label={t("usage.period")}>
           {DAYS.map((d) => (
@@ -105,9 +139,17 @@ export function UsagePage() {
         </div>
         {data?.is_admin && (
           <div className="segmented" role="group" aria-label={t("usage.whose")}>
-            <button type="button" className={everyone ? "" : "on"} aria-pressed={!everyone} onClick={() => { setEveryone(false); if (group === "user") setGroup("model"); if (costGroup === "user") setCostGroup("day"); }}>{t("usage.mine")}</button>
-            <button type="button" className={everyone ? "on" : ""} aria-pressed={everyone} onClick={() => setEveryone(true)}>{t("usage.everyone")}</button>
+            <button type="button" className={everyone || team ? "" : "on"} aria-pressed={!everyone && !team} onClick={() => pickWhose(false, null)}>{t("usage.mine")}</button>
+            <button type="button" className={everyone && !team ? "on" : ""} aria-pressed={everyone && !team} onClick={() => pickWhose(true, null)}>{t("usage.everyone")}</button>
           </div>
+        )}
+        {teams.length > 0 && (
+          <label className="field-inline small">{t("usage.team")}
+            <select value={team ?? ""} aria-label={t("usage.team")} onChange={(e) => pickWhose(false, e.target.value || null)}>
+              <option value="">{t("usage.teamNone")}</option>
+              {teams.map((x) => <option key={x.id} value={x.name}>{x.title}</option>)}
+            </select>
+          </label>
         )}
       </div>
       <div id="usage-panel" role="tabpanel" aria-labelledby={`usage-tab-${tab}`}>
@@ -148,6 +190,7 @@ export function UsagePage() {
       )}
       {tab === "requests" && data && <p className="muted small usage-foot">{t("usage.foot.requests", { range: dates(t, data.from, data.to) })}</p>}
       </div>
+      </>}
     </>
   );
 }
@@ -256,17 +299,18 @@ export function addUp(rows: UsageRow[]): UsageRow {
 // or person (admins, Everyone). The Cost tab charts cost; the Requests tab chooses what to chart.
 type ChartView = { step: Step; split: Split; metric: string };
 
-function UsageChart({ cost, everyone, admin, view: { step, split, metric: chosen }, onChange }: {
-  cost: boolean; everyone: boolean; admin: boolean; view: ChartView; onChange: (v: ChartView) => void;
+function UsageChart({ cost, everyone, team, admin, view: { step, split, metric: chosen }, onChange }: {
+  cost: boolean; everyone: boolean; team: string | null; admin: boolean; view: ChartView; onChange: (v: ChartView) => void;
 }) {
   const t = useT();
   const set = (v: Partial<ChartView>) => onChange({ step, split, metric: chosen, ...v });
   const metric = cost ? "cost_micros" : chosen;
   const span = VIEWS.find((v) => v.step === step)!;
   const people = admin && everyone;
-  const by = split === "user" && !people ? "none" : split;
+  const by = (split === "user" || split === "team") && !people ? "none" : split;
+  const whose = team ? `&team=${encodeURIComponent(team)}` : everyone ? "&everyone=true" : "";
   const { data: raw, error, reload } = useApi<SeriesResponse>(
-    `/usage/series?step=${step}&periods=${span.periods}&split=${by}&metric=${metric}${everyone ? "&everyone=true" : ""}`);
+    `/usage/series?step=${step}&periods=${span.periods}&split=${by}&metric=${metric}${whose}`);
   usePoll(reload, 10000);
   const data = isSeries(raw) ? raw : null;
   // Colours follow each line while it stays on the chart (another metric or view re-ranks them): worked out
@@ -347,14 +391,18 @@ function Budgets({ everyone }: { everyone: boolean }) {
   // 1.4: a revoked key leaves the budget lists and warnings; its spend stays in its person's and provider's.
   const keys = data.keys.filter((k) => k.budget_micros !== null && k.status !== "revoked");
   const providers = data.providers;
+  // 1.6.1 (#190): the teams you manage (admins with Everyone: every team), with a budget or spend this month.
+  const teams = (data.teams ?? []).filter((x) => x.budget_micros !== null || x.spent_micros > 0);
   const warn = [
     ...alerting(data.people).map((p) => ({ id: `p${p.id}`, text: data.everyone ? t("usage.budgets.person", { name: p.username }) : t("usage.budgets.yours"), level: p.level })),
     ...alerting(keys).map((k) => ({ id: `k${k.id}`, level: k.level,
       text: data.everyone && k.user.username ? t("usage.budgets.keyOf", { name: k.name, user: k.user.username }) : t("usage.budgets.key", { name: k.name }) })),
     ...alerting(providers).map((p) => ({ id: `v${p.id}`, text: t("usage.budgets.provider", { name: p.name }), level: p.level })),
+    ...alerting(teams).map((x) => ({ id: `t${x.id}`, text: t("usage.budgets.team", { name: x.title }), level: x.level })),
   ];
   const reset = resetText(data.resets_at);
-  const any = people.some((p) => p.budget_micros !== null) || keys.length > 0 || providers.some((p) => p.budget_micros !== null);
+  const any = people.some((p) => p.budget_micros !== null) || keys.length > 0 || providers.some((p) => p.budget_micros !== null)
+    || teams.length > 0;
   return (
     <section className="panel budget-panel" aria-labelledby="budgets-title">
       <h2 id="budgets-title">{t("usage.budgets.title")}</h2>
@@ -384,6 +432,19 @@ function Budgets({ everyone }: { everyone: boolean }) {
                 <div className="budget-who"><span className="strong">{k.name}</span><span className="mono small muted">{k.prefix}…</span>
                   {data.everyone && k.user.username && <span className="small muted">{k.user.username}</span>}</div>
                 <BudgetMeter b={k} label={t("usage.budgets.ofKey", { name: k.name })} />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {teams.length > 0 && (
+        <div className="budget-group">
+          <h3>{t("usage.budgets.teams")}</h3>
+          <div className="budget-grid">
+            {teams.map((x) => (
+              <div key={x.id} className="budget-item">
+                <div className="budget-who"><Link className="strong" to={`/teams/${x.name}`}>{x.title}</Link></div>
+                <BudgetMeter b={x} label={t("usage.budgets.ofTeam", { name: x.title })} />
               </div>
             ))}
           </div>

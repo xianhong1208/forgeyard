@@ -9,6 +9,7 @@ export default {
   "shell.nav.playground": "試用區",
   "shell.nav.keys": "API 金鑰",
   "shell.nav.usage": "用量",
+  "shell.nav.teams": "團隊",
   "shell.nav.users": "使用者",
   "shell.nav.audit": "稽核紀錄",
   "shell.nav.start": "開始使用",
@@ -29,4 +30,6 @@ export default {
   "shell.adminsOnly.title": "限管理員",
   "shell.adminsOnly.lead": "你的角色不能開啟這個頁面。如果需要，請洽管理員。",
   "shell.goToMachines": "前往機器",
+  "shell.unavailable.title": "這裡無法使用",
+  "shell.unavailable.lead": "這個頁面屬於擴充功能，而這部伺服器沒有提供。",
 } satisfies Record<keyof typeof en, string>;

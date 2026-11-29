@@ -20,6 +20,7 @@ import type { CatalogResponse, Deployment, DeploymentResponse, LiveCard, RouteIn
 import { useApi } from "../lib/useApi";
 import { STATE_TONE, STATUS_TONE, gpuLabel, stateLabel, statusLabel } from "../lib/workloads";
 import { RoutingEditor } from "./RouteDetail";
+import { gibHours, gpuHours, percent } from "./UsageGpu";
 import { NotPickedUpNotice, Output } from "../components/ReplicaOutput";
 import { AutoscaleLine } from "../components/Replicas";
 import { usePoll, WORKLOADS_POLL_MS } from "../lib/poll";
@@ -37,7 +38,10 @@ export function DeploymentDetailPage() {
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const d = data?.deployment;
-  const canManage = data?.can_manage ?? false;
+  // 1.6.1 (#190): stop, start and change: admins, operators and the managers of its team (the API says per deployment);
+  // delete and the replicas' output stay with admins and operators.
+  const operator = data?.can_manage ?? false;
+  const canManage = d?.can_manage ?? operator;
 
   const act = async (what: "stop" | "start" | "delete") => {
     if (!d) return;
@@ -91,7 +95,7 @@ export function DeploymentDetailPage() {
             ) : (
               <button type="button" className="btn" disabled={busy} onClick={() => void act("start")}><IconPlayerPlay size={16} aria-hidden="true" /> {t("deployment.start")}</button>
             )}
-            <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void act("delete")}><IconTrash size={16} aria-hidden="true" /> {t("deployment.delete")}</button>
+            {operator && <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void act("delete")}><IconTrash size={16} aria-hidden="true" /> {t("deployment.delete")}</button>}
           </>
         )}
       />
@@ -128,6 +132,7 @@ export function DeploymentDetailPage() {
               : <span className="muted">{t("deployment.machineAuto")}</span>}</span>
             {d.estimate.device === "gpu" && <span className="small">{d.params.share === "vram" ? t("deployment.sharesVram") : <span className="muted">{t("deployment.exclusiveGpu")}</span>}</span>}
             {d.route && <span className="muted small">{API_LABEL[d.route.api] ?? d.route.api}</span>}
+            {d.team && <Link to={`/teams/${d.team.name}`} className="chip chip-tone-run" title={t("teams.chipTitle", { name: d.team.title })}>{t("teams.chip", { name: d.team.title })}</Link>}
           </div>
           <Gateway d={d} />
           <WhenNotInUse d={d} canManage={canManage} />
@@ -173,7 +178,7 @@ export function DeploymentDetailPage() {
             <TryIt d={d} />
           </div>
           {d.routing && <Fallback key={d.routing.id} routing={d.routing} reload={reload} />}
-          {canManage && <Output w={w} />}
+          {operator && <Output w={w} />}
           <section className="panel" aria-labelledby="events-title">
             <h2 id="events-title">{t("deployment.events")}</h2>
             <ol className="events">
@@ -231,6 +236,7 @@ function Gateway({ d }: { d: Deployment }) {
   const base = `${window.location.origin}/v1`;
   const path = d.route ? (API_LABEL[d.route.api] ?? "/v1").replace(/^\/v1/, "") : "";
   const u = d.usage?.total;
+  const g = d.usage?.gpu;
   return (
     <section className="panel gw-panel" aria-labelledby="gw-title">
       <h2 id="gw-title">{t("deployment.gw.title")}</h2>
@@ -267,6 +273,15 @@ function Gateway({ d }: { d: Deployment }) {
           <div><dt>{t("deployment.gw.errors")}</dt><dd>{num(u.errors)}</dd></div>
           <div><dt>{t("deployment.gw.tokens")}</dt><dd>{num(u.tokens)}</dd></div>
           <div><dt>p50 / p95</dt><dd className="small-dd">{ms(u.latency_p50_ms)} / {ms(u.latency_p95_ms)}</dd></div>
+          {/* 1.6.1 (#190): its GPU hours and busy share this month (a CPU deployment: its RAM × hours). */}
+          {g && g.ram_mib_ms > 0 && !g.gpu_ms ? (
+            <div title={t("deployment.gw.gpuTitle")}><dt>{t("deployment.gw.ramMonth", { month: g.month })}</dt><dd>{t("usage.gpu.gibHours", { n: gibHours(g.ram_mib_ms) })}</dd></div>
+          ) : g && (
+            <>
+              <div title={t("deployment.gw.gpuTitle")}><dt>{t("deployment.gw.gpuMonth", { month: g.month })}</dt><dd>{gpuHours(g.gpu_ms)}</dd></div>
+              <div><dt>{t("deployment.gw.busy")}</dt><dd>{percent(g.busy_share)}</dd></div>
+            </>
+          )}
         </dl>
       )}
       {d.endpoints.length > 0 && (

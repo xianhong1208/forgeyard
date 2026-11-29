@@ -80,6 +80,14 @@ them where they fit, and every program calls them at `/v1` with an API key.
   by e-mail; someone new waits for an admin's approval, or gets an account at once from allowed e-mail domains; an
   existing account is linked by its owner; one claim can set the role. The provider does its own two-factor sign-in.
   API keys keep working until an admin disables the account.
+- **Teams (1.6.1).** A team shares API keys, deployments and a monthly cloud budget. A team key belongs to the team:
+  its requests count to the team, and it keeps working when the person who made it leaves. The team's managers add
+  members, make its keys, see its usage and stop, start and change its deployments without being operators. Without
+  a team, keys and deployments work as before ([how](docs/guide/how-to.md#share-models-with-a-team)).
+- **GPU hours (1.6.1).** How much GPU time each deployment, team, machine and GPU model held, counted from the
+  moment an engine starts until its cards are free again (not while it downloads or sleeps), with the busy share
+  beside it. A shared card counts the reservation's share of it. On **Usage** → **GPU hours**, on a deployment's page
+  and in `/metrics` ([how](docs/guide/how-to.md#see-who-holds-the-gpus)).
 - **Machines without internet.** Engine images carried over as files run the built-in recipes as
   they are; the agent checks a loaded image against the pinned one before it runs it. Placement
   prefers machines that already have the model and engine, avoids one that could not reach Hugging
@@ -95,6 +103,13 @@ identity provider (Keycloak, Authentik, Entra ID, Google) next to their password
 approval by default, an existing account is linked by its owner, and one claim can set the role
 ([how](docs/guide/how-to.md#sign-in-with-single-sign-on-oidc)). Two migrations run on start; a server run from source
 needs `uv sync --extra server`, and the agents need no update ([release notes](CHANGELOG.md#160--2026-11-26)).
+
+1.6.1 adds **teams** and **GPU hours**, both in the community edition. A team shares API keys, deployments and a
+monthly cloud budget; its managers run its deployments without being operators, and a team key keeps working when the
+person who made it leaves ([how](docs/guide/how-to.md#share-models-with-a-team)). **Usage** → **GPU hours** shows how
+much GPU time each deployment, team, machine and GPU model held, counted from the first start of 1.6.1
+([how](docs/guide/how-to.md#see-who-holds-the-gpus)). Two migrations run on start; without a team nothing changes, and
+the agents need no update ([release notes](CHANGELOG.md#161--2026-11-27)).
 
 ## What's new in 1.5
 
@@ -181,7 +196,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.0
+  docker.io/tonyhuang1101/forgeyard:1.6.1
 sudo docker logs forgeyard
 ```
 
@@ -227,7 +242,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.0
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.1
 ```
 
 The join token works once, within 15 minutes. AMD, CPU-only and Windows machines:

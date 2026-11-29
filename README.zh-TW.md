@@ -31,11 +31,15 @@
 - **開箱即用的 HTTPS。** 伺服器自己建立憑證授權單位（CA），agent 加入時釘選它的指紋，儲存的機密都經過加密。管理員可以從主控台把金鑰和 CA 下載成一個用通關密語加密的備份檔（1.4.2）。1.4.5 起，閘道也以 TLS 連每個副本，憑證由這個 CA 替那台機器簽發（金鑰絕不離開那台機器）。
 - **雙重驗證（1.6.0）。** 每個人都可以在「我的帳號」加入驗證器 App（Google Authenticator、Microsoft Authenticator、1Password、Aegis 等），之後登入時還要輸入它顯示的 6 位數驗證碼；手機遺失時可以用 10 組只能用一次的備用碼。管理員可以要求管理員或所有人都必須開啟，並給一段寬限期，過了之後就只能先加入驗證器；API 金鑰照常運作。管理員看得到誰開啟了，設定健康檢查會列出還沒開啟的管理員，對方的手機和備用碼都不見時，管理員也可以替他重設；擁有者則可以在伺服器主機上用 `forgeyard users reset-mfa` 找回登入的路。
 - **單一登入（1.6.0）。** 除了密碼之外，大家也可以透過你的 OpenID Connect 身分提供者（Keycloak、Authentik、Microsoft Entra ID、Google）登入。帳號是依身分提供者的簽發者和主體找到的，絕不依電子郵件；新的人會等管理員核准，或來自允許網域時直接拿到帳號；現有的帳號由本人連結；可以用一個宣告決定角色。雙重驗證由身分提供者負責。API 金鑰會一直有效，直到管理員停用該帳號。
+- **團隊（1.6.1）。** 團隊共用 API 金鑰、部署和每月的雲端預算。團隊金鑰屬於團隊：它的請求算在團隊上，建立它的人離開後仍然可以使用。團隊的管理者不必是操作員，也可以加入成員、建立團隊的金鑰、查看團隊的用量，並停止、啟動和變更團隊的部署。沒有團隊時，金鑰和部署都和以前一樣運作（[做法](docs/guide/zh-TW/how-to.md#share-models-with-a-team)）。
+- **GPU 時數（1.6.1）。** 每個部署、團隊、機器和 GPU 型號占用了多少 GPU 時間，從推論引擎啟動起算，到釋出顯示卡為止（下載和休眠期間不計算），旁邊附上忙碌比例。共用的顯示卡依保留量占該卡的比例計算。可以在 **用量** → **GPU 時數**、部署的頁面和 `/metrics` 查看（[做法](docs/guide/zh-TW/how-to.md#see-who-holds-the-gpus)）。
 - **沒有網路的機器。** 用檔案帶過去的推論引擎映像檔，就能照原樣執行內建的 recipe；agent 執行前會先核對載入的映像檔是不是釘選的那一個。放置副本時，會優先選已經有模型和推論引擎的機器，避開連不到 Hugging Face、GitHub 或映像檔 registry 的機器，並把卡在這種下載上的副本移到連得到的機器。
 
 ## 1.6 的新功能
 
 1.6.0 加入**雙重驗證**和**單一登入**。每個人都可以在 **我的帳號** 加入驗證器 App，之後登入時還要輸入它顯示的 6 位數驗證碼；手機遺失時可以用 10 組備用碼登入。管理員可以要求管理員或所有人都必須開啟，並給一段寬限期；API 金鑰不受影響（[作法](docs/guide/zh-TW/how-to.md#turn-on-two-factor-sign-in)）。除了密碼之外，大家也可以透過一個 OpenID Connect 身分提供者（Keycloak、Authentik、Entra ID、Google）登入：新的人預設要等管理員核准，現有的帳號由本人連結，也可以用一個宣告決定角色（[作法](docs/guide/zh-TW/how-to.md#sign-in-with-single-sign-on-oidc)）。啟動時會執行兩個資料庫遷移；從原始碼執行的伺服器需要 `uv sync --extra server`，agent 不必更新（[版本說明](CHANGELOG.md#160--2026-11-26)（英文））。
+
+1.6.1 加入**團隊**和 **GPU 時數**，兩者都屬於社群版。團隊共用 API 金鑰、部署和每月的雲端預算；團隊的管理者不必是操作員，也能管理團隊的部署，團隊金鑰在建立它的人離開後仍然有效（[作法](docs/guide/zh-TW/how-to.md#share-models-with-a-team)）。**用量** → **GPU 時數** 會顯示每個部署、團隊、機器和 GPU 型號占用了多少 GPU 時間，從第一次啟動 1.6.1 開始計算（[作法](docs/guide/zh-TW/how-to.md#see-who-holds-the-gpus)）。啟動時會執行兩個資料庫遷移；沒有建立團隊就什麼都不會變，agent 也不必更新（[版本說明](CHANGELOG.md#161--2026-11-27)（英文））。
 
 ## 1.5 的新功能
 
@@ -81,7 +85,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.0
+  docker.io/tonyhuang1101/forgeyard:1.6.1
 sudo docker logs forgeyard
 ```
 
@@ -124,7 +128,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.0
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.1
 ```
 
 加入權杖只能用一次，而且 15 分鐘內有效。AMD、純 CPU 與 Windows 機器：

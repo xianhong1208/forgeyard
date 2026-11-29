@@ -608,6 +608,57 @@ The **owner** is the first account. It is always an admin and cannot be demoted,
 deleted, so nobody can lock administration out. New people get a one-time link to set their own
 password; self-registration is off unless `REGISTRATION=approval`.
 
+## Teams
+
+A **team** (1.6.1) is a group of people who share API keys, deployments and a monthly cloud budget. Teams are flat:
+no team inside another, and one install is one organisation. An install has no team until an admin makes one, and
+then nothing changes for keys, deployments or usage that have no team.
+
+| Team role | Can |
+|---|---|
+| `member` | see the team's page, its members and its deployments |
+| `manager` | what a member can; add people as members and remove members; make, change and revoke the team's API keys; see the team's usage; stop, start and change the team's deployments (not the engine, its extra arguments or the team) |
+
+A team role is a second layer next to the install-wide [role](#roles). Admins do everything for every team, and only
+admins make, rename and delete teams, choose managers and set a team's cloud budget. Admins and operators keep their
+rights on every deployment; an operator chooses a deployment's team when deploying or on its **Change** page.
+
+- **Team keys.** A key made for a team belongs to the team, not to the person who made it. It keeps working when
+  that person is disabled or deleted, and stops when it is revoked. Its team is fixed when it is made: to move a
+  key, make a new one.
+- **Usage.** A request counts to the team of the key that made it. Personal keys and the Playground count to no
+  team. **Usage** has a *Team* split (admins), and a team's managers see the team's usage.
+- **Budget.** A team's monthly cloud budget is reserved and alerted like the others ([Cost and
+  budgets](#cost-and-budgets)): a team key's cloud requests count to the key's budget and the team's, never to a
+  person's.
+- **Deleting a team** is refused while one of its keys still works (`409 team_has_keys`) or a deployment belongs to it
+  (`409 team_has_deployments`). Its revoked keys go with it; usage rows keep its id.
+
+## GPU hours
+
+**GPU hours** (1.6.1) say how much GPU time each deployment held: what its replicas took from the cards, whether they
+answered one request or a thousand. Nobody else can use a card (or the part of it) a replica holds, so this is what a
+deployment costs the machines. **Usage** → **GPU hours** shows them by deployment, team, machine and GPU model, and a
+deployment's page shows its GPU hours and busy share this month.
+
+- **When it counts.** From the moment a replica's engine starts until its cards are free again. Not while the replica
+  downloads its model, engine or image (on a slow network that can take hours), not once someone stops it, and not
+  while its deployment is asleep: a model that sleeps when idle stops counting. Every 5 seconds the server adds the
+  time since its last count, so a start or a stop can be off by up to 5 seconds.
+- **How much.** A card a replica holds alone counts 1 per hour; a replica on two cards counts 2. A shared card counts
+  the reservation's share of the card's memory: 20 GiB of an 80 GiB card is 0.25 per hour. A CPU replica holds no
+  GPU: its reserved RAM × hours (GiB·h) is shown instead.
+- **Busy share.** Of that GPU time, the part when at least one request was in flight through this server. A deployment
+  that holds a card and is rarely busy is a candidate for [sleeping when idle](#sleep-when-idle).
+- **Per GPU model.** An A100 hour and a Radeon APU hour are not the same thing, so the hours are kept per GPU model and
+  are not converted into each other.
+- **What it is not.** Not utilisation (how hard the card worked), not the card's power, and not a limit: in the
+  community edition GPU hours are shown, never enforced. They count only while the server runs: **when the server is
+  down nothing is counted**, even if the replicas keep running on their machines. The Usage page says since when this
+  server has been counting. Days are UTC days, months UTC calendar months, as for budgets.
+- **Teams.** A team's deployment counts to the team. Moved to another team, its hours from then on count to the new
+  one. A team's managers see their team's GPU hours; admins and operators see every deployment's.
+
 ## Sign-in and sessions
 
 - Passwords have at least 12 characters, and common passwords are refused. Repeated failed sign-ins
