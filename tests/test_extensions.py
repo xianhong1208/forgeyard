@@ -16,12 +16,15 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import inspect, text
 
-from forgeyard import __version__, extensions
-from forgeyard.db import get_engine, new_session, utcnow
+from sqlalchemy import select
+
+from forgeyard import __version__, audit, exports, extensions
+from forgeyard.db import AuditEvent, RequestLog, ServerSetting, as_utc, get_engine, new_session, utcnow
+from forgeyard.gateway import requestlog
 from forgeyard.gateway.usage import recorder
 from forgeyard.machines.hub import hub
 from forgeyard.workloads import placement
-from tests.conftest import SETUP_TOKEN, OWNER, make_client
+from tests.conftest import PG_URL, SETUP_TOKEN, OWNER, make_client
 from tests.fixtures import ext_sample
 from tests.gateway_helpers import api_client, new_key
 from tests.test_autoscale import Run, auto, no_background_scaler  # noqa: F401  (the fixture)
@@ -31,6 +34,7 @@ from tests.test_placement_fetch import DNS, report, set_node
 from tests.test_scheduler import MODELS, deploy, seed_catalog
 from tests.test_video_generation import make, vid  # noqa: F401  (the fixture)
 from tests.test_wake import _api, sleepy
+from tests.waits import wait_until
 from tests.workload_helpers import make_node
 
 GIB = 1024**3
@@ -540,3 +544,170 @@ def test_fy_ext_020_a_move_to_another_team_that_an_extension_refuses_is_not_appl
     r = c.patch(path, json={"team": "blue"})
     assert r.status_code == 200, r.text
     assert c.get(path).json()["deployment"]["team"]["name"] == "blue"
+
+
+# ------------------------------------------------------------------ reading the logs (1.6.3, #40)
+def _notes() -> list[str]:
+    with get_engine().connect() as conn:
+        return [r[0] for r in conn.execute(text("SELECT text FROM ext_sample_notes ORDER BY id"))]
+
+
+def _audit(*rows) -> None:
+    """Audit events with the ids and ages (seconds) given, as (id, age)."""
+    db = new_session()
+    try:
+        for row_id, age in rows:
+            db.add(AuditEvent(id=row_id, at=utcnow() - timedelta(seconds=age), action="sample.test", detail={}))
+        db.commit()
+    finally:
+        db.close()
+
+
+def _read_audit(after_id=0, **kw):
+    db = new_session()
+    try:
+        return audit.rows_after(db, after_id, **kw)
+    finally:
+        db.close()
+
+
+def test_fy_ext_021_a_background_job_runs_again_and_again_in_its_own_session(sample, caplog):
+    """FY-EXT-021: an extension's job runs every few seconds while the server runs, in a session of its own that is
+    committed (what it wrote is there); a run that raises is logged and the job runs again."""
+    sample.RAISE.add("background")
+    sample.EXPORTING.add("on")
+    with caplog.at_level(logging.ERROR, logger="forgeyard"):
+        with make_client():
+            wait_until(lambda: len(_notes()) >= 2, "two runs that stored a note")
+        assert any("background job" in m and "export_job" in m for m in caplog.messages)
+    assert _notes()[:2] == ["run 2", "run 3"]   # run 1 raised and stored nothing
+
+
+def test_fy_ext_022_the_job_reads_both_logs_as_export_events(sample, gw):  # noqa: F811
+    """FY-EXT-022: through the read helpers the job gets every request-log row once, in order, as an export event:
+    schema 1, stream, an id "<install id>:<stream>:<row id>" that stays the same, and the row as stored (export_row:
+    every column, the request log's own `stream` column too; the time as UTC with a Z); and the audit log's events the
+    same way."""
+    for _ in range(3):
+        assert chat(gw.api).status_code == 200
+    requestlog.write()
+    sample.EXPORTING.add("on")
+    def requests():
+        got = [e for e in sample.EXPORTED if e["stream"] == "requests"]
+        return got if len(got) >= 3 else None
+
+    got = wait_until(requests, "three request events")
+    db = new_session()
+    try:
+        stored_rows = list(db.scalars(select(RequestLog).order_by(RequestLog.id)).all())
+        install = db.get(ServerSetting, exports.INSTALL_KEY).value["value"]
+    finally:
+        db.close()
+    assert len(install) == 32 and len(stored_rows) == 3
+    assert [e["row"]["row_id"] for e in got] == [r.id for r in stored_rows]   # each once, in order
+    for e, r in zip(got, stored_rows):
+        assert set(e) == {"schema", "stream", "id", "row"} and e["schema"] == 1
+        assert e["id"] == f"{install}:requests:{r.id}"
+        row = e["row"]
+        assert set(row) == {"row_id", *requestlog.COLUMNS}
+        assert row["request_id"] == r.request_id and row["status"] == 200 and row["model"] == "chat"
+        assert row["stream"] is False and row["at"] == as_utc(r.at).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    db = new_session()
+    try:   # the cursor moves on: each row once, then nothing
+        first = requestlog.rows_after(db, 0, 2)
+        second = requestlog.rows_after(db, first.cursor, 2)
+        assert [e["row"]["row_id"] for e in first.rows + second.rows] == [r.id for r in stored_rows]
+        assert requestlog.rows_after(db, second.cursor).rows == [] and second.cursor == stored_rows[-1].id
+    finally:
+        db.close()
+    audit_events = wait_until(lambda: [e for e in sample.EXPORTED if e["stream"] == "audit"], "audit events")
+    first = audit_events[0]
+    assert first["id"] == f"{install}:audit:{first['row']['row_id']}"
+    assert set(first["row"]) == {"row_id", "at", "action", "actor_id", "actor_name", "target", "ip", "detail"}
+    assert len({e["id"] for e in audit_events}) == len(audit_events)   # each once
+
+
+def test_fy_ext_023_a_retention_floor_keeps_rows_until_the_hard_cap(sample, client, caplog):
+    """FY-EXT-023: past the retention, rows from the extension's floor up survive a prune and the ones below it go;
+    rows more than the hard cap past the retention go even above the floor, and the log says how many; a floor that
+    raises keeps every row (but the hard cap still applies); no floor (None) prunes by age only."""
+    from tests.test_request_log import _old_rows
+
+    now = utcnow()
+    days = requestlog.current.value.retention_days
+    past_cap = now - timedelta(days=days + requestlog.HARD_CAP_DAYS + 1)
+    _old_rows(3, past_cap)                                    # ids 1-3: past the hard cap
+    _old_rows(4, now - timedelta(days=days + 1))              # ids 4-7: past the retention
+    _old_rows(2, now - timedelta(days=1))                     # ids 8-9: inside it
+
+    def ids() -> list[int]:
+        db = new_session()
+        try:
+            return list(db.scalars(select(RequestLog.id).order_by(RequestLog.id)).all())
+        finally:
+            db.close()
+
+    sample.FLOOR["requests"] = 2
+    with caplog.at_level(logging.WARNING, logger="forgeyard"):
+        assert requestlog.prune(now, pause=0) == 3        # 1 below the floor; 2 and 3 past the hard cap
+    assert ids() == [4, 5, 6, 7, 8, 9]
+    assert any("2 rows from id 2" in m for m in caplog.messages)
+    sample.FLOOR["requests"] = 6
+    extensions.registry.retention_floor(lambda db, stream: 8)   # a second floor: the lowest one counts
+    assert requestlog.prune(now, pause=0) == 2 and ids() == [6, 7, 8, 9]
+    extensions.registry.retention_floors.pop()
+    sample.RAISE.add("retention_floor")
+    _old_rows(1, past_cap)                                    # id 10
+    assert requestlog.prune(now, pause=0) == 1 and ids() == [6, 7, 8, 9]
+    sample.RAISE.clear()
+    sample.FLOOR.clear()                                      # the hook answers None: by age only
+    assert requestlog.prune(now, pause=0) == 2 and ids() == [8, 9]
+
+
+def test_fy_ext_024_audit_rows_that_commit_late_are_read_after_all(no_extension, client, monkeypatch):
+    """FY-EXT-024: audit.rows_after answers events in id order up to the horizon; an id it skipped comes back in
+    `missing`, and once that event commits it is answered by the next call that rechecks it; an id whose next event is
+    older than the recheck window is given up (also one waited for since an earlier call); at most `limit` events;
+    at most MAX_MISSING ids waited for (the newest); a recheck id above the cursor is not answered twice."""
+    _audit((1, 120), (2, 110), (4, 100), (5, 5))       # 3 not committed yet, 5 younger than the horizon
+    page = _read_audit(0, horizon_s=30)
+    assert [e["row"]["row_id"] for e in page.rows] == [1, 2, 4] and page.cursor == 4 and page.missing == (3,)
+    assert _read_audit(page.cursor, horizon_s=30, recheck=page.missing).rows == []   # 3 still missing, 5 too young
+    _audit((3, 115))                                   # 3 commits after 4
+    later = _read_audit(page.cursor, horizon_s=0, recheck=page.missing)
+    assert [e["row"]["row_id"] for e in later.rows] == [3, 5] and later.cursor == 5 and later.missing == ()
+    # A gap whose next event is older than the recheck window: a rolled-back transaction, given up.
+    _audit((6, audit.RECHECK_SECONDS + 60), (8, audit.RECHECK_SECONDS + 50))
+    page = _read_audit(5, horizon_s=0, recheck=(6,))   # an id above the cursor is answered once, as a new row
+    assert [e["row"]["row_id"] for e in page.rows] == [6, 8] and page.missing == ()
+    assert [e["row"]["row_id"] for e in _read_audit(0, horizon_s=0, limit=2).rows] == [1, 2]
+    page = _read_audit(8, horizon_s=0, recheck=(3, 7))
+    assert [e["row"]["row_id"] for e in page.rows] == [3] and page.cursor == 8 and page.missing == ()
+    monkeypatch.setattr(audit, "MAX_MISSING", 2)
+    _audit((13, 10))                                   # 9-12 skipped, its next event is recent
+    assert _read_audit(8, horizon_s=0).missing == (11, 12)
+    assert _read_audit(13, horizon_s=0, recheck=(1, 2, 7)).missing == ()   # 7: its next event is old, given up
+    _audit((15, 9), (17, 8), (19, 7))                 # three gaps of one id: still the newest two
+    assert _read_audit(13, horizon_s=0).missing == (16, 18)
+
+
+@pytest.mark.skipif(not PG_URL, reason="PostgreSQL only: SQLite writes one transaction at a time")
+def test_fy_ext_025_on_postgresql_a_lower_id_committed_after_a_higher_one_is_read(no_extension, client):
+    """FY-EXT-025: two real transactions: the first takes an id and commits after the second; a reader that already
+    moved past the second's id gets the first's event on its next call (with `recheck`), never losing it."""
+    first, second = new_session(), new_session()
+    try:
+        audit.record(first, "sample.first", actor_name="a")
+        first.flush()                                  # takes the lower id, not committed
+        audit.record(second, "sample.second", actor_name="b")
+        second.commit()
+        page = _read_audit(0, horizon_s=0)
+        assert [e["row"]["action"] for e in page.rows] == ["sample.second"] and len(page.missing) == 1
+        first.commit()
+    finally:
+        first.close()
+        second.close()
+    later = _read_audit(page.cursor, horizon_s=0, recheck=page.missing)
+    assert [e["row"]["action"] for e in later.rows] == ["sample.first"] and later.missing == ()
+    assert later.rows[0]["row"]["row_id"] < page.rows[0]["row"]["row_id"]
+

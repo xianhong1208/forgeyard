@@ -25,7 +25,12 @@ refused because of it.** Usage, budgets and quotas keep reading `usage_daily`, w
 One writer, one transaction at a time: ids grow in the order rows were written, on both databases.
 
 **Retention.** Rows older than `request_log.retention_days` (7 by default) are deleted every hour, at most SLICE rows
-per transaction, oldest ids first, so SQLite's write lock is never held for long.
+per transaction, oldest ids first, so SQLite's write lock is never held for long. An extension's retention floor
+(forgeyard/extensions.py) keeps the rows from its id up (an exporter's rows not delivered yet), but never longer than
+HARD_CAP_DAYS past the retention.
+
+**Reading** (the extension interface): `rows_after(db, after_id, limit)` answers the rows after a cursor as export
+events (forgeyard/exports.py); `export_row(row)` is the one serialiser of a row, for downloads and exports alike.
 
 **Settings** (`server_settings` rows, {"value": …}): `request_log.enabled` (on by default), `request_log.retention_days`,
 `request_log.ip` (off by default). The gateway reads a copy kept in memory, refreshed on every write and when an admin
@@ -45,10 +50,10 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Optional
 
-from sqlalchemy import delete, func, insert, select
+from sqlalchemy import and_, delete, func, insert, select
 from sqlalchemy.orm import Session as DbSession
 
-from forgeyard import metrics
+from forgeyard import exports, extensions, metrics
 from forgeyard.db import RequestLog, ServerSetting, new_session, utcnow
 
 log = logging.getLogger("forgeyard")
@@ -61,6 +66,7 @@ PRUNE_SECONDS = 3600.0      # how often old rows are deleted
 PRUNE_FIRST = 60.0          # the first prune after a start
 DEFAULT_RETENTION_DAYS = 7
 MAX_RETENTION_DAYS = 365
+HARD_CAP_DAYS = 30          # how long past the retention an extension's retention floor can keep rows
 
 ENABLED_KEY = "request_log.enabled"
 RETENTION_KEY = "request_log.retention_days"
@@ -395,19 +401,18 @@ def write_and_refresh() -> int:
             log.exception("Reading the request log settings failed")
 
 
-def prune(now: Optional[datetime] = None, *, slice_rows: int = SLICE, pause: float = SLICE_PAUSE) -> int:
-    """Delete rows older than the retention, oldest ids first, at most `slice_rows` per transaction. Returns how many."""
-    cutoff = (now or utcnow()) - timedelta(days=current.value.retention_days)
+def _delete_slices(where, slice_rows: int, pause: float) -> int:
+    """Delete the rows `where` matches, oldest ids first, at most `slice_rows` per transaction."""
     deleted = 0
     while True:
         with _write_lock:
             db = new_session()
             try:
-                ids = select(RequestLog.id).where(RequestLog.at < cutoff).order_by(RequestLog.id).limit(slice_rows)
+                ids = select(RequestLog.id).where(where).order_by(RequestLog.id).limit(slice_rows)
                 hi = db.scalar(select(func.max(ids.subquery().c.id)))
                 if hi is None:
                     break
-                n = db.execute(delete(RequestLog).where(RequestLog.id <= hi, RequestLog.at < cutoff)).rowcount
+                n = db.execute(delete(RequestLog).where(RequestLog.id <= hi, where)).rowcount
                 db.commit()
             except Exception:
                 db.rollback()
@@ -418,8 +423,35 @@ def prune(now: Optional[datetime] = None, *, slice_rows: int = SLICE, pause: flo
         if n < slice_rows:
             break
         time.sleep(pause)
+    return deleted
+
+
+def _floor() -> Optional[int]:
+    db = new_session()
+    try:
+        return extensions.registry.lowest_floor(db, exports.REQUESTS)
+    finally:
+        db.close()
+
+
+def prune(now: Optional[datetime] = None, *, slice_rows: int = SLICE, pause: float = SLICE_PAUSE) -> int:
+    """Delete rows older than the retention, oldest ids first, at most `slice_rows` per transaction. Returns how many.
+    An extension's retention floor keeps the rows from its id up, until they are HARD_CAP_DAYS past the retention."""
+    now = now or utcnow()
+    days = current.value.retention_days
+    cutoff = now - timedelta(days=days)
+    floor = _floor()
+    if floor is None:
+        deleted = _delete_slices(RequestLog.at < cutoff, slice_rows, pause)
+    else:
+        deleted = _delete_slices(and_(RequestLog.at < cutoff, RequestLog.id < floor), slice_rows, pause)
+        capped = _delete_slices(RequestLog.at < cutoff - timedelta(days=HARD_CAP_DAYS), slice_rows, pause)
+        if capped:
+            log.warning("The request log: %s rows from id %s that an extension still needed to keep were more than %s "
+                        "days past the retention and were deleted.", capped, floor, HARD_CAP_DAYS)
+        deleted += capped
     if deleted:
-        log.info("The request log: %s rows older than %s days deleted.", deleted, current.value.retention_days)
+        log.info("The request log: %s rows older than %s days deleted.", deleted, days)
     return deleted
 
 
@@ -431,6 +463,28 @@ async def prune_forever() -> None:
         except Exception:
             log.exception("Pruning the request log failed; trying again in an hour")
         await asyncio.sleep(PRUNE_SECONDS)
+
+
+# ------------------------------------------------------------------ reading (part of the extension interface)
+def export_row(row: RequestLog) -> dict:
+    """A row's fields as a download and an export carry them: every column, the row's id as `row_id`, the time as
+    exports.stamp writes it. Includes the client address (`ip`, null unless an admin turned it on): drop it before
+    showing a row to someone who is not an admin."""
+    out = {"row_id": row.id}
+    for c in COLUMNS:
+        out[c] = getattr(row, c)
+    out["at"] = exports.stamp(row.at)
+    return out
+
+
+def rows_after(db: DbSession, after_id: int, limit: int = 500) -> exports.Page:
+    """The rows after `after_id`, oldest first, at most `limit`, as export events. Ids grow in the order rows were
+    committed (one writer), so a reader that moves its cursor to `Page.cursor` never misses one."""
+    found = db.scalars(select(RequestLog).where(RequestLog.id > after_id).order_by(RequestLog.id).limit(limit)).all()
+    if not found:
+        return exports.Page([], after_id)
+    install = exports.install_id(db)
+    return exports.Page([exports.event(install, exports.REQUESTS, export_row(r)) for r in found], found[-1].id)
 
 
 def reset() -> None:

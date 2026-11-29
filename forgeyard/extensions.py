@@ -23,6 +23,8 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `features(names)` | GET /api/info `features`: which pages the console shows | [] |
 | `audit_actions(prefixes)` | GET /api/info `audit_actions`: the audit page's action filter | [] |
 | `switch_policy(fn(db, deployment, recipe) -> None or (code, text))` | changing a deployment's engine version | allowed |
+| `background(fn(db), seconds)` (1.6.3) | the app's lifespan: one task per job, every `seconds` (the first run `seconds` after the start), each run in a worker thread with its own session (committed when `fn` returns, rolled back when it raises); a run that raises is logged and the job runs again next time | no job |
+| `retention_floor(fn(db, stream) -> None or int)` (1.6.3) | the request log's hourly prune (`stream` "requests"): rows with an id at or above the lowest floor are kept until they are HARD_CAP_DAYS past the retention | prune by age only |
 
 A gateway check's optional 4th element (1.6.2), a dict, adds fields to the error body next to `message`, `type`,
 `param` and `code` (as a budget's refusal carries its numbers), e.g. `{"resets_at": "2026-12-01T00:00:00Z"}`; it
@@ -55,11 +57,29 @@ The machine filter gets the same `ctx` (with `team_id`).
 enforces GPU-hour quotas (at placement, through `placement_check`) reads this month's GPU time of a team with
 `forgeyard.workloads.gpu_hours.month_total(db, team_id=…)["gpu_ms"]`, from the database, at most one write (5 s) behind.
 
+**Reading the logs** (1.6.3, #40): an exporter or a checkpoint writer reads rows by cursor, never through a hook (rows
+are in the database within 5 seconds; an in-memory observer would lose a batch on a crash). The read helpers are part
+of this interface:
+
+- `forgeyard.gateway.requestlog.rows_after(db, after_id, limit)` and
+  `forgeyard.audit.rows_after(db, after_id, limit, horizon_s, recheck)` answer a `forgeyard.exports.Page`: `rows`,
+  the export events of the rows after `after_id` in the order to send them; `cursor`, the `after_id` of the next call;
+  `missing`, the audit ids below the cursor not seen yet, to pass back as `recheck` (the audit log is written in its
+  callers' transactions, so on PostgreSQL a lower id can commit after a higher one; the request log has one writer
+  and never has any).
+- An export event is `{"schema": 1, "stream": "requests" | "audit", "id": "<install id>:<stream>:<row id>", "row":
+  {...}}` (forgeyard/exports.py); `row` is `requestlog.export_row(row)` or `audit.export_row(event)`, the same fields a
+  download has, and `id` is stable, for a receiver to drop duplicates by.
+- A retention floor of `n` keeps request-log rows with ids from `n` up; a floor that raises keeps every row, both
+  only until HARD_CAP_DAYS past the retention, when the oldest go anyway (the prune logs how many of them a floor
+  still asked for). The audit log is kept forever and never pruned.
+
 Community code never checks a licence; it only asks the registry.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from importlib.metadata import EntryPoint, entry_points
@@ -112,6 +132,8 @@ class Registry:
     feature_names: list[str] = field(default_factory=list)
     audit_prefixes: list[str] = field(default_factory=list)
     switch_policies: list[Callable] = field(default_factory=list)
+    background_jobs: list[tuple[Callable, float]] = field(default_factory=list)
+    retention_floors: list[Callable] = field(default_factory=list)
 
     def reset(self) -> None:
         self.__init__()
@@ -147,6 +169,12 @@ class Registry:
     def switch_policy(self, fn: Callable) -> None:
         self.switch_policies.append(fn)
 
+    def background(self, fn: Callable, seconds: float) -> None:
+        self.background_jobs.append((fn, float(seconds)))
+
+    def retention_floor(self, fn: Callable) -> None:
+        self.retention_floors.append(fn)
+
     # ---------------------------------------------------------------- what community code asks
     def allowed_nodes(self, db, ctx, nodes: list) -> list:
         for fn in self.placement_filters:
@@ -180,6 +208,19 @@ class Registry:
             except Exception:
                 log.exception("Extension usage observer %s failed", _name(fn))
 
+    def lowest_floor(self, db, stream: str) -> Optional[int]:
+        """The lowest id a retention floor asks to keep (None: no floor; 0 when a floor raised: keep every row)."""
+        floors = []
+        for fn in self.retention_floors:
+            try:
+                floor = fn(db, stream)
+            except Exception:
+                log.exception("Extension retention floor %s failed; keeping every %s row", _name(fn), stream)
+                floor = 0
+            if floor is not None:
+                floors.append(int(floor))
+        return min(floors) if floors else None
+
     def _first(self, fns: list[Callable], what: str, *args) -> Optional[tuple]:
         for fn in fns:
             try:
@@ -197,6 +238,30 @@ def _name(fn: Callable) -> str:
 
 
 registry = Registry()
+
+
+def _run_once(fn: Callable) -> None:
+    from forgeyard.db import new_session
+
+    db = new_session()
+    try:
+        fn(db)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+async def run_background(fn: Callable, seconds: float) -> None:
+    """One extension job, every `seconds`, in a worker thread with its own session, until the server stops."""
+    while True:
+        await asyncio.sleep(seconds)
+        try:
+            await asyncio.to_thread(_run_once, fn)
+        except Exception:
+            log.exception("Extension background job %s failed; it runs again in %s s", _name(fn), seconds)
 
 
 def discover() -> list[EntryPoint]:
