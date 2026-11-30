@@ -32,6 +32,15 @@ Groups, in the order they run (`--only` and `--skip` take comma-separated names)
              may not spill, local only (route and header), the cloud maximum, cost, budgets (key,
              person, provider) and their 80% / 100% alerts. Exactly one request reaches the
              provider (CLOUD_PROMPT); everything changed on it is put back
+  requests   the request log (1.6.3): the X-Request-Id of a local chat, a streamed one, an unknown model (404), a key
+             over its rpm (429), a key that does not exist (401), the Playground, a person's own key, a team key and
+             the cloud group's spill leads to a row with what the client saw (status, error code, tokens, deployment,
+             machine, target, tier, spill reason, stream, key, team, person); a canary sent in the prompts, the `user`
+             field and a header is in no row, neither download and none of --canary-files; who sees which rows (a plain
+             user their own, a team's manager the team's, a member 403, admins everyone's; 404 for another person's
+             id); the CSV and JSON-lines downloads agree field for field and are audited with their row counts; the
+             retention shown; the log turned off for about 10 seconds (everyone's requests in that time have no row)
+             and on again; its settings put back
   tts        text to speech (1.3, scripts/accept_tts.py's checks): Qwen3-TTS 0.6B on vLLM-Omni on the GPU
              machine and Chatterbox Turbo GGUF on llama.cpp on the CPU machine: the SDK's speech calls,
              every format, streaming, voices, voice cloning refused, the input cap, usage (characters and
@@ -130,6 +139,7 @@ from __future__ import annotations
 import argparse
 import base64
 import collections
+import csv
 import getpass
 import hashlib
 import http.cookiejar
@@ -219,7 +229,7 @@ CONSOLE_PAGES = [
     ("/start", None), ("/machines", "Machines"),
     ("/serving", "Serving"), ("/serving/deploy", "Deploy a model"), ("/models", "Models"), ("/models/engines", "Models"),
     ("/cloud", "Cloud"),
-    ("/playground", "Playground"), ("/keys", "API keys"), ("/usage", "Usage"), ("/account", None),
+    ("/playground", "Playground"), ("/keys", "API keys"), ("/usage", "Usage"), ("/requests", "Requests"), ("/account", None),
     ("/users", "Users"), ("/audit", "Audit log"), ("/trust", "Trust this server"), ("/guide/en/how-to", "How-to"),
 ]
 ADMIN_PAGES = ("/cloud", "/users", "/audit")
@@ -481,6 +491,9 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
                     "another given machine whose agent loads images)")
     ap.add_argument("--cloud-provider", help="an existing provider: the cloud group runs only with it")
     ap.add_argument("--cloud-model", help="its model to use (default: its first chat model)")
+    ap.add_argument("--canary-files", help="the requests group looks for its canary in these files too (comma-separated):"
+                    " the server's SQLite database, its -wal file and the server's log, when the script runs on the "
+                    "server's computer")
     ap.add_argument("--only", help="run only these groups (comma-separated)")
     ap.add_argument("--skip", help="run every group but these")
     ap.add_argument("--timeout", type=float, default=2400, help="seconds a deployment may take to be ready")
@@ -715,6 +728,7 @@ class Run:
         self.models_done = False
         self.cloud_calls = 0
         self.cloud_ok = False
+        self.spill: Optional[dict] = None         # the cloud group's one request to the provider (the requests group)
         self.password = ""
         self._user: Optional[dict] = None
 
@@ -774,26 +788,31 @@ class Run:
 
     def user(self) -> dict:
         """The run's throwaway account (role user), signed in: {"id", "name", "password", "client"}."""
-        if self._user is not None:
-            return self._user
-        name = self.name("user")
+        if self._user is None:
+            self._user = self.new_user("user")
+        return self._user
+
+    def new_user(self, what: str) -> dict:
+        """Another throwaway account accept-<run>-<what> (role user), signed in, removed at the end like user()."""
+        name = self.name(what)
         created = self.admin.ok("POST", "/api/users", {"username": name, "role": "user"})
         uid = created["user"]["id"]
-        self.cleanup.add(f"user {name}", self._delete_user, uid)
+        who = {"id": uid, "name": name}
+        self.cleanup.add(f"user {name}", self._delete_user, uid, who)
         token = created["set_password_url"].split("#token=", 1)[1]
         password = "Fy" + secrets.token_urlsafe(18) + "-9"
         anon = Client(self.args.server, self.tls)
         anon.ok("POST", "/api/auth/password-link", {"token": token, "password": password})
         client = Client(self.args.server, self.tls)
         client.login(name, password)
-        self._user = {"id": uid, "name": name, "password": password, "client": client}
-        return self._user
+        who.update(password=password, client=client)
+        return who
 
-    def _delete_user(self, uid: int) -> None:
-        if self._user and self._user.get("client"):
-            for k in (self._user["client"].ok("GET", "/api/keys").get("keys") or []):
+    def _delete_user(self, uid: int, who: Optional[dict] = None) -> None:
+        if who and who.get("client"):
+            for k in (who["client"].ok("GET", "/api/keys").get("keys") or []):
                 if k["status"] == "active":
-                    self._user["client"].request("DELETE", f"/api/keys/{k['id']}")
+                    who["client"].request("DELETE", f"/api/keys/{k['id']}")
         r = self.admin.request("DELETE", f"/api/users/{uid}")
         if r.status not in (200, 404):
             raise Fail(f"{r.status} {r.code()}")
@@ -1795,6 +1814,7 @@ def group_cloud(run: Run) -> None:
               + (f"{str(((r.data or {}).get('choices') or [{}])[0].get('message', {}).get('content'))[:40]!r}"
                  if r.status == 200 else f"{r.code()}: {why(r)}"))
     run.cloud_ok = r.status == 200
+    run.spill = {"resp": r, "key": k_on, "provider": p, "provider_model": pm, "priced": priced}
     time.sleep(1)
     rows = [x for x in c.ok("GET", "/api/usage?days=1&group=key&everyone=true")["rows"] if x["name"].startswith(k_on["api_key"]["name"] + " ")]
     row = rows[0] if rows else {}
@@ -1923,6 +1943,398 @@ def budgets(run: Run, p: dict, pm: dict, priced: bool, k_on: dict, cloud_name: s
               f"{r.status} {r.code()}, header {r.headers.get('x-forgeyard-budget-exhausted')}")
     run.check(f"{p['name']}'s budget is back to what it was ({old})", back and now_budget.get("budget_micros") == old,
               f"now {now_budget.get('budget_micros')}")
+
+
+# ------------------------------------------------------------------ group: requests (1.6.3)
+# The request log (#40): a row per gateway request, metadata only. The answers' X-Request-Id lead to rows whose
+# fields are what the client saw; a canary sent in a prompt, the `user` field and a header is nowhere the server
+# keeps or shows; who sees which rows; the two downloads; the settings.
+REQUEST_ID = re.compile(r"^[0-7][0-9A-HJKMNP-TV-Z]{25}$")   # a ULID, as forgeyard/gateway/requestlog.new_id makes them
+ROW_WAIT = 30.0           # the server writes rows every 5 s
+CANARY_HEADER = "X-Accept-Canary"
+CSV_FORMULA = ("=", "+", "-", "@", "\t", "\r")   # what a download's CSV guards with a leading ' (the guide)
+
+
+def new_canary() -> str:
+    """A string no server could hold by chance: if it shows up anywhere, a request's content was kept."""
+    return "fycanary" + secrets.token_hex(12)
+
+
+def canary_hits(canary: str, sources: dict) -> list[str]:
+    """The names of the sources (name -> text or bytes) that hold the canary."""
+    needle = canary.encode()
+    return [n for n, v in sources.items() if needle in (v if isinstance(v, bytes) else str(v).encode())]
+
+
+def row_view(row: dict) -> dict:
+    """A GET /api/requests row with the ids of what it names in place of the objects."""
+    def ref(k):
+        return (row.get(k) or {}).get("id")
+    return {**{k: row.get(k) for k in ("request_id", "source", "endpoint", "model", "status", "error_code", "stream",
+                                        "target", "target_name", "tier", "spilled", "prompt_tokens",
+                                        "completion_tokens", "reasoning_tokens")},
+            "key": ref("key"), "team": ref("team"), "user": ref("user"), "deployment": ref("deployment"),
+            "machine": ref("machine")}
+
+
+def row_mismatches(row: dict, want: dict) -> list[str]:
+    """Each field of `want` (row_view's names) that the row has otherwise: "status 404 (the answer: 200)"."""
+    view = row_view(row)
+    return [f"{k} {view.get(k)!r} (the answer: {v!r})" for k, v in want.items() if view.get(k) != v]
+
+
+def csv_cell(v) -> str:
+    """A value as the download's CSV writes it (the guide: empty for null, true/false, a ' before a formula)."""
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, str) and v.startswith(CSV_FORMULA):
+        return "'" + v
+    return str(v)
+
+
+def download_differences(csv_text: str, jsonl_text: str) -> list[str]:
+    """Where a CSV and a JSON-lines download of the same filter differ: rows, columns, any cell (at most 10)."""
+    table = list(csv.reader(io.StringIO(csv_text)))
+    if not table:
+        return ["the CSV has no header row"]
+    header, body = table[0], table[1:]
+    objs = [json.loads(line) for line in jsonl_text.splitlines() if line.strip()]
+    out = [] if len(body) == len(objs) else [f"{len(body)} CSV rows, {len(objs)} JSON lines"]
+    for i, (cells, obj) in enumerate(zip(body, objs), 1):
+        if list(obj) != header:
+            out.append(f"row {i}: JSON fields {list(obj)}, CSV columns {header}")
+            continue
+        out += [f"row {i} {col}: CSV {cell!r}, JSON {obj[col]!r}" for col, cell in zip(header, cells)
+                if csv_cell(obj[col]) != cell]
+    return out[:10]
+
+
+def sse_usage(body: bytes) -> Optional[dict]:
+    """The usage of a streamed answer (its last chunk with usage), or None."""
+    usage = None
+    for line in body.decode("utf-8", "replace").splitlines():
+        data = line[5:].strip() if line.startswith("data:") else ""
+        if data and data != "[DONE]":
+            try:
+                d = json.loads(data)
+            except ValueError:
+                continue
+            if isinstance(d, dict) and d.get("usage"):
+                usage = d["usage"]
+    return usage
+
+
+def post_v1(run: Run, key: str, path: str, body: dict, headers: Optional[dict] = None) -> Resp:
+    return raw(run.args.server + "/v1/" + path, "POST", json.dumps(body).encode(),
+               {"Authorization": f"Bearer {key}", "Content-Type": "application/json", **(headers or {})}, run.tls, 300)
+
+
+def wait_row(client: Client, request_id: str, timeout: float = ROW_WAIT) -> Resp:
+    """GET /api/requests/<id> until it is found (rows are written every 5 s) or `timeout` passes."""
+    deadline = time.monotonic() + timeout
+    while True:
+        r = client.request("GET", f"/api/requests/{request_id}")
+        if r.status != 404 or time.monotonic() > deadline:
+            return r
+        time.sleep(1.5)
+
+
+def listed(client: Client, query: str) -> tuple[Resp, list[dict]]:
+    """GET /api/requests?<query> (at most 1,000 rows): the answer and its rows."""
+    r = client.request("GET", f"/api/requests?limit=1000&{query}")
+    return r, ((r.data or {}).get("requests") or []) if r.status == 200 else []
+
+
+def chat_body(model: str, text: str, **extra) -> dict:
+    return {"model": model, "max_tokens": 8, "messages": [{"role": "user", "content": text}], **NO_THINK, **extra}
+
+
+def answer_usage(r: Resp, streamed: bool = False) -> dict:
+    """The tokens of an answer as Forgeyard counts them (the guide, Cost and prices): as reported, and tokens that only
+    `total_tokens` counts (Gemini's thinking) added to the completion as reasoning."""
+    u = (sse_usage(r.body) if streamed else (r.data or {}).get("usage") if isinstance(r.data, dict) else None) or {}
+    prompt, completion = int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0)
+    reasoning = int((u.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0)
+    hidden = max(0, int(u.get("total_tokens") or 0) - prompt - completion)
+    return {"prompt_tokens": prompt, "completion_tokens": completion + hidden, "reasoning_tokens": reasoning + hidden}
+
+
+@group("requests", "the request log: rows match the answers, no content kept, who sees which rows, downloads, settings",
+       needs=("models",))
+def group_requests(run: Run) -> None:
+    from datetime import timedelta
+
+    c, a = run.admin, run.args
+    local_key = next((k for k in ("cpu", "chat") if k in run.deps), None)
+    if local_key is None:
+        run.skip("requests", "no local chat deployment is ready (see the models group)")
+        return
+    dep = run.deps[local_key]
+    model = dep["served_name"]
+    settings = c.ok("GET", "/api/requests/settings")["settings"]
+    if not settings["enabled"]:
+        c.ok("PUT", "/api/requests/settings", {"enabled": True})
+        run.cleanup.add("the request log off again", lambda: c.ok("PUT", "/api/requests/settings", {"enabled": False}))
+        log("  the request log was off: on for this group, off again at the end")
+    me = c.ok("GET", "/api/auth/me")["user"]
+    u = run.user()                       # a team manager, with a key of their own
+    member = run.new_user("member")      # a team member who is not a manager
+    team_name = run.name("team")
+    team = c.ok("POST", "/api/teams", {"name": team_name})["team"]
+    run.cleanup.add(f"team {team_name}", delete, c, f"/api/teams/{team_name}")
+    c.ok("PUT", f"/api/teams/{team_name}/members/{u['name']}", {"role": "manager"})
+    c.ok("PUT", f"/api/teams/{team_name}/members/{member['name']}", {"role": "member"})
+    k_admin = run.new_key("reqlog")
+    k_rpm = run.new_key("reqlog-rpm", rpm=1)
+    k_team = run.new_key("reqlog-team", team=team_name)
+    k_user = run.new_key("reqlog-mine", client=u["client"])
+    canary = new_canary()
+    said = f"Reply with one word. {canary}"
+    hdr = {CANARY_HEADER: canary}
+
+    def machine_of(r: Resp) -> Optional[int]:
+        # X-Forgeyard-Target: local:<deployment>#<replica ordinal>; the machine is that replica's.
+        ordinal = target_of(r.headers).rpartition("#")[2]
+        d = c.ok("GET", f"/api/deployments/{dep['id']}")["deployment"]
+        rep = next((x for x in d["workload"]["replica_list"] if str(x["ordinal"]) == ordinal), None)
+        return ((rep or {}).get("machine") or {}).get("id")
+
+    sent: list[tuple[str, Resp, Optional[dict], Client]] = []   # (what, answer, the row it must give, who sees it)
+    local = {"source": "api", "endpoint": "chat/completions", "model": model, "status": 200, "error_code": None,
+             "target": "local", "tier": 0, "spilled": None, "deployment": dep["id"], "team": None}
+
+    r = post_v1(run, k_admin["key"], "chat/completions", chat_body(model, said, user=canary), hdr)
+    tok = answer_usage(r)
+    sent.append(("a chat answered locally", r, {**local, "stream": False, **tok,
+                                                "key": k_admin["api_key"]["id"], "user": me["id"],
+                                                "machine": machine_of(r)}, c))
+    r = post_v1(run, k_admin["key"], "chat/completions",
+                chat_body(model, said, stream=True, stream_options={"include_usage": True}), hdr)
+    tok = answer_usage(r, streamed=True)
+    sent.append(("a streamed chat", r, {**local, "stream": True, **tok,
+                                        "key": k_admin["api_key"]["id"], "user": me["id"], "machine": machine_of(r)}, c))
+    nobody = run.name("no-such-model")
+    r = post_v1(run, k_admin["key"], "chat/completions", chat_body(nobody, said), hdr)
+    sent.append(("an unknown model (404)", r, {"status": r.status, "error_code": r.code() or None, "model": nobody,
+                                               "deployment": None, "machine": None, "prompt_tokens": 0,
+                                               "completion_tokens": 0, "key": k_admin["api_key"]["id"]}, c))
+    post_v1(run, k_rpm["key"], "chat/completions", chat_body(model, "Hi"))
+    r = post_v1(run, k_rpm["key"], "chat/completions", chat_body(model, said), hdr)
+    sent.append(("over the key's rpm (429)", r, {"status": r.status, "error_code": r.code() or None, "model": model,
+                                                 "deployment": dep["id"], "machine": None, "prompt_tokens": 0,
+                                                 "completion_tokens": 0, "key": k_rpm["api_key"]["id"]}, c))
+    r = post_v1(run, "fyk_" + secrets.token_urlsafe(24), "chat/completions", chat_body(model, said), hdr)
+    # Refused before a key was checked: key 0, person 0, no team; the body was never read, so no model (1.6.3).
+    sent.append(("a key that does not exist (401)", r, {"status": r.status, "error_code": r.code() or None,
+                                                         "source": "api", "endpoint": "chat/completions", "model": "",
+                                                         "key": None, "team": None, "user": 0}, c))
+    r = c.request("POST", "/api/playground/chat/completions", chat_body(model, said), headers=hdr)
+    tok = answer_usage(r)
+    sent.append(("the Playground", r, {**local, "source": "console", "key": None, "user": me["id"], "stream": False,
+                                       **tok, "machine": machine_of(r)}, c))
+    r = post_v1(run, k_user["key"], "chat/completions", chat_body(model, said), hdr)
+    tok = answer_usage(r)
+    sent.append(("a person's own key", r, {**local, "stream": False, **tok,
+                                           "key": k_user["api_key"]["id"], "user": u["id"], "machine": machine_of(r)},
+                 u["client"]))
+    r = post_v1(run, k_team["key"], "chat/completions", chat_body(model, said), hdr)
+    tok = answer_usage(r)
+    sent.append(("a team key", r, {**local, "stream": False, **tok,
+                                   "key": k_team["api_key"]["id"], "team": team["id"], "user": 0,
+                                   "machine": machine_of(r)}, u["client"]))
+    if run.spill is not None and run.spill["resp"].status == 200:
+        s, pm = run.spill, run.spill["provider_model"]
+        tok = answer_usage(s["resp"])
+        sent.append(("the cloud group's spill to the provider", s["resp"], {
+            "source": "api", "status": 200, "error_code": None, "target": f"pm:{pm['id']}",
+            "target_name": f"{s['provider']['name']}/{pm['upstream_model']}", "tier": 1, "spilled": "too_long",
+            "machine": None, "stream": False, **tok,
+            "key": s["key"]["api_key"]["id"], "user": me["id"]}, c))
+    elif a.cloud_provider:
+        run.skip("the cloud group's spill: its row", "the cloud group's request to the provider did not run or failed "
+                 "(see the cloud group)")
+    else:
+        run.skip("a spill to the cloud: its row", "no --cloud-provider given")
+
+    ids = {what: r.headers.get("x-request-id") or "" for what, r, _, _ in sent}
+    bad = {what: f"{r.status} {ids[what] or 'none'}" for what, r, _, _ in sent if not REQUEST_ID.match(ids[what])}
+    run.check("every answer carries an X-Request-Id (a ULID): " + ", ".join(str(r.status) for _, r, _, _ in sent),
+              not bad, "; ".join(f"{k}: {v}" for k, v in bad.items()) or ", ".join(f"{r.status} {ids[w]}" for w, r, _, _
+                                                                                   in sent))
+    run.check("…and no two answers share one", len(set(ids.values())) == len(ids), ", ".join(ids.values()))
+
+    rows: dict[str, dict] = {}
+    for what, r, want, _ in sent:
+        rid = ids[what]
+        if not rid:
+            run.check(f"{what}: its row", False, f"the answer ({r.status}) had no X-Request-Id")
+            continue
+        got = wait_row(c, rid)
+        if got.status != 200:
+            run.check(f"{what} ({r.status}): a row for its X-Request-Id", False,
+                      f"GET /api/requests/{rid} as an admin: {got.status} {got.code()} after {ROW_WAIT:.0f} s")
+            continue
+        row = got.data["request"]
+        rows[what] = row
+        wrong = row_mismatches(row, want)
+        run.check(f"{what} ({r.status}): its row has what the client saw", not wrong,
+                  "; ".join(wrong) or ", ".join(f"{k} {v}" for k, v in want.items() if v not in (None, "")))
+    spill = rows.get("the cloud group's spill to the provider")
+    if spill is not None and run.spill["priced"]:
+        run.check("the spill's row has its cost (a priced model)", (spill.get("cost_micros") or 0) > 0,
+                  f"{spill.get('cost_micros')} micro-USD")
+    r = c.request("GET", "/api/requests/not-a-request-id")
+    run.check("a lookup of something that is not a request id: 422 bad_request_id",
+              r.status == 422 and r.code() == "bad_request_id", f"{r.status} {r.code()}")
+
+    if not rows:
+        run.skip("the rest of the group", "no row was found")
+        return
+    ats = sorted(utc(row["at"]) for row in rows.values())
+    since = urllib.parse.quote(ats[0].isoformat())
+    until = urllib.parse.quote((ats[-1] + timedelta(milliseconds=1)).isoformat())
+    window = f"since={since}&until={until}"
+    time.sleep(6)   # rows of other requests that ended in the window are written too before the downloads
+    _scope_checks(run, rows, ids, me["id"], u, member, team_name, window)
+
+    # Downloads: CSV and JSON lines of one filter agree field for field; each is audited with its row count.
+    last_audit = (c.ok("GET", "/api/audit?limit=1")["events"] or [{"id": 0}])[0]["id"]
+    files = {}
+    for fmt in ("csv", "jsonl"):
+        files[fmt] = c.request("GET", f"/api/requests/download?format={fmt}&everyone=true&{window}", timeout=300)
+    csv_r, jsonl_r = files["csv"], files["jsonl"]
+    n = {f: int(files[f].headers.get("x-forgeyard-rows") or -1) for f in files}
+    diff = download_differences(csv_r.text, jsonl_r.text) if csv_r.status == jsonl_r.status == 200 else \
+        [f"{f}: {files[f].status} {files[f].code()}" for f in files]
+    objs = [json.loads(x) for x in jsonl_r.text.splitlines() if x.strip()] if jsonl_r.status == 200 else []
+    run.check("the CSV and JSON-lines downloads of one filter agree field for field",
+              not diff and n["csv"] == n["jsonl"] == len(objs), "; ".join(diff) or f"{len(objs)} rows each, "
+              f"X-Forgeyard-Rows {n['csv']} and {n['jsonl']}, {len(objs[0]) if objs else 0} fields")
+    by_id = {o.get("request_id"): o for o in objs}
+    missing = [w for w in rows if ids[w] not in by_id]
+    run.check("…and hold the run's rows", not missing, f"missing: {missing}" if missing else f"{len(rows)} of {len(rows)}")
+    t = by_id.get(ids.get("a team key"))
+    if t is not None:
+        run.check("a team key's row: user_id 0 (no person), team_id its team", t.get("user_id") == 0
+                  and t.get("team_id") == team["id"], f"user_id {t.get('user_id')}, team_id {t.get('team_id')}")
+    loc = by_id.get(ids.get("a chat answered locally"))
+    want = (rows.get("a chat answered locally") or {})
+    if loc is not None and want:
+        same = {k: (loc.get(k), want.get(k)) for k in ("status", "prompt_tokens", "completion_tokens", "stream", "target",
+                                                       "latency_ms", "bytes_in", "bytes_out")}
+        same.update(deployment_id=(loc.get("deployment_id"), (want.get("deployment") or {}).get("id")),
+                    node_id=(loc.get("node_id"), (want.get("machine") or {}).get("id")),
+                    user_id=(loc.get("user_id"), want["user"]["id"]))
+        off = {k: v for k, v in same.items() if v[0] != v[1]}
+        run.check("a downloaded row equals the same row through the API", not off,
+                  "; ".join(f"{k}: file {v[0]!r}, API {v[1]!r}" for k, v in off.items()) or f"{len(same)} fields")
+    events = [e for e in c.ok("GET", "/api/audit?action=request_log.downloaded&limit=20")["events"] if e["id"] > last_audit]
+    got = sorted(((e["detail"] or {}).get("format"), (e["detail"] or {}).get("rows"), e["actor"]) for e in events)
+    run.check("each download is in the audit log (request_log.downloaded) with its row count",
+              got == sorted((f, n[f], c.username) for f in files), f"{got}")
+    mine_r = u["client"].request("GET", f"/api/requests/download?format=jsonl&{window}")
+    mine = [json.loads(x) for x in mine_r.text.splitlines() if x.strip()] if mine_r.status == 200 else []
+    others = [o.get("request_id") for o in mine if o.get("user_id") != u["id"]]
+    run.check("a plain user's download holds only their own rows, without the client address",
+              mine_r.status == 200 and mine and not others and not any("ip" in o for o in mine),
+              f"{mine_r.status}, {len(mine)} rows" + (f", someone else's: {others}" if others else "")
+              + (", with ip" if any("ip" in o for o in mine) else ""))
+
+    # The canary: in no row, download, database file or log.
+    sources = {"GET /api/requests (everyone)": listed(c, f"everyone=true&{window}")[0].body,
+               "the CSV download": csv_r.body, "the JSON-lines download": jsonl_r.body}
+    unread = []
+    for path in names_list(a.canary_files):
+        try:
+            sources[path] = Path(path).read_bytes()
+        except OSError as e:
+            unread.append(f"{path}: {e.strerror}")
+    hits = canary_hits(canary, sources)
+    run.check("a canary sent in prompts, the user field and a header is nowhere the server keeps or shows it",
+              not hits and not unread, (f"found in: {hits}" if hits else "") + (f" cannot read {unread}" if unread else "")
+              or "looked in " + ", ".join(f"{k} ({len(v):,} bytes)" for k, v in sources.items()))
+    if not a.canary_files:
+        run.skip("the canary in the server's database files and log", "give --canary-files (the SQLite database, its "
+                 "-wal and the server's log) when the script runs on the server's computer")
+
+    _settings_checks(run, k_admin["key"], model, settings)
+    drops = c.ok("GET", "/api/requests?limit=1")["not_logged"]
+    run.check("a full queue drops rows, not requests", True, info=True,
+              detail=f"{drops.get('dropped')} rows dropped since the server started; filling the 200,000-row queue "
+              "takes 200,000 requests or a database that refuses writes, which a run cannot do safely from outside "
+              "(the test suite's FY-REQ-009 does it)")
+
+
+def _scope_checks(run: Run, rows: dict, ids: dict, admin_id: int, u: dict, member: dict, team_name: str,
+                  window: str) -> None:
+    """Who sees which rows (`rows`: what -> its row; `ids`: what -> its X-Request-Id): as on Usage."""
+    c = run.admin
+    whose = {w: (row.get("user") or {}).get("id") for w, row in rows.items()}
+    mine = {w for w in rows if whose[w] == u["id"]}
+    team_rows = {w for w, row in rows.items() if row.get("team")}
+    admins = {w for w in rows if whose[w] == admin_id}
+
+    def found(got: list[dict]) -> set:
+        return {w for w in rows if ids[w] in {x["request_id"] for x in got}}
+
+    for query, label in ((window, "their own rows"), (f"everyone=true&{window}", "their own rows with everyone=true")):
+        r, got = listed(u["client"], query)
+        strangers = [x["request_id"] for x in got if (x.get("user") or {}).get("id") != u["id"]]
+        run.check(f"a plain user's list: {label} only", r.status == 200 and not strangers and found(got) == mine,
+                  f"{r.status}, {len(got)} rows, theirs {sorted(found(got))}" + (f", others': {strangers}" if strangers
+                                                                                 else ""))
+    r, got = listed(u["client"], f"team={team_name}&{window}")
+    outside = [x["request_id"] for x in got if (x.get("team") or {}).get("name") != team_name]
+    run.check("a team's manager: the team's rows with team=", r.status == 200 and not outside
+              and found(got) == team_rows, f"{r.status}, {sorted(found(got))}" + (f", outside: {outside}" if outside else ""))
+    looks = {w: u["client"].request("GET", f"/api/requests/{ids[w]}").status for w in rows}
+    want = {w: 200 if w in mine or w in team_rows else 404 for w in rows}
+    run.check("a plain user finds their own and their team's requests by id, and gets 404 for anyone else's",
+              looks == want, json.dumps({w: looks[w] for w in rows}))
+    r = member["client"].request("GET", f"/api/requests?team={team_name}")
+    looks = {w: member["client"].request("GET", f"/api/requests/{ids[w]}").status for w in mine | team_rows}
+    run.check("a team member who is not a manager: 403 not_team_manager for the team's rows, 404 for its requests",
+              r.status == 403 and r.code() == "not_team_manager" and set(looks.values()) == {404},
+              f"{r.status} {r.code()}; {json.dumps(looks)}")
+    r, got = listed(c, window)
+    run.check("an admin's own list: their own rows, no one else's", r.status == 200 and found(got) == admins,
+              f"{sorted(found(got))}")
+    r, got = listed(c, f"everyone=true&{window}")
+    run.check("an admin with everyone=true: everyone's rows", r.status == 200 and found(got) == set(rows),
+              f"{len(found(got))} of {len(rows)}")
+
+
+def _settings_checks(run: Run, key: str, model: str, before: dict) -> None:
+    """The retention shown; the log off: requests still answer, no row; back on: rows again. Settings put back."""
+    c = run.admin
+    shown = c.ok("GET", "/api/requests?limit=1")["settings"]
+    run.check("the retention in use is shown with the rows", shown.get("retention_days") == before["retention_days"],
+              f"{shown.get('retention_days')} days")
+    keep = {k: before[k] for k in ("enabled", "retention_days", "ip")}
+    back = run.cleanup.add("the request log settings back to what they were",
+                           lambda: c.ok("PUT", "/api/requests/settings", keep))
+    c.ok("PUT", "/api/requests/settings", {"enabled": False})
+    off = post_v1(run, key, "chat/completions", chat_body(model, "Hi"))
+    time.sleep(8)
+    found = c.request("GET", f"/api/requests/{off.headers.get('x-request-id')}")
+    run.check("the log turned off: a request still answers, with an X-Request-Id, and leaves no row",
+              off.status == 200 and REQUEST_ID.match(off.headers.get("x-request-id") or "") and found.status == 404,
+              f"answer {off.status} {off.headers.get('x-request-id')}; lookup {found.status} {found.code()}")
+    c.ok("PUT", "/api/requests/settings", {"enabled": True})
+    on = post_v1(run, key, "chat/completions", chat_body(model, "Hi"))
+    found = wait_row(c, on.headers.get("x-request-id") or "-")
+    run.check("…turned on again: rows again", on.status == 200 and found.status == 200, f"lookup {found.status}")
+    changed = c.ok("GET", "/api/audit?action=request_log.settings_changed&limit=5")["events"]
+    run.check("each change of the settings is in the audit log (request_log.settings_changed)",
+              len(changed) >= 2 and (changed[0]["detail"] or {}).get("after", {}).get("enabled") is True
+              and (changed[1]["detail"] or {}).get("after", {}).get("enabled") is False,
+              ", ".join(f"{e['detail'].get('before', {}).get('enabled')}→{e['detail'].get('after', {}).get('enabled')}"
+                        for e in changed[:2]))
+    run.cleanup.now(back)
+    now = c.ok("GET", "/api/requests/settings")["settings"]
+    run.check("the request log settings are back to what they were", {k: now[k] for k in keep} == keep, json.dumps(now))
 
 
 # ------------------------------------------------------------------ group: console

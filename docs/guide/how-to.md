@@ -153,7 +153,7 @@ command here runs in that distribution's shell (type `wsl` in PowerShell to open
      -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
      -e FORGEYARD_JOIN_TOKEN=fyj_… \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.2
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.3
    ```
 
    It is the NVIDIA command without the `$(for d in /dev/nvidia…)` line: WSL2 passes the GPU through
@@ -228,7 +228,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.2
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.3
 ```
 
 The `$(for d in …)` line passes each NVIDIA device node of the host (`/dev/nvidiactl`, `/dev/nvidia-uvm`,
@@ -270,7 +270,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.2
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.3
 ```
 
 The host's ROCm is mounted read-only so the agent can use `amdsmi`, `amd-smi` and `rocm-smi` to
@@ -285,7 +285,7 @@ To check what the agent sees before it joins, run its `inventory` command with t
 sudo docker run --rm --device /dev/kfd --device /dev/dri \
   --group-add "$(getent group video | cut -d: -f3)" --group-add "$(getent group render | cut -d: -f3)" \
   -v /opt/rocm:/opt/rocm:ro \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.2 inventory
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.3 inventory
 ```
 
 ### CPU only
@@ -299,7 +299,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.2
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.3
 ```
 
 ### Why these options
@@ -332,8 +332,8 @@ internet access, or a DNS filter) gets the image as a file. On a machine that ca
 it:
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.2 && \
-  sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.2 | gzip > forgeyard-agent.tar.gz
+sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.3 && \
+  sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.3 | gzip > forgeyard-agent.tar.gz
 ```
 
 Copy `forgeyard-agent.tar.gz` to the new machine (`scp`, a USB disk) and load it there:
@@ -352,18 +352,18 @@ Or build the image on that machine, in a Forgeyard checkout of the server's vers
 name:
 
 ```bash
-sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent:1.6.2 .
+sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent:1.6.3 .
 ```
 
 A server that names no published image ([Container images](reference.md#container-images)) puts a
-local build, `forgeyard-agent:1.6.2`, in the command, and the page shows that `docker build` as its
+local build, `forgeyard-agent:1.6.3`, in the command, and the page shows that `docker build` as its
 first step.
 
 ### Move an installed agent into Docker
 
 A machine that already joined keeps its identity if the container gets its state directory:
 
-1. Pull the image: `sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.2` (or bring it
+1. Pull the image: `sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.3` (or bring it
    over, as above).
 2. Stop the old agent: `sudo systemctl disable --now forgeyard-agent` (installed), or stop the
    process you started. Its models in containers keep running.
@@ -377,7 +377,7 @@ A machine that already joined keeps its identity if the container gets its state
      -v /var/lib/forgeyard-agent:/var/lib/forgeyard-agent \
      -v /srv/forgeyard-models:/srv/forgeyard-models \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.2
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.3
    ```
 
 4. `sudo docker logs -f forgeyard-agent` shows `Adopted replica …` for every running model: the new
@@ -504,8 +504,8 @@ carries the agent image instead of pulling it. Run its first step on a machine t
 (replace `USER`, and the host name if you reach the machine by another):
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.2 && \
-sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.2 | gzip | ssh USER@amd-01 'gunzip -c | sudo docker load'
+sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.3 && \
+sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.3 | gzip | ssh USER@amd-01 'gunzip -c | sudo docker load'
 ```
 
 Then run its second step on `amd-01`: the `docker rm -f` and the same `docker run` on the loaded image.
@@ -1567,6 +1567,32 @@ GPU hours (1.6.1) show which deployments, teams and machines hold the cards, and
 For a dashboard, `/metrics` has `forgeyard_gpu_seconds_total{deployment, gpu_model}`
 ([Metrics](reference.md#metrics)). Time while the server was down is not counted.
 
+## Find a request
+
+The request log (1.6.3) keeps one row for each request through the gateway and the Playground, 7 days by default:
+which key sent it, where it was served and how it ended. See [The request log](concepts.md#the-request-log) for
+what is kept and what never is.
+
+1. Ask for the answer's `X-Request-Id` (every `/v1` answer has one, errors included), or the time and the key.
+   With curl, `curl -i` shows it; the OpenAI Python SDK reads it into `_request_id` on every answer and on errors.
+2. Open **Requests** (next to **Usage**). Paste the id into **Find a request id** and choose **Find**: its row opens
+   with every field: the key, team and person, the model asked for, the deployment, machine and replica or the cloud
+   model that answered, the tier and why it spilled, the status and Forgeyard's error code, tokens, timings and sizes.
+   You find your own requests and those of the teams you manage; admins find anyone's.
+3. Without an id, filter: **Period**, **API key**, **Person** (admins on **Everyone**, or a team), **Model**,
+   **Deployment**, **Machine**, **Status** (**Errors** for 400 and above) and **Error code**, then **Apply**.
+   Rows come newest first; **Older requests** loads more. **Details** shows a row's every field.
+4. **Recent requests** on an API key, a deployment's page, a machine's page and a team's keys opens the page with
+   that filter. The address holds the filter, so a link to it shows the same rows to someone who may see them.
+5. **Download CSV** or **Download JSON lines** saves the rows of the current filter, newest first, at most 100,000.
+   Both files have the same fields ([The request log](reference.md#the-request-log)). Each download is in the audit
+   log as `request_log.downloaded`, with the filter and the number of rows.
+
+Admins change the log under **Request log settings** on the same page: turn it off, keep rows for 1 to 365 days, and
+keep the client's address (off by default: it is personal data). Each change is in the audit log. A line on the
+page says when rows were not logged because the database could not keep up; those requests were answered and are
+counted in Usage.
+
 ## Turn on two-factor sign-in
 
 With two-factor sign-in (1.6.0), signing in asks for your password and a 6-digit code from an authenticator app on
@@ -1855,7 +1881,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.2
+  docker.io/tonyhuang1101/forgeyard:1.6.3
 sudo docker logs forgeyard
 ```
 
@@ -1889,7 +1915,7 @@ To read the token again later: `sudo docker logs forgeyard 2>&1 | grep -A 2 "set
 ```bash
 sudo docker stop forgeyard
 sudo docker run --rm --user 0 -v forgeyard-data:/data:ro -v "$PWD":/backup \
-  docker.io/tonyhuang1101/forgeyard:1.6.2 tar czf /backup/forgeyard-data.tar.gz -C /data .
+  docker.io/tonyhuang1101/forgeyard:1.6.3 tar czf /backup/forgeyard-data.tar.gz -C /data .
 sudo docker start forgeyard
 ```
 
@@ -1898,7 +1924,7 @@ owner, the server's account):
 
 ```bash
 sudo docker run --rm --user 0 -v forgeyard-data:/data -v "$PWD":/backup \
-  docker.io/tonyhuang1101/forgeyard:1.6.2 tar xzf /backup/forgeyard-data.tar.gz -C /data
+  docker.io/tonyhuang1101/forgeyard:1.6.3 tar xzf /backup/forgeyard-data.tar.gz -C /data
 ```
 
 As with any backup, keep `secret.key` apart from the database ([why](#back-up-and-restore)).
@@ -1907,23 +1933,23 @@ As with any backup, keep `secret.key` apart from the database ([why](#back-up-an
 volume keeps everything, and database changes run on start:
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard:1.6.2
+sudo docker pull docker.io/tonyhuang1101/forgeyard:1.6.3
 sudo docker rm -f forgeyard
 sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.2
+  docker.io/tonyhuang1101/forgeyard:1.6.3
 ```
 
-`1.6.2` is exactly that release, `1.6` follows its newest patch release and `latest` the newest
+`1.6.3` is exactly that release, `1.6` follows its newest patch release and `latest` the newest
 release. Prefer an exact version: the agents' commands use the server's version, so upgrade them
 right after it ([how](#upgrade-the-server-and-the-agents)).
 
 **Pin a digest** when a tag must never change under you. Look it up:
 
 ```bash
-sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.6.2
+sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.6.3
 ```
 
 It prints, among other lines, `Digest: sha256:…`: run `docker.io/tonyhuang1101/forgeyard@sha256:…` instead of the tag. For
@@ -1931,7 +1957,7 @@ the agents, set `AGENT_IMAGE=docker.io/tonyhuang1101/forgeyard-agent@sha256:…`
 digest in every agent's command. Each image also carries its build provenance and an SBOM
 (`docker buildx imagetools inspect --format '{{ json .SBOM }}' …`).
 
-**Build it yourself**, from a checkout: `sudo docker build -f Dockerfile.server -t forgeyard:1.6.2 .`
+**Build it yourself**, from a checkout: `sudo docker build -f Dockerfile.server -t forgeyard:1.6.3 .`
 
 ## Run the server as a service
 
@@ -2024,7 +2050,7 @@ that machine's agent to the server's version, made from what the agent reported 
   of the server's version, removes the old container and starts the same one on the new image:
 
    ```bash
-   sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.2 && \
+   sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.3 && \
    sudo docker rm -f forgeyard-agent && \
    sudo docker run -d \
      --name forgeyard-agent \
@@ -2039,7 +2065,7 @@ that machine's agent to the server's version, made from what the agent reported 
      -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
      -e HF_TOKEN="$HF_TOKEN" \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.2
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.3
    ```
 
    On an NVIDIA machine the command also passes the GPU device nodes with `--device` next to `--gpus all`, so the
@@ -2130,6 +2156,7 @@ saying so. The groups, in the order they run:
 | `models` | deploys small models and waits for them: Qwen3-1.7B GGUF on each CPU machine; a chat, an embedding, a rerank and a speech model on the GPU machine (each skipped if its estimate does not fit); the estimate on the deployment page; **Try it** |
 | `gateway` | `/v1`: chat, streaming, embeddings, rerank, transcription; key allowlists, limits and revoking; the key guard on every replica port; balancing between the two CPU machines; the Playground; usage |
 | `cloud` | with `--cloud-provider`: spilling, keys set to **Never**, local only, the cloud maximum, cost, and budgets with their alerts |
+| `requests` | the [request log](concepts.md#the-request-log): the `X-Request-Id` of a chat, a streamed chat, an unknown model (404), a key over its limit (429), a key that does not exist (401), the Playground, a person's key, a team key and the `cloud` group's spill each leads to a row with what the client saw (status, error code, tokens, deployment, machine, target, tier, spill reason, stream, key, team, person); a random string sent in the prompts, the `user` field and a header appears in no row and neither download, nor in the files given with `--canary-files` (the SQLite database, its `-wal` file and the server's log, when you run the script on the server's computer); who sees which rows; the CSV and JSON-lines downloads agree field for field and are in the audit log; the log is turned off for about 10 seconds and on again (requests from anyone in those seconds have no row), and its settings are put back |
 | `tts`, `img`, `video` | speech, image and video generation on the GPU machine (and the CPU machine where a CPU engine exists): the SDK's calls, formats, caps, the queue, usage and the key guard |
 | `vision` | detection, segmentation and depth models with the vision recipe: the results, refusals, keys and usage |
 | `relay` | models through the server: with the CPU machine's **Internet access for downloads** set to **Always through the server**, **Download to…** of a small GGUF (26 MB) arrives through the server; then a second machine (`--relay-second-machine`, default the second CPU machine, else the GPU machine) gets it from the first machine's cache. Both machines' setting goes back, and the model leaves their caches |

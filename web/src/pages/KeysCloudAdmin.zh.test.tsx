@@ -107,7 +107,7 @@ const ACTIONS = [
   "model.cache_removed", "model.changed", "model.checksum_recorded", "model.download_cancelled", "model.download_requested", "model.removed",
   "model_sources.changed", "node.fetch_via_changed", "node.gpus_changed", "node.image_copied", "node.image_removed", "node.image_uploaded", "node.relay_copy_refused",
   "provider.changed", "provider.cloned", "provider.created", "provider.deleted", "provider.model_changed", "provider.model_removed",
-  "provider.models_added", "provider.prices_refreshed", "recipe.created", "recipe.deleted", "recipe.updated", "route.changed", "route.created",
+  "provider.models_added", "provider.prices_refreshed", "recipe.created", "recipe.deleted", "recipe.updated", "request_log.settings_changed", "route.changed", "route.created",
   "route.deleted", "secret_key.backup_confirmed", "secret_key.backup_downloaded", "secret_key.backup_failed", "setup.owner_created",
   "setup.owner_from_env", "setup.token_rejected", "user.approved", "user.budget_changed", "user.created", "user.deleted", "user.mfa_reset",
   "user.password_link_issued", "user.registered", "user.signed_out", "user.updated", "workload.created", "workload.deleted",

@@ -59,7 +59,8 @@ Forgeyard 版本建置的，伺服器遇到其他版本就拒絕啟動。
 - **伺服器**（`forgeyard/extensions.py`，裡面列出每個 hook 以及呼叫它的地方）：啟動時載入 `forgeyard.extensions` 群組裡的每個
   entry point；它的物件有 `name`、`version`、`requires`（確切的 Forgeyard 版本）、可選的 `edition`，以及 `register(reg)`。這些 hook
   可以加上 API router（排在社群版的之後）、一個 Alembic 遷移分支（啟動時執行 `upgrade heads`）、放置前的機器篩選與檢查、對每個閘道請求的檢查
-  （只看記憶體裡的資料，在速率限制之前）、用量紀錄器寫入後的觀察者、設定健檢的項目、`GET /api/info` 列出的功能與稽核動作前綴，以及切換推論引擎版本的規則。
+  （只看記憶體裡的資料，在速率限制之前）、用量紀錄器寫入後的觀察者、設定健檢的項目、`GET /api/info` 列出的功能與稽核動作前綴、切換推論引擎版本的規則，
+  以及背景工作和請求紀錄的保留下限（1.6.3）。
   沒有擴充功能時，每個 hook 都回傳社群版的預設值，`GET /api/info` 回答 `"edition": "community"`，其他一切照舊。hook 拋出例外時會記錄下來並放行：
   擴充功能的錯誤絕不會讓模型停止服務。
 - **主控台**（`web/src/ext/index.ts`）：頁面、選單連結、用量分頁與設定健檢卡片的空清單，由社群版的頁面顯示。擴充功能的建置會換掉這個檔案；
@@ -74,6 +75,15 @@ Forgeyard 版本建置的，伺服器遇到其他版本就拒絕啟動。
   大於 0 時才拒絕，就絕不會讓正在服務的模型停下來。完整的表格在 `forgeyard/extensions.py`；FY-EXT-012 到 FY-EXT-018 在每個呼叫位置檢查它。
 - **閘道檢查可以附上額外的錯誤欄位**（1.6.2）：檢查可以回傳 `(status, code, text, extra)`；這個 dict 的欄位會放進錯誤內容，和
   `message`、`type`、`param`、`code` 並列（但不能取代這四個），就像預算的拒絕會附上它的數字，例如 `resets_at`。只回傳三個元素的寫法照樣可用（FY-EXT-019）。
+- **背景工作與讀取紀錄**（1.6.3，#40）：`reg.background(fn, seconds)` 每 `seconds` 秒（第一次在啟動後 `seconds` 秒）在背景執行緒裡執行
+  `fn(db)`，用它自己的資料庫連線階段，`fn` 正常結束就提交；某一次拋出例外時會記錄下來，下一次照常執行。匯出程式依游標讀取資料列，不經由 hook：
+  `forgeyard.gateway.requestlog.rows_after(db, after_id, limit)` 和 `forgeyard.audit.rows_after(db, after_id, limit, horizon_s, recheck)`
+  回傳一個 `Page`，內含匯出事件（`forgeyard/exports.py`：`{"schema": 1, "stream", "id": "<install id>:<stream>:<row id>", "row": export_row(...)}`）、
+  下一次的 `cursor`，稽核紀錄另外附上還沒出現的 id（`missing`），下一次當作 `recheck` 傳回去。稽核紀錄是在呼叫端的交易裡寫入的，所以在
+  PostgreSQL 上，較小的 id 可能比較大的 id 晚提交；這個函式只讀取比時間界線（30 秒）更早的資料列，被跳過的 id 一提交就會回傳，如果它後面那一筆
+  已經過了 10 分鐘仍沒出現，就當作從未提交（交易復原後留下空號是正常的）。`reg.retention_floor(fn(db, stream))` 回傳擴充功能還需要的最小請求紀錄 id
+  （None 表示沒有）：每小時的清理會保留從這個 id 起的資料列，但最多保留到超過保存天數 30 天為止（保留下限拋出例外時會保留全部資料列，上限相同）。
+  FY-EXT-021 到 FY-EXT-025 檢查這些行為；FY-EXT-025 只在 PostgreSQL 上執行。
 - 社群版的程式碼從不檢查授權，只詢問這份登錄表。
 
 ## 發布之前
@@ -112,10 +122,19 @@ CI 跑在小機器上（兩個核心、常常很忙；PostgreSQL 那個 job 最�
   會發現 sleep 之後的回應已經在那裡，就把它傳下去（FY-RT-006、FY-FA-006、FY-FA-010、FY-X-009）。下限只斷言程式保證的
   （「至少等了 `wait_ms`」）；上限只用來分辨「逾時」與「永遠不會」，要放寬，並在註解寫出理由。FY-RT-003 的 `< 1.5 秒`
   在 1.63 秒失敗過；現在改成檢查溢出到雲端的回應回來時，第一個請求仍被留著（#226）。
+- **經過時間的上限是用來分辨兩種情況：讓兩者離得很遠。** 先寫下快的情況（取消在 0.1 秒時結束它）和慢的情況（它等到
+  60 秒的 socket 逾時），再把上限放在中間，兩邊都留好幾秒。慢的情況太接近時，要在測試裡把它拉長（更久的停滯、
+  patch 過的 `RECHECK`、用 `Event` 留住的來源），不要把上限收緊：在負載很重的共用主機上，FY-FW-004 等了 2.08 秒、
+  上限 2.0 秒，FY-RFM-015 等了 3.56 秒、上限 3.5 秒。等某個狀態的期限也一樣（`wait_until(..., timeout=…)`、
+  `assert event.wait(…)`）。FY-TIME-001（`tests/timing_scan.py`）遇到任何低於 5 秒的這種上限都會失敗，除非同一行或
+  正上方的註解行有 `# timing:` 註解，寫出是哪兩種情況、為什麼這個餘裕夠用（FY-RG-020：直接中止的關閉，對上正常關閉
+  會等的 5 秒）。後面的檢查要靠背景迴圈先跑過時，等那個迴圈自己的次數（FY-GACC-007 數探測的次數），不要等固定的時間。
 - **UI 測試：API 的東西都比較晚到，而且順序不定。** 來自 fetch 的東西（資料到了才顯示的表單、另一個 endpoint 提供的
   select 選項、回應到達時才設定的值）一律用 `await screen.findBy…` 或 `waitFor`，`getBy…` 只用在已知已經在頁面上的東西。
   儲存之後，先等它的訊息出現再點下一步。`npm run test:jitter` 讓每個假 fetch 隨機延遲 0–150 ms 再回應
-  （`web/src/test/fetchJitter.ts`）：寫完 UI 測試後跑幾次。
+  （`web/src/test/fetchJitter.ts`）：寫完 UI 測試後跑幾次。`findBy…` 和 `waitFor` 等 5 秒才放棄
+  （`web/src/test/setup.ts`；Testing Library 預設的 1 秒，對兩個忙碌核心上的頁面太短，FY-WEB-361），而且每個測試結束前
+  會等還在路上的延遲回應都到齊，才換下一個，所以不會有回應在測試檔的頁面拆掉之後才到（「window is not defined」）。
 - **在 CI 之前先在負載下試**：把測試固定在兩個核心上並讓它們保持忙碌，例如
   `for i in 1 2 3 4; do taskset -c 2,3 sh -c 'while :; do :; done' & done`，再
   `taskset -c 2,3 uv run --no-sync python -m pytest -q`（或 `npx vitest run`），之後把那四個迴圈結束掉。

@@ -54,8 +54,8 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from forgeyard import extensions, metrics
 from forgeyard.config import get_settings
-from forgeyard.db import Replica, VideoJob, as_utc, new_session, utcnow
-from forgeyard.gateway import imageedit, imagegen, proxy, videogen, waking
+from forgeyard.db import ApiKey, Replica, VideoJob, as_utc, new_session, utcnow
+from forgeyard.gateway import imageedit, imagegen, proxy, requestlog, videogen, waking
 from forgeyard.gateway.balancer import Target, balancer
 from forgeyard.gateway.errors import GatewayError
 from forgeyard.gateway.keys import KeyCaller
@@ -201,14 +201,27 @@ def _count(db, job: VideoJob, status: int, units: Optional[dict] = None) -> Opti
     if not done:
         return None
     ended = as_utc(job.completed_at) or utcnow()
+    # 1.6.3 (#40): what the request log adds: the key's team, the replica and its machine, the job's error code.
+    team_id = db.scalar(select(ApiKey.team_id).where(ApiKey.id == job.key_id)) \
+        if job.source == "api" and job.key_id else None
+    replica = db.execute(select(Replica.id, Replica.node_id).where(Replica.uid == job.replica_uid)).first()
     return {"source": job.source, "key_id": job.key_id, "user_id": job.user_id, "username": job.username,
             "model": job.model, "deployment_id": job.deployment_id, "status": status,
-            "latency_ms": max(0.0, (ended - as_utc(job.created_at)).total_seconds() * 1000), "units": units}
+            "latency_ms": max(0.0, (ended - as_utc(job.created_at)).total_seconds() * 1000), "units": units,
+            "log": {"team_id": team_id, "replica_id": replica[0] if replica else None,
+                    "node_id": replica[1] if replica else None,
+                    "error_code": job.error_code if status >= 400 else None}}
 
 
 def _record(entry: Optional[dict]) -> None:
     if entry is not None:
+        entry = dict(entry)
+        more = entry.pop("log", None) or {}
         recorder.record(**entry)
+        # The request log (1.6.3): a row of its own for the finished job (no answer carries it: an id of its own).
+        requestlog.note(source=entry["source"], key_id=entry["key_id"], user_id=entry["user_id"],
+                        endpoint=videogen.ENDPOINT, model=entry["model"], deployment_id=entry["deployment_id"],
+                        status=entry["status"], latency_ms=entry["latency_ms"], own_id=True, **more)
         # /metrics (1.4.5, #165): the job from its creation to its end (a video job has no first byte to time).
         metrics.request(endpoint=videogen.ENDPOINT, model=entry["model"], known=True, status=entry["status"],
                         source=entry["source"], target="local", seconds=entry["latency_ms"] / 1000)
@@ -372,7 +385,7 @@ async def submit(request: Request, caller: KeyCaller) -> Response:
     except GatewayError as e:
         if model is not None:
             proxy.record(caller, model, deployment_id, e.status, started, limited=limited, endpoint=videogen.ENDPOINT,
-                         known=deployment_id is not None)
+                         known=deployment_id is not None, error_code=e.code)
         return e.response()
     except proxy.ClientGone:   # it went away while the model woke (the wake carries on)
         proxy.record(caller, model or "", deployment_id, proxy.CLIENT_CLOSED, started, endpoint=videogen.ENDPOINT)

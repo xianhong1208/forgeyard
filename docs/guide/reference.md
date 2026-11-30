@@ -807,6 +807,7 @@ The label names are on the catalog entry (`GET /api/models/<name>`, `classify.la
 | `X-Forgeyard-Voice` | answer | Text to speech: the voice the gateway chose because the request named none, or an OpenAI voice the model does not have; `default` when the model has only its own voice |
 | `X-Forgeyard-Dropped-Params` | answer | The request parameters Forgeyard left out on the way to the provider that answered (engine-only ones such as `top_k`, `chat_template_kwargs`; a model's own drop list), comma-separated. Also on that provider's error. Missing when nothing was left out ([structured output](cloud-providers.md#when-a-request-spills) is never left out: such a request skips that provider) |
 | `X-Forgeyard-Budget-Exhausted` | answer | The budgets that kept the request from a cloud provider, comma-separated: `key`, `person`, `team` (1.6.1) or `provider:<name>`. Also on a successful answer that another target served |
+| `X-Request-Id` | answer | 1.6.3: every answer of `/v1` (and of the Playground), errors included: 26 characters (a ULID: the first 10 the time, so ids sort by time). Quote it to an admin, who finds the request in the [request log](#the-request-log). A client's own `X-Request-Id` is not read |
 | `Retry-After` | answer | Seconds to wait, on 429 `rate_limit_exceeded`, on 429 `provider_rate_limited` when the provider said, on 503 `local_busy` (1), and on a replica's or provider's own 429 or 503 passed on as it was |
 
 ### Errors
@@ -951,6 +952,9 @@ they end:
 | `forgeyard_gateway_wake_wait_seconds` | histogram | `model` | 1.5.0: how long each of them waited (then served, or it gave up) |
 | `forgeyard_deployment_wakes_total` | counter | `deployment`, `by` | 1.5.0: asleep deployments woken, `by` `request` or `person` (Start, Wake now) |
 | `forgeyard_autoscale_total` | counter | `deployment`, `direction` | 1.5.0: replicas the autoscaler added (`up`) and removed after draining them (`down`) |
+| `forgeyard_request_log_rows_total` | counter | | 1.6.3: rows written to the [request log](#the-request-log) |
+| `forgeyard_request_log_dropped_total` | counter | | 1.6.3: requests the request log dropped because its queue in memory was full (the requests were answered and are in Usage) |
+| `forgeyard_request_log_unkeyed_not_logged_total` | counter | | 1.6.3: requests refused before a key was checked that got no row, over the 60 such rows kept a minute |
 
 When a replica of a model deployment becomes ready (1.5.0):
 
@@ -987,6 +991,113 @@ route for: a request for a model nobody serves counts as `_unknown`, never under
 `recipe` label is a recipe's name. No
 label holds an API key, a key's id or name, a person or a prompt. Counters start from 0 when the server restarts.
 
+## The request log
+
+1.6.3: one row for each gateway request (`/v1` and the Playground) and each finished video job, kept 7 days by
+default. It answers "which key sent this, and what happened to it": an `X-Request-Id` a person quotes leads to its row.
+What it records and what it never records: [The request log](concepts.md#the-request-log).
+
+| Field | What it is |
+|---|---|
+| `id` | The row's number. Rows come newest first; ids are never given out twice |
+| `at` | When the answer ended (a video job: when it finished) |
+| `request_id` | The answer's `X-Request-Id`. A finished video job, which no answer carries, has one of its own |
+| `source` | `api` (an API key) or `console` (the Playground) |
+| `key`, `team`, `user` | The API key (`id`, `name`, `prefix`; none for the Playground), a team key's team, and the key's owner or the person signed in. A name is `null` once what it names was deleted. A request refused before a key was checked has no key, no team and person 0 |
+| `endpoint`, `model` | `chat/completions`, `embeddings`, `videos`, `models`, …, and the model name the request asked for. Both are empty when the gateway did not get that far: an endpoint it does not have (the path is not kept), or a body it did not read |
+| `deployment`, `machine`, `replica_id` | Where it was served locally |
+| `target`, `target_name`, `tier`, `spilled` | `local`, or `pm:<provider model id>` for a provider; that provider model as `<provider>/<model>` (`null` for local answers and once it was deleted); the route's tier it was last tried in (0: the first); why it left the first tier (`unavailable`, `busy`, `waking`, `refused`, `too_long`, `budget`) |
+| `stream` | The client asked for a stream |
+| `status`, `error_code` | The HTTP status (499: the client went away) and Forgeyard's own error `code` ([Errors](#errors)); `null` when the error came from the engine or provider (their text is never kept) |
+| `prompt_tokens`, `completion_tokens`, `cached_tokens`, `reasoning_tokens` | As the engine or provider reported them, counted as Usage counts them: thinking that a provider shows only in `total_tokens` (Gemini) is in `completion_tokens` and `reasoning_tokens` ([Cost and prices](cloud-providers.md#cost-and-prices)) |
+| `latency_ms`, `first_byte_ms`, `wait_ms` | The whole request, until the first bytes of the answer, and the time it waited (in line for a slot, in the image queue, for its model to wake, for a provider's short `Retry-After`) |
+| `bytes_in`, `bytes_out` | The sizes of the request's body and of the answer's |
+| `cost_micros` | What a provider outside your network cost, in millionths of a dollar (0 for local answers) |
+| `ip` | The client's address, only while an admin turned it on; shown to admins only |
+
+Rows are written every 5 seconds, after the usage. Until then they wait in memory, at most 200,000: when the
+database cannot keep up or cannot be written to, the oldest are dropped and counted (`not_logged` below, the metric
+`forgeyard_request_log_dropped_total`, the Setup health warning `request-log-dropped`). A request is never held up or
+refused because of the log. Usage, budgets and quotas never depend on it: they count every request.
+
+A request refused before its key was checked (401 `missing_api_key`, `invalid_api_key`, `revoked_api_key`,
+`expired_api_key` or `account_disabled`, 421 `host_not_allowed`, 404 `unknown_endpoint`, …) gets a row with `key_id`
+0, `user_id` 0 and no team: only admins see it, in everyone's rows, by its id and with `key=none`. At most 60 such
+rows are kept in each minute for the whole server (a fixed limit, not a setting); the requests over it are counted per
+minute (`unkeyed_not_logged` below, the metric `forgeyard_request_log_unkeyed_not_logged_total`, a line on the
+Requests page). The limit never slows down or refuses a request, and a flood of bad keys can never push other rows out
+of the memory queue. A request whose key was accepted and that ended in an error before the gateway read its model
+(413 `request_too_large`, 400 `invalid_json`, a model `GET /v1/models/<model>` does not know, …) gets a row with its
+key, outside that limit, like the key's other rows.
+
+Every hour the rows older than the retention are deleted, 10,000 at a time. A SQLite file does not shrink: it stays at
+the size of one retention period. At 10 requests a second, 7 days take about 2 GB.
+
+### The request log through the API
+
+`GET /api/requests` lists rows, newest first. Who sees which rows is as on the Usage page:
+
+| Parameter | What it does |
+|---|---|
+| (none) | Your own rows: your API keys' and your Playground's |
+| `everyone=true` | Admins: everyone's |
+| `team=<name>` | A team's rows (its keys' requests), for admins and the team's managers (403 `not_team_manager` for a member, 404 `team_not_found` otherwise) |
+| `since`, `until` | Rows that ended at or after `since` and before `until` (ISO 8601 times) |
+| `key` | An API key's id, or `none`: the requests refused before a key was checked (admins, with `everyone=true`) |
+| `user` | A person's username |
+| `model`, `deployment`, `machine`, `status`, `error_code` | A model name, a deployment's id, a machine's id, an HTTP status, an error code |
+| `errors=true` | Only answers with a status of 400 or above |
+| `limit`, `before` | Up to `limit` rows (100 by default, at most 1,000) with an id below `before`: pass the answer's `next_before` for the next page (`null` on the last) |
+
+A filter only narrows what you may see. Sign in once with a cookie jar, as for the other console APIs. The answer also holds `settings`, `not_logged` (`dropped`, and the first and
+last time a row was dropped since the server started), `unkeyed_not_logged` (admins only, `null` for others: how many
+requests refused before a key was checked got no row since the server started, `first_at`, `last_at`, `per_minute`,
+and `minutes`: the latest 60 minutes that had any, each with its `not_logged`) and `teams` (the teams whose rows you
+may ask for: every team for admins, the teams you manage for others).
+
+`GET /api/requests/<request id>` (1.6.3) answers `{"request": …}`: the row of one `X-Request-Id` (any case), among
+every row you may see: your own, the teams you manage, and everyone's for admins. Anything else, including an id
+older than the retention or someone else's, is 404 `request_not_found`; something that is not a request id is 422
+`bad_request_id`. It reads only rows that ended within a day of the time the id names, so it stays fast on a large
+log.
+
+`GET /api/requests/download?format=csv` (or `format=jsonl`) takes the same parameters as the list (not `limit` or
+`before`) and answers a file with the newest rows of the filter, at most 100,000. `X-Forgeyard-Rows` says how many
+rows it holds, and `X-Forgeyard-More` is `true` when the filter has older rows it leaves out. CSV has a header row; JSON
+lines have one object per row. Both hold each row as stored, with the same fields in this order (the format an extension's export uses too):
+`row_id`, `at` (UTC, `YYYY-MM-DDTHH:MM:SS.ffffffZ`), `request_id`, `source`, `key_id`, `team_id`, `user_id`,
+`endpoint`, `model`, `deployment_id`, `node_id` (the machine), `replica_id`, `target`, `tier`, `spilled`, `stream`,
+`status`, `error_code`, `prompt_tokens`, `completion_tokens`, `cached_tokens`, `reasoning_tokens`, `latency_ms`,
+`first_byte_ms`, `wait_ms`, `bytes_in`, `bytes_out`, `cost_micros`, and `ip` for admins only. They are ids, not names
+(`key_id` is the key's number inside Forgeyard, 0 for the Playground; `user_id` 0 means no person: a team key's request, whose team is `team_id`, as Usage counts it under the team): the page and `GET /api/requests` show the names.
+In CSV an empty cell is `null`, `true` and `false` are written as such, and a text cell that a spreadsheet would run as
+a formula (it starts with `=`, `+`, `-` or `@`; only the model name can) gets a leading `'`. Each download is in the audit log as `request_log.downloaded`, with the format, the filter and the number of
+rows, never the rows.
+
+Admins read and change the settings with `GET /api/requests/settings` and `PUT /api/requests/settings` (a field left
+out keeps its value); each change is in the audit log as `request_log.settings_changed`, with the values before and
+after:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `enabled` | `true` | Off: no rows are written (the answers keep their `X-Request-Id`; the rows already written stay until the retention deletes them) |
+| `retention_days` | `7` | How long rows are kept, 1 to 365 days |
+| `ip` | `false` | On: rows of requests that end from now on keep the client's address (through `TRUSTED_PROXIES`, as the audit log does). An address is personal data |
+
+```bash
+SERVER=https://192.168.1.20:7860
+curl -s --cacert forgeyard-ca.pem -c fy.cookies -H "X-Forgeyard: 1" -H "Content-Type: application/json" \
+  -d '{"username": "admin", "password": "…"}' "$SERVER/api/auth/login" > /dev/null
+# The last 20 requests for the model chat that ended in 503
+curl -s --cacert forgeyard-ca.pem -b fy.cookies "$SERVER/api/requests?everyone=true&model=chat&status=503&limit=20" \
+  | jq '.requests[] | {at, request_id, key: .key.name, error_code, machine: .machine.name}'
+# One request a person quoted, then a day of errors as a spreadsheet
+curl -s --cacert forgeyard-ca.pem -b fy.cookies "$SERVER/api/requests/01JD8M5Q2W7R9X3K4Z6V0B1N2P" | jq .request
+curl -s --cacert forgeyard-ca.pem -b fy.cookies -o errors.csv \
+  "$SERVER/api/requests/download?format=csv&everyone=true&errors=true&since=2026-11-28T00:00:00Z"
+rm fy.cookies
+```
+
 ## Apps (removed)
 
 **Removed in 1.5.3** (#89), after being deprecated in 1.4 (#88). An app was a workload that is not a model: your own
@@ -1001,7 +1112,7 @@ detection, segmentation, depth and image classification models deployed from **M
 
 ### What answers 410
 
-These addresses answer **410 Gone** in 1.5.3 and later, 1.6.2 included, so a script or program that still calls them
+These addresses answer **410 Gone** in 1.5.3 and later, 1.6.3 included, so a script or program that still calls them
 learns why. A later 1.6.x release makes them ordinary 404s; its release notes will say so.
 
 | Address | Was |
@@ -1771,6 +1882,8 @@ to use it: [Check the setup health](how-to.md#check-the-setup-health).
 | `budget-zero` | note | A budget is $0, which blocks every cloud request it applies to |
 | `prices-stale` | note | Prices from OpenRouter of a model a route uses are over 60 days old |
 | `keys-idle-never-expire` | note | Keys that never expire were not used for 90 days |
+| `request-log-dropped` | warning | 1.6.3: since the server started, the [request log](#the-request-log)'s queue in memory was full and dropped rows (the requests were answered and counted in Usage): the database could not keep up or could not be written to |
+| `request-log-large` | note | 1.6.3: on SQLite, the request log holds about 5 GiB or more (estimated from its rows): use PostgreSQL or keep fewer days |
 
 ## Command line
 
@@ -2209,7 +2322,7 @@ pins by digest):
 | `docker.io/tonyhuang1101/forgeyard` | The server (`Dockerfile.server`) | linux/amd64, linux/arm64 |
 | `docker.io/tonyhuang1101/forgeyard-agent` | The agent (`Dockerfile.agent`) | linux/amd64, linux/arm64 (AMD GPUs: amd64 only) |
 
-- **Tags**: `1.6.2` (exactly that release), `1.6` (its newest patch release), `latest` (the newest
+- **Tags**: `1.6.3` (exactly that release), `1.6` (its newest patch release), `latest` (the newest
   release). A pre-release only gets its own version. Each image carries OCI labels (source,
   licence, version, revision), its build provenance and an SBOM.
 - **The server image** runs `python main.py` as the account `forgeyard` (uid 10001), with

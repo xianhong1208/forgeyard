@@ -40,7 +40,7 @@ describe("community edition", () => {
     expect(within(panel).queryByText(/Extensions loaded/)).toBeNull();
     const nav = screen.getByRole("navigation", { name: "Main" });
     expect(within(nav).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(
-      ["/machines", "/serving", "/models", "/cloud", "/playground", "/keys", "/usage", "/teams", "/users", "/audit", "/start", "/guide", "/account"]);
+      ["/machines", "/serving", "/models", "/cloud", "/playground", "/keys", "/usage", "/requests", "/teams", "/users", "/audit", "/start", "/guide", "/account"]);
     expect(fetch.mock.calls.some(([u]) => u === "/api/info")).toBe(false);
   });
 });

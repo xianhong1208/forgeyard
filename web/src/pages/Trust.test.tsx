@@ -27,7 +27,10 @@ function server(tls: { mode: string; https: boolean }, user: typeof ADMIN | null
       : url === "/api/tls" ? info
         : url === "/api/onboarding" ? { steps: [], hidden: true, gateway_url: "https://forge.lan:7860/v1", example: null }
           : url === "/api/machines" ? { machines: [], server_time: "2026-11-10T00:00:00Z", heartbeat_interval: 10, offline_after: 30, can_manage: true }
-            : url === "/api/machines/join-tokens" ? { tokens: [] } : {};
+            : url === "/api/machines/join-tokens" ? { tokens: [] }
+              // The menu asks a non-admin's teams (1.6.1); answering {} made Layout read teams.length of nothing
+              // whenever the answer came before the test ended (seen once in CI, 2026-11-29).
+              : url === "/api/teams" ? { teams: [], is_admin: false } : {};
     return new Response(JSON.stringify(body), { status: 200 });
   });
   vi.stubGlobal("fetch", fetch);

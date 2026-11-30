@@ -42,6 +42,9 @@ class Target:
     ready_since: float = 0.0         # when it last became ready (epoch seconds)
     # 1.4.5 (#163): the machine's binding name its guard's certificate must carry (https:// only; None: plain HTTP).
     tls_name: Optional[str] = None
+    # 1.6.3 (#40): which replica row and machine it is (the request log names them).
+    node_id: Optional[int] = None
+    replica_id: Optional[int] = None
 
     @property
     def ext(self) -> dict:

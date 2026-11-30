@@ -601,6 +601,7 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 | `X-Forgeyard-Voice` | 回應 | 文字轉語音：請求沒指定聲音、或指定了模型沒有的 OpenAI 聲音時，閘道所選的聲音；模型只有自己的一種聲音時為 `default` |
 | `X-Forgeyard-Dropped-Params` | 回應 | Forgeyard 在送往回答的供應商途中拿掉的請求參數（只有推論引擎才有的，例如 `top_k`、`chat_template_kwargs`；模型自己的拿掉清單），以逗號分隔。該供應商回錯誤時也會帶上。沒有拿掉任何參數時沒有這個標頭（[結構化輸出](cloud-providers.md#when-a-request-spills)永遠不會被拿掉：這種請求會略過那個供應商） |
 | `X-Forgeyard-Budget-Exhausted` | 回應 | 讓請求無法送往雲端供應商的預算，以逗號分隔：`key`、`person`、`team`（1.6.1）或 `provider:<name>`。由其他目標成功回答時也會帶上 |
+| `X-Request-Id` | 回應 | 1.6.3：`/v1`（以及試用區）的每個回應都有，錯誤也不例外：26 個字元（ULID：前 10 個字元是時間，所以依時間排序）。把它告訴管理員，就能在[請求紀錄](#the-request-log)找到這個請求。不會讀取用戶端自己送來的 `X-Request-Id` |
 | `Retry-After` | 回應 | 要等待的秒數，出現在 429 `rate_limit_exceeded`、供應商有提供時的 429 `provider_rate_limited`、503 `local_busy`（1），以及原樣轉回的副本或供應商自己的 429 或 503 |
 
 ### 錯誤
@@ -735,6 +736,9 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 | `forgeyard_gateway_wake_wait_seconds` | histogram | `model` | 1.5.0：它們每個等了多久（之後被服務，或放棄） |
 | `forgeyard_deployment_wakes_total` | counter | `deployment`、`by` | 1.5.0：被喚醒的休眠部署，`by` 是 `request` 或 `person`（Start、Wake） |
 | `forgeyard_autoscale_total` | counter | `deployment`、`direction` | 1.5.0：自動調整加上（`up`）和排空後移除（`down`）的副本數 |
+| `forgeyard_request_log_rows_total` | counter | | 1.6.3：寫進[請求紀錄](#the-request-log)的列數 |
+| `forgeyard_request_log_dropped_total` | counter | | 1.6.3：請求紀錄因為記憶體裡的佇列已滿而捨棄的請求數（這些請求都有回應，也都計入用量） |
+| `forgeyard_request_log_unkeyed_not_logged_total` | counter | | 1.6.3：在檢查金鑰前就被拒絕、超過每分鐘 60 列上限而沒有記錄成列的請求數 |
 
 模型部署的副本就緒時（1.5.0）：
 
@@ -767,6 +771,78 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 
 另外還有 `process_*`（伺服器的 CPU 時間、記憶體、開啟的檔案）。`model` 標籤是閘道有路由的服務名稱：請求一個沒有人提供的模型，會計為 `_unknown`，絕不會用用戶端送來的名稱；`recipe` 標籤是配方的名稱。沒有任何標籤包含 API 金鑰、金鑰的 id 或名稱、使用者或提示內容。伺服器重新啟動時計數器會從 0 開始。
 
+## 請求紀錄
+
+1.6.3：每個閘道請求（`/v1` 和試用區）和每個完成的影片工作各一列，預設保留 7 天。它回答的是「這個請求是哪把金鑰送的、結果如何」：使用者告訴你的 `X-Request-Id` 就能找到那一列。會記錄什麼、絕不記錄什麼：[請求紀錄](concepts.md#the-request-log)。
+
+| 欄位 | 內容 |
+|---|---|
+| `id` | 這一列的編號。最新的列排在前面；編號絕不會重複使用 |
+| `at` | 回應結束的時間（影片工作：完成的時間） |
+| `request_id` | 回應的 `X-Request-Id`。完成的影片工作沒有回應帶著它，所以有自己的一個 |
+| `source` | `api`（API 金鑰）或 `console`（試用區） |
+| `key`、`team`、`user` | API 金鑰（`id`、`name`、`prefix`；試用區沒有）、團隊金鑰所屬的團隊，以及金鑰的擁有者或登入的人。對象被刪除後，名稱會是 `null`。在檢查金鑰前就被拒絕的請求沒有金鑰、沒有團隊，使用者為 0 |
+| `endpoint`、`model` | `chat/completions`、`embeddings`、`videos`、`models` 等，以及請求指定的模型名稱。閘道還沒處理到那一步時兩者都是空的：閘道沒有的端點（不保留路徑），或是沒有讀取的請求內容 |
+| `deployment`、`machine`、`replica_id` | 在本機由哪裡處理 |
+| `target`、`target_name`、`tier`、`spilled` | `local`，或供應商的 `pm:<供應商模型 id>`；該供應商模型的 `<供應商>/<模型>`（本機回應或已刪除時為 `null`）；最後嘗試的路由層（0：第一層）；離開第一層的原因（`unavailable`、`busy`、`waking`、`refused`、`too_long`、`budget`） |
+| `stream` | 用戶端要求串流 |
+| `status`、`error_code` | HTTP 狀態碼（499：用戶端中途離開）和 Forgeyard 自己的錯誤 `code`（[錯誤](#errors)）；錯誤來自推論引擎或供應商時為 `null`（它們的文字絕不保留） |
+| `prompt_tokens`、`completion_tokens`、`cached_tokens`、`reasoning_tokens` | 推論引擎或供應商回報的數字，算法和用量相同：供應商只算在 `total_tokens` 的 thinking token（Gemini）會計入 `completion_tokens` 和 `reasoning_tokens`（[費用與價格](cloud-providers.md#cost-and-prices)） |
+| `latency_ms`、`first_byte_ms`、`wait_ms` | 整個請求的時間、到回應第一批位元組的時間，以及等待的時間（排隊等空位、在圖片佇列裡、等模型醒來、等供應商短暫的 `Retry-After`） |
+| `bytes_in`、`bytes_out` | 請求內容和回應內容的大小 |
+| `cost_micros` | 網路外的供應商收取的費用，單位是百萬分之一美元（本機回應為 0） |
+| `ip` | 用戶端的位址，只有管理員開啟時才會記錄；只有管理員看得到 |
+
+每 5 秒寫入一次，在用量之後寫入。在那之前列會先放在記憶體裡，最多 200,000 列：資料庫跟不上或無法寫入時，最舊的列會被捨棄並計數（下方的 `not_logged`、指標 `forgeyard_request_log_dropped_total`、設定健康檢查的警告 `request-log-dropped`）。請求絕不會因為請求紀錄而延遲或被拒絕。用量、預算和配額都不依賴它：它們計入每一個請求。
+
+在檢查金鑰前就被拒絕的請求（401 `missing_api_key`、`invalid_api_key`、`revoked_api_key`、`expired_api_key` 或 `account_disabled`，421 `host_not_allowed`，404 `unknown_endpoint` 等）會記錄一列，`key_id` 為 0、`user_id` 為 0，沒有團隊：只有管理員看得到，在所有人的列裡、用 ID 查詢，或用 `key=none` 篩選。整台伺服器每分鐘最多保留 60 列這類請求（固定的上限，不是設定）；超過的請求按分鐘計數（下方的 `unkeyed_not_logged`、指標 `forgeyard_request_log_unkeyed_not_logged_total`、請求紀錄頁面上的一行說明）。這個上限絕不會讓請求變慢或被拒絕，大量用錯金鑰的請求也絕不會把其他列擠出記憶體佇列。金鑰已通過檢查、但在閘道讀到模型之前就以錯誤結束的請求（413 `request_too_large`、400 `invalid_json`、`GET /v1/models/<模型>` 不認得的模型等）會記錄一列並帶著它的金鑰，不受這個上限限制，和這把金鑰的其他列一樣。
+
+每小時刪除超過保留天數的列，每次 10,000 列。SQLite 檔案不會變小：它會維持在一個保留期間的大小。每秒 10 個請求時，7 天大約佔 2 GB。
+
+### 透過 API 查看請求紀錄
+
+`GET /api/requests` 列出各列，最新的在前。誰看得到哪些列，和用量頁面相同：
+
+| 參數 | 作用 |
+|---|---|
+| （無） | 你自己的列：你的 API 金鑰和你在試用區的請求 |
+| `everyone=true` | 管理員：所有人的 |
+| `team=<name>` | 某個團隊的列（團隊金鑰的請求），給管理員和該團隊的管理者（成員得到 403 `not_team_manager`，其他人得到 404 `team_not_found`） |
+| `since`、`until` | 在 `since` 當時或之後、`until` 之前結束的列（ISO 8601 時間） |
+| `key` | API 金鑰的 id，或 `none`：在檢查金鑰前就被拒絕的請求（管理員，搭配 `everyone=true`） |
+| `user` | 某個人的使用者名稱 |
+| `model`、`deployment`、`machine`、`status`、`error_code` | 模型名稱、部署的 id、機器的 id、HTTP 狀態碼、錯誤代碼 |
+| `errors=true` | 只列出狀態碼 400 以上的回應 |
+| `limit`、`before` | 最多 `limit` 列（預設 100，最多 1,000），編號小於 `before`：下一頁就傳回應裡的 `next_before`（最後一頁為 `null`） |
+
+篩選條件只會縮小你能看到的範圍。和其他主控台 API 一樣，先用 cookie 檔登入一次。回應裡還有 `settings`、`not_logged`（伺服器啟動以來捨棄的列數 `dropped`，以及第一次和最後一次捨棄的時間）、`unkeyed_not_logged`（只有管理員有，其他人為 `null`：伺服器啟動以來有幾個在檢查金鑰前就被拒絕的請求沒有記錄成列、`first_at`、`last_at`、`per_minute`，以及 `minutes`：最近 60 個有這種情況的分鐘，各自的 `not_logged`）和 `teams`（你可以查看哪些團隊的列：管理員是所有團隊，其他人是自己管理的團隊）。
+
+`GET /api/requests/<請求 ID>`（1.6.3）回應 `{"request": …}`：在你看得到的所有列中（你自己的、你管理的團隊的，管理員則是所有人的），找出某個 `X-Request-Id`（大小寫皆可）的那一列。其他情況，包括超過保留天數或別人的 ID，都回應 404 `request_not_found`；不是請求 ID 的字串回應 422 `bad_request_id`。它只讀取在 ID 所標示的時間之後一天內結束的列，所以紀錄再大也一樣快。
+
+`GET /api/requests/download?format=csv`（或 `format=jsonl`）接受和列表相同的參數（`limit` 和 `before` 除外），回應一個檔案，內容是篩選出的最新紀錄，最多 100,000 列。`X-Forgeyard-Rows` 是檔案裡的列數，`X-Forgeyard-More` 為 `true` 表示篩選結果還有更舊的列沒有放進來。CSV 有標題列；JSON Lines 每列一個物件。兩者都照原樣保存每一列，欄位相同、順序也相同（擴充功能匯出時也是這個格式）：`row_id`、`at`（UTC，`YYYY-MM-DDTHH:MM:SS.ffffffZ`）、`request_id`、`source`、`key_id`、`team_id`、`user_id`、`endpoint`、`model`、`deployment_id`、`node_id`（機器）、`replica_id`、`target`、`tier`、`spilled`、`stream`、`status`、`error_code`、`prompt_tokens`、`completion_tokens`、`cached_tokens`、`reasoning_tokens`、`latency_ms`、`first_byte_ms`、`wait_ms`、`bytes_in`、`bytes_out`、`cost_micros`，以及只有管理員下載時才有的 `ip`。這些都是 ID 而不是名稱（`key_id` 是金鑰在 Forgeyard 內部的編號，試用區為 0；`user_id` 為 0 表示沒有對應的人：這是團隊金鑰的請求，團隊看 `team_id`，用量也把它算在團隊名下）：名稱請看頁面或 `GET /api/requests`。在 CSV 裡，空白儲存格代表 `null`，`true` 和 `false` 照原樣寫出；試算表會當成公式執行的文字（以 `=`、`+`、`-` 或 `@` 開頭，只有模型名稱可能如此）前面會加上 `'`。每次下載都會以 `request_log.downloaded` 記入稽核紀錄，連同格式、篩選條件和列數，絕不包含紀錄內容。
+
+管理員用 `GET /api/requests/settings` 和 `PUT /api/requests/settings` 讀取和變更設定（沒有送的欄位維持原值）；每次變更都會記錄在稽核紀錄裡，動作是 `request_log.settings_changed`，附上變更前後的值：
+
+| 設定 | 預設值 | 作用 |
+|---|---|---|
+| `enabled` | `true` | 關閉時不寫入任何列（回應仍有 `X-Request-Id`；已寫入的列會保留到超過保留天數才刪除） |
+| `retention_days` | `7` | 列保留多久，1 到 365 天 |
+| `ip` | `false` | 開啟後，從現在起結束的請求會記錄用戶端的位址（經過 `TRUSTED_PROXIES`，和稽核紀錄的做法相同）。位址屬於個人資料 |
+
+```bash
+SERVER=https://192.168.1.20:7860
+curl -s --cacert forgeyard-ca.pem -c fy.cookies -H "X-Forgeyard: 1" -H "Content-Type: application/json" \
+  -d '{"username": "admin", "password": "…"}' "$SERVER/api/auth/login" > /dev/null
+# The last 20 requests for the model chat that ended in 503
+curl -s --cacert forgeyard-ca.pem -b fy.cookies "$SERVER/api/requests?everyone=true&model=chat&status=503&limit=20" \
+  | jq '.requests[] | {at, request_id, key: .key.name, error_code, machine: .machine.name}'
+# One request a person quoted, then a day of errors as a spreadsheet
+curl -s --cacert forgeyard-ca.pem -b fy.cookies "$SERVER/api/requests/01JD8M5Q2W7R9X3K4Z6V0B1N2P" | jq .request
+curl -s --cacert forgeyard-ca.pem -b fy.cookies -o errors.csv \
+  "$SERVER/api/requests/download?format=csv&everyone=true&errors=true&since=2026-11-28T00:00:00Z"
+rm fy.cookies
+```
+
 ## 應用程式（已移除）
 
 **1.5.3 移除**（#89），1.4 起已淘汰（#88）。應用程式是指不是模型的 workload：你自己的容器或行程，透過 `POST /api/workloads` 建立，可能來自範本，也可能公開在閘道的 `/x/<name>/` 後面。Forgeyard 的重點是執行和管理模型，所以應用程式、範本和 `/x/` 都已移除。升級到 1.5.3 時會移除剩下的應用程式，並把每一個都寫進稽核紀錄。
@@ -775,7 +851,7 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 
 ### 回 410 的位址
 
-下面這些位址從 1.5.3 起都回 **410 Gone**（1.6.2 也是），讓還在呼叫它們的腳本或程式知道原因。之後的某個 1.6.x 版會改回一般的 404，屆時的版本說明會寫出來。
+下面這些位址從 1.5.3 起都回 **410 Gone**（1.6.3 也是），讓還在呼叫它們的腳本或程式知道原因。之後的某個 1.6.x 版會改回一般的 404，屆時的版本說明會寫出來。
 
 | 位址 | 原本是 |
 |---|---|
@@ -1287,6 +1363,8 @@ agent 遇到 401、403 和 404 會停止（並顯示伺服器的說明），遇�
 | `budget-zero` | 提示 | 某個預算是 $0，會擋下它適用的每個雲端請求 |
 | `prices-stale` | 提示 | 某條路由使用的模型，來自 OpenRouter 的價格已經超過 60 天 |
 | `keys-idle-never-expire` | 提示 | 永不過期的金鑰已經 90 天沒有使用 |
+| `request-log-dropped` | 警告 | 1.6.3：伺服器啟動以來，[請求紀錄](#the-request-log)在記憶體裡的佇列滿過而捨棄了一些列（這些請求都有回應，也都計入用量）：資料庫跟不上，或無法寫入 |
+| `request-log-large` | 提示 | 1.6.3：在 SQLite 上，請求紀錄大約有 5 GiB 以上（依列數估計）：請改用 PostgreSQL，或縮短保留天數 |
 
 ## 命令列
 
@@ -1528,7 +1606,7 @@ Variant 的欄位：`name`、`when`（`vendor`：`nvidia`、`amd` 或 `cpu`；`a
 | `docker.io/tonyhuang1101/forgeyard` | 伺服器（`Dockerfile.server`） | linux/amd64、linux/arm64 |
 | `docker.io/tonyhuang1101/forgeyard-agent` | agent（`Dockerfile.agent`） | linux/amd64、linux/arm64（AMD 顯示卡只支援 amd64） |
 
-- **tag**：`1.6.2`（就是那個版本）、`1.6`（它最新的修補版本）、`latest`（最新的正式版本）。預發布版本只會有它自己的版本號。每個映像檔都帶有 OCI 標籤（原始碼、授權、版本、revision）、建置來源證明（provenance）和 SBOM。
+- **tag**：`1.6.3`（就是那個版本）、`1.6`（它最新的修補版本）、`latest`（最新的正式版本）。預發布版本只會有它自己的版本號。每個映像檔都帶有 OCI 標籤（原始碼、授權、版本、revision）、建置來源證明（provenance）和 SBOM。
 - **伺服器映像檔**以帳號 `forgeyard`（uid 10001）執行 `python main.py`，設定 `DATA_DIR=/data`（一個 volume）、`HOST=0.0.0.0` 和 `PORT=7860`（對外公開），並有針對 `/api/health` 的健康檢查。見[用 Docker 執行伺服器](how-to.md#run-the-server-in-docker)。
 - **agent 映像檔**在 `tini` 底下執行 `forgeyard agent`，身分是 root（它要操作主機的 Docker），設定 `FORGEYARD_LIMITS=rlimit`、執行行程的帳號 `forgeyard-run`（uid 990），以及掛載在 `/var/lib/forgeyard-agent` 的 volume。見[用 Docker 執行 agent](how-to.md#run-the-agent-in-docker)。
 - **伺服器指定哪個 agent 映像檔**：[`AGENT_IMAGE`](#machines)，否則就是伺服器版本的已發布映像檔。還沒有任何發布（`forgeyard/install/images.py` 裡的 namespace 是空的）而且沒有設定 `AGENT_IMAGE` 時，會指定本機建置的 `forgeyard-agent:<version>`，**加入機器** 會說明怎麼建置。

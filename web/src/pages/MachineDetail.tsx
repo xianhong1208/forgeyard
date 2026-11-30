@@ -1,9 +1,10 @@
 // A machine's own page (1.4): its kind, a memory map of each card split by what holds it, what runs
 // there, its GPU access, and the agent's details. Admins revoke or remove it here.
-import { IconArrowLeft, IconLock, IconPlus } from "@tabler/icons-react";
+import { IconArrowLeft, IconListSearch, IconLock, IconPlus } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
+import { useAuth } from "../auth";
 import { AdvisorBanner } from "../components/Advisor";
 import { AgentUpdateSection, BehindChip, TlsChip } from "../components/AgentUpdate";
 import { HolderChips, HolderIcon, KindMark, MemBar, MemLegend, StatusDot, usePlacement } from "../components/Fleet";
@@ -18,6 +19,7 @@ import {
   MACHINE_KIND, workloadTitle, cardLine, cardMemory, cards, machineKind, machineMemory, memoryRows, uniqueHolders, whereOnMachine, type Placement,
 } from "../lib/fleet";
 import { exact } from "../lib/format";
+import { requestsLink } from "../lib/requests";
 import { censusLines, changeText, recentChanges } from "../lib/gpuChanges";
 import { ageSeconds, ago, archLabel, bytes, replicaAddressNote } from "../lib/machines";
 import { tlsLine } from "../lib/replicaTls";
@@ -95,6 +97,7 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
   onRevoke: (m: Machine) => void; onRemove: (m: Machine) => void; onChanged: (text: string) => void; onError: (text: string) => void;
 }) {
   const t = useT();
+  const isAdmin = useAuth().user?.role === "admin";
   const kind = machineKind(m);
   const mem = machineMemory(m, p);
   const here = p.onMachine(m.id);
@@ -113,12 +116,14 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
             <h1 className="mono">{m.name}</h1>
           </div>
         </div>
-        {canManage && (
-          <div className="page-actions">
-            {m.status !== "revoked" && <button type="button" className="btn btn-quiet" onClick={() => onRevoke(m)}>{t("machine.revoke")}</button>}
-            <button type="button" className="btn btn-danger" onClick={() => onRemove(m)}>{t("machine.remove")}</button>
-          </div>
-        )}
+        <div className="page-actions">
+          {/* 1.6.3 (#40): the requests this machine answered (admins: everyone's; others: their own). */}
+          <Link to={requestsLink({ machine: m.id }, { admin: isAdmin })} className="btn btn-quiet">
+            <IconListSearch size={16} aria-hidden="true" /> {t("requests.recent")}
+          </Link>
+          {canManage && m.status !== "revoked" && <button type="button" className="btn btn-quiet" onClick={() => onRevoke(m)}>{t("machine.revoke")}</button>}
+          {canManage && <button type="button" className="btn btn-danger" onClick={() => onRemove(m)}>{t("machine.remove")}</button>}
+        </div>
       </header>
       <AdvisorBanner pages={[`machine:${m.id}`]} />
       {message && <Notice tone={message.tone}>{message.text}</Notice>}

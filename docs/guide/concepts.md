@@ -546,6 +546,34 @@ and on a GPU it shares the card by default.
   added up as *Other*. Hover a point or use the arrow keys to read a period's values; **Show the
   numbers** lists them as a table. Days are UTC, and the latest period is still going on (dashed).
 
+## The request log
+
+1.6.3: besides the daily totals of **Usage**, the server keeps one row for each gateway request, for 7 days by
+default: when, which key, team and person, which model, where it was served (machine and replica, or which provider
+and tier, and why it spilled), how it ended (status and Forgeyard's own error code), tokens, timings and sizes. Every
+answer of `/v1` carries an `X-Request-Id` that names its row, so a person can quote one request to an admin.
+
+- **Never recorded:** the prompt, messages, files, images or audio, the output, any header (API keys, cookies), query
+  strings, the OpenAI `user` field, tools and `metadata`, and the text of an error (an engine's or a provider's may
+  repeat part of the prompt): only Forgeyard's own error code. The only text a client chose is the model name.
+- **The client's address** is not kept, unless an admin turns it on (it is personal data); the change is audited.
+- **Who sees which rows** follows Usage: everyone their own keys' and Playground requests, a team's managers the
+  team's, admins everyone's.
+- **Requests refused before a key was checked** (no key, an unknown, revoked or expired key, a host name the server
+  does not answer to, an endpoint the gateway does not have) get a row too, with no key, no person and no model. Only
+  admins see these rows. At most 60 of them are kept in each minute, for the whole server: the rest are counted and the
+  Requests page says how many, so a flood of bad keys cannot push other rows out.
+- **Requests never wait for it.** Rows are written every 5 seconds; when the database cannot take them, at most
+  200,000 wait in memory and then the oldest are dropped, counted and shown in Setup health. Usage still counts every
+  request, so totals, budgets and quotas are never affected.
+
+**Requests** (next to Usage) shows the rows newest first with filters, every field of one request, a box that finds
+a request by its `X-Request-Id`, and a download of the current filter as CSV or JSON lines (at most 100,000 rows; each
+download is in the audit log). An API key, a deployment, a machine and a team's keys link to their own recent
+requests. How to use it: [Find a request](how-to.md#find-a-request).
+
+The fields, the settings and the API: [The request log](reference.md#the-request-log).
+
 ## Routing, tiers and cloud providers
 
 - A **provider** is a model API outside Forgeyard (OpenAI, Anthropic, Gemini, Azure OpenAI,

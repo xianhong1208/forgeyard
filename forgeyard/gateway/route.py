@@ -180,7 +180,7 @@ def local_group(t: RouteTarget, d: Deployment, recipes: Optional[dict] = None) -
         since = as_utc(r.ready_at).timestamp() if r.ready_at else 0.0
         replicas.append(Target(uid=r.uid, ordinal=r.ordinal, url=dialed[0],
                                machine=r.node.name if r.node else None, secret=r.secret, protected=protected,
-                               ready_since=since, tls_name=dialed[1]))
+                               ready_since=since, tls_name=dialed[1], node_id=r.node_id, replica_id=r.id))
     params = d.params or {}
     found = (recipes or {}).get(d.recipe)
     model = d.model

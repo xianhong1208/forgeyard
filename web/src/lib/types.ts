@@ -960,3 +960,34 @@ export type MfaPolicy = {
   in_grace_period: number;
   setup_overdue: number;
 };
+
+// ---------------------------------------------------------------- the request log (1.6.3, #40)
+export type RequestLogSettings = { enabled: boolean; retention_days: number; ip: boolean };
+export type RequestRow = {
+  id: number; at: string; request_id: string; source: "api" | "console" | string;
+  // Rows outlive what they name: a name is null once its key, team, person, deployment or machine was deleted.
+  key: { id: string | null; name: string | null; prefix: string | null } | null;
+  team: { id: number; name: string | null; title: string | null } | null;
+  user: { id: number; username: string | null };
+  endpoint: string; model: string;
+  deployment: { id: number; name: string | null } | null;
+  machine: { id: number; name: string | null } | null;
+  replica_id: number | null; target: string;
+  // A cloud model's "<provider>/<model>" (null for a local answer, or once the provider model was deleted).
+  target_name: string | null; tier: number | null; spilled: string | null; stream: boolean;
+  status: number; error_code: string | null;
+  prompt_tokens: number; completion_tokens: number; cached_tokens: number; reasoning_tokens: number;
+  latency_ms: number; first_byte_ms: number | null; wait_ms: number; bytes_in: number; bytes_out: number; cost_micros: number;
+  // Admins only, and only while an admin turned the client address on.
+  ip?: string | null;
+};
+export type RequestsResponse = {
+  requests: RequestRow[]; next_before: number | null; everyone: boolean; team: TeamBrief | null; teams: TeamBrief[];
+  is_admin: boolean; settings: RequestLogSettings;
+  not_logged: { dropped: number; first_dropped_at: string | null; last_dropped_at: string | null };
+  // Admins only (null for others): requests refused before a key was checked that got no row, over `per_minute`.
+  unkeyed_not_logged: {
+    not_logged: number; first_at: string | null; last_at: string | null; per_minute: number;
+    minutes: { minute: string; not_logged: number }[];
+  } | null;
+};

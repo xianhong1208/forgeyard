@@ -26,6 +26,8 @@ export default {
   "server.code.passphrase_mismatch": "兩次輸入的通關密語不一樣。",
   "server.code.weak_passphrase": "這個通關密語太弱：{message}",
   "server.code.mfa_code_invalid": "驗證碼不正確。",
+  "server.code.request_not_found": "找不到這個 ID 的請求，或是你沒有權限查看。",
+  "server.code.bad_request_id": "這不是請求 ID。",
   "server.code.mfa_code_required": "請輸入驗證器 App 目前顯示的驗證碼。",
   "server.code.mfa_challenge_expired": "這次登入花了太久，或驗證碼錯了太多次。請重新登入。",
   "server.code.mfa_new_code_invalid": "這組驗證碼和新的驗證器對不上。請確認手機的時間正確，再輸入它現在顯示的驗證碼。",

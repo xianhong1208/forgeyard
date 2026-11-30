@@ -365,3 +365,24 @@ describe("teams in zh-TW", () => {
     expect(rowName("none", "No team", "en")).toBe("No team");
   });
 });
+
+describe("recent requests (1.6.3, #40)", () => {
+  it("FY-WEB-1070 a team's keys link to the team's rows; a deployment's gateway to its own (admins: everyone's)", async () => {
+    server(MIA, (url) => {
+      if (url === "/api/teams/ml") return { status: 200, body: { team: page(), month: "2026-11", resets_at: "2026-12-01T00:00:00Z" } };
+      if (url === "/api/teams") return { status: 200, body: teams([team()]) };
+      return undefined;
+    });
+    mount("/teams/ml");
+    const keys = await screen.findByRole("region", { name: "Team keys" });
+    expect(within(keys).getByRole("link", { name: "Recent requests" }).getAttribute("href")).toBe("/requests?team=ml");
+    cleanup();
+    deploymentServer(MIA, false);
+    mount("/serving/3");
+    expect((await screen.findByRole("link", { name: "Recent requests" })).getAttribute("href")).toBe("/requests?deployment=3");
+    cleanup();
+    deploymentServer(OWNER, true);
+    mount("/serving/3");
+    expect((await screen.findByRole("link", { name: "Recent requests" })).getAttribute("href")).toBe("/requests?everyone=true&deployment=3");
+  });
+});

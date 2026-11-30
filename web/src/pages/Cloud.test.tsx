@@ -132,7 +132,7 @@ describe("navigation", () => {
     const view = mount("/models");
     const nav = await screen.findByRole("navigation", { name: "Main" });
     const top = () => within(nav).getAllByRole("link").filter((a) => !a.className.includes("only-narrow")).map((a) => a.textContent);
-    expect(top()).toEqual(["Machines", "Serving", "Models", "Cloud", "Playground", "API keys", "Usage", "Teams", "Users", "Audit log"]);
+    expect(top()).toEqual(["Machines", "Serving", "Models", "Cloud", "Playground", "API keys", "Usage", "Requests", "Teams", "Users", "Audit log"]);
     expect(within(nav).getByRole("link", { name: "Serving" }).getAttribute("href")).toBe("/serving");
     expect(within(nav).getByRole("link", { name: "Cloud" }).getAttribute("href")).toBe("/cloud");
     expect(within(nav).queryByRole("link", { name: /Providers|Apps|Workloads/ })).toBeNull();
@@ -141,7 +141,7 @@ describe("navigation", () => {
     mount("/models");
     const nav2 = await screen.findByRole("navigation", { name: "Main" });
     expect(within(nav2).getAllByRole("link").filter((a) => !a.className.includes("only-narrow")).map((a) => a.textContent))
-      .toEqual(["Machines", "Serving", "Models", "Playground", "API keys", "Usage"]);
+      .toEqual(["Machines", "Serving", "Models", "Playground", "API keys", "Usage", "Requests"]);
   });
 
   it("FY-WEB-252 old addresses open the new places, replacing the history entry", async () => {

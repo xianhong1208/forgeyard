@@ -378,8 +378,8 @@ def test_fy_gpuh_013_a_failed_write_is_counted_at_the_next(chat, monkeypatch):
 
 
 def test_fy_gpuh_014_the_migration_adds_and_drops_the_table(chat):
-    """FY-GPUH-014: 0023 adds gpu_usage_daily with its slot index (unique); going down drops it and nothing else; up
-    again brings it back empty."""
+    """FY-GPUH-014: 0023 adds gpu_usage_daily with its slot index (unique); going down drops it and nothing else (but
+    what later migrations add); up again brings it back empty."""
     run(chat.clock, 60)
 
     def tables():
@@ -394,6 +394,6 @@ def test_fy_gpuh_014_the_migration_adds_and_drops_the_table(chat):
     with get_engine().begin() as conn:
         cfg.attributes["connection"] = conn
         command.downgrade(cfg, "0022_teams")
-    assert tables() == before - {"gpu_usage_daily"}
+    assert tables() == before - {"gpu_usage_daily", "request_log"}   # request_log: 0025 (1.6.3), a later migration
     upgrade()
     assert tables() == before and rows() == []

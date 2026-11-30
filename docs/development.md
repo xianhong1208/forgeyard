@@ -77,8 +77,8 @@ names the one Forgeyard version it was built for, and the server refuses to star
   version), optionally `edition`, and `register(reg)`. The hooks add API routers (after the community's), an Alembic
   branch of migrations (startup runs `upgrade heads`), a machine filter and a check before placement, a check of each
   gateway request (from memory, before the rate limits), an observer of the usage the recorder writes, Setup health
-  findings, the features and audit prefixes `GET /api/info` lists, and the engine-switch policy. Without an extension
-  every hook gives the community default, `GET /api/info` says `"edition": "community"` and nothing else changes. A
+  findings, the features and audit prefixes `GET /api/info` lists, the engine-switch policy, background jobs and a
+  retention floor for the request log (1.6.3). Without an extension every hook gives the community default, `GET /api/info` says `"edition": "community"` and nothing else changes. A
   hook that raises is logged and allows: an extension's bug never stops models from serving.
 - **Console** (`web/src/ext/index.ts`): empty lists of pages, menu links, Usage tabs and Setup health cards, which
   the community pages render. An extension's build replaces that file; each entry names a feature and shows only
@@ -101,6 +101,19 @@ names the one Forgeyard version it was built for, and the server refuses to star
 - **GPU hours** are read, not observed: an extension that enforces GPU-hour quotas calls
   `forgeyard.workloads.gpu_hours.month_total(db, team_id=…)` from its placement check (this UTC month's `gpu_ms`, from
   the database, at most 5 seconds behind). The usage observer gets request rows only.
+- **Background jobs and reading the logs** (1.6.3, #40): `reg.background(fn, seconds)` runs `fn(db)` every
+  `seconds` (the first time `seconds` after the start) in a worker thread, with a session of its own that is committed
+  when `fn` returns; a run that raises is logged and the job runs again next time. An exporter reads rows by cursor,
+  never through a hook: `forgeyard.gateway.requestlog.rows_after(db, after_id, limit)` and
+  `forgeyard.audit.rows_after(db, after_id, limit, horizon_s, recheck)` answer a `Page` of export events
+  (`forgeyard/exports.py`: `{"schema": 1, "stream", "id": "<install id>:<stream>:<row id>", "row": export_row(...)}`),
+  the next `cursor`, and for the audit log the ids still `missing`: pass them back as `recheck`. The audit log is
+  written in its callers' transactions, so on PostgreSQL a lower id can commit after a higher one; the helper reads
+  only rows older than the horizon (30 s) and answers a skipped id once it commits, giving it up 10 minutes after
+  the next row (a rolled-back transaction leaves a normal gap). `reg.retention_floor(fn(db, stream))` returns the
+  lowest request-log id the extension still needs (None: none): the hourly prune keeps rows from it up, until they
+  are 30 days past the retention (a floor that raises keeps every row, with the same limit). FY-EXT-021 to
+  FY-EXT-025 check them; FY-EXT-025 runs on PostgreSQL only.
 - Community code never checks a licence; it only asks the registry.
 
 ## Before a release
@@ -150,12 +163,25 @@ fixed time for something to happen, or read a page before the data it needed had
   bound only to tell the timeout from "never", generous, with the reason in a comment. FY-RT-003's
   `< 1.5 s` failed at 1.63 s; it now checks that the first request was still held when the spill came back
   (#226).
+- **An upper bound on elapsed time tells two cases apart: keep them far apart.** Write down the fast case (the
+  cancel ended it at 0.1 s) and the slow one (it waited for the 60 s socket timeout), then put the bound in
+  between with seconds of room on both sides. When the slow case is close, make it longer in the test (a longer
+  stall, a patched `RECHECK`, a source held by an `Event`), not the bound tighter: FY-FW-004 waited 2.08 s against
+  2.0 s and FY-RFM-015 3.56 s against 3.5 s on a loaded shared host. The same goes for a deadline on a wait for a
+  state (`wait_until(..., timeout=…)`, `assert event.wait(…)`). FY-TIME-001 (`tests/timing_scan.py`) fails on any
+  such bound below 5 s unless a `# timing:` comment on its line, or in the comment lines right above it, says what
+  the two cases are and why the margin is enough (FY-RG-020: an aborted close vs the 5 s a graceful close waits).
+  Where a later check depends on a background loop having run, wait for the loop's own count (FY-GACC-007 counts
+  the probes), not for a fixed time.
 - **UI tests: everything from the API arrives later, and in any order.** Use `await screen.findBy…` or
   `waitFor` for anything that comes from a fetch (a form shown once its data is there, a select's
   options from another endpoint, a value set when an answer arrives), and `getBy…` only for what is
   already known to be on the page. After a save, wait for its message before the next click.
   `npm run test:jitter` runs the UI tests with every fake fetch answering after a random 0–150 ms
-  (`web/src/test/fetchJitter.ts`): run it a few times after writing UI tests.
+  (`web/src/test/fetchJitter.ts`): run it a few times after writing UI tests. `findBy…` and `waitFor` give up
+  after 5 s (`web/src/test/setup.ts`; Testing Library's own 1 s was too short for a page on two loaded cores,
+  FY-WEB-361), and each test waits for the jittered answers still on their way before the next one starts, so
+  none lands after its file's page is gone ("window is not defined").
 - **Try it under load before CI does**: pin the run to two cores and keep them busy, for example
   `for i in 1 2 3 4; do taskset -c 2,3 sh -c 'while :; do :; done' & done`, then
   `taskset -c 2,3 uv run --no-sync python -m pytest -q` (or `npx vitest run`), and kill the four

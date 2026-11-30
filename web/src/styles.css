@@ -1456,14 +1456,15 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
 .advisor-more { margin: 10px 0 0; }
 /* Admins have ten links plus the badge: keep each link on one line. */
 .mainnav a { white-space: nowrap; }
-/* 1.6.2: an admin's eleven links, the badge and the user menu need about 1100 px (English): below 1120 px the links
-   go behind the menu button, as on a phone, instead of pushing the page sideways. */
-@media (min-width: 1121px) and (max-width: 1260px) {
-  .topbar-inner { gap: 18px; }
+/* 1.6.2: an admin's eleven links, the badge and the user menu need about 1100 px (English). 1.6.3 (#40): twelve with
+   Requests, which with a two-digit Setup health badge need the whole 1180 px of the bar at this spacing: below 1170 px
+   the links go behind the menu button, as on a phone, instead of pushing the page sideways. */
+@media (min-width: 1171px) {
+  .topbar-inner { gap: 12px; }
   .mainnav { gap: 0; }
-  .mainnav a, .navbutton { padding: 0 9px; }
+  .mainnav a, .navbutton { padding: 0 8px; }
 }
-@media (max-width: 1120px) {
+@media (max-width: 1170px) {
   .topbar-inner { padding: 0 16px; gap: 12px; justify-content: space-between; }
   .nav-toggle { display: flex; align-items: center; justify-content: center; order: 3; width: 40px; height: 40px; align-self: center;
     background: var(--steel-2); border: 1px solid var(--steel-3); border-radius: var(--radius); color: #fff; cursor: pointer; }
@@ -2071,3 +2072,42 @@ a.chip-update:hover { border-color: var(--heat-ink); }
   .usage-totals-gpu > div:nth-child(n) { border-left: 0; border-top: 1px solid var(--line); }
   .usage-totals-gpu > div:first-child { border-top: 0; }
 }
+
+/* ---------------------------------------------------------------- the request log (1.6.3, #40) */
+.req-find { margin-bottom: 16px; }
+.req-find-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.req-find-form label { font-weight: 600; font-size: 14px; }
+.req-find-form input { flex: 1 1 280px; min-width: 0; max-width: 360px; min-height: 34px; padding: 5px 10px; border: 1px solid var(--line-strong);
+  border-radius: var(--radius); background: var(--surface); color: var(--ink); font-size: 13px; }
+.req-find > p { margin: 8px 0 0; }
+.req-find .notice, .req-find .req-detail { margin-top: 12px; }
+.req-whose { margin-top: 0; }
+.req-whose:empty { display: none; }
+.req-filters { margin-bottom: 16px; }
+.req-filter-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 0 14px; }
+.req-filter-grid .field { margin-bottom: 12px; min-width: 0; }
+.req-filter-grid select, .req-filter-grid input { width: 100%; min-width: 0; }
+.req-table td { font-size: 13px; vertical-align: top; }
+.req-table td.num, .req-table th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.req-table .row-open td { background: var(--surface-2); }
+.req-table .mono.strong { overflow-wrap: anywhere; }
+.req-detail { display: grid; gap: 12px; min-width: 0; }
+.req-detail-id { display: grid; gap: 4px; max-width: 520px; }
+.req-detail-id .copybox code { overflow-wrap: anywhere; }
+.req-facts { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px 20px; }
+.req-fact { display: grid; gap: 2px; min-width: 0; }
+.req-fact dd { overflow-wrap: anywhere; font-size: 13px; }
+.req-download, .req-settings { margin-top: 18px; }
+.req-download h2, .req-settings h2 { margin-top: 0; font-size: 16px; }
+.req-settings-form { display: grid; gap: 12px; max-width: 640px; }
+.req-settings-form .check { align-items: flex-start; }
+.req-settings-form .check .field-hint { display: block; margin-top: 2px; }
+.req-days input { max-width: 120px; }
+@media (max-width: 760px) {
+  .req-table td.num { text-align: left; }
+  .req-find-form input { max-width: none; flex-basis: 100%; }
+  .req-facts { grid-template-columns: minmax(0, 1fr); }
+}
+.req-table th { position: relative; }
+.req-table .mono.small { font-size: 12px; }
+.req-detail-id .copybox code { font-size: 12.5px; }

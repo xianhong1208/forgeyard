@@ -27,8 +27,8 @@ from starlette.concurrency import run_in_threadpool
 
 from forgeyard import removed
 from forgeyard.db import new_session
-from forgeyard.gateway import (classify, embeddings as gembeddings, imageedit, imagegen, keys, media as gmedia, proxy, speech, videogen, videojobs,
-                               vision)
+from forgeyard.gateway import (classify, embeddings as gembeddings, imageedit, imagegen, keys, media as gmedia, proxy,
+                               requestlog, speech, videogen, videojobs, vision)
 from forgeyard.gateway.balancer import balancer
 from forgeyard.gateway.errors import GatewayError
 from forgeyard.gateway.keys import KeyCaller
@@ -43,6 +43,7 @@ def _authenticate(authorization: Optional[str]) -> KeyCaller:
     try:
         caller = keys.authenticate(db, authorization)
         db.commit()  # last_used_at
+        requestlog.caller_known(caller)  # 1.6.3 (#40): an error answer from here on is this key's row
         return caller
     finally:
         db.close()
@@ -56,8 +57,10 @@ def _console_caller(token: Optional[str]) -> tuple[Optional[KeyCaller], Optional
             return None, reason
         if mfa_policy.due(db, row.user):  # 1.6.0 (#39): the setup of a required authenticator is overdue
             return None, mfa_policy.DUE_CODE
-        return KeyCaller(source="console", user_id=row.user.id, username=row.user.username,
-                         cloud=keys.console_cloud(db, row.user), user_budget_micros=row.user.budget_micros), None
+        caller = KeyCaller(source="console", user_id=row.user.id, username=row.user.username,
+                           cloud=keys.console_cloud(db, row.user), user_budget_micros=row.user.budget_micros)
+        requestlog.caller_known(caller)
+        return caller, None
     finally:
         db.close()
 
@@ -125,7 +128,7 @@ async def handle(request: Request, endpoint: str, caller: KeyCaller) -> JSONResp
     except GatewayError as e:
         if parsed is not None:  # a body without a model is not counted under any model
             proxy.record(caller, parsed.model, route.deployment_id if route else None, e.status, started,
-                         endpoint=endpoint, known=route is not None)
+                         endpoint=endpoint, known=route is not None, error_code=e.code, stream=proxy.streams(parsed))
         return e.response()
     try:
         return await proxy.forward(request, caller=caller, route=route, endpoint=endpoint, parsed=parsed, started=started)

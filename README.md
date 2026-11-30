@@ -88,6 +88,13 @@ them where they fit, and every program calls them at `/v1` with an API key.
   moment an engine starts until its cards are free again (not while it downloads or sleeps), with the busy share
   beside it. A shared card counts the reservation's share of it. On **Usage** → **GPU hours**, on a deployment's page
   and in `/metrics` ([how](docs/guide/how-to.md#see-who-holds-the-gpus)).
+- **A request log (1.6.3).** One row for each gateway request, kept 7 days: which key, team and person, which model,
+  the machine and replica or the provider that answered, the tier and why it spilled, the status and Forgeyard's own
+  error code, tokens and timings. Every `/v1` answer carries an `X-Request-Id` that finds its row. Metadata only: never
+  the prompt, the output, headers or error text, and the client's address only if an admin turns it on. Who sees which
+  rows follows Usage, and requests never wait for the log. **Requests** finds one request by its id, filters by key,
+  model, deployment, machine or error, and downloads the rows as CSV or JSON lines
+  ([what it records](docs/guide/concepts.md#the-request-log), [find a request](docs/guide/how-to.md#find-a-request)).
 - **Machines without internet.** Engine images carried over as files run the built-in recipes as
   they are; the agent checks a loaded image against the pinned one before it runs it. Placement
   prefers machines that already have the model and engine, avoids one that could not reach Hugging
@@ -115,6 +122,12 @@ the agents need no update ([release notes](CHANGELOG.md#161--2026-11-27)).
 the latest download to each machine, engine cards wrap their text instead of cutting it, and below 1120 px the top
 bar's links go behind the menu button. It also changes the internal extension interface (an extension built for 1.6.1
 must be rebuilt). No migration, and the agents need no update ([release notes](CHANGELOG.md#162--2026-11-29)).
+
+1.6.3 adds a **request log** in the community edition: one row of metadata for each gateway request (who sent it,
+the model, where it was served, the status, tokens and timings; never the prompt or the output), kept 7 days. Every
+`/v1` answer carries an `X-Request-Id`, and the **Requests** page finds that request, filters the rows and downloads
+them as CSV or JSON lines ([how](docs/guide/how-to.md#find-a-request)). One migration runs on start; admins can turn
+the log off, and the agents need no update ([release notes](CHANGELOG.md#163--2026-11-30)).
 
 ## What's new in 1.5
 
@@ -201,7 +214,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.2
+  docker.io/tonyhuang1101/forgeyard:1.6.3
 sudo docker logs forgeyard
 ```
 
@@ -247,7 +260,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.2
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.3
 ```
 
 The join token works once, within 15 minutes. AMD, CPU-only and Windows machines:

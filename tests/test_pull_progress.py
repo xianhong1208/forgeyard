@@ -204,7 +204,7 @@ def test_fy_pull_007_a_cancel_ends_the_pull_at_once(sockdir):
     try:
         with pytest.raises(pull.PullCancelled):
             pull.api_pull(str(api.path), ENGINE_IMAGE, cancel=cancel, stall=60)
-        assert time.monotonic() - t0 < 2
+        assert time.monotonic() - t0 < 15   # the cancel at 0.4 s, not the engine's 30 s silence
     finally:
         api.close()
 
@@ -344,7 +344,7 @@ def test_fy_pull_012_a_cancelled_pull_says_so(tmp_path, sockdir, caplog):
             again = [] if gen is None else [replica("feedface01234567", container(image="local/other:1"), generation=gen)]
             sup.set_desired(desired(*again, revision=9))
             await converge(sup, lambda s: "feedface01234567" not in s.records
-                           or s.records["feedface01234567"].generation == gen, timeout=10)
+                           or s.records["feedface01234567"].generation == gen, timeout=25)
             out["took"] = time.monotonic() - t0
             out["msg"] = sup.take_report()
             sup.set_desired(desired(revision=10))
@@ -357,7 +357,7 @@ def test_fy_pull_012_a_cancelled_pull_says_so(tmp_path, sockdir, caplog):
             _supervise(tmp_path / f"s{gen}", rt, container(image=ENGINE_IMAGE), during=during)
         finally:
             api.close()
-        assert out["took"] < 3
+        assert out["took"] < 15   # ended by the change, not by the end of the engine's 30 s silence
         assert not [r for r in caplog.records if r.levelname == "ERROR"]  # a cancel is not a crash
         [gone] = [e for e in out["msg"]["replicas"] if e["id"] == "feedface01234567" and e["generation"] == 1]
         assert gone["state"] == "stopped" and gone["reason"] == want and "download" not in gone

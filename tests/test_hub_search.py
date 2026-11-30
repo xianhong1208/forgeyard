@@ -216,9 +216,13 @@ def test_fy_hub_006_what_may_be_searched(owner, fake):
     assert "ok-org/ok-name" in ids and not any(".." in i or i.count("/") != 1 for i in ids)
 
 
-def test_fy_hub_007_admins_only_and_rate_limited(owner, fake):
+def test_fy_hub_007_admins_only_and_rate_limited(owner, fake, monkeypatch):
     """FY-HUB-007: operators and users cannot search (adding models is for admins); an admin gets 429
-    with Retry-After past the searches allowed per minute."""
+    with Retry-After past the searches allowed per minute. The limiter's clock stays inside one minute: on the real
+    clock the 31 searches could cross a minute boundary and the last one start a new window (a CI flake, 2026-11-30)."""
+    from forgeyard.security.ratelimit import limiter
+
+    monkeypatch.setattr(limiter, "_clock", lambda: 600.0)
     add_user(owner, "olga", role="operator")
     add_user(owner, "ursula", role="user")
     for c in (sign_in(owner, "olga", PW), sign_in(owner, "ursula", PW)):
