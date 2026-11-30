@@ -6,90 +6,168 @@ version until 1.0.
 
 ## [Unreleased]
 
-### Added
+## [1.6.3] — 2026-11-30
 
-- **A request log, metadata only** (#40, community edition). One row for each gateway request (`/v1` and the
-  Playground) and each finished video job: when, the answer's `X-Request-Id`, the key, team and person, the endpoint
-  and model, the deployment, machine and replica or the provider model that answered, the tier and why it spilled,
-  the status and Forgeyard's own error code, tokens, latency, first byte, time spent waiting, body sizes and cost.
-  Never the prompt, messages, files, the output, any header, query strings, the OpenAI `user` field, tools,
-  `metadata` or an error's text. On by default, kept 7 days; the client's address only when an admin turns it on
-  (audited as `request_log.settings_changed`). Who sees which rows is the Usage page's rule. Rows wait in memory (at
-  most 200,000) and are written every 5 seconds after the usage, in their own transactions; when the database cannot
-  take them the oldest are dropped and counted, never a request. An hourly job deletes rows past the retention,
-  10,000 at a time. See [The request log](docs/guide/reference.md#the-request-log).
-- **The Requests page** (#40, community edition), next to Usage in the menu, for everyone (each person sees the rows
-  Usage would show them). Rows newest first with older pages; a filter in the address (period, key, person, model,
-  deployment, machine, status or every error, error code); a row's every field with its X-Request-Id to copy and links
-  to its key, team, deployment and machine; **Find a request id**; a line when rows were not logged; the retention in
-  use. **Recent requests** on an API key, a deployment's page, a machine's page and a team's keys opens it with that
-  filter. **Download CSV** and **Download JSON lines** save the current filter (at most 100,000 rows, the newest), both
-  through the request log's one serialiser `export_row` (the ids, not names; the client address for admins only),
-  each download audited as `request_log.downloaded` (the format,
-  the filter and the row count, never the rows). Admins change the log's settings on the same page. English and
-  Traditional Chinese; guide: [Find a request](docs/guide/how-to.md#find-a-request).
-- The menu fits twelve links: on screens of 1,171 px and wider the links sit a little closer; below that they are
-  behind the menu button (was 1,120 px).
-- **`X-Request-Id` on every `/v1` answer** (#40), errors included (the host check's 421, a 401, a 429, an
-  unexpected 500): a 26-character ULID, sortable by time.
-- **Extension interface: reading the logs** (#40, for the enterprise edition's export; `forgeyard/extensions.py`).
-  Two new hooks: `background(fn, seconds)`, a job the server runs every `seconds` in a worker thread with its own
-  session (a run that raises is logged and the job runs again), and `retention_floor(fn)`, which keeps the request
-  log's rows from an id up when the hourly prune runs, at most 30 days past the retention (the prune logs how many
-  rows it deleted that a floor still asked for). Read helpers `requestlog.rows_after` and `audit.rows_after` give the
-  rows after a cursor as export events `{"schema": 1, "stream", "id": "<install id>:<stream>:<row id>", "row"}`
-  (`forgeyard/exports.py`); the audit helper also answers audit rows that PostgreSQL committed after a higher id. One
-  serialiser per log, `export_row`, gives a row's fields. Without an extension nothing changes: no job runs and the
-  prune deletes by age only.
-- **Requests refused before a key was checked have a row too** (#40, decided 2026-11-30): no key, an unknown, revoked
-  or expired key, a key whose account is disabled, the host check's 421, an endpoint the gateway does not have. The
-  row has key 0, person 0, no team and no model, with the status, Forgeyard's error code and the endpoint (empty for
-  one the gateway does not have: the path is not kept). Only admins see these rows: in everyone's rows, by their id,
-  in downloads, and with the new filter **No key** (`key=none`). At most 60 such rows a minute for the whole server;
-  the requests over that are counted per minute, shown on the Requests page ("N requests refused before a key was
-  checked were not logged") and in `forgeyard_request_log_unkeyed_not_logged_total`, so a flood of bad keys cannot
-  push other rows out of the memory queue. A request whose key was accepted and that ended in an error before the
-  gateway read its model (a body too large, not JSON or without a model, `GET /v1/models/<unknown>`) now also gets a
-  row, with its key. Both come from one place, the middleware that sets `X-Request-Id`: an error answer that no row
-  was noted for.
-- **Setup health:** `request-log-dropped` (a warning when the request log dropped rows since the server started) and
-  `request-log-large` (a note when the log passes about 5 GiB on SQLite).
-- **`scripts/accept_all.py`: the `requests` group** (#40). On a real server: the `X-Request-Id` of a chat, a streamed
-  chat, an unknown model (404), a key over its limit (429), a key that does not exist (401), the Playground, a
-  person's key, a team key and the `cloud` group's spill each leads to a row with what the client saw; a random string
-  sent in the prompts, the `user` field and a header is in no row, neither download, and none of the files given with
-  the new `--canary-files` (the SQLite database, its `-wal` file, the server's log); who sees which rows; the two
-  downloads agree field for field and are audited; the log turned off for about 10 seconds and on again. Everything it
-  changes is put back. The guide's download fields now say that `user_id` 0 means no person: a team key's request.
+A request log (#40), in the community edition: one row of metadata for each gateway request, so you can tell which
+key sent what to which model, where it was served and how it ended. It records who sent the request, the model, the
+deployment, machine and replica or the cloud model that answered, the tier and why it spilled, the status and
+Forgeyard's own error code, tokens and timings. It never records the prompt, the output, headers or an error's text.
+Every `/v1` answer now carries an `X-Request-Id` that finds its row. The new **Requests** page filters the rows,
+finds one request by its id and downloads them as CSV or JSON lines. Requests refused before a key was checked get a
+row too (admins only, at most 60 a minute). The log is on by default and keeps 7 days. 1.6.3 also extends the internal
+extension interface with what an export needs: background jobs, a retention floor and read helpers. Sending the logs
+to other systems (webhook, file, syslog, OpenTelemetry) and tamper evidence (signed checkpoints) are not in the
+community edition: they are planned for the enterprise edition.
 
-### Migrations
+### Upgrade notes
 
-- **`0025_request_log`** adds the table `request_log` (no foreign keys; AUTOINCREMENT on SQLite, so an id is never
-  given out twice) with indexes on `(at)`, `(key_id, at)` and `(team_id, at)`. No existing table or row changes.
-  Going down drops the table and its rows. Its settings are `server_settings` rows (`request_log.enabled`,
-  `request_log.retention_days`, `request_log.ip`), written only when an admin changes them. The setting
-  `server.install_id` (a random id in export events) is written the first time an extension reads a log.
+- **One migration runs on start, `0025_request_log`.** It adds the table `request_log` (no foreign keys;
+  AUTOINCREMENT on SQLite, so an id is never given out twice) with indexes on `(at)`, `(key_id, at)` and
+  `(team_id, at)`. No existing table or row changes. On a copy of a dev server's SQLite database (1,445 usage rows,
+  8,111 audit rows) it took a median of 11.5 ms up and 10.0 ms down over 10 runs each; on PostgreSQL 17, 13.8 ms and
+  11.0 ms. Its settings are `server_settings` rows (`request_log.enabled`, `request_log.retention_days`,
+  `request_log.ip`), written only when an admin changes them. The setting `server.install_id` (a random id in export
+  events) is written the first time an extension reads a log, so never without one. Back up before upgrading as always
+  ([how](docs/guide/how-to.md#back-up-and-restore)). **To go back to 1.6.2**, restore that backup. The migration also
+  goes down: that drops the table and every request row in it.
+- **The request log is on by default and keeps 7 days.** It never keeps the client's address unless an admin turns
+  that on. To turn the log off, an admin opens **Requests** → **Request log settings** and turns off **Keep a
+  request log**, or sends `PUT /api/requests/settings` with `{"enabled": false}`. The answers keep their
+  `X-Request-Id`, and rows already written stay until the retention deletes them. Each change is in the audit log.
+- **Disk and memory.** At 10 requests a second, 7 days take about 2 GB. A SQLite file does not shrink: it stays at
+  the size of one retention period. Setup health notes `request-log-large` when the log passes about 5 GiB on
+  SQLite (use PostgreSQL or keep fewer days). Rows wait in memory until the next write, every 5 seconds; at its limit
+  of 200,000 rows the queue holds about 74 MiB (measured with tracemalloc).
+- **Requests are not slowed down by the log.** On a shared host, 6 alternating runs of 300 chat requests each gave a
+  median of 34.67 ms per request on 1.6.2 code and 35.11 ms with the log; the 0.44 ms between them is inside the
+  run-to-run spread of either side. When the database cannot take the rows, the oldest are dropped and counted, never
+  a request.
+- **No new dependency**: `pyproject.toml` and `uv.lock` change only in the version.
+- **An extension built for 1.6.2 must be rebuilt for 1.6.3.** The extension interface is internal and versioned to
+  the exact release; 1.6.3 adds the hooks `background` and `retention_floor` and the read helpers (see *Added*), and
+  the server refuses to start with an extension built for another version, with a message that names it. An install
+  without an extension (every community install) is not affected.
+- **The agents need no update.** Nothing the agent runs changed since 1.6.2:
+  `git diff v1.6.2 v1.6.3 -- forgeyard/agent Dockerfile.agent images/` is empty. Of the 52 modules the agent's code
+  can import, none changed. A 1.6.2 agent works unchanged. The machine page still offers **Update the agent**,
+  because the agent's version differs from the server's. The vision image pin stays at `forgeyard-vision` 1.5.4rc1:
+  the vision image's source did not change.
+- **The top bar's links go behind the menu button below 1,171 px** (was 1,120 px): an admin now has twelve links.
 
 ### API changes
 
 Old clients see one change: every `/v1` answer (and the Playground's) has a new header, `X-Request-Id`, which HTTP
-clients ignore. Every other answer stays the same.
+clients ignore. Every other answer stays the same; the rest are new endpoints and fields.
 
+- **`X-Request-Id` on every `/v1` answer**, errors included (the host check's 421, a 401, a 429, an unexpected 500):
+  a 26-character ULID, sortable by time. A client's own `X-Request-Id` is not read.
 - `GET /api/requests` (signed in): the request log, newest first, paged with `limit` and `before` / `next_before`;
   `everyone=true` (admins) and `team=<name>` (admins and the team's managers) as on Usage; filters `since`, `until`,
-  `key`, `user`, `model`, `deployment`, `machine`, `status`, `error_code`. Rows hold `ip` for admins only. The answer
-  has `settings` and `not_logged` (rows dropped since the server started).
-- `GET` and `PUT /api/requests/settings` (admins): `enabled`, `retention_days` (1–365), `ip`.
-- `GET /api/requests` also takes `errors=true` (status 400 and above); each row has `target_name` (a cloud model's
-  `<provider>/<model>`), and the answer has `teams` (the teams whose rows the caller may ask for).
+  `key`, `user`, `model`, `deployment`, `machine`, `status`, `error_code` and `errors=true` (status 400 and above).
+  `key=none` lists the requests refused before a key was checked (admins). Rows hold `ip` for admins only, and
+  `target_name` (a cloud model's `<provider>/<model>`). The answer has `settings`, `not_logged` (rows dropped since
+  the server started), `teams` (the teams whose rows the caller may ask for) and, for admins, `unkeyed_not_logged`
+  (how many requests refused before a key was checked got no row, per minute; `null` for others).
 - `GET /api/requests/<request id>`: one request's row among those the caller may see; 404 `request_not_found`
   otherwise, 422 `bad_request_id` for something that is not an id.
 - `GET /api/requests/download?format=csv|jsonl` with the list's filter: at most 100,000 rows, `X-Forgeyard-Rows`
   and `X-Forgeyard-More` headers; audited as `request_log.downloaded`.
+- `GET` and `PUT /api/requests/settings` (admins): `enabled`, `retention_days` (1–365), `ip`; each change audited as
+  `request_log.settings_changed`.
 - `/metrics` gains `forgeyard_request_log_rows_total`, `forgeyard_request_log_dropped_total` and
   `forgeyard_request_log_unkeyed_not_logged_total`.
-- `GET /api/requests` takes `key=none` (requests refused before a key was checked); for admins the answer has
-  `unkeyed_not_logged` (how many of those got no row, per minute), `null` for others.
+
+### Added
+
+- **A request log, metadata only** (#40, #325, community edition). One row for each gateway request (`/v1` and the
+  Playground) and each finished video job: when, the answer's `X-Request-Id`, the key, team and person, the endpoint
+  and model, the deployment, machine and replica or the provider model that answered, the tier and why it spilled,
+  the status and Forgeyard's own error code, tokens, latency, first byte, time spent waiting, body sizes and cost.
+  - Never stored: the prompt, messages, files, the output, any header, query strings, the OpenAI `user` field,
+    tools, `metadata` or an error's text.
+  - On by default, kept 7 days. The client's address only when an admin turns it on (audited as
+    `request_log.settings_changed`).
+  - Who sees which rows is the Usage page's rule.
+  - Rows wait in memory (at most 200,000) and are written every 5 seconds after the usage, in their own
+    transactions. When the database cannot take them, the oldest are dropped and counted, never a request.
+  - An hourly job deletes rows past the retention, 10,000 at a time.
+
+  See [The request log](docs/guide/reference.md#the-request-log).
+- **The Requests page** (#40, #329, community edition), next to Usage in the menu, for everyone: each person sees the
+  rows Usage would show them.
+  - Rows newest first, with older pages.
+  - A filter in the address: period, key, person, model, deployment, machine, status or every error, error code.
+  - A row's every field, with its X-Request-Id to copy and links to its key, team, deployment and machine.
+  - **Find a request id**.
+  - A line when rows were not logged, and the retention in use.
+  - **Recent requests** on an API key, a deployment's page, a machine's page and a team's keys opens the page with
+    that filter.
+  - **Download CSV** and **Download JSON lines** save the current filter: at most 100,000 rows, the newest. Both go
+    through the request log's one serialiser `export_row` (the ids, not names; the client address for admins only).
+    Each download is audited as `request_log.downloaded`, with the format, the filter and the row count, never the
+    rows.
+  - Admins change the log's settings on the same page.
+
+  English and Traditional Chinese; guide: [Find a request](docs/guide/how-to.md#find-a-request).
+- **Requests refused before a key was checked have a row too** (#40, #331, decided 2026-11-30): no key, an unknown,
+  revoked or expired key, a key whose account is disabled, the host check's 421, an endpoint the gateway does not
+  have.
+  - The row has key 0, person 0, no team and no model, with the status, Forgeyard's error code and the endpoint
+    (empty for one the gateway does not have: the path is not kept).
+  - Only admins see these rows: in everyone's rows, by their id, in downloads, and with the new filter **No key**
+    (`key=none`).
+  - At most 60 such rows a minute for the whole server. The requests over that are counted per minute, shown on the
+    Requests page ("N requests refused before a key was checked were not logged") and in
+    `forgeyard_request_log_unkeyed_not_logged_total`, so a flood of bad keys cannot push other rows out of the memory
+    queue. In 3 runs of 10,000 requests with a key that does not exist and 100 with a real key, all 100 real rows
+    were kept each time.
+  - A request whose key was accepted and that ended in an error before the gateway read its model (a body too large,
+    not JSON or without a model, `GET /v1/models/<unknown>`) also gets a row, with its key.
+  - Both come from one place, the middleware that sets `X-Request-Id`: an error answer that no row was noted for.
+- **Setup health:** `request-log-dropped` (a warning when the request log dropped rows since the server started) and
+  `request-log-large` (a note when the log passes about 5 GiB on SQLite).
+- **Extension interface: reading the logs** (#40, #328, for the enterprise edition's export;
+  `forgeyard/extensions.py`). Without an extension nothing changes: no job runs and the prune deletes by age only.
+  - `background(fn, seconds)`: a job the server runs every `seconds` in a worker thread with its own session. A run
+    that raises is logged, and the job runs again.
+  - `retention_floor(fn)`: keeps the request log's rows from an id up when the hourly prune runs, at most 30 days
+    past the retention. The prune logs how many rows it deleted that a floor still asked for.
+  - Read helpers `requestlog.rows_after` and `audit.rows_after` give the rows after a cursor as export events
+    `{"schema": 1, "stream", "id": "<install id>:<stream>:<row id>", "row"}` (`forgeyard/exports.py`). The row is
+    nested under `row`, because a request-log row has its own `stream` field. The audit helper also answers audit rows
+    that PostgreSQL committed after a higher id.
+  - One serialiser per log, `export_row`, gives a row's fields.
+- **`scripts/accept_all.py`: the `requests` group** (#40, #330). On a real server:
+  - the `X-Request-Id` of a chat, a streamed chat, an unknown model (404), a key over its limit (429), a key that does
+    not exist (401), the Playground, a person's key, a team key and the `cloud` group's spill each leads to a row with
+    what the client saw;
+  - a random string sent in the prompts, the `user` field and a header is in no row, in neither download, and in none
+    of the files given with the new `--canary-files` (the SQLite database, its `-wal` file, the server's log);
+  - who sees which rows; the two downloads agree field for field and are audited;
+  - the log is turned off for about 10 seconds and on again.
+
+  Everything it changes is put back. The `console` group also opens `/requests` as an admin and as a plain user.
+
+### Changed
+
+- **The menu fits twelve links** (#329): on screens of 1,171 px and wider the links sit a little closer; below that
+  they are behind the menu button (was 1,120 px).
+- **The guide's download fields** say that `user_id` 0 means no person (a team key's request), and that the token
+  fields are counted the way Usage counts them (Gemini's thinking included) (#330).
+
+### Fixed
+
+- **Tests with a wall-clock bound no longer fail on a loaded host** (#327). Four failed once each in two days, each
+  on a bound a little above the fast case (FY-MOVE-006, FY-WEB-1040, FY-FW-004, FY-RFM-015). Every upper bound on
+  elapsed time in `tests/` was reviewed (85); the 19 below 5 s all changed, and each bound now sits between its two
+  cases with seconds of room on both sides.
+  - **FY-TIME-001** (`tests/timing_scan.py`) fails on an upper bound on real elapsed time, or a wait deadline, below
+    5 s that has no `# timing:` comment saying what it tells apart. **FY-TIME-002** checks what the scan counts.
+  - Web tests: `findBy…` and `waitFor` give up after 5 s instead of 1 s, and the jittered fake answers land inside
+    their test. FY-WEB-1031 and FY-WEB-987 wait for the answers they read.
+  - FY-HUB-007 holds the rate limiter's clock inside one minute.
+
+  `docs/development.md` ("Writing tests that do not flake") carries the rule.
 
 ## [1.6.2] — 2026-11-29
 
