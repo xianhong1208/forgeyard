@@ -556,19 +556,45 @@ in the enterprise edition.
 No migration. The agents need no update: no agent code changed. Without an extension, placement and the gateway
 answer as in 1.6.1.
 
+## Shipped: 1.6.3 (2026-11-30), the request log
+
+1. ✅ **A request log with metadata only** (#325, for #40), in the community edition: one row for each gateway and
+   Playground request and each finished video job (who sent it, the model, where it was served, the tier and why it
+   spilled, the status and error code, tokens and timings), never the prompt, the output, headers or error text. On by
+   default and kept 7 days; the client's address only when an admin turns it on. Every `/v1` answer carries an
+   `X-Request-Id` that finds its row. Requests never wait for the log: when the database cannot take the rows, the
+   oldest are dropped and counted.
+2. ✅ **The Requests page** (#329, for #40): filters in the address, a row's every field, **Find a request id**, and
+   CSV and JSON lines downloads of up to 100,000 rows, each download in the audit log. Who sees which rows follows
+   Usage.
+3. ✅ **Requests refused before a key was checked get a row too** (#331, for #40): admins only, at most 60 a minute
+   for the whole server, the rest counted, so a flood of bad keys cannot push other rows out.
+4. ✅ **The extension interface can read the logs** (#328, for #40): background jobs, a retention floor that keeps
+   rows an export has not sent yet (at most 30 days past the retention), and read helpers that give rows after a
+   cursor as export events. It stays internal and versioned to the release.
+5. ✅ **`accept_all.py` checks the request log on a real server** (#330), including that a string sent in the
+   prompt, the `user` field and a header appears in no row, download or database file.
+6. ✅ **Timing-dependent tests no longer fail on a loaded host** (#327), with a test (FY-TIME-001) that fails on a
+   new tight time bound without a comment.
+
+One migration (`0025_request_log`) adds a table; no existing row changes. The agents need no update: no agent code
+changed. Sending the request log and the audit log to other systems (webhook, file, syslog, OpenTelemetry) and
+tamper evidence (signed checkpoints, with an offline verifier) are in the enterprise edition.
+
 ## Community and enterprise editions
 
 Forgeyard is open source under the Apache License 2.0, and this repository is its **community edition**.
 The community edition keeps everything needed to run models on your own machines: machines and their
 GPUs, memory estimates, scheduling, the `/v1` gateway, cloud spill, per-key cloud policies and budgets,
 usage, local accounts and roles, teams with their own keys, deployments and cloud budget, GPU hours
-per deployment, team, machine and GPU model, the audit log of admin actions, scale to zero and autoscaling,
+per deployment, team, machine and GPU model, the audit log of admin actions, a request log with metadata only, scale
+to zero and autoscaling,
 Prometheus metrics, and TLS between the gateway and the machines.
 
 Some features for larger organisations are planned for a separate **enterprise edition**: SAML,
 SCIM, group-to-team sync, sign-in through SSO only, more than one identity provider, team quotas (GPU hours, tokens), machine pools per team, priced cost
-reports per team, organisations above teams, the per-request audit
-log and its export, PII masking, tunnels for machines at other sites, more than one server for high
+reports per team, organisations above teams, sending the request log and the audit log to other
+systems with tamper evidence, PII masking, tunnels for machines at other sites, more than one server for high
 availability, and extended support (longer support periods, with fixes back-ported to older releases). They
 are marked *(enterprise edition)* in the table below.
 Nothing that is in the community edition today moves to the enterprise edition.
@@ -587,8 +613,7 @@ the rest one release at a time.
 
 | Version | What you get |
 |---|---|
-| **1.6.3: request log and audit export** *(enterprise edition)* | **A request log with metadata only** (time, key, model, where it was served, tokens; never the content), so you can tell which key sent what where. The audit log and the request log can be sent out (syslog, OpenTelemetry), with tamper evidence (#40). |
-| **1.6.4: notifications and alerts** | Alerts (machine offline, GPU errors and temperature, failing deployments, budgets at 80% and 100%, setup health errors) sent as **notifications to Discord, Slack, Telegram, LINE, email or any webhook**. Each kind of event goes to the channels chosen for it (#191). |
+| **1.6.4: notifications and alerts** | Alerts (machine offline, GPU errors and temperature, failing deployments, budgets at 80% and 100%, setup health errors) sent as **notifications to Discord, Slack, Telegram, LINE, email or any webhook**. Each kind of event goes to the channels chosen for it (#191). The console also says when Forgeyard was updated and offers to reload, and an extension's Setup health findings can come with their own translations. |
 | **1.6.5: Batch API** | An **OpenAI-compatible Batch API:** large jobs run at quiet times (#192). |
 | **1.7.0: PII masking** *(enterprise edition)* | Personal data is masked in requests that go to a cloud tier, by a built-in filter or your own DLP hook. An optional, encrypted audit of request content (#193). |
 | **1.7.1: machines behind NAT** *(enterprise edition)* | A machine with no inbound ports serves through a **reverse tunnel**: requests travel over the agent's own outbound connection, so machines at other sites can join. Machines on the server's network keep being reached directly, as today, in the community edition (#194). |
