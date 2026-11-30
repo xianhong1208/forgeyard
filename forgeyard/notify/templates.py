@@ -174,14 +174,16 @@ TEMPLATES: dict[str, dict[str, dict[str, str]]] = {
                   "resolve_text": "連續 10 分鐘失敗的請求都低於 {clear}%。"},
     },
     "setup.error": {
-        "en": {"fire": "{title}", "text": "{detail}", "resolve": "fixed: {title}", "resolve_text": ""},
+        "en": {"fire": "{title}", "text": "{detail}", "resolve": "fixed: {title}", "resolve_text": "",
+               "item": "{title}", "resolve_item": "fixed: {title}"},
         "zh-TW": {"fire": "設定健康檢查：{title}", "text": "{detail}", "resolve": "已解決：{title}",
-                  "resolve_text": ""},
+                  "resolve_text": "", "item": "{title}", "resolve_item": "已解決：{title}"},
     },
     "setup.warning": {
-        "en": {"fire": "{title}", "text": "{detail}", "resolve": "fixed: {title}", "resolve_text": ""},
+        "en": {"fire": "{title}", "text": "{detail}", "resolve": "fixed: {title}", "resolve_text": "",
+               "item": "{title}", "resolve_item": "fixed: {title}"},
         "zh-TW": {"fire": "設定健康檢查：{title}", "text": "{detail}", "resolve": "已解決：{title}",
-                  "resolve_text": ""},
+                  "resolve_text": "", "item": "{title}", "resolve_item": "已解決：{title}"},
     },
     "notify.channel_failing": {
         "en": {"fire": "the channel {channel} has failed for over an hour",
@@ -288,12 +290,16 @@ def values(alert: NotifyAlert, lang: str, now: datetime) -> _Facts:
     return f
 
 
-def lines(alert: NotifyAlert, event: str, lang: str, now: datetime, kinds: Optional[dict] = None) -> tuple[str, str]:
-    """(title without the prefix, text) of one alert."""
+def lines(alert: NotifyAlert, event: str, lang: str, now: datetime, kinds: Optional[dict] = None, *,
+          item: bool = False) -> tuple[str, str]:
+    """(title without the prefix, text) of one alert. `item`: as a line of a grouped message or a digest, whose own
+    title already names the kind (a kind's `item` / `resolve_item`, when it has them)."""
     t = template(alert.kind, lang, kinds)
     v = values(alert, lang, now)
     resolved = event == "resolve"
     title = (t.get("resolve") if resolved else t.get("fire")) or t.get("fire") or "{title}"
+    if item:
+        title = t.get("resolve_item" if resolved else "item") or title
     parts = [t.get("resolve_text", "")] if resolved else [t.get("text", "")]
     facts = public_facts(alert.facts)
     if not resolved:
@@ -339,7 +345,7 @@ def group(alerts: list[NotifyAlert], event: str, lang: str, *, message_id: str, 
     title = GROUP[lang]["title"].format(prefix=prefix, n=len(alerts), label=label(kind, lang))
     rows = []
     for a in alerts:
-        line, _ = lines(a, "resolve" if event == "resolve" else "fire", lang, now, kinds)
+        line, _ = lines(a, "resolve" if event == "resolve" else "fire", lang, now, kinds, item=True)
         rows.append(f"- {line}")
     worst = min((a.severity for a in alerts), key=("error", "warning", "info").index)
     return Message(id=message_id, group=message_id, kind=kind, state="resolved" if event == "resolve" else "firing",

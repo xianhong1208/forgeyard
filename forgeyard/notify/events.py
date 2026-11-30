@@ -254,6 +254,13 @@ def _deployments(db: DbSession, on: kinds_mod.Settings, now: datetime) -> dict[s
     return out
 
 
+def usd(micros: int) -> str:
+    """Micro-USD as dollars: 2 decimals from a dollar up, else as many as a small budget needs (0.0035)."""
+    if abs(micros) >= 1_000_000 or micros == 0:
+        return f"{micros / 1e6:,.2f}"
+    return f"{micros / 1e6:.6f}".rstrip("0")
+
+
 BUDGET_PATH = {"key": "/keys", "person": "/usage", "provider": "/cloud", "team": "/teams"}
 
 
@@ -267,6 +274,9 @@ def _budget_owner(db: DbSession, scope: str, scope_id: int) -> str:
 
 
 def _budgets(db: DbSession, on: kinds_mod.Settings, now: datetime) -> dict[str, Seen]:
+    """This month's budget crossings (budget_alerts rows) that came after notifications were set up (the oldest
+    channel that is on): adding the first channel mid-month does not announce crossings from weeks before. A revoked
+    key's crossing is left out."""
     out: dict[str, Seen] = {}
     wanted = [k for k in ("budget.80", "budget.100") if on.on(k)]
     if not wanted:
@@ -274,15 +284,23 @@ def _budgets(db: DbSession, on: kinds_mod.Settings, now: datetime) -> dict[str, 
     for k in wanted:
         out[k] = Seen()
     month = now.strftime("%Y-%m")
-    for row in db.scalars(select(BudgetAlert).where(BudgetAlert.month == month)).all():
+    since = db.scalar(select(func.min(NotifyChannel.created_at)).where(NotifyChannel.enabled.is_(True)))
+    q = select(BudgetAlert).where(BudgetAlert.month == month)
+    if since is not None:
+        q = q.where(BudgetAlert.at >= as_utc(since))
+    for row in db.scalars(q).all():
         k = f"budget.{row.threshold}"
         if k not in out:
             continue
+        if row.scope == "key":
+            key = db.get(ApiKey, row.scope_id)
+            if key is None or key.revoked_at is not None:
+                continue
         percent = round(row.spent_micros * 100 / row.budget_micros) if row.budget_micros else row.threshold
         out[k].conds[f"{row.scope}:{row.scope_id}"] = Cond(
             "error" if row.threshold >= 100 else "warning",
             {"owner": row.scope, "name": _budget_owner(db, row.scope, row.scope_id), "month": month,
-             "percent": percent, "spent": f"{row.spent_micros / 1e6:,.2f}", "budget": f"{row.budget_micros / 1e6:,.2f}",
+             "percent": max(percent, row.threshold), "spent": usd(row.spent_micros), "budget": usd(row.budget_micros),
              "path": BUDGET_PATH.get(row.scope, "/usage")}, as_utc(row.at))
     return out
 

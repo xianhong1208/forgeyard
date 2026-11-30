@@ -65,15 +65,27 @@ def pd(private_ok):
     s.close()
 
 
+def made_before_t0(channel: dict) -> dict:
+    """The channel exists since the day before T0 (the tests' clock), whatever today's date."""
+    db = new_session()
+    try:
+        db.get(NotifyChannel, channel["id"]).created_at = T0 - timedelta(days=1)
+        db.commit()
+    finally:
+        db.close()
+    return channel
+
+
 def slack_channel(c, s: FakeService, name: str = "ops", **extra) -> dict:
     from tests.notify_helpers import HOOK_TOKEN
 
-    return add_channel(c, "slack", name=name, secret={"url": f"{s.base}/services/T000/B000/{HOOK_TOKEN}"}, **extra)
+    return made_before_t0(add_channel(c, "slack", name=name, secret={"url": f"{s.base}/services/T000/B000/{HOOK_TOKEN}"},
+                                      **extra))
 
 
 def pd_channel(c, s: FakeService, name: str = "pager") -> dict:
-    return add_channel(c, "pagerduty", name=name, config={"api_url": f"{s.base}/v2/enqueue"},
-                       secret={"routing_key": PD_KEY})
+    return made_before_t0(add_channel(c, "pagerduty", name=name, config={"api_url": f"{s.base}/v2/enqueue"},
+                                      secret={"routing_key": PD_KEY}))
 
 
 def started(at: datetime) -> None:
@@ -276,18 +288,27 @@ def test_fy_nte_005_server_start_grace(owner, slack):
 
 def test_fy_nte_006_grouping_within_30_seconds(owner, slack, pd):
     """FY-NTE-006: three machines that go offline together are one message on a chat channel ("FIRING (3)"), but
-    three PagerDuty events (one incident per alert, each with its own dedup key)."""
+    three PagerDuty events (one incident per alert, each with its own dedup key); an alert of another kind at the
+    same time is a message of its own."""
     started(T0 - timedelta(hours=1))
     slack_channel(owner, slack)
     pd_channel(owner, pd)
+    owner.patch("/api/notify/kinds/budget.80", json={"channels": [1]})     # the budget goes to Slack only
     ids = [make_node(n) for n in ("a-01", "a-02", "a-03")]
     for n in ids:
         offline(n, T0)
+    db = new_session()
+    try:
+        db.add(BudgetAlert(scope="person", scope_id=1, month="2026-11", threshold=80, spent_micros=40_000_000,
+                           budget_micros=50_000_000, at=T0 + timedelta(minutes=2)))
+        db.commit()
+    finally:
+        db.close()
     ev(T0 + timedelta(minutes=2, seconds=5))
     assert send(T0 + timedelta(minutes=2, seconds=6)) == 3     # PagerDuty at once, each alone
-    assert send(T0 + timedelta(minutes=2, seconds=36)) == 1    # Slack: one message for the three
-    assert len(slack.seen) == 1
-    text = texts(slack)[0]
+    assert send(T0 + timedelta(minutes=2, seconds=36)) == 2    # Slack: one message for the three, one for the budget
+    assert len(slack.seen) == 2
+    text = next(t for t in texts(slack) if "Machine offline" in t)
     assert text.startswith("*[Forgeyard] FIRING (3): Machine offline*")
     assert all(f"- machine {n} is offline" in text for n in ("a-01", "a-02", "a-03"))
     keys = {e["json"]["dedup_key"] for e in pd.seen}
@@ -430,7 +451,7 @@ def test_fy_nte_010_quiet_hours_hold_warnings_for_a_digest(owner, slack):
     # An error goes at once, quiet or not.
     db = new_session()
     try:
-        db.add(BudgetAlert(scope="key", scope_id=1, month="2026-12", threshold=100, spent_micros=50_200_000,
+        db.add(BudgetAlert(scope="person", scope_id=1, month="2026-12", threshold=100, spent_micros=50_200_000,
                            budget_micros=50_000_000, at=T0 + timedelta(hours=25)))
         db.commit()
     finally:
@@ -463,27 +484,30 @@ def test_fy_nte_011_a_channel_in_traditional_chinese(owner, slack):
 # ------------------------------------------------------------------ the other sources
 def test_fy_nte_012_budgets_fire_once_and_end_with_the_month(owner, slack):
     """FY-NTE-012: a budget crossing 80 % (a budget_alerts row this month) fires budget.80 with its numbers; nothing
-    repeats; when the month ends it resolves with no message."""
-    started(T0 - timedelta(hours=1))
-    slack_channel(owner, slack)
-    from tests.conftest import OWNER  # noqa: F401
-
-    assert owner.post("/api/keys", json={"name": "ci-bot"}).status_code == 201
+    repeats; when the month ends it resolves with no message. A crossing from before the first channel was added, or
+    of a key since revoked, is not announced."""
     from forgeyard.db import ApiKey
 
+    started(T0 - timedelta(hours=1))
+    slack_channel(owner, slack)
+    for name in ("ci-bot", "old-bot"):
+        assert owner.post("/api/keys", json={"name": name}).status_code == 201
     db = new_session()
     try:
         key_id = db.scalar(select(ApiKey.id).where(ApiKey.name == "ci-bot"))
-    finally:
-        db.close()
-    db = new_session()
-    try:
+        old_id = db.scalar(select(ApiKey.id).where(ApiKey.name == "old-bot"))
         db.add(BudgetAlert(scope="key", scope_id=key_id, month="2026-11", threshold=80,
                            spent_micros=41_000_000, budget_micros=50_000_000, at=T0))
+        db.add(BudgetAlert(scope="key", scope_id=key_id, month="2026-11", threshold=100,       # before the channel
+                           spent_micros=50_000_000, budget_micros=50_000_000, at=T0 - timedelta(days=2)))
+        db.add(BudgetAlert(scope="key", scope_id=old_id, month="2026-11", threshold=80,
+                           spent_micros=41_000_000, budget_micros=50_000_000, at=T0))
+        db.get(ApiKey, old_id).revoked_at = T0
         db.commit()
     finally:
         db.close()
     ev(T0)
+    assert set(alerts()) == {f"budget.80@key:{key_id}"}
     send(T0 + timedelta(seconds=31))
     assert texts(slack)[0].startswith("*[Forgeyard] FIRING: the key ci-bot used 82% of its budget for 2026-11*\n"
                                       "US$41.00 spent of US$50.00.")
@@ -635,6 +659,8 @@ def test_fy_nte_016_setup_health_findings_in_the_background(owner, slack, monkey
         runs.append(now)
         return [F("provider-no-key", "error", "OpenAI has no API key", "Add one.", "/cloud", scope="provider:1"),
                 F("public-url-unset", "warning", "PUBLIC_URL is not set", "Set it.", "/start"),
+                F("machine-offline-with-replicas", "warning", "disk is offline with replicas", "…", "/machines",
+                  scope=f"machine:{node}"),
                 F("model-cache-full", "warning", "The model cache on disk is nearly full", "…", "/machines",
                   scope=f"machine:{node}")]
 
@@ -650,6 +676,10 @@ def test_fy_nte_016_setup_health_findings_in_the_background(owner, slack, monkey
     send(T0 + timedelta(seconds=events.ADVISOR_SECONDS + 31))
     joined = "\n".join(texts(slack))
     assert "OpenAI has no API key" in joined and "5.0 GiB of 100.0 GiB free" in joined
+    # Setup health warnings on: a warning no kind covers is one; one machine.offline covers is not.
+    owner.patch("/api/notify/kinds/setup.warning", json={"on": True})
+    ev(T0 + timedelta(seconds=2 * events.ADVISOR_SECONDS))
+    assert set(alerts()) - keys == {"setup.warning@public-url-unset@server"}
 
 
 def test_fy_nte_017_a_failing_channel(owner, slack, pd):
@@ -682,7 +712,7 @@ def test_fy_nte_017_a_failing_channel(owner, slack, pd):
     to = {d.channel_id for d in deliveries() if d.alert_id == a.id}
     assert s["id"] not in to and len(to) == 1
     slack.script = []
-    send(T0 + timedelta(hours=2))
+    assert owner.post(f"/api/notify/channels/{s['id']}/test").json()["ok"] is True   # a test that goes through
     ev(T0 + timedelta(hours=2, minutes=1))
     assert alerts()["notify.channel_failing@channel:%d" % s["id"]].state == "resolved"
 
@@ -866,3 +896,20 @@ def test_fy_nte_025_slow_wake(owner, slack):
     assert a.state == "firing" and a.facts["seconds"] == 130 and a.facts["usual"] == 60
     send(T0 + timedelta(seconds=31))
     assert "deployment chat-small took 130 s to wake" in texts(slack)[0]
+
+
+def test_fy_nte_026_small_budgets_and_grouped_findings_read_well():
+    """FY-NTE-026: a budget under a dollar keeps the digits that matter (US$0.0035, not US$0.00); a grouped message
+    of Setup health findings names the kind once, in its title, and each finding once per line."""
+    from types import SimpleNamespace
+
+    assert (events.usd(3500), events.usd(41_000_000), events.usd(0), events.usd(1_234_560_000)) == \
+        ("0.0035", "41.00", "0.00", "1,234.56")
+    found = [SimpleNamespace(id=i, kind="setup.error", scope=f"f{i}@server", severity="error", state="firing",
+                             facts={"title": f"Finding {i}", "detail": "…"}, since_at=T0, fired_at=T0, resolved_at=None)
+             for i in (1, 2)]
+    zh = templates.group(found, "fire", "zh-TW", message_id="m", now=T0)
+    assert zh.title == "[Forgeyard] 警示（2 則）：設定健康檢查：錯誤"
+    assert zh.text == "- Finding 1\n- Finding 2"
+    en = templates.group(found, "resolve", "en", message_id="m", now=T0)
+    assert en.title == "[Forgeyard] RESOLVED (2): Setup health error" and en.text == "- fixed: Finding 1\n- fixed: Finding 2"
