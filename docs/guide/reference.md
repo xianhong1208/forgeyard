@@ -1009,7 +1009,7 @@ What it records and what it never records: [The request log](concepts.md#the-req
 | `target`, `target_name`, `tier`, `spilled` | `local`, or `pm:<provider model id>` for a provider; that provider model as `<provider>/<model>` (`null` for local answers and once it was deleted); the route's tier it was last tried in (0: the first); why it left the first tier (`unavailable`, `busy`, `waking`, `refused`, `too_long`, `budget`) |
 | `stream` | The client asked for a stream |
 | `status`, `error_code` | The HTTP status (499: the client went away) and Forgeyard's own error `code` ([Errors](#errors)); `null` when the error came from the engine or provider (their text is never kept) |
-| `prompt_tokens`, `completion_tokens`, `cached_tokens`, `reasoning_tokens` | As the engine or provider reported them |
+| `prompt_tokens`, `completion_tokens`, `cached_tokens`, `reasoning_tokens` | As the engine or provider reported them, counted as Usage counts them: thinking that a provider shows only in `total_tokens` (Gemini) is in `completion_tokens` and `reasoning_tokens` ([Cost and prices](cloud-providers.md#cost-and-prices)) |
 | `latency_ms`, `first_byte_ms`, `wait_ms` | The whole request, until the first bytes of the answer, and the time it waited (in line for a slot, in the image queue, for its model to wake, for a provider's short `Retry-After`) |
 | `bytes_in`, `bytes_out` | The sizes of the request's body and of the answer's |
 | `cost_micros` | What a provider outside your network cost, in millionths of a dollar (0 for local answers) |
@@ -1069,7 +1069,7 @@ lines have one object per row. Both hold each row as stored, with the same field
 `endpoint`, `model`, `deployment_id`, `node_id` (the machine), `replica_id`, `target`, `tier`, `spilled`, `stream`,
 `status`, `error_code`, `prompt_tokens`, `completion_tokens`, `cached_tokens`, `reasoning_tokens`, `latency_ms`,
 `first_byte_ms`, `wait_ms`, `bytes_in`, `bytes_out`, `cost_micros`, and `ip` for admins only. They are ids, not names
-(`key_id` is the key's number inside Forgeyard, 0 for the Playground): the page and `GET /api/requests` show the names.
+(`key_id` is the key's number inside Forgeyard, 0 for the Playground; `user_id` 0 means no person: a team key's request, whose team is `team_id`, as Usage counts it under the team): the page and `GET /api/requests` show the names.
 In CSV an empty cell is `null`, `true` and `false` are written as such, and a text cell that a spreadsheet would run as
 a formula (it starts with `=`, `+`, `-` or `@`; only the model name can) gets a leading `'`. Each download is in the audit log as `request_log.downloaded`, with the format, the filter and the number of
 rows, never the rows.

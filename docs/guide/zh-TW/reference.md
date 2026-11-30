@@ -787,7 +787,7 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 | `target`、`target_name`、`tier`、`spilled` | `local`，或供應商的 `pm:<供應商模型 id>`；該供應商模型的 `<供應商>/<模型>`（本機回應或已刪除時為 `null`）；最後嘗試的路由層（0：第一層）；離開第一層的原因（`unavailable`、`busy`、`waking`、`refused`、`too_long`、`budget`） |
 | `stream` | 用戶端要求串流 |
 | `status`、`error_code` | HTTP 狀態碼（499：用戶端中途離開）和 Forgeyard 自己的錯誤 `code`（[錯誤](#errors)）；錯誤來自推論引擎或供應商時為 `null`（它們的文字絕不保留） |
-| `prompt_tokens`、`completion_tokens`、`cached_tokens`、`reasoning_tokens` | 推論引擎或供應商回報的數字 |
+| `prompt_tokens`、`completion_tokens`、`cached_tokens`、`reasoning_tokens` | 推論引擎或供應商回報的數字，算法和用量相同：供應商只算在 `total_tokens` 的 thinking token（Gemini）會計入 `completion_tokens` 和 `reasoning_tokens`（[費用與價格](cloud-providers.md#cost-and-prices)） |
 | `latency_ms`、`first_byte_ms`、`wait_ms` | 整個請求的時間、到回應第一批位元組的時間，以及等待的時間（排隊等空位、在圖片佇列裡、等模型醒來、等供應商短暫的 `Retry-After`） |
 | `bytes_in`、`bytes_out` | 請求內容和回應內容的大小 |
 | `cost_micros` | 網路外的供應商收取的費用，單位是百萬分之一美元（本機回應為 0） |
@@ -819,7 +819,7 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 
 `GET /api/requests/<請求 ID>`（1.6.3）回應 `{"request": …}`：在你看得到的所有列中（你自己的、你管理的團隊的，管理員則是所有人的），找出某個 `X-Request-Id`（大小寫皆可）的那一列。其他情況，包括超過保留天數或別人的 ID，都回應 404 `request_not_found`；不是請求 ID 的字串回應 422 `bad_request_id`。它只讀取在 ID 所標示的時間之後一天內結束的列，所以紀錄再大也一樣快。
 
-`GET /api/requests/download?format=csv`（或 `format=jsonl`）接受和列表相同的參數（`limit` 和 `before` 除外），回應一個檔案，內容是篩選出的最新紀錄，最多 100,000 列。`X-Forgeyard-Rows` 是檔案裡的列數，`X-Forgeyard-More` 為 `true` 表示篩選結果還有更舊的列沒有放進來。CSV 有標題列；JSON Lines 每列一個物件。兩者都照原樣保存每一列，欄位相同、順序也相同（擴充功能匯出時也是這個格式）：`row_id`、`at`（UTC，`YYYY-MM-DDTHH:MM:SS.ffffffZ`）、`request_id`、`source`、`key_id`、`team_id`、`user_id`、`endpoint`、`model`、`deployment_id`、`node_id`（機器）、`replica_id`、`target`、`tier`、`spilled`、`stream`、`status`、`error_code`、`prompt_tokens`、`completion_tokens`、`cached_tokens`、`reasoning_tokens`、`latency_ms`、`first_byte_ms`、`wait_ms`、`bytes_in`、`bytes_out`、`cost_micros`，以及只有管理員下載時才有的 `ip`。這些都是 ID 而不是名稱（`key_id` 是金鑰在 Forgeyard 內部的編號，試用區為 0）：名稱請看頁面或 `GET /api/requests`。在 CSV 裡，空白儲存格代表 `null`，`true` 和 `false` 照原樣寫出；試算表會當成公式執行的文字（以 `=`、`+`、`-` 或 `@` 開頭，只有模型名稱可能如此）前面會加上 `'`。每次下載都會以 `request_log.downloaded` 記入稽核紀錄，連同格式、篩選條件和列數，絕不包含紀錄內容。
+`GET /api/requests/download?format=csv`（或 `format=jsonl`）接受和列表相同的參數（`limit` 和 `before` 除外），回應一個檔案，內容是篩選出的最新紀錄，最多 100,000 列。`X-Forgeyard-Rows` 是檔案裡的列數，`X-Forgeyard-More` 為 `true` 表示篩選結果還有更舊的列沒有放進來。CSV 有標題列；JSON Lines 每列一個物件。兩者都照原樣保存每一列，欄位相同、順序也相同（擴充功能匯出時也是這個格式）：`row_id`、`at`（UTC，`YYYY-MM-DDTHH:MM:SS.ffffffZ`）、`request_id`、`source`、`key_id`、`team_id`、`user_id`、`endpoint`、`model`、`deployment_id`、`node_id`（機器）、`replica_id`、`target`、`tier`、`spilled`、`stream`、`status`、`error_code`、`prompt_tokens`、`completion_tokens`、`cached_tokens`、`reasoning_tokens`、`latency_ms`、`first_byte_ms`、`wait_ms`、`bytes_in`、`bytes_out`、`cost_micros`，以及只有管理員下載時才有的 `ip`。這些都是 ID 而不是名稱（`key_id` 是金鑰在 Forgeyard 內部的編號，試用區為 0；`user_id` 為 0 表示沒有對應的人：這是團隊金鑰的請求，團隊看 `team_id`，用量也把它算在團隊名下）：名稱請看頁面或 `GET /api/requests`。在 CSV 裡，空白儲存格代表 `null`，`true` 和 `false` 照原樣寫出；試算表會當成公式執行的文字（以 `=`、`+`、`-` 或 `@` 開頭，只有模型名稱可能如此）前面會加上 `'`。每次下載都會以 `request_log.downloaded` 記入稽核紀錄，連同格式、篩選條件和列數，絕不包含紀錄內容。
 
 管理員用 `GET /api/requests/settings` 和 `PUT /api/requests/settings` 讀取和變更設定（沒有送的欄位維持原值）；每次變更都會記錄在稽核紀錄裡，動作是 `request_log.settings_changed`，附上變更前後的值：
 

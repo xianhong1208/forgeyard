@@ -54,6 +54,13 @@ version until 1.0.
   was noted for.
 - **Setup health:** `request-log-dropped` (a warning when the request log dropped rows since the server started) and
   `request-log-large` (a note when the log passes about 5 GiB on SQLite).
+- **`scripts/accept_all.py`: the `requests` group** (#40). On a real server: the `X-Request-Id` of a chat, a streamed
+  chat, an unknown model (404), a key over its limit (429), a key that does not exist (401), the Playground, a
+  person's key, a team key and the `cloud` group's spill each leads to a row with what the client saw; a random string
+  sent in the prompts, the `user` field and a header is in no row, neither download, and none of the files given with
+  the new `--canary-files` (the SQLite database, its `-wal` file, the server's log); who sees which rows; the two
+  downloads agree field for field and are audited; the log turned off for about 10 seconds and on again. Everything it
+  changes is put back. The guide's download fields now say that `user_id` 0 means no person: a team key's request.
 
 ### Migrations
 
