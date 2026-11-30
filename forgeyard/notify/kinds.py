@@ -60,8 +60,11 @@ class Kind:
     threshold: Optional[Threshold] = None
     findings: tuple[str, ...] = ()
     extension: bool = False
-    # An extension's kind: its templates, {"en": {"fire", "resolve", "text"}, "zh-TW": {…}}.
+    # An extension's kind: its templates, {"en": {"fire", "resolve", "text"}, "zh-TW": {…}}, and its name and one-line
+    # description per language, {"en": str, "zh-TW": str} (empty: the console and the messages name it by its id).
     templates: dict = field(default_factory=dict, compare=False)
+    label: dict = field(default_factory=dict, compare=False)
+    description: dict = field(default_factory=dict, compare=False)
 
     def out(self, settings: "Settings") -> dict:
         s = settings.of(self.name)
@@ -71,7 +74,8 @@ class Kind:
                 "threshold_range": [self.threshold.low, self.threshold.high] if self.threshold else None,
                 "unit": self.threshold.unit if self.threshold else None, "wait_seconds": self.wait,
                 "repeat_hours": self.repeat / HOUR if self.repeat else None, "resolve": self.resolve,
-                "extension": self.extension}
+                "extension": self.extension, "label": dict(self.label) or None,
+                "description": dict(self.description) or None}
 
 
 BUILT_IN: tuple[Kind, ...] = (
@@ -122,14 +126,26 @@ def catalog() -> dict[str, Kind]:
 
 def extension_kind(name: str, spec: dict) -> Kind:
     """An extension's kind from what it registered with notify_defaults: {"on", "severity", "repeat_hours",
-    "resolve", "templates"}; `name` is its finding id."""
+    "resolve", "templates", "label", "description"}; `name` is its finding id. `repeat_hours` of a warning or info
+    kind never reaches here (Registry.notify_defaults drops it: only errors repeat)."""
     severity = spec.get("severity", "warning")
     if severity not in SEVERITIES:
         raise ValueError(severity)
     repeat = spec.get("repeat_hours", 24 if severity == "error" else None)
     return Kind(name, "extensions", severity, bool(spec.get("on", True)),
                 repeat=float(repeat) * HOUR if repeat else None, resolve=bool(spec.get("resolve", True)),
-                findings=(name,), extension=True, templates=dict(spec.get("templates") or {}))
+                findings=(name,), extension=True, templates=dict(spec.get("templates") or {}),
+                label=per_language(spec.get("label")), description=per_language(spec.get("description")))
+
+
+def per_language(value: Any) -> dict[str, str]:
+    """{"en": …, "zh-TW": …} as an extension gave it: the languages messages are sent in, non-empty strings only
+    (anything else is left out, so a kind with none is named by its id)."""
+    from forgeyard.notify.templates import LANGUAGES
+
+    if not isinstance(value, dict):
+        return {}
+    return {lang: value[lang].strip() for lang in LANGUAGES if isinstance(value.get(lang), str) and value[lang].strip()}
 
 
 def finding_kinds(kinds: dict[str, Kind]) -> dict[str, str]:

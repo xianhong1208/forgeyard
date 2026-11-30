@@ -823,7 +823,7 @@ def test_fy_nte_022_extension_hooks(sample, owner, slack, monkeypatch):  # noqa:
     started(T0 - timedelta(hours=1))
     first = slack_channel(owner, slack)
     second = slack_channel(owner, slack, name="escalation", language="zh-TW")
-    assert kinds.catalog()["sample-licence"].repeat == 168 * 3600
+    assert kinds.catalog()["sample-licence"].repeat is None       # a warning's repeat_hours is dropped (FY-NTE-028)
     monkeypatch.setattr(advisor, "run", REAL_ADVISOR)
     sample.LICENCE_ENDS["date"] = "2026-12-20"
     sample.ROUTE_TO["channel"] = "escalation"
@@ -915,3 +915,68 @@ def test_fy_nte_026_small_budgets_and_grouped_findings_read_well():
     assert zh.text == "- Finding 1\n- Finding 2"
     en = templates.group(found, "resolve", "en", message_id="m", now=T0)
     assert en.title == "[Forgeyard] RESOLVED (2): Setup health error" and en.text == "- fixed: Finding 1\n- fixed: Finding 2"
+
+
+# ------------------------------------------------------------------ an extension's kind: names and repeats (1.6.4)
+@pytest.fixture()
+def registry_after():
+    """The tests below register kinds of their own: the registry is emptied afterwards, as a server without them."""
+    yield
+    extensions.registry.reset()
+
+
+def test_fy_nte_027_an_extension_kind_has_its_own_name(sample, owner, registry_after):  # noqa: F811
+    """FY-NTE-027: notify_defaults' per-language `label` and `description` reach GET /api/notify/kinds as given (only
+    English and Traditional Chinese, non-empty strings); a kind that gives none, or gives something else, answers
+    null (the console names it by its id); built-in kinds answer null (the console has their words)."""
+    extensions.registry.notify_defaults({"other-finding": {"severity": "info", "label": "not per language",
+                                                           "description": {"en": 3, "zh-TW": "  ", "fr": "Bonjour"}}})
+    got = {k["kind"]: k for k in owner.get("/api/notify/kinds").json()["kinds"]}
+    licence = got["sample-licence"]
+    assert licence["label"] == {"en": "Sample licence ending", "zh-TW": "範例授權即將到期"}
+    assert licence["description"] == {"en": "The sample licence ends within 30 days.", "zh-TW": "範例授權將在 30 天內到期。"}
+    assert got["sample-licence-ended"]["label"] == {"en": "Sample licence ended"}
+    assert got["sample-licence-ended"]["description"] is None
+    assert got["other-finding"]["label"] is None and got["other-finding"]["description"] is None
+    assert got["machine.offline"]["label"] is None and got["machine.offline"]["description"] is None
+
+
+def test_fy_nte_028_only_an_errors_repeat_hours_counts(sample, caplog, registry_after):  # noqa: F811
+    """FY-NTE-028: a warning kind's `repeat_hours` (warnings are never sent again) is dropped when the extension
+    registers it, with one log line naming the kind, so the kinds API never shows a repeat that cannot happen; an
+    error kind keeps its own (168 h)."""
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger="forgeyard"):
+        extensions.load()
+    dropped = [r for r in caplog.records if r.levelno == logging.WARNING and r.args and r.args[0] == "sample-licence"]
+    assert len(dropped) == 1
+    assert not [r for r in caplog.records if r.args and r.args[0] == "sample-licence-ended"]
+    catalog = kinds.catalog()
+    assert catalog["sample-licence"].repeat is None
+    assert catalog["sample-licence-ended"].repeat == 168 * 3600
+    out = {n: k.out(kinds.Settings(catalog, {})) for n, k in catalog.items()}
+    assert out["sample-licence"]["repeat_hours"] is None and out["sample-licence-ended"]["repeat_hours"] == 168
+
+
+def test_fy_nte_029_grouped_messages_name_an_extension_kind_by_its_label(sample, registry_after):  # noqa: F811
+    """FY-NTE-029: a grouped message of an extension's kind puts its label in the title, in the channel's language;
+    English when the kind has no Traditional Chinese label; the finding id only when it has no label at all."""
+    from types import SimpleNamespace
+
+    extensions.load()
+    extensions.registry.notify_defaults({"nameless-finding": {"severity": "warning"}})
+    catalog = kinds.catalog()
+
+    def two(kind: str) -> list:
+        return [SimpleNamespace(id=i, kind=kind, scope=f"{kind}@s{i}", severity="warning", state="firing",
+                                facts={"finding": kind, "title": f"Finding {i}", "ends": "2026-12-20"}, since_at=T0,
+                                fired_at=T0, resolved_at=None) for i in (1, 2)]
+
+    def title(kind: str, lang: str) -> str:
+        return templates.group(two(kind), "fire", lang, message_id="m", now=T0, kinds=catalog).title
+
+    assert title("sample-licence", "en") == "[Forgeyard] FIRING (2): Sample licence ending"
+    assert title("sample-licence", "zh-TW") == "[Forgeyard] 警示（2 則）：範例授權即將到期"
+    assert title("sample-licence-ended", "zh-TW") == "[Forgeyard] 警示（2 則）：Sample licence ended"
+    assert title("nameless-finding", "en") == "[Forgeyard] FIRING (2): nameless-finding"

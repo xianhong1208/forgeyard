@@ -95,11 +95,11 @@ export function findingTitle(f: Pick<Finding, "id" | "title" | "facts">, lang: L
 
 // An extension's words for its own finding (1.6.4, web/src/ext `findingTexts`), or null: no entry for the id, nothing
 // for this language, or an entry that failed (an extension's bug never hides a finding: the server's words stay).
-export function extText(part: "title" | "detail", id: string, lang: Lang, facts: Record<string, unknown> | undefined): string | null {
+export function extText(part: "title" | "detail" | "fix", id: string, lang: Lang, facts: Record<string, unknown> | undefined): string | null {
   const entry = findingTexts.find((e) => e.id === id);
   if (!entry) return null;
   try {
-    const text = entry[part](lang, facts ?? {});
+    const text = entry[part]?.(lang, facts ?? {});
     return typeof text === "string" && text.trim() ? text : null;
   } catch {
     return null;
@@ -161,5 +161,10 @@ export function findingDetail(f: Pick<Finding, "id" | "detail" | "facts">, lang:
 // The fix button's words: the server's labels are a small fixed set.
 export function fixLabel(label: string): string {
   return tMaybe(`advisor.fix.${label}`, label);
+}
+
+// A finding's fix button: an extension's own words for its finding (`findingTexts` `fix`, 1.6.4), else the label.
+export function findingFix(f: Pick<Finding, "id" | "fix_label" | "facts">, lang: Lang = getLang()): string {
+  return extText("fix", f.id, lang, f.facts) ?? fixLabel(f.fix_label);
 }
 
