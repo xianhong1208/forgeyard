@@ -1,4 +1,4 @@
-import { IconBook2, IconCheck, IconChecklist, IconChevronDown, IconLanguage, IconLock, IconLogout, IconMenu2, IconUserCircle, IconX } from "@tabler/icons-react";
+import { IconBell, IconBook2, IconCheck, IconChecklist, IconChevronDown, IconLanguage, IconLock, IconLogout, IconMenu2, IconUserCircle, IconX } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet } from "react-router";
 
@@ -98,6 +98,11 @@ export function Layout() {
                 {t("shell.nav.start")}
               </NavLink>
             )}
+            {admin && (
+              <NavLink to="/notifications" onClick={() => setNav(false)} className={({ isActive }) => `only-narrow${isActive ? " active" : ""}`}>
+                {t("shell.nav.notifications")}
+              </NavLink>
+            )}
             <NavLink to="/guide" onClick={() => setNav(false)} className="only-narrow">
               {t("shell.nav.guide")}
             </NavLink>
@@ -124,6 +129,12 @@ export function Layout() {
                 {!overdue && (
                   <NavLink to="/start" role="menuitem" onClick={() => setMenu(false)}>
                     <IconChecklist size={16} aria-hidden="true" /> {t("shell.menu.start")}
+                  </NavLink>
+                )}
+                {/* 1.6.4 (#191): where alerts go, for admins; a page set up once, so in this menu and not the bar. */}
+                {admin && (
+                  <NavLink to="/notifications" role="menuitem" onClick={() => setMenu(false)}>
+                    <IconBell size={16} aria-hidden="true" /> {t("shell.nav.notifications")}
                   </NavLink>
                 )}
                 <NavLink to="/guide" role="menuitem" onClick={() => setMenu(false)}>

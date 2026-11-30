@@ -61,6 +61,8 @@ export default {
   "server.code.role_claim_required": "Name the claim the role mapping reads (for example groups).",
   "server.code.bad_domain": "That is not a domain name: {message}",
   "server.code.name_taken": "That name is taken: {message}",
+  "server.code.bad_setting": "This setting is not valid: {message}",
+  "server.code.bad_language": "Choose English or Traditional Chinese.",
   "server.code.served_name_taken": "Another deployment or route already serves that model name: {message}",
   "server.code.machine_offline": "That machine's agent is not connected. Try again once it is online: {message}",
   "server.code.agent_too_old": "That machine's agent is too old for this. Update the agent: {message}",

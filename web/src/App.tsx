@@ -23,6 +23,7 @@ import { EnginePage } from "./pages/EnginePage";
 import { ModelPage } from "./pages/ModelPage";
 import { ModelsPage } from "./pages/Models";
 import { NotFoundPage, AdminsOnly } from "./pages/NotFound";
+import { NotificationsPage } from "./pages/Notifications";
 import { OldApps } from "./pages/OldApps";
 import { PlaygroundPage } from "./pages/Playground";
 import { CloudPage, ProviderDetailPage } from "./pages/Providers";
@@ -118,6 +119,8 @@ export default function App() {
         <Route path="/account" element={<AccountPage />} />
         <Route path="/users" element={<AdminOnly><UsersPage /></AdminOnly>} />
         <Route path="/audit" element={<AdminOnly><AuditPage /></AdminOnly>} />
+        {/* 1.6.4 (#191): where alerts go, and what was sent. */}
+        <Route path="/notifications" element={<AdminOnly><NotificationsPage /></AdminOnly>} />
         {/* 1.6.1 (#190): an extension's pages (web/src/ext; none in the community edition). */}
         {extRoutes.map((r) => <Route key={r.path} path={r.path} element={<ExtPage route={r}>{r.element}</ExtPage>} />)}
         <Route path="*" element={<NotFoundPage />} />

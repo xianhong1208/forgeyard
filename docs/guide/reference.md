@@ -1817,6 +1817,44 @@ change is audited as `node.gpus_changed` (actor `agent`): `added`, `removed` and
 after it. The Setup health checks are `machine-gpus-hidden`, `machine-gpu-not-allowed`, `machine-gpu-added` and
 `machine-gpu-removed` ([table](#setup-health-checks)).
 
+## Notifications through the API
+
+1.6.4. Admins only (others get 403 `forbidden`). Secrets are write-only: an answer has `secret_hints` (a URL as
+`scheme://host/…last4`, a token as `…last4`, a password, signing secret or header values as `set`), never the secret.
+How to set up each kind: [Notifications](notifications.md).
+
+| Method and path | What it does |
+|---|---|
+| `GET /api/notify/channels` | The channels, the kinds (`discord`, `slack`, `telegram`, `line`, `teams`, `email`, `webhook`, `ntfy`, `pagerduty`) with their messages a minute and defaults, and the languages (`en`, `zh-TW`) |
+| `POST /api/notify/channels` | Add one: `name`, `kind`, `language`, `inside_network`, `enabled`, `config` (what is not secret) and `secret`. 201; 409 `name_taken`; 422 `bad_kind`, `bad_language`, or `bad_setting` with the `field` |
+| `PATCH /api/notify/channels/{id}` | Change one. `config`, when given, replaces the settings; `secret` is merged: a value replaces, `""` removes an optional one, a secret not sent is kept |
+| `DELETE /api/notify/channels/{id}` | Delete one, with its sent log |
+| `POST /api/notify/channels/{id}/test` | Send a test message now and wait for the answer (10 s at most): `ok`, `status` (`sent` or `dropped`), `code` and `error` when it failed, `ms`. Never retried; counts against the channel's messages a minute |
+| `GET /api/notify/deliveries` | The sent log, newest first: `channel_id`, `status` (`pending`, `failed`, `sent`, `dropped`), `before` (the last page's `next_before`), `limit` (at most 200). Also `counts` by status and `kept_days` (30) |
+
+`config` and `secret` of each kind:
+
+| Kind | `config` | `secret` |
+|---|---|---|
+| `discord`, `slack`, `teams` | — | `url` |
+| `telegram` | `chat_id`, `api_url` (default `https://api.telegram.org`) | `bot_token` |
+| `line` | `to` (user ids, at most 20), `api_url` (default `https://api.line.me`) | `access_token` |
+| `email` | `host`, `port` (587), `security` (`starttls`, `tls`, or `none` inside your network), `username`, `sender`, `to` (at most 20) | `password` |
+| `webhook` | `url` | `signing_secret` (at least 16 characters), `headers` (name: value) |
+| `ntfy` | `server` (default `https://ntfy.sh`), `topic` | `token` |
+| `pagerduty` | `api_url` (default `https://events.pagerduty.com/v2/enqueue`) | `routing_key` |
+
+A failed send's `code`: `refused` (a 4xx: not retried), `rate_limited` (429), `server_error` (5xx or 408),
+`unreachable`, `timeout`, `redirect` (never followed), `egress_refused`, `line_monthly_limit`, and for e-mail
+`auth_failed`, `recipients_refused`, `no_starttls`, `smtp_error`, `tls_failed`.
+
+Audit log actions: `notify.channel_created`, `notify.channel_changed` (which settings, and which secrets were set,
+replaced or removed, never their values), `notify.channel_deleted`, `notify.channel_tested`.
+
+A webhook channel's requests carry `X-Forgeyard-Timestamp` (Unix seconds) and `X-Forgeyard-Signature`
+(`sha256=` and the hex HMAC-SHA256 of `<timestamp>.<body>` with the signing secret):
+[Check a webhook's signature](notifications.md#check-a-webhooks-signature).
+
 ## Setup health checks
 
 Admins see these under **Get started → Setup health**, as a count in the top bar (errors and

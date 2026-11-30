@@ -59,6 +59,8 @@ export default {
   "server.code.role_claim_required": "請填寫角色對應要讀取的宣告（例如 groups）。",
   "server.code.bad_domain": "這不是網域名稱：{message}",
   "server.code.name_taken": "這個名稱已經有人用了：{message}",
+  "server.code.bad_setting": "這個設定不正確：{message}",
+  "server.code.bad_language": "請選擇英文或繁體中文。",
   "server.code.served_name_taken": "已經有別的部署或路由使用這個模型名稱：{message}",
   "server.code.machine_offline": "那台機器的 agent 沒有連線，等它上線後再試一次：{message}",
   "server.code.agent_too_old": "那台機器的 agent 版本太舊，請先更新 agent：{message}",

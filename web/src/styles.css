@@ -2111,3 +2111,21 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .req-table th { position: relative; }
 .req-table .mono.small { font-size: 12px; }
 .req-detail-id .copybox code { font-size: 12.5px; }
+
+/* ---------------------------------------------------------------- notifications (1.6.4, #191) */
+.notify-actions { margin-top: 16px; }
+.notify-form { margin-bottom: 16px; }
+.notify-form .check { margin-top: 12px; }
+.notify-table td { vertical-align: top; }
+.notify-state { display: grid; gap: 4px; justify-items: start; }
+.notify-error { color: var(--bad); overflow-wrap: anywhere; max-width: 42ch; }
+.notify-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 0 14px; align-items: end;
+  margin-bottom: 8px; }
+.notify-filters .field { margin-bottom: 12px; min-width: 0; }
+.notify-filters select { width: 100%; min-width: 0; }
+.notify-filters .btn { margin-bottom: 12px; justify-self: start; }
+.onb-alerts { display: flex; align-items: center; gap: 14px; margin-top: 16px; }
+.onb-alerts > div { flex: 1; min-width: 0; }
+.onb-alerts h2 { margin: 0 0 2px; font-size: 16px; }
+.onb-alerts p { margin: 0; }
+@media (max-width: 600px) { .onb-alerts { flex-wrap: wrap; } }

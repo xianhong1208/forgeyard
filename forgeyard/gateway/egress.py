@@ -177,6 +177,29 @@ async def prepare(base_url: str, path: str, *, external: bool, allow_http: bool)
     return url, {"Host": host_header}, extensions
 
 
+async def prepare_url(url: str, *, external: bool, allow_http: bool) -> tuple[str, dict, dict]:
+    """As `prepare`, for a whole URL that may carry a query (1.6.4, #191: a Teams workflow's URL holds its signature
+    in the query, a Discord webhook may name a thread there): the path is kept exactly, with no slash added. The
+    rules are those of a provider's base URL, checked on the URL without its query."""
+    parts = urlsplit((url or "").strip())
+    if parts.fragment or parts.username or parts.password:
+        raise EgressError("the URL may not have credentials or a fragment")
+    dest = check_url(f"{parts.scheme}://{parts.netloc}{parts.path}", external=external, allow_http=allow_http)
+    full = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+    default_port = dest.port == (443 if dest.scheme == "https" else 80)
+    host = f"[{dest.host}]" if ":" in dest.host else dest.host
+    host_header = host if default_port else f"{host}:{dest.port}"
+    if get_settings().egress_proxy.strip():
+        if _is_ip(dest.host):
+            await checked_address(dest, external=external, allow_http=allow_http)
+        return f"{dest.scheme}://{host_header}{full}", {}, {}
+    address = await checked_address(dest, external=external, allow_http=allow_http)
+    ip = ipaddress.ip_address(address.split("%", 1)[0])
+    netloc = f"[{ip}]" if ip.version == 6 else str(ip)
+    extensions = {"sni_hostname": dest.host} if dest.scheme == "https" else {}
+    return f"{dest.scheme}://{netloc}:{dest.port}{full}", {"Host": host_header}, extensions
+
+
 def _is_ip(host: str) -> bool:
     try:
         ipaddress.ip_address(host)
