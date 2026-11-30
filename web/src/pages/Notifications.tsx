@@ -547,6 +547,8 @@ export function alertSubject(t: Translator, a: Pick<Alert, "kind" | "facts">): s
     case "gateway.error_rate": return t("notify.subject.rate", { name: "/v1", percent: s("percent") });
     case "notify.channel_failing": return s("channel");
     default:
+      // A Setup health finding (setup.*, an extension's kind) is named by its title; the rest by what it is about.
+      if (a.kind.startsWith("setup.") || f.finding !== undefined) return s("title") || a.kind;
       return s("deployment") || s("machine") || s("title") || a.kind;
   }
 }
@@ -691,9 +693,10 @@ function KindRow({ k, channels, onSaved, onError }: { k: EventKind; channels: Ki
           <span className="strong">{kindName(t, k.kind)}</span>
         </label>
         <span className={`chip ${SEVERITY_TONE[k.severity]}`}>{t(`advisor.severity.${k.severity}`)}</span>
-        <p className="muted small">{t.maybe(`notify.eventDesc.${k.kind}`, "")}{" "}
+        <p className="muted small">{t.maybe(`notify.eventDesc.${k.kind}`, "")}{t.lang === "zh-TW" ? "" : " "}
           {k.repeat_hours && k.severity === "error" ? t("notify.kinds.repeats", { hours: String(k.repeat_hours) }) : ""}</p>
       </div>
+      {!k.threshold_range && <div className="notify-threshold-none" aria-hidden="true" />}
       {k.threshold_range && (
         <div className="field notify-threshold">
           <label htmlFor={`${id}-threshold`}>{t.maybe(`notify.unit.${k.unit ?? "number"}`, t("notify.unit.number"))}</label>

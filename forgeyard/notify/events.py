@@ -468,7 +468,10 @@ def _book(alert: NotifyAlert) -> dict:
 
 
 def _set_book(alert: NotifyAlert, book: dict) -> None:
+    """Keep the evaluator's notes on the alert; nothing is written when they did not change."""
     facts = dict(alert.facts or {})
+    if facts.get("_") == book:
+        return
     facts["_"] = book
     alert.facts = facts
 
@@ -599,7 +602,8 @@ def evaluate(now: Optional[datetime] = None) -> dict:
                     a.state, a.fired_at = "firing", now
                     _change(a, book, now)
                     fired += 1
-                a.facts = {**cond.facts, "_": book}
+                if a.facts != {**cond.facts, "_": book}:
+                    a.facts = {**cond.facts, "_": book}
             for a in [a for a in alerts.values() if a.kind == name and a.state in ("pending", "firing")]:
                 if a.scope in conds:
                     continue

@@ -452,11 +452,12 @@ def test_fy_nte_010_quiet_hours_hold_warnings_for_a_digest(owner, slack):
     db = new_session()
     try:
         db.add(BudgetAlert(scope="person", scope_id=1, month="2026-12", threshold=100, spent_micros=50_200_000,
-                           budget_micros=50_000_000, at=T0 + timedelta(hours=25)))
+                           budget_micros=50_000_000, at=T0 + timedelta(hours=24)))
         db.commit()
     finally:
         db.close()
-    ev(T0 + timedelta(hours=25))       # 11:00 Taipei the next day: in the quiet window again
+    assert events.quiet_end({"start": "09:00", "end": "11:00", "tz": "Asia/Taipei"}, T0 + timedelta(hours=24))
+    ev(T0 + timedelta(hours=24))       # 10:00 Taipei the next day: in the quiet window again
     assert [d.event for d in deliveries()][-1] == "fire"
 
 
@@ -534,23 +535,24 @@ def test_fy_nte_013_gpu_temperature_with_a_gap(owner, slack):
     ev(T0 + timedelta(minutes=5, seconds=1))
     assert alerts()[key].state == "firing"
     set_temp(node, 2, 87)
-    online(node, T0 + timedelta(minutes=20))
-    ev(T0 + timedelta(minutes=20))
+    for m in (20, 26):                       # between 85 and 90 for 6 minutes: still firing
+        online(node, T0 + timedelta(minutes=m))
+        ev(T0 + timedelta(minutes=m))
     assert alerts()[key].state == "firing"
     set_temp(node, 2, 80)
-    online(node, T0 + timedelta(minutes=21))
-    ev(T0 + timedelta(minutes=21))
-    online(node, T0 + timedelta(minutes=26))
-    ev(T0 + timedelta(minutes=26))
+    online(node, T0 + timedelta(minutes=27))
+    ev(T0 + timedelta(minutes=27))
+    online(node, T0 + timedelta(minutes=32))
+    ev(T0 + timedelta(minutes=32))
     assert alerts()[key].state == "resolved"
-    send(T0 + timedelta(minutes=27))
+    send(T0 + timedelta(minutes=33))
     assert "GPU #2 on hot is at 91 °C" in texts(slack)[0] and "below 85 °C again" in texts(slack)[-1]
     r = owner.patch("/api/notify/kinds/gpu.temperature", json={"threshold": 200})
     assert r.status_code == 422 and r.json()["detail"]["code"] == "bad_threshold"
     r = owner.patch("/api/notify/kinds/gpu.temperature", json={"threshold": 80})
     assert r.status_code == 200
-    online(node, T0 + timedelta(minutes=30))
-    ev(T0 + timedelta(minutes=30))
+    online(node, T0 + timedelta(minutes=34))
+    ev(T0 + timedelta(minutes=34))
     assert alerts()[key].state == "pending"
 
 

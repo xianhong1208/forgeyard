@@ -236,7 +236,8 @@ describe("notifications", () => {
     const fetch = server(OWNER, (url, init) => {
       if (url === "/api/notify/alerts/7/mute") return { status: 200, body: { alert: { ...ALERT, muted_until: "2026-11-30T10:00:00Z" } } };
       if (url === "/api/notify/alerts") return { status: 200, body: alertsReply([ALERT, { ...ALERT, id: 8, kind: "gpu.temperature",
-        severity: "warning", state: "pending", facts: { machine: "gpu-02", gpu: 2, celsius: 93 }, muted_until: "2026-11-30T09:00:00Z" }]) };
+        severity: "warning", state: "pending", facts: { machine: "gpu-02", gpu: 2, celsius: 93 }, muted_until: "2026-11-30T09:00:00Z" },
+        { ...ALERT, id: 9, kind: "setup.error", facts: { title: "gpu-03 has no certificate for its replicas", machine: "gpu-03", finding: "replica-certificate" } }]) };
       if (url === "/api/notify/kinds") return { status: 200, body: KINDS_REPLY };
       void init;
       return advisor(url);
@@ -250,6 +251,8 @@ describe("notifications", () => {
     expect(within(rows[1]).getByText("gpu-02 GPU #2 at 93 °C")).toBeTruthy();
     expect(within(rows[1]).getByText("Waiting · Warning")).toBeTruthy();
     expect(within(rows[1]).getByRole("button", { name: "Unmute" })).toBeTruthy();
+    expect(within(rows[2]).getByText("gpu-03 has no certificate for its replicas")).toBeTruthy();   // a finding: its title
+    expect(within(rows[0]).getAllByRole("button").map((b) => b.textContent)).toEqual(["1 h", "8 h", "24 h"]);
     await act(async () => fireEvent.click(within(rows[0]).getByRole("button", { name: "8 h" })));
     const post = fetch.mock.calls.find(([u]) => u === "/api/notify/alerts/7/mute")!;
     expect(body(post[1])).toEqual({ hours: 8 });
