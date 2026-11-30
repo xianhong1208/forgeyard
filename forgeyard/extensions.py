@@ -30,11 +30,11 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `notify_hold(fn(db, alert, now) -> None or reason)` (1.6.4) | the alert evaluator: an alert held (a maintenance window) sends nothing until no hook holds it; one still firing then is sent | never held |
 
 **Notifications** (1.6.4, #191). A route or hold hook that raises is logged and ignored: the alert goes to the
-channels that take its kind, unheld (an extension's bug must not stop alerts). A route hook answers channel rows (it may
-add channels that do not take the kind: routing rules); anything else, and a channel turned off, is dropped. Escalation needs no hook: an
-extension's `background` job reads `notify_alerts` and queues more messages with `forgeyard.notify.enqueue(db,
-alert_id, channel_id, event)`, part of this interface like `rows_after`. `alert` is the NotifyAlert row (kind, scope,
-severity, state, facts, since_at, fired_at).
+channels that take its kind, unheld (an extension's bug must not stop alerts). A route hook answers channel rows; it
+may add channels that do not take the kind (routing rules); anything else, and a channel turned off, is dropped.
+Escalation needs no hook: an extension's `background` job reads `notify_alerts` and queues more messages with
+`forgeyard.notify.enqueue(db, alert_id, channel_id, event)`, part of this interface like `rows_after`. `alert` is the
+NotifyAlert row (kind, scope, severity, state, facts, since_at, fired_at).
 
 A gateway check's optional 4th element (1.6.2), a dict, adds fields to the error body next to `message`, `type`,
 `param` and `code` (as a budget's refusal carries its numbers), e.g. `{"resets_at": "2026-12-01T00:00:00Z"}`; it
