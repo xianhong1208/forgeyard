@@ -2,6 +2,7 @@ import { IconBell, IconBellOff, IconHeartbeat, IconPencil, IconPlus, IconSend, I
 import { useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 
+import { useAuth } from "../auth";
 import { HelpLink, HelpLinks } from "../components/HelpLink";
 import { Field, Notice, PageHeader } from "../components/ui";
 import { useLang, useT, type Translator } from "../i18n/react";
@@ -10,6 +11,8 @@ import { api, ApiError, errorText } from "../lib/api";
 import { exact, when } from "../lib/format";
 import { guideHref } from "../lib/guide";
 import { useApi } from "../lib/useApi";
+import { shown, useInfo } from "../lib/info";
+import { notifyTabs as extTabs } from "../ext";
 
 // 1.6.4 (#191): the admins' Notifications page. Channels (where alerts go: add, change, send a test, delete; a quiet
 // window each), Events (the alerts now, with mute; each event kind on or off, its threshold and its channels) and
@@ -113,7 +116,14 @@ export function NotificationsPage() {
   const t = useT();
   const [search, setSearch] = useSearchParams();
   const asked = search.get("tab");
-  const tab = asked === "sent" || asked === "events" ? asked : "channels";
+  // 1.6.4 (#191): an extension's tabs after Sent, once /api/info lists their features (none in the community edition).
+  const { user } = useAuth();
+  const info = useInfo(extTabs.length > 0);
+  const moreTabs = extTabs.filter((x) => shown(info, x, user?.role === "admin"));
+  const more = moreTabs.find((x) => x.id === asked);
+  // An extension's tab asked for by the address: nothing until /api/info answered, rather than Channels for a moment.
+  const waiting = !info && extTabs.some((x) => x.id === asked);
+  const tab = more ? more.id : asked === "sent" || asked === "events" ? asked : "channels";
   const [adding, setAdding] = useState(false);
   return (
     <>
@@ -135,8 +145,13 @@ export function NotificationsPage() {
           onClick={() => setSearch({ tab: "events" })}>{t("notify.tab.events")}</button>
         <button type="button" role="tab" aria-selected={tab === "sent"} className={tab === "sent" ? "on" : ""}
           onClick={() => setSearch({ tab: "sent" })}>{t("notify.tab.sent")}</button>
+        {moreTabs.map((x) => (
+          <button key={x.id} type="button" role="tab" aria-selected={tab === x.id} className={tab === x.id ? "on" : ""}
+            onClick={() => setSearch({ tab: x.id })}>{x.label(t)}</button>
+        ))}
       </div>
-      {tab === "channels" ? <Channels adding={adding} setAdding={setAdding} /> : tab === "events" ? <Events /> : <Sent />}
+      {waiting ? null : more ? <div role="tabpanel">{more.render()}</div>
+        : tab === "channels" ? <Channels adding={adding} setAdding={setAdding} /> : tab === "events" ? <Events /> : <Sent />}
     </>
   );
 }

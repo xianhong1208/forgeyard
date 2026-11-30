@@ -19,6 +19,8 @@ vi.mock("../ext", () => ({
   setupHealthCards: [{ id: "licence", feature: "quotas", render: () => createElement("p", null, "licence valid until 2027-11-26") }],
   teamPageTabs: [{ id: "team-quotas", feature: "quotas", label: () => "Team quotas",
     render: (team: { name: string }) => createElement("p", null, `the quotas of ${team.name}`) }],
+  // 1.6.4: a tab on the Notifications page.
+  notifyTabs: [{ id: "routing", feature: "routing", label: () => "Routing", render: () => createElement("p", null, "the routing rules") }],
   // 1.6.4: an extension's own finding in the console's language, from its facts (Traditional Chinese only here).
   findingTexts: [{ id: "ee-licence-expiring",
     title: (lang: string, facts: Record<string, unknown>) => (lang === "zh-TW" ? `授權將在 ${String(facts.days)} 天後到期` : null),
@@ -219,5 +221,33 @@ describe("extension slots", () => {
     expect((answer as { features: string[] }).features).toEqual(["quotas"]);
     expect(await screen.findByRole("link", { name: "Quotas" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Licence" })).toBeTruthy();
+  });
+
+  it("FY-WEB-1164 a Notifications tab of a listed feature follows Channels, Events and Sent, opens by ?tab=<id> and shows its own panel; unlisted, there is no tab and ?tab=<id> shows Channels", async () => {
+    const answer = (features: string[]) => vi.fn(async (url: string) => {
+      const body = url === "/api/auth/state" ? { needs_setup: false, registration: "off", user: OWNER }
+        : url === "/api/info" ? { version: "1.6.4", edition: "enterprise", features, audit_actions: [] }
+          : url === "/api/advisor" ? REPORT : url === "/api/onboarding" ? CHECKLIST
+            : url === "/api/notify/channels" ? { channels: [], kinds: [], languages: ["en", "zh-TW"] } : null;
+      return new Response(JSON.stringify(body ?? {}), { status: body ? 200 : 404 });
+    });
+    let fetch = answer(["routing"]);
+    vi.stubGlobal("fetch", fetch);
+    mount("/notifications?tab=routing");
+    const tab = await screen.findByRole("tab", { name: "Routing" });
+    expect(tab.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getAllByRole("tab").map((x) => x.textContent)).toEqual(["Channels", "Events", "Sent", "Routing"]);
+    expect(within(screen.getByRole("tabpanel")).getByText("the routing rules")).toBeTruthy();
+    expect(fetch.mock.calls.some(([u]) => u === "/api/notify/channels")).toBe(false);   // Channels never shown first
+    await act(async () => fireEvent.click(screen.getByRole("tab", { name: "Sent" })));
+    expect(screen.queryByText("the routing rules")).toBeNull();
+    cleanup();
+    fetch = answer([]);
+    vi.stubGlobal("fetch", fetch);
+    mount("/notifications?tab=routing");
+    expect(await screen.findByRole("button", { name: "Add a channel" })).toBeTruthy();
+    await waitFor(() => expect(fetch.mock.calls.some(([u]) => u === "/api/info")).toBe(true));
+    expect(screen.queryByRole("tab", { name: "Routing" })).toBeNull();
+    expect(screen.queryByText("the routing rules")).toBeNull();
   });
 });

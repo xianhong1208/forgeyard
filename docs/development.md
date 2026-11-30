@@ -81,9 +81,11 @@ names the one Forgeyard version it was built for, and the server refuses to star
   retention floor for the request log (1.6.3), and notification kinds for its own findings with a route and a hold
   hook (1.6.4). Without an extension every hook gives the community default, `GET /api/info` says `"edition": "community"` and nothing else changes. A
   hook that raises is logged and allows: an extension's bug never stops models from serving.
-- **Console** (`web/src/ext/index.ts`): empty lists of pages, menu links, Usage tabs, team page sections and Setup
-  health cards, which the community pages render. An extension's build replaces that file; each entry names a
-  feature and shows only while `GET /api/info` lists it. Since 1.6.4, `findingTexts` gives an extension's own Setup
+- **Console** (`web/src/ext/index.ts`): empty lists of pages, menu links, Usage tabs, team page sections, Setup
+  health cards and (1.6.4) Notifications tabs, which the community pages render. A Notifications tab
+  (`notifyTabs`: `{ id, feature, admin?, label: (t) => string, render: () => ReactNode }`, like a Usage tab) comes
+  after Channels, Events and Sent and opens by `/notifications?tab=<id>`. An extension's build replaces that file;
+  each entry names a feature and shows only while `GET /api/info` lists it. Since 1.6.4, `findingTexts` gives an extension's own Setup
   health findings in the console's language: per finding id, `title(lang, facts)` and `detail(lang, facts)`, built from
   the `facts` the finding sends. Setup health and the alerts on Notifications → Events use them; `null`, or an entry
   that throws, keeps the server's English. It has no feature (a finding exists only when the server sent it). An

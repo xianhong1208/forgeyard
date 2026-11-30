@@ -65,7 +65,8 @@ version until 1.0.
   server lists (a licence installed) shows its new menu links and pages without a reload. `notify_defaults` takes a
   per-language `label` and `description` for an extension's kind (`{"en": …, "zh-TW": …}`); `GET /api/notify/kinds`
   answers them (`null` for built-in kinds and when none is given), and the Events tab and grouped messages name the
-  kind with them instead of its finding id. `repeat_hours` on a warning or note kind, which never took effect (only
+  kind with them instead of its finding id. A seventh console slot, `notifyTabs`, adds tabs to the Notifications page
+  after Sent (`?tab=<id>`), shown while `GET /api/info` lists their feature. `repeat_hours` on a warning or note kind, which never took effect (only
   errors are sent again), is now dropped when the extension registers, with one log line. The interface stays
   internal and versioned with each release; no migration. Without an extension nothing changes.
 - **Repeats and mutes in days.** The Events tab says "Sent again every day" or "every 7 days" when the interval is

@@ -19,6 +19,8 @@ export type ExtNavItem = { to: string; feature: string; admin?: boolean; label: 
 export type ExtUsageTab = { id: string; feature: string; admin?: boolean; label: (t: Translator) => string; render: () => ReactNode };
 /** A section at the end of a team's page (1.6.1: added with the Teams page), given the team as the page shows it. */
 export type ExtTeamPageTab = { id: string; feature: string; admin?: boolean; label: (t: Translator) => string; render: (team: Team) => ReactNode };
+/** A tab on the Notifications page (admins), after Channels, Events and Sent (1.6.4, #191), selected by `?tab=<id>`. */
+export type ExtNotifyTab = { id: string; feature: string; admin?: boolean; label: (t: Translator) => string; render: () => ReactNode };
 /** A card at the end of Setup health (admins). */
 export type ExtSetupHealthCard = { id: string; feature: string; render: () => ReactNode };
 /** The words of an extension's own Setup health findings, in the console's language (1.6.4, #191), made from the
@@ -39,3 +41,4 @@ export const usageTabs: ExtUsageTab[] = [];
 export const teamPageTabs: ExtTeamPageTab[] = [];
 export const setupHealthCards: ExtSetupHealthCard[] = [];
 export const findingTexts: ExtFindingText[] = [];
+export const notifyTabs: ExtNotifyTab[] = [];
