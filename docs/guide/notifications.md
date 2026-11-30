@@ -40,6 +40,59 @@ refused. `EGRESS_PROXY`, `EGRESS_ALLOWED_HOSTS` and `EGRESS_CA_FILE` apply to ev
 ([Reference](reference.md#server-settings)); e-mail does not go through `EGRESS_PROXY`, which is an
 HTTP proxy.
 
+## Alerts
+
+The server checks every 15 seconds what is wrong now, and sends a message when something starts
+(**firing**) and when it is over (**resolved**). **Notifications** → **Events** lists the alerts now and
+the kinds of event, each with its setting.
+
+- An alert has a wait before it fires (a machine offline 2 minutes, a hot GPU 5 minutes), so a short
+  blip sends nothing. The server's own start counts too: every machine is offline until its agent
+  reconnects, so no wait counts from before 3 minutes after the start, and a restart sends nothing
+  when the agents come back.
+- A firing **error** is sent again every 24 hours while it lasts; warnings and notes are not.
+- Alerts are kept in the database: after a restart nothing is sent twice and nothing is lost.
+- Setup health runs in the background every minute while a channel is on, so its errors arrive
+  without anyone opening the console.
+- With no channel turned on, nothing is checked and the gateway counts nothing for alerts.
+
+### Event kinds
+
+| Kind | Fires when | Default |
+|---|---|---|
+| Machine offline | no heartbeat for 2 minutes (the threshold); an error when replicas are placed there | on |
+| GPUs cannot be opened | new processes on a machine cannot open its GPUs | on |
+| GPUs changed | a machine's GPUs were added, removed, or wait to be allowed | on |
+| Agent out of date | an agent is older than the server (fires after every update) | off |
+| GPU temperature | 90 °C or more for 5 minutes (the threshold); resolves under 85 °C for 5 minutes | on |
+| Deployment keeps failing | a replica in back-off with 3 restarts in 15 minutes (the threshold), or one that failed for good; resolves when every replica is healthy for 5 minutes | on |
+| Deployment cannot be placed | replicas found no machine for 15 minutes | on |
+| Slow wake | a wake took more than twice the start before it | off |
+| Model cache nearly full | under 10 % of a machine's model cache disk is free | on |
+| Budget at 80 % / used up | a key, a person, a team or a provider passed 80 % / 100 % of this month's budget; once a month, no resolved message | on |
+| Provider errors | 20 or more requests to a provider in 5 minutes and 20 % (the threshold) failed; resolves under 5 % for 10 minutes | on |
+| /v1 error rate | 50 or more `/v1` requests in 5 minutes and 10 % (the threshold) answered 5xx; resolves under 2 % for 10 minutes | on |
+| Setup health errors | any other Setup health error, one alert per finding | on |
+| Setup health warnings | any other Setup health warning | off |
+| A channel failing | a channel's messages failed for an hour; sent to the other channels | on |
+
+Each kind can be turned on or off, its threshold changed where it has one, and sent to the channels
+you tick (several channels may take one kind; a new channel takes every kind that is on).
+
+### Grouping, quiet hours and mute
+
+- **Grouping**: messages of one kind for one channel within 30 seconds of each other go out as one
+  ("FIRING (3): Machine offline"): a network outage that drops eight machines is one message. The
+  first waits 30 seconds for the others. PagerDuty and the webhook get one message per alert.
+- **Flapping**: an alert that fired and resolved 4 times in an hour sends one message saying so, then
+  nothing until it has stayed the same for 15 minutes, then where it stands.
+- **Mute**: in the alerts list, mute one alert for 1, 8 or 24 hours. It stays in the list; nothing is
+  sent about it meanwhile, except a resolved message when the channels heard it fire (so a PagerDuty
+  incident closes). Still firing when the mute ends, it is sent then.
+- **Quiet hours**: each channel can have one daily window (for example 22:00 to 07:00, in the time zone of
+  the browser that set it). Warnings and notes that come in it wait for its end and go as one summary
+  of where each stands then; errors still go at once.
+
 ## Discord
 
 1. In the Discord channel: **Edit channel** → **Integrations** → **Webhooks** → **New webhook**.
@@ -143,6 +196,9 @@ Every request carries `Content-Type: application/json` and the signature headers
 
 - `id` stays the same when a message is sent again: drop a copy you already have.
 - `state` is `firing`, `resolved` or `test`; `severity` is `error`, `warning` or `info`.
+- An alert's message has its `kind` (for example `machine.offline`), its `scope` (`machine:3`) and its
+  `facts` (names, counts, times). Each alert is its own message: the webhook gets no grouped messages
+  and no quiet-hours summaries.
 - Answer with any 2xx. A 4xx other than 408 and 429 means "do not send this again".
 
 Forgeyard sends at most 120 messages a minute to one webhook.

@@ -24,7 +24,8 @@ import asyncio
 import json
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from types import SimpleNamespace
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -33,7 +34,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from forgeyard import exports
 from forgeyard.agent.backoff import Backoff
-from forgeyard.db import NotifyChannel, NotifyDelivery, as_utc, new_session, utcnow
+from forgeyard.db import NotifyAlert, NotifyChannel, NotifyDelivery, as_utc, new_session, utcnow
 from forgeyard.notify import channels, messages, senders
 
 log = logging.getLogger("forgeyard")
@@ -137,23 +138,52 @@ class Job:
     created_at: datetime
     attempts: int
     install: str
+    # 1.6.4 PR 2: the rows this one message stands for (grouped alerts, a quiet-hours digest) and their alerts, read
+    # when the rows were claimed.
+    delivery_ids: list = field(default_factory=list)
+    alerts: list = field(default_factory=list)
 
 
-def _job(db: DbSession, row: NotifyDelivery, channel: NotifyChannel) -> Job:
+def _snapshot(a: NotifyAlert) -> SimpleNamespace:
+    """What a message needs of an alert, read before the session closes."""
+    return SimpleNamespace(id=a.id, kind=a.kind, scope=a.scope, severity=a.severity, state=a.state,
+                           facts=dict(a.facts or {}), since_at=a.since_at, fired_at=a.fired_at,
+                           resolved_at=a.resolved_at)
+
+
+def _job(db: DbSession, row: NotifyDelivery, channel: NotifyChannel, members: Optional[list] = None) -> Job:
     try:
         secret = json.loads(channel.secret) if channel.secret else {}
     except ValueError:
         secret = {}
+    rows = [row, *(members or [])]
+    alert_ids = list(dict.fromkeys(r.alert_id for r in rows if r.alert_id is not None))
+    found = {a.id: a for a in db.scalars(select(NotifyAlert).where(NotifyAlert.id.in_(alert_ids)))} if alert_ids else {}
     return Job(row.id, channel.id, channel.name, channel.kind, dict(channel.config or {}), secret,
                channel.inside_network, channel.language, row.event, row.alert_id, as_utc(row.created_at),
-               row.attempts, exports.install_id(db))
+               row.attempts, exports.install_id(db), [r.id for r in rows],
+               [_snapshot(found[i]) for i in alert_ids if i in found])
 
 
 def message_for(job: Job, now: datetime, by: str = "an admin") -> messages.Message:
+    from forgeyard.notify import kinds, templates
+
     message_id = f"{job.install}:notify:{job.delivery_id}"
     if job.event == "test":
         return messages.test(message_id=message_id, language=job.language, by=by, channel=job.channel_name, at=now)
-    raise LookupError(f"no message for event {job.event}")   # alerts' messages come with the event catalog
+    if not job.alerts:
+        raise LookupError("the alert of this message no longer exists")
+    catalog = kinds.catalog()
+    if job.event == "digest":
+        if job.kind in SINGLE:      # one item per alert: where it stands now
+            a = job.alerts[0]
+            return templates.one(a, "resolve" if a.state == "resolved" else "fire", job.language,
+                                 message_id=message_id, install=job.install, now=now, kinds=catalog)
+        return templates.digest(job.alerts, job.language, message_id=message_id, now=now, kinds=catalog)
+    if len(job.alerts) > 1:
+        return templates.group(job.alerts, job.event, job.language, message_id=message_id, now=now, kinds=catalog)
+    return templates.one(job.alerts[0], job.event, job.language, message_id=message_id, install=job.install, now=now,
+                         kinds=catalog)
 
 
 def _record(job: Job, now: datetime, error: Optional[senders.SendError], *, retry_allowed: bool = True) -> str:
@@ -161,8 +191,9 @@ def _record(job: Job, now: datetime, error: Optional[senders.SendError], *, retr
     db = new_session()
     try:
         channel = db.get(NotifyChannel, job.channel_id)
+        ids = job.delivery_ids or [job.delivery_id]
         if error is None:
-            db.execute(update(NotifyDelivery).where(NotifyDelivery.id == job.delivery_id)
+            db.execute(update(NotifyDelivery).where(NotifyDelivery.id.in_(ids))
                        .values(status="sent", sent_at=now, error=None).execution_options(synchronize_session=False))
             if channel is not None:
                 channel.last_ok_at = now
@@ -177,7 +208,7 @@ def _record(job: Job, now: datetime, error: Optional[senders.SendError], *, retr
                 status = "failed"
         message = error.message if status != "dropped" or not error.retry or not retry_allowed else \
             f"Gave up after 24 hours. {error.message}"
-        db.execute(update(NotifyDelivery).where(NotifyDelivery.id == job.delivery_id)
+        db.execute(update(NotifyDelivery).where(NotifyDelivery.id.in_(ids))
                    .values(status=status, next_at=next_at, error=message[:300])
                    .execution_options(synchronize_session=False))
         if channel is not None:
@@ -190,9 +221,11 @@ def _record(job: Job, now: datetime, error: Optional[senders.SendError], *, retr
         db.close()
 
 
-async def attempt(job: Job, *, by: str = "an admin", retry_allowed: bool = True) -> tuple[str, Optional[senders.SendError]]:
-    """Send one claimed row; (its new status, the error if it failed)."""
-    now = utcnow()
+async def attempt(job: Job, *, by: str = "an admin", retry_allowed: bool = True,
+                  now: Optional[datetime] = None) -> tuple[str, Optional[senders.SendError]]:
+    """Send one claimed row; (its new status, the error if it failed). `now`: the clock (a test's), else the time."""
+    clock = now
+    now = now or utcnow()
     try:
         msg = message_for(job, now, by)
         await senders.send(job.kind, job.config, job.secret, job.inside, msg)
@@ -201,8 +234,37 @@ async def attempt(job: Job, *, by: str = "an admin", retry_allowed: bool = True)
         error = e
     except LookupError as e:
         error = senders.SendError("no_message", str(e), retry=False)
-    status = await asyncio.to_thread(_record, job, utcnow(), error, retry_allowed=retry_allowed)
+    status = await asyncio.to_thread(_record, job, clock or utcnow(), error, retry_allowed=retry_allowed)
     return status, error
+
+
+# ------------------------------------------------------------------ grouping
+# Channels that keep one item per alert (an incident, a JSON event): never grouped.
+SINGLE = ("pagerduty", "webhook")
+GROUPED = ("fire", "resolve", "repeat")
+
+
+def _siblings(db: DbSession, row: NotifyDelivery, channel: NotifyChannel, now: datetime,
+              taken: set[int]) -> list[NotifyDelivery]:
+    """The other due rows that go in the same message as `row` (claimed here): for a chat, e-mail or ntfy channel,
+    the same event about alerts of the same kind (they were queued within 30 seconds of each other), or, for a
+    quiet-hours digest, every digest row of the channel that is due."""
+    if channel.kind in SINGLE or row.alert_id is None or (row.event not in GROUPED and row.event != "digest"):
+        return []
+    q = select(NotifyDelivery).where(NotifyDelivery.channel_id == channel.id, NotifyDelivery.event == row.event,
+                                     NotifyDelivery.status.in_(DUE), NotifyDelivery.next_at <= now,
+                                     NotifyDelivery.id != row.id, NotifyDelivery.alert_id.is_not(None))
+    if row.event != "digest":
+        kind = db.scalar(select(NotifyAlert.kind).where(NotifyAlert.id == row.alert_id))
+        q = q.join(NotifyAlert, NotifyAlert.id == NotifyDelivery.alert_id).where(NotifyAlert.kind == kind)
+    out = []
+    for other in db.scalars(q.order_by(NotifyDelivery.id).limit(BATCH)).all():
+        if other.id in taken:
+            continue
+        if _claim(db, other, now):
+            db.refresh(other)
+            out.append(other)
+    return out
 
 
 # ------------------------------------------------------------------ the loop
@@ -213,7 +275,10 @@ def _due(now: datetime, mono: Optional[float] = None) -> list[Job]:
         rows = db.scalars(select(NotifyDelivery).where(NotifyDelivery.status.in_(DUE), NotifyDelivery.next_at <= now)
                           .order_by(NotifyDelivery.next_at, NotifyDelivery.id).limit(BATCH)).all()
         jobs = []
+        taken: set[int] = set()
         for row in rows:
+            if row.id in taken:
+                continue
             channel = db.get(NotifyChannel, row.channel_id)
             if channel is None:
                 continue
@@ -230,7 +295,9 @@ def _due(now: datetime, mono: Optional[float] = None) -> list[Job]:
                 continue
             if _claim(db, row, now):
                 db.refresh(row)
-                jobs.append(_job(db, row, channel))
+                members = _siblings(db, row, channel, now, taken)
+                taken.update(m.id for m in members)
+                jobs.append(_job(db, row, channel, members))
         return jobs
     finally:
         db.close()
@@ -238,6 +305,7 @@ def _due(now: datetime, mono: Optional[float] = None) -> list[Job]:
 
 async def tick(now: Optional[datetime] = None) -> int:
     """Send what is due; how many attempts were made. One channel's messages go in order; channels in parallel."""
+    clock = now
     jobs = await asyncio.to_thread(_due, now or utcnow())
     by_channel: dict[int, list[Job]] = {}
     for job in jobs:
@@ -245,7 +313,7 @@ async def tick(now: Optional[datetime] = None) -> int:
 
     async def one_channel(items: list[Job]) -> None:
         for job in items:
-            await attempt(job)
+            await attempt(job, now=clock)
 
     await asyncio.gather(*(one_channel(items) for items in by_channel.values()))
     return len(jobs)

@@ -58,7 +58,7 @@ from forgeyard.migrate import upgrade
 from forgeyard.security import crypto, tls
 from forgeyard.security.middleware import GuardMiddleware, WebSocketHostGuard
 from forgeyard.models import trials
-from forgeyard.notify import outbox as notify_outbox
+from forgeyard.notify import events as notify_events, outbox as notify_outbox
 from forgeyard.workloads import autoscale, pins, sleep
 
 STATIC = Path(__file__).with_name("static")
@@ -113,6 +113,10 @@ async def lifespan(_app: FastAPI):
     # 1.6.4 (#191): notifications that are due go out; the sent log keeps 30 days. Nothing is due without a channel.
     notify_sender = asyncio.create_task(notify_outbox.run_forever())
     notify_prune = asyncio.create_task(notify_outbox.prune_forever())
+    # 1.6.4 PR 2: alerts worked out every 15 s (one small query while no channel is on); waits count from 3 minutes
+    # after this start at the earliest, since every machine is offline until its agent reconnects.
+    notify_events.server_started()
+    notify_evaluator = asyncio.create_task(notify_events.run_forever())
     # 1.6.3 (#40): an extension's jobs (exporters, checkpoints); none without one
     jobs = [asyncio.create_task(extensions.run_background(fn, seconds))
             for fn, seconds in extensions.registry.background_jobs]
@@ -121,7 +125,7 @@ async def lifespan(_app: FastAPI):
     finally:
         hub.close_all(CLOSE_RESTART, "server restarting")  # agents reconnect on their own
         for task in (sweeper, usage_writer, renewer, alerts, videos, sleeper, scaler, trial_runs, request_prune, notify_sender,
-                     notify_prune, *jobs):
+                     notify_prune, notify_evaluator, *jobs):
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task

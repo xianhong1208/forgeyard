@@ -100,7 +100,10 @@ them where they fit, and every program calls them at `/v1` with an API key.
   or Traditional Chinese. Their webhook URLs, tokens and passwords are stored encrypted and never shown again, logged
   or audited. **Send a test** checks a channel at once; failures are retried with backoff for 24 hours, each channel
   stays under its service's rate limit, and **Sent** keeps 30 days of what went out
-  ([how to set up each one](docs/guide/notifications.md)).
+  ([how to set up each one](docs/guide/notifications.md)). Alerts fire and resolve on their own: machines offline,
+  GPUs lost or too hot, deployments failing or waiting for room, a full model cache, budgets at 80 % and 100 %,
+  error rates, Setup health errors. Errors repeat daily, messages within 30 seconds are grouped, and each alert can
+  be muted and each channel given quiet hours (**Events** tab; [the kinds and their defaults](docs/guide/notifications.md#alerts)).
 - **Machines without internet.** Engine images carried over as files run the built-in recipes as
   they are; the agent checks a loaded image against the pinned one before it runs it. Placement
   prefers machines that already have the model and engine, avoids one that could not reach Hugging

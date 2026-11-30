@@ -92,6 +92,7 @@ export default {
   "advisor.finding.model-cache-full": "有機器的模型快取快滿了",
   "advisor.finding.request-log-dropped": "請求紀錄漏記了一些請求",
   "advisor.finding.request-log-large": "請求紀錄在 SQLite 上已經很大",
+  "advisor.finding.notify-channel-failing": "有通知管道的警示一直送不出去",
   "advisor.finding.prices-stale": "模型價格已經很久沒更新",
   "advisor.finding.private-hosts-allowed": "請求可以連到私有位址",
   "advisor.finding.process-workloads-off": "有機器關閉了行程執行",

@@ -93,6 +93,7 @@ export default {
   "advisor.finding.model-cache-full": "A machine's model cache is nearly full",
   "advisor.finding.request-log-dropped": "The request log missed requests",
   "advisor.finding.request-log-large": "The request log is large for SQLite",
+  "advisor.finding.notify-channel-failing": "Alerts to a notification channel are not getting through",
   "advisor.finding.prices-stale": "Model prices are old",
   "advisor.finding.private-hosts-allowed": "Requests may reach private addresses",
   "advisor.finding.process-workloads-off": "Processes are off on a machine",

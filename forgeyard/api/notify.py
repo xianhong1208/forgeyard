@@ -11,6 +11,14 @@ sent again; an empty value removes an optional one.
     DELETE /api/notify/channels/{id}          delete one (and its sent log)
     POST   /api/notify/channels/{id}/test     send a test message now and wait for the answer (10 s at most)
     GET    /api/notify/deliveries             what was sent, newest first (30 days)
+    GET    /api/notify/kinds                  the event kinds: on or off, threshold, the channels that take each
+    PATCH  /api/notify/kinds/{kind}           turn a kind on or off, change its threshold or its channels
+    GET    /api/notify/alerts                 the alerts now (pending and firing; `state=all` adds those resolved in
+                                              the last 30 days)
+    POST   /api/notify/alerts/{id}/mute       mute one alert for 1, 8 or 24 hours (0: unmute)
+
+A channel also has `kinds` (the event kinds it takes; null: every kind that is on) and `quiet` (one daily window,
+{"start": "22:00", "end": "07:00", "tz": "Asia/Taipei"}, that holds warnings and info for a summary at its end).
 """
 
 from __future__ import annotations
@@ -19,6 +27,9 @@ import asyncio
 import json
 from typing import Any, Optional
 
+import re
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -26,8 +37,8 @@ from sqlalchemy.orm import Session as DbSession
 
 from forgeyard import audit
 from forgeyard.api.deps import Caller, fail, require_admin
-from forgeyard.db import NotifyChannel, NotifyDelivery, get_db, new_session, utcnow
-from forgeyard.notify import channels, outbox
+from forgeyard.db import NotifyAlert, NotifyChannel, NotifyDelivery, get_db, new_session, utcnow
+from forgeyard.notify import channels, events, kinds as kinds_mod, outbox
 
 router = APIRouter(prefix="/api/notify", tags=["notifications"])
 
@@ -44,6 +55,9 @@ class ChannelIn(BaseModel):
     enabled: bool = True
     config: dict[str, Any] = Field(default_factory=dict)
     secret: dict[str, Any] = Field(default_factory=dict)
+    # 1.6.4 PR 2: the event kinds it takes (null: every kind that is on) and a daily quiet window.
+    kinds: Optional[list[str]] = None
+    quiet: Optional[dict[str, Any]] = None
 
 
 class ChannelPatch(BaseModel):
@@ -55,6 +69,44 @@ class ChannelPatch(BaseModel):
     config: Optional[dict[str, Any]] = None
     # Merged into the stored secrets: a value replaces, "" (or {} for headers) removes an optional one, absent keeps.
     secret: Optional[dict[str, Any]] = None
+    # Given (null included): replaces what is stored.
+    kinds: Optional[list[str]] = None
+    quiet: Optional[dict[str, Any]] = None
+
+
+TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+
+def _quiet(value: Optional[dict]) -> Optional[dict]:
+    """A quiet window checked: start and end as HH:MM (different), a time zone name (UTC when left out)."""
+    if value is None:
+        return None
+    start, end, tz = value.get("start"), value.get("end"), value.get("tz") or "UTC"
+    if not isinstance(start, str) or not TIME_RE.match(start) or not isinstance(end, str) or not TIME_RE.match(end):
+        raise fail(422, "bad_quiet", "quiet: start and end as HH:MM, e.g. 22:00 and 07:00.", field="quiet")
+    if start == end:
+        raise fail(422, "bad_quiet", "quiet: the start and the end must differ.", field="quiet")
+    try:
+        if not isinstance(tz, str) or len(tz) > 64:
+            raise ValueError
+        ZoneInfo(tz)
+    except (ValueError, ZoneInfoNotFoundError):
+        raise fail(422, "bad_quiet", "quiet: tz must be a time zone name, e.g. Asia/Taipei or UTC.", field="quiet") \
+            from None
+    return {"start": start, "end": end, "tz": tz}
+
+
+def _kinds(value: Optional[list]) -> Optional[list]:
+    if value is None:
+        return None
+    known = kinds_mod.catalog()
+    out = []
+    for k in value:
+        if k not in known:
+            raise fail(422, "bad_kind", f"kinds: there is no event kind {str(k)[:60]}.", field="kinds")
+        if k not in out:
+            out.append(k)
+    return out
 
 
 def _secret(c: NotifyChannel) -> dict:
@@ -71,7 +123,7 @@ def channel_out(c: NotifyChannel) -> dict:
             "config": dict(c.config or {}), "secret_hints": channels.hints(c.kind, _secret(c)),
             "cap_per_minute": kind.cap if kind else None, "created_by": c.created_by, "created_at": c.created_at,
             "updated_at": c.updated_at, "last_ok_at": c.last_ok_at, "last_error_at": c.last_error_at,
-            "last_error": c.last_error}
+            "last_error": c.last_error, "kinds": c.kinds, "quiet": c.quiet}
 
 
 def kinds_out() -> list[dict]:
@@ -120,15 +172,16 @@ def create_channel(body: ChannelIn, caller: Caller = Depends(require_admin), db:
     _taken(db, name)
     language = _language(body.language)
     config, secret = _clean(body.kind, body.config, body.secret, body.inside_network)
+    takes, quiet = _kinds(body.kinds), _quiet(body.quiet)
     now = utcnow()
     c = NotifyChannel(name=name, kind=body.kind, config=config, secret=json.dumps(secret) if secret else None,
                       language=language, inside_network=body.inside_network, enabled=body.enabled,
-                      created_by=caller.user.username, created_at=now, updated_at=now)
+                      created_by=caller.user.username, created_at=now, updated_at=now, kinds=takes, quiet=quiet)
     db.add(c)
     db.flush()
     audit.record(db, "notify.channel_created", actor=caller.user, target=name, ip=caller.ip, channel_id=c.id,
                  kind=c.kind, language=language, inside_network=body.inside_network or None,
-                 enabled=None if body.enabled else False, secrets=sorted(secret) or None)
+                 enabled=None if body.enabled else False, secrets=sorted(secret) or None, kinds=takes, quiet=quiet)
     db.commit()
     return {"channel": channel_out(c)}
 
@@ -149,6 +202,12 @@ def change_channel(channel_id: int, body: ChannelPatch, caller: Caller = Depends
     if "enabled" in fields and body.enabled is not None and body.enabled != c.enabled:
         changes["enabled"] = {"before": c.enabled, "after": body.enabled}
         c.enabled = body.enabled
+    if "kinds" in fields and _kinds(body.kinds) != c.kinds:
+        changes["kinds"] = {"before": c.kinds, "after": _kinds(body.kinds)}
+        c.kinds = _kinds(body.kinds)
+    if "quiet" in fields and _quiet(body.quiet) != c.quiet:
+        changes["quiet"] = {"before": c.quiet, "after": _quiet(body.quiet)}
+        c.quiet = _quiet(body.quiet)
     inside = body.inside_network if "inside_network" in fields and body.inside_network is not None else c.inside_network
     stored = _secret(c)
     merged = dict(stored)
@@ -227,14 +286,116 @@ def list_deliveries(channel_id: Optional[int] = None, status: Optional[str] = No
     more = len(rows) > limit
     rows = rows[:limit]
     counts = dict(db.execute(select(NotifyDelivery.status, func.count()).group_by(NotifyDelivery.status)).all())
-    return {"deliveries": [_delivery_out(d, name, kind) for d, name, kind in rows],
+    ids = {d.alert_id for d, _, _ in rows if d.alert_id is not None}
+    alerts = {a.id: a for a in db.scalars(select(NotifyAlert).where(NotifyAlert.id.in_(ids)))} if ids else {}
+    return {"deliveries": [_delivery_out(d, name, kind, alerts.get(d.alert_id)) for d, name, kind in rows],
             "next_before": rows[-1][0].id if more else None,
             "counts": {s: counts.get(s, 0) for s in STATUSES}, "kept_days": outbox.KEEP.days}
 
 
-def _delivery_out(d: NotifyDelivery, name: str, kind: str) -> dict:
+def _delivery_out(d: NotifyDelivery, name: str, kind: str, alert: Optional[NotifyAlert] = None) -> dict:
     waiting = d.status in ("pending", "failed")
     return {"id": d.id, "channel_id": d.channel_id, "channel": name, "kind": kind, "alert_id": d.alert_id,
+            "alert_kind": alert.kind if alert is not None else None,
+            "alert_scope": alert.scope if alert is not None else None,
             "event": d.event, "status": d.status, "attempts": d.attempts, "created_at": d.created_at,
             "sent_at": d.sent_at, "next_at": d.next_at if waiting else None, "error": d.error}
 
+
+
+# ------------------------------------------------------------------ event kinds
+class KindPatch(BaseModel):
+    on: Optional[bool] = None
+    threshold: Optional[float] = None
+    # The channels that take this kind (ids): replaces the list.
+    channels: Optional[list[int]] = None
+
+
+def kinds_report(db: DbSession) -> dict:
+    on = kinds_mod.load(db)
+    rows = db.scalars(select(NotifyChannel).order_by(NotifyChannel.name)).all()
+    out = []
+    for k in on.kinds.values():
+        item = k.out(on)
+        item["channels"] = [c.id for c in rows if events.takes(c, k.name)]
+        out.append(item)
+    return {"kinds": out, "channels": [{"id": c.id, "name": c.name, "kind": c.kind, "enabled": c.enabled}
+                                       for c in rows]}
+
+
+@router.get("/kinds")
+def list_kinds(_: Caller = Depends(require_admin), db: DbSession = Depends(get_db)):
+    return kinds_report(db)
+
+
+@router.patch("/kinds/{kind}")
+def change_kind(kind: str, body: KindPatch, caller: Caller = Depends(require_admin), db: DbSession = Depends(get_db)):
+    try:
+        changes = kinds_mod.change(db, kind, on=body.on, threshold=body.threshold, by=caller.user.username)
+    except kinds_mod.SettingError as e:
+        raise fail(404 if e.field == "kind" else 422, "not_found" if e.field == "kind" else "bad_threshold",
+                   e.message, field=e.field) from None
+    if body.channels is not None:
+        rows = db.scalars(select(NotifyChannel)).all()
+        known = {c.id for c in rows}
+        unknown = sorted(set(body.channels) - known)
+        if unknown:
+            raise fail(422, "bad_channel", f"channels: no channel {unknown[0]}.", field="channels")
+        every = list(kinds_mod.catalog())
+        added, removed = [], []
+        for c in rows:
+            has, wants = events.takes(c, kind), c.id in body.channels
+            if has == wants:
+                continue
+            current = list(c.kinds) if c.kinds is not None else every
+            c.kinds = [k for k in current if k != kind] + ([kind] if wants else [])
+            c.updated_at = utcnow()
+            (added if wants else removed).append(c.name)
+        if added or removed:
+            changes["channels"] = {"added": sorted(added), "removed": sorted(removed)}
+    if changes:
+        audit.record(db, "notify.kinds_changed", actor=caller.user, target=kind, ip=caller.ip, changes=changes)
+    db.commit()
+    return kinds_report(db)
+
+
+# ------------------------------------------------------------------ alerts
+ALERT_STATES = ("open", "all")
+
+
+@router.get("/alerts")
+def list_alerts(state: str = "open", _: Caller = Depends(require_admin), db: DbSession = Depends(get_db)):
+    if state not in ALERT_STATES:
+        raise fail(422, "bad_state", "state: open or all.")
+    now = utcnow()
+    q = select(NotifyAlert)
+    if state == "open":
+        q = q.where(NotifyAlert.state.in_(("pending", "firing")))
+    rows = db.scalars(q.order_by(NotifyAlert.id.desc()).limit(500)).all()
+    order = {"firing": 0, "pending": 1, "resolved": 2}
+    rows = sorted(rows, key=lambda a: (order.get(a.state, 3), ("error", "warning", "info").index(a.severity)
+                                       if a.severity in ("error", "warning", "info") else 3, -a.id))
+    channels = db.scalar(select(func.count()).select_from(NotifyChannel).where(NotifyChannel.enabled.is_(True)))
+    return {"alerts": [events.alert_out(a, now) for a in rows], "evaluated_at": events.status.evaluated_at,
+            "every_seconds": events.TICK_SECONDS, "advisor_ms": events.findings.ms,
+            "advisor_every_seconds": events.ADVISOR_SECONDS, "channels_on": channels or 0,
+            "mute_hours": list(events.MUTE_HOURS)}
+
+
+class MuteIn(BaseModel):
+    hours: int
+
+
+@router.post("/alerts/{alert_id}/mute")
+def mute_alert(alert_id: int, body: MuteIn, caller: Caller = Depends(require_admin), db: DbSession = Depends(get_db)):
+    if body.hours not in (0, *events.MUTE_HOURS):
+        raise fail(422, "bad_hours", "hours: 1, 8 or 24 (0 unmutes).", field="hours")
+    a = db.get(NotifyAlert, alert_id)
+    if a is None:
+        raise fail(404, "not_found", "No such alert.")
+    now = utcnow()
+    until = events.mute(db, a, body.hours, now)
+    audit.record(db, "notify.alert_muted", actor=caller.user, target=a.key, ip=caller.ip, alert_id=a.id,
+                 hours=body.hours, until=until.isoformat() if until else None)
+    db.commit()
+    return {"alert": events.alert_out(a, now)}

@@ -131,6 +131,7 @@ from forgeyard.gateway.upstream import (CLIENT_CLOSED, NOT_TAKEN_HEADER, RETRYAB
                                         EngineUnreachable, Failed, _clients, _empty, _until_disconnect, client,
                                         close_client, not_taken, unless_gone, upstream_retry_after)
 from forgeyard.gateway.usage import recorder
+from forgeyard.gateway.outcomes import counters as notify_counters
 from forgeyard.workloads.sleep import idle, route_deployments
 
 __all__ = [
@@ -473,6 +474,7 @@ def record(caller: KeyCaller, model: str, deployment_id: Optional[int], status: 
     metrics.request(endpoint=endpoint, model=model, known=known, status=status, source=caller.source, target=target,
                     seconds=now - started, first_byte=None if first_byte is None else first_byte - started,
                     prompt_tokens=prompt, completion_tokens=completion, spilled=spill_reason)
+    notify_counters.note(target, status)  # 1.6.4 (#191): the error-rate alerts; nothing while no channel is on
     recorder.record(source=caller.source, key_id=caller.key_id, user_id=caller.user_id, username=caller.username,
                     model=model, deployment_id=deployment_id, status=status,
                     latency_ms=(now - started) * 1000, prompt_tokens=prompt,

@@ -25,6 +25,16 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `switch_policy(fn(db, deployment, recipe) -> None or (code, text))` | changing a deployment's engine version | allowed |
 | `background(fn(db), seconds)` (1.6.3) | the app's lifespan: one task per job, every `seconds` (the first run `seconds` after the start), each run in a worker thread with its own session (committed when `fn` returns, rolled back when it raises); a run that raises is logged and the job runs again next time | no job |
 | `retention_floor(fn(db, stream) -> None or int)` (1.6.3) | the request log's hourly prune (`stream` "requests"): rows with an id at or above the lowest floor are kept until they are HARD_CAP_DAYS past the retention | prune by age only |
+| `notify_defaults(dict)` (1.6.4) | the notification kinds (forgeyard/notify/kinds.py): {finding id: {"on", "severity", "repeat_hours", "resolve", "templates"}} makes each of the extension's Setup health findings a kind of its own | its findings follow `setup.error` / `setup.warning` |
+| `notify_route(fn(db, alert, channels) -> channels)` (1.6.4) | the alert evaluator, before a message is queued: the channels (NotifyChannel rows) this alert goes to | the channels that take its kind |
+| `notify_hold(fn(db, alert, now) -> None or reason)` (1.6.4) | the alert evaluator: an alert held (a maintenance window) sends nothing until no hook holds it; one still firing then is sent | never held |
+
+**Notifications** (1.6.4, #191). A route or hold hook that raises is logged and ignored: the alert goes to the
+channels that take its kind, unheld (an extension's bug must not stop alerts). A route hook answers channel rows; it
+may add channels that do not take the kind (routing rules); anything else, and a channel turned off, is dropped.
+Escalation needs no hook: an extension's `background` job reads `notify_alerts` and queues more messages with
+`forgeyard.notify.enqueue(db, alert_id, channel_id, event)`, part of this interface like `rows_after`. `alert` is the
+NotifyAlert row (kind, scope, severity, state, facts, since_at, fired_at).
 
 A gateway check's optional 4th element (1.6.2), a dict, adds fields to the error body next to `message`, `type`,
 `param` and `code` (as a budget's refusal carries its numbers), e.g. `{"resets_at": "2026-12-01T00:00:00Z"}`; it
@@ -134,6 +144,9 @@ class Registry:
     switch_policies: list[Callable] = field(default_factory=list)
     background_jobs: list[tuple[Callable, float]] = field(default_factory=list)
     retention_floors: list[Callable] = field(default_factory=list)
+    notify_default_specs: dict = field(default_factory=dict)
+    notify_routes: list[Callable] = field(default_factory=list)
+    notify_holds: list[Callable] = field(default_factory=list)
 
     def reset(self) -> None:
         self.__init__()
@@ -174,6 +187,15 @@ class Registry:
 
     def retention_floor(self, fn: Callable) -> None:
         self.retention_floors.append(fn)
+
+    def notify_defaults(self, specs: dict) -> None:
+        self.notify_default_specs.update({str(k): dict(v) for k, v in (specs or {}).items() if isinstance(v, dict)})
+
+    def notify_route(self, fn: Callable) -> None:
+        self.notify_routes.append(fn)
+
+    def notify_hold(self, fn: Callable) -> None:
+        self.notify_holds.append(fn)
 
     # ---------------------------------------------------------------- what community code asks
     def allowed_nodes(self, db, ctx, nodes: list) -> list:
@@ -220,6 +242,39 @@ class Registry:
             if floor is not None:
                 floors.append(int(floor))
         return min(floors) if floors else None
+
+    def notify_kinds(self) -> dict:
+        return dict(self.notify_default_specs)
+
+    def notify_channels(self, db, alert, channels: list) -> list:
+        """The channels an alert goes to: those that take its kind, as each route hook narrows or widens them."""
+        if not self.notify_routes:
+            return channels
+        from forgeyard.db import NotifyChannel
+
+        allowed = {c.id: c for c in channels}
+        for fn in self.notify_routes:
+            try:
+                answer = fn(db, alert, list(channels))
+            except Exception:
+                log.exception("Extension notification route %s failed; the alert goes to its kind's channels",
+                              _name(fn))
+                continue
+            channels = [c for c in (answer or []) if isinstance(c, NotifyChannel) and c.enabled]
+            allowed = {c.id: c for c in channels}
+        return list(allowed.values())
+
+    def notify_held(self, db, alert, now) -> Optional[str]:
+        """Why an alert is held now (a maintenance window), or None."""
+        for fn in self.notify_holds:
+            try:
+                why = fn(db, alert, now)
+            except Exception:
+                log.exception("Extension notification hold %s failed; the alert is not held", _name(fn))
+                continue
+            if why:
+                return str(why)
+        return None
 
     def _first(self, fns: list[Callable], what: str, *args) -> Optional[tuple]:
         for fn in fns:
