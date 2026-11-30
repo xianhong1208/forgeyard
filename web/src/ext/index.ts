@@ -23,11 +23,14 @@ export type ExtTeamPageTab = { id: string; feature: string; admin?: boolean; lab
 export type ExtSetupHealthCard = { id: string; feature: string; render: () => ReactNode };
 /** The words of an extension's own Setup health findings, in the console's language (1.6.4, #191), made from the
  * finding's `facts`. Used in Setup health and for the alerts the Notifications page lists. null (or no entry for an
- * id): the server's English, as before. No feature gate: a finding only exists when the server sent it. */
+ * id): the server's English, as before. No feature gate: a finding only exists when the server sent it.
+ * `fix` (optional): the words of the finding's fix button in Setup health; without it, null, or when it throws, the
+ * button keeps the server's `fix_label`. */
 export type ExtFindingText = {
   id: string;
   title: (lang: Lang, facts: Record<string, unknown>) => string | null;
   detail: (lang: Lang, facts: Record<string, unknown>) => string | null;
+  fix?: (lang: Lang, facts: Record<string, unknown>) => string | null;
 };
 
 export const routes: ExtRoute[] = [];

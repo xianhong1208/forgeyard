@@ -25,7 +25,7 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `switch_policy(fn(db, deployment, recipe) -> None or (code, text))` | changing a deployment's engine version | allowed |
 | `background(fn(db), seconds)` (1.6.3) | the app's lifespan: one task per job, every `seconds` (the first run `seconds` after the start), each run in a worker thread with its own session (committed when `fn` returns, rolled back when it raises); a run that raises is logged and the job runs again next time | no job |
 | `retention_floor(fn(db, stream) -> None or int)` (1.6.3) | the request log's hourly prune (`stream` "requests"): rows with an id at or above the lowest floor are kept until they are HARD_CAP_DAYS past the retention | prune by age only |
-| `notify_defaults(dict)` (1.6.4) | the notification kinds (forgeyard/notify/kinds.py): {finding id: {"on", "severity", "repeat_hours", "resolve", "templates"}} makes each of the extension's Setup health findings a kind of its own | its findings follow `setup.error` / `setup.warning` |
+| `notify_defaults(dict)` (1.6.4) | the notification kinds (forgeyard/notify/kinds.py): {finding id: {"on", "severity", "repeat_hours", "resolve", "templates", "label", "description"}} makes each of the extension's Setup health findings a kind of its own | its findings follow `setup.error` / `setup.warning` |
 | `notify_route(fn(db, alert, channels) -> channels)` (1.6.4) | the alert evaluator, before a message is queued: the channels (NotifyChannel rows) this alert goes to | the channels that take its kind |
 | `notify_hold(fn(db, alert, now) -> None or reason)` (1.6.4) | the alert evaluator: an alert held (a maintenance window) sends nothing until no hook holds it; one still firing then is sent | never held |
 
@@ -35,6 +35,11 @@ may add channels that do not take the kind (routing rules); anything else, and a
 Escalation needs no hook: an extension's `background` job reads `notify_alerts` and queues more messages with
 `forgeyard.notify.enqueue(db, alert_id, channel_id, event)`, part of this interface like `rows_after`. `alert` is the
 NotifyAlert row (kind, scope, severity, state, facts, since_at, fired_at).
+
+A kind's `label` and `description` (1.6.4) are {"en": str, "zh-TW": str}: GET /api/notify/kinds returns them, the
+console's Events tab names the kind with them and grouped messages put the label in their title (English when a
+language is missing, the finding id when none is given). `repeat_hours` counts for `"severity": "error"` only: on a
+warning or info kind it is dropped at registration with one log line (only errors are sent again).
 
 A gateway check's optional 4th element (1.6.2), a dict, adds fields to the error body next to `message`, `type`,
 `param` and `code` (as a budget's refusal carries its numbers), e.g. `{"resets_at": "2026-12-01T00:00:00Z"}`; it
@@ -189,7 +194,17 @@ class Registry:
         self.retention_floors.append(fn)
 
     def notify_defaults(self, specs: dict) -> None:
-        self.notify_default_specs.update({str(k): dict(v) for k, v in (specs or {}).items() if isinstance(v, dict)})
+        for name, spec in (specs or {}).items():
+            if not isinstance(spec, dict):
+                continue
+            spec = dict(spec)
+            # Only errors are sent again while they last (forgeyard/notify/events.py): a warning's or a note's
+            # repeat_hours would be shown and never happen, so it is dropped here, once, with a log line.
+            if spec.get("severity", "warning") != "error" and "repeat_hours" in spec:
+                log.warning("Extension notification kind %s: repeat_hours is ignored, only errors are sent again "
+                            "(severity %s)", name, spec.get("severity", "warning"))
+                del spec["repeat_hours"]
+            self.notify_default_specs[str(name)] = spec
 
     def notify_route(self, fn: Callable) -> None:
         self.notify_routes.append(fn)

@@ -1316,7 +1316,7 @@ agent 遇到 401、403 和 404 會停止（並顯示伺服器的說明），遇�
 | `DELETE /api/notify/channels/{id}` | 刪除，連同它的送出紀錄 |
 | `POST /api/notify/channels/{id}/test` | 立刻送出測試訊息並等待回應（最多 10 秒）：`ok`、`status`（`sent` 或 `dropped`）、失敗時的 `code` 與 `error`、`ms`。不會重試；會計入該通知管道的每分鐘則數 |
 | `GET /api/notify/deliveries` | 送出紀錄，最新的在前：`channel_id`、`status`（`pending`、`failed`、`sent`、`dropped`）、`before`（上一頁的 `next_before`）、`limit`（最多 200）。另有各狀態的 `counts` 與 `kept_days`（30）；警示的訊息另有 `alert_kind` 與 `alert_scope` |
-| `GET /api/notify/kinds` | 1.6.4：事件種類：`on`、有門檻的種類另有 `threshold`、`threshold_range` 與 `unit`，以及 `severity`、`wait_seconds`、`repeat_hours`、`resolve`，和 `channels`（接收這種事件的通知管道 ID） |
+| `GET /api/notify/kinds` | 1.6.4：事件種類：`on`、有門檻的種類另有 `threshold`、`threshold_range` 與 `unit`，以及 `severity`、`wait_seconds`、`repeat_hours`、`resolve`、`channels`（接收這種事件的通知管道 ID），以及 `label` 與 `description`（擴充功能的事件種類依語言提供的名稱與說明，`{"en": …, "zh-TW": …}`；內建種類或沒有提供時為 `null`） |
 | `PATCH /api/notify/kinds/{kind}` | 變更一種事件：`on`、`threshold`、`channels`（接收它的通知管道 ID，整份取代）。404 `not_found`；422 `bad_threshold`、`bad_channel` |
 | `GET /api/notify/alerts` | 目前的警示（`pending`、`firing`；`state=all` 會加上 30 天內已解除的）：`kind`、`scope`、`severity`、`state`、`facts`、`since_at`、`fired_at`、`resolved_at`、`muted_until`、`flapping`、`held`。另有 `evaluated_at`、`every_seconds`（15）、`advisor_ms`（上一次在背景執行設定健康檢查花的時間）與 `channels_on` |
 | `POST /api/notify/alerts/{id}/mute` | 將一則警示靜音：`hours` 為 1、8 或 24（0 為取消靜音）。422 `bad_hours` |

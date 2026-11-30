@@ -59,14 +59,21 @@ Forgeyard 版本建置的，伺服器遇到其他版本就拒絕啟動。
 - **伺服器**（`forgeyard/extensions.py`，裡面列出每個 hook 以及呼叫它的地方）：啟動時載入 `forgeyard.extensions` 群組裡的每個
   entry point；它的物件有 `name`、`version`、`requires`（確切的 Forgeyard 版本）、可選的 `edition`，以及 `register(reg)`。這些 hook
   可以加上 API router（排在社群版的之後）、一個 Alembic 遷移分支（啟動時執行 `upgrade heads`）、放置前的機器篩選與檢查、對每個閘道請求的檢查
-  （只看記憶體裡的資料，在速率限制之前）、用量紀錄器寫入後的觀察者、設定健檢的項目、`GET /api/info` 列出的功能與稽核動作前綴、切換推論引擎版本的規則，
-  以及背景工作和請求紀錄的保留下限（1.6.3）。
+  （只看記憶體裡的資料，在速率限制之前）、用量紀錄器寫入後的觀察者、設定健檢的項目、`GET /api/info` 列出的功能與稽核動作前綴、切換推論引擎版本的規則、
+  背景工作和請求紀錄的保留下限（1.6.3），以及為自己的健檢項目定義通知事件種類，並提供分派與暫緩的 hook（1.6.4）。
   沒有擴充功能時，每個 hook 都回傳社群版的預設值，`GET /api/info` 回答 `"edition": "community"`，其他一切照舊。hook 拋出例外時會記錄下來並放行：
   擴充功能的錯誤絕不會讓模型停止服務。
 - **主控台**（`web/src/ext/index.ts`）：頁面、選單連結、用量分頁、團隊頁區塊與設定健檢卡片的空清單，由社群版的頁面顯示。擴充功能的建置會換掉這個檔案；
   每一項都註明它需要的功能，只有在 `GET /api/info` 列出該功能時才會顯示。1.6.4 起，`findingTexts` 讓擴充功能自己的設定健檢項目以主控台的語言顯示：
   依項目 id 提供 `title(lang, facts)` 和 `detail(lang, facts)`，用該項目送來的 `facts` 組成文字。設定健檢和 **通知 → 事件** 的警示都會用到；
-  回傳 `null` 或執行時拋出例外，就保留伺服器的英文。它不需要對應的功能（只有伺服器送出項目時，項目才存在）。
+  回傳 `null` 或執行時拋出例外，就保留伺服器的英文。它不需要對應的功能（只有伺服器送出項目時，項目才存在）。每一項還可以提供
+  `fix(lang, facts)`，作為設定健檢裡修正按鈕的文字（沒有提供時，沿用伺服器的 `fix_label`）。擴充功能的頁面改變了 `GET /api/info`
+  列出的內容（例如安裝了授權）之後，呼叫 `web/src/lib/info.ts` 的 `refreshInfo()`：畫面上的每個頁面都會拿到新的回應，
+  新的選單連結、卡片和頁面不必重新載入就會出現。
+- **通知事件種類**（1.6.4，`notify_defaults`）：依項目 id 提供 `{"on", "severity", "repeat_hours", "resolve", "templates",
+  "label", "description"}`。`label` 和 `description` 是 `{"en": …, "zh-TW": …}`：**事件** 分頁用它們顯示種類的名稱與說明，
+  合併送出的訊息也會把 `label` 放進標題（缺少某個語言時用英文，完全沒有提供時才用項目 id）。`repeat_hours` 只對錯誤有效
+  （警告和提示不會重送）：其他嚴重程度在擴充功能註冊時就會丟掉，並記錄一行紀錄。
 - **測試**：`tests/fixtures/ext_sample` 是用到每個 hook 的範例擴充功能，`tests/test_extensions.py`（FY-EXT-*）透過真正的 entry point
   物件載入它：一條路由、一個遷移、一次被拒絕的放置、一個被拒絕的閘道請求、一個健檢項目。移動 hook 的呼叫位置時要讓它繼續通過：公開的 CI
   就是靠它發現壞掉的 hook。`web/src/pages/Extensions.test.tsx` 用同樣的方式填入主控台的插槽。

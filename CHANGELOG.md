@@ -59,6 +59,17 @@ version until 1.0.
 - **Extension finding texts.** A sixth console slot, `findingTexts` in `web/src/ext/index.ts`: an extension writes
   its own Setup health findings in the console's language, from the facts each finding sends; Setup health and the
   alerts on the Events tab use it. The community edition fills none.
+- **Extension interface, what the enterprise package needed** (#191). An entry of `findingTexts` may also give
+  `fix(lang, facts)`, the words of the finding's fix button in Setup health. `refreshInfo()` (`web/src/lib/info.ts`)
+  asks `GET /api/info` again and gives every page on screen the answer, so an extension's page that changed what the
+  server lists (a licence installed) shows its new menu links and pages without a reload. `notify_defaults` takes a
+  per-language `label` and `description` for an extension's kind (`{"en": …, "zh-TW": …}`); `GET /api/notify/kinds`
+  answers them (`null` for built-in kinds and when none is given), and the Events tab and grouped messages name the
+  kind with them instead of its finding id. `repeat_hours` on a warning or note kind, which never took effect (only
+  errors are sent again), is now dropped when the extension registers, with one log line. The interface stays
+  internal and versioned with each release; no migration. Without an extension nothing changes.
+- **Repeats and mutes in days.** The Events tab says "Sent again every day" or "every 7 days" when the interval is
+  whole days, and hours otherwise; the mute buttons read 1 h, 8 h and 1 day, in English and Traditional Chinese.
 - **One webhook signature** (`forgeyard/security/signing.py`): the HMAC-SHA256 format the enterprise log export uses,
   now in the community edition, with a test vector in the guide.
 

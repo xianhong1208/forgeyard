@@ -2,13 +2,14 @@
 // Extension slots (1.6.1, #190; web/src/ext): an extension's pages, menu links, Usage tabs and Setup health cards show
 // only while GET /api/info lists their features; its audit prefixes join the audit filter; Setup health names the
 // loaded extensions. The slots are filled here the way an extension's build fills web/src/ext/index.ts.
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router";
 
 import App from "../App";
 import { AuthProvider } from "../auth";
+import { refreshInfo } from "../lib/info";
 
 vi.mock("../ext", () => ({
   routes: [{ path: "/quotas", feature: "quotas", element: createElement("p", null, "the quotas page") }],
@@ -21,8 +22,11 @@ vi.mock("../ext", () => ({
   // 1.6.4: an extension's own finding in the console's language, from its facts (Traditional Chinese only here).
   findingTexts: [{ id: "ee-licence-expiring",
     title: (lang: string, facts: Record<string, unknown>) => (lang === "zh-TW" ? `授權將在 ${String(facts.days)} 天後到期` : null),
-    detail: (lang: string, facts: Record<string, unknown>) => (lang === "zh-TW" ? `客戶 ${String(facts.customer)} 的授權即將到期。` : null) },
-    { id: "ee-broken", title: () => { throw new Error("an extension's bug"); }, detail: () => { throw new Error("an extension's bug"); } }],
+    detail: (lang: string, facts: Record<string, unknown>) => (lang === "zh-TW" ? `客戶 ${String(facts.customer)} 的授權即將到期。` : null),
+    fix: (lang: string, facts: Record<string, unknown>) => (lang === "zh-TW" ? `為 ${String(facts.customer)} 續約` : null) },
+    { id: "ee-broken", title: () => { throw new Error("an extension's bug"); }, detail: () => { throw new Error("an extension's bug"); },
+      fix: () => { throw new Error("an extension's bug"); } },
+    { id: "ee-plain", title: () => null, detail: () => null }],
 }));
 
 const OWNER = { id: 1, username: "owner", email: null, role: "admin", status: "active", is_owner: true, has_password: true, created_at: "2026-11-09T00:00:00Z", last_login_at: null };
@@ -177,5 +181,43 @@ describe("extension slots", () => {
     withFindings([], extra);
     mount("/notifications?tab=events");
     expect(await screen.findByRole("link", { name: "Licence expires in 12 days" })).toBeTruthy();
+  });
+
+  // 1.6.4 (#191, extension-texts): the fix button's words, and refreshInfo().
+  it("FY-WEB-1162 Setup health's fix button takes an extension's words for its finding; without them, null or a failing entry it keeps the server's label", async () => {
+    const withFix = (id: string) => ({ ...FINDING(id, `title of ${id}`, { customer: "acme" }), fix_url: "/licence", fix_label: "Renew the licence" });
+    localStorage.setItem("forgeyard.lang", "zh-TW");
+    withFindings([withFix("ee-licence-expiring"), withFix("ee-broken"), withFix("ee-plain")]);
+    mount("/start");
+    const panel = await screen.findByRole("region", { name: "設定健康檢查" });
+    expect(await within(panel).findByRole("link", { name: "為 acme 續約" })).toBeTruthy();
+    expect(within(panel).getAllByRole("link", { name: "Renew the licence" })).toHaveLength(2);    // throws; no fix
+    cleanup();
+    localStorage.clear();
+    withFindings([withFix("ee-licence-expiring")]);
+    mount("/start");
+    const en = await screen.findByRole("region", { name: "Setup health" });
+    expect(await within(en).findByRole("link", { name: "Renew the licence" })).toBeTruthy();       // null in English
+  });
+
+  it("FY-WEB-1163 refreshInfo() gives the pages on screen the server's new features: the extension's menu link appears without a reload", async () => {
+    let features: string[] = [];
+    const fetch = vi.fn(async (url: string) => {
+      const body = url === "/api/auth/state" ? { needs_setup: false, registration: "off", user: OWNER }
+        : url === "/api/info" ? { version: "1.6.4", edition: "enterprise", features, audit_actions: [] }
+          : url === "/api/advisor" ? REPORT : url === "/api/onboarding" ? CHECKLIST : null;
+      return new Response(JSON.stringify(body ?? {}), { status: body ? 200 : 404 });
+    });
+    vi.stubGlobal("fetch", fetch);
+    mount("/start");
+    await screen.findByRole("heading", { level: 1 });
+    await waitFor(() => expect(fetch.mock.calls.some(([u]) => u === "/api/info")).toBe(true));
+    expect(screen.queryByRole("link", { name: "Quotas" })).toBeNull();
+    features = ["quotas"];                                  // e.g. a licence was installed on the extension's page
+    let answer: unknown = null;
+    await act(async () => { answer = await refreshInfo(); });
+    expect((answer as { features: string[] }).features).toEqual(["quotas"]);
+    expect(await screen.findByRole("link", { name: "Quotas" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Licence" })).toBeTruthy();
   });
 });

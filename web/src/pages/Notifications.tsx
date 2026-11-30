@@ -622,7 +622,10 @@ export function browserZone(): string {
 // ------------------------------------------------------------------ Events (1.6.4 PR 2)
 type EventKind = { kind: string; group: string; severity: Severity; on: boolean; default_on: boolean; threshold: number | null;
   threshold_default: number | null; threshold_range: [number, number] | null; unit: string | null; wait_seconds: number;
-  repeat_hours: number | null; resolve: boolean; extension: boolean; channels: number[] };
+  repeat_hours: number | null; resolve: boolean; extension: boolean; channels: number[];
+  // An extension's kind: its name and description per language, as it registered them (null: none given).
+  label: Texts; description: Texts };
+type Texts = Partial<Record<string, string>> | null;
 type KindsResponse = { kinds: EventKind[]; channels: { id: number; name: string; kind: ChannelKind; enabled: boolean }[] };
 type Severity = "error" | "warning" | "info";
 export type Alert = { id: number; key: string; kind: string; scope: string; severity: Severity; state: "pending" | "firing" | "resolved";
@@ -634,9 +637,26 @@ type AlertsResponse = { alerts: Alert[]; evaluated_at: string | null; every_seco
 const SEVERITY_TONE: Record<Severity, string> = { error: "chip-tone-bad", warning: "chip-tone-run", info: "chip-tone-wait" };
 const GROUP_ORDER = ["machines", "deployments", "budgets", "gateway", "setup", "notifications", "extensions"];
 
-// An event kind's name in the reader's language: an extension's kinds are its finding ids, named by the server.
-export function kindName(t: Translator, kind: string): string {
-  return t.maybe(`notify.eventKind.${kind}`, kind);
+// An extension's words in the reader's language, else its English, else null.
+function inLang(texts: Texts | undefined, lang: string): string | null {
+  return texts?.[lang] || texts?.en || null;
+}
+
+// An event kind's name in the reader's language. An extension's kinds are its finding ids: named by the `label` it
+// registered (1.6.4, GET /api/notify/kinds), else by the id.
+export function kindName(t: Translator, kind: string, label?: Texts): string {
+  return t.maybe(`notify.eventKind.${kind}`, inLang(label, t.lang) ?? kind);
+}
+
+// How often a firing error is sent again: in days when it is whole days ("every 7 days" / "每 7 天"), else hours.
+export function repeatText(t: Translator, hours: number): string {
+  if (hours % 24 === 0) return hours === 24 ? t("notify.kinds.repeats.daily") : t("notify.kinds.repeats.days", { n: String(hours / 24) });
+  return hours === 1 ? t("notify.kinds.repeats.hourly") : t("notify.kinds.repeats.hours", { n: String(hours) });
+}
+
+// A mute's length: "1 h", "8 h", "1 day" / "1 小時", "8 小時", "1 天".
+export function muteSpan(t: Translator, hours: number): string {
+  return hours > 0 && hours % 24 === 0 ? t.plural("notify.alerts.days", hours / 24) : t("notify.alerts.hours", { n: String(hours) });
 }
 
 // What an alert is about, from its facts (names the server sent). A finding's title stays in English, except an
@@ -664,11 +684,12 @@ function Events() {
   const alerts = useApi<AlertsResponse>("/notify/alerts");
   const kinds = useApi<KindsResponse>("/notify/kinds");
   const [msg, setMsg] = useState<Msg>(null);
+  const labelOf = (kind: string) => kinds.data?.kinds.find((k) => k.kind === kind)?.label;
   const mute = async (a: Alert, hours: number) => {
     setMsg(null);
     try {
       await api(`/notify/alerts/${a.id}/mute`, { method: "POST", body: { hours } });
-      setMsg({ tone: "ok", text: hours ? t("notify.alerts.muted", { what: alertSubject(t, a), hours: String(hours) })
+      setMsg({ tone: "ok", text: hours ? t("notify.alerts.muted", { what: alertSubject(t, a), span: muteSpan(t, hours) })
         : t("notify.alerts.unmuted", { what: alertSubject(t, a) }) });
       alerts.reload();
     } catch (e) {
@@ -703,7 +724,7 @@ function Events() {
                     <td data-label={t("notify.alerts.what")}>
                       <div className="strong">{typeof a.facts.path === "string" && a.facts.path.startsWith("/")
                         ? <Link to={a.facts.path}>{alertSubject(t, a)}</Link> : alertSubject(t, a)}</div>
-                      <div className="muted small">{kindName(t, a.kind)}</div>
+                      <div className="muted small">{kindName(t, a.kind, labelOf(a.kind))}</div>
                     </td>
                     <td data-label={t("notify.alerts.state")}>
                       <div className="notify-state">
@@ -725,7 +746,7 @@ function Events() {
                           <IconBellOff size={14} aria-hidden="true" />
                           {data.mute_hours.map((h) => (
                             <button key={h} type="button" className="btn btn-quiet btn-small" onClick={() => void mute(a, h)}>
-                              {t("notify.alerts.hours", { n: String(h) })}</button>
+                              {muteSpan(t, h)}</button>
                           ))}
                         </div>
                       )}
@@ -783,7 +804,7 @@ function KindRow({ k, channels, onSaved, onError }: { k: EventKind; channels: Ki
       const body: Record<string, unknown> = { on, channels: picked };
       if (k.threshold !== null) body.threshold = Number(threshold);
       const r = await api<KindsResponse>(`/notify/kinds/${encodeURIComponent(k.kind)}`, { method: "PATCH", body });
-      onSaved(r, t("notify.kinds.saved", { kind: kindName(t, k.kind) }));
+      onSaved(r, t("notify.kinds.saved", { kind: kindName(t, k.kind, k.label) }));
     } catch (e) {
       onError(errorText(e));
     } finally {
@@ -796,11 +817,11 @@ function KindRow({ k, channels, onSaved, onError }: { k: EventKind; channels: Ki
       <div className="notify-kind-main">
         <label className="check" htmlFor={`${id}-on`}>
           <input id={`${id}-on`} type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} />
-          <span className="strong">{kindName(t, k.kind)}</span>
+          <span className="strong">{kindName(t, k.kind, k.label)}</span>
         </label>
         <span className={`chip ${SEVERITY_TONE[k.severity]}`}>{t(`advisor.severity.${k.severity}`)}</span>
-        <p className="muted small">{t.maybe(`notify.eventDesc.${k.kind}`, "")}{t.lang === "zh-TW" ? "" : " "}
-          {k.repeat_hours && k.severity === "error" ? t("notify.kinds.repeats", { hours: String(k.repeat_hours) }) : ""}</p>
+        <p className="muted small">{t.maybe(`notify.eventDesc.${k.kind}`, inLang(k.description, t.lang) ?? "")}{t.lang === "zh-TW" ? "" : " "}
+          {k.repeat_hours && k.severity === "error" ? repeatText(t, k.repeat_hours) : ""}</p>
       </div>
       {!k.threshold_range && <div className="notify-threshold-none" aria-hidden="true" />}
       {k.threshold_range && (
@@ -811,7 +832,7 @@ function KindRow({ k, channels, onSaved, onError }: { k: EventKind; channels: Ki
         </div>
       )}
       <fieldset className="notify-kind-channels">
-        <legend className="sr-only">{t("notify.kinds.channelsFor", { kind: kindName(t, k.kind) })}</legend>
+        <legend className="sr-only">{t("notify.kinds.channelsFor", { kind: kindName(t, k.kind, k.label) })}</legend>
         {channels.map((c) => (
           <label key={c.id} className={`check${c.enabled ? "" : " muted"}`}>
             <input type="checkbox" checked={picked.includes(c.id)}

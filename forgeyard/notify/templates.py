@@ -270,9 +270,15 @@ def template(kind: str, lang: str, kinds: Optional[dict] = None) -> dict[str, st
     return found.get(lang) or found.get("en") or FALLBACK["en"]
 
 
-def label(kind: str, lang: str) -> str:
+def label(kind: str, lang: str, kinds: Optional[dict] = None) -> str:
+    """A kind's name in `lang`: the built-in words, else an extension's `label` (its English when it gave no
+    Traditional Chinese), else its id."""
     lang = lang if lang in LANGUAGES else "en"
-    return LABELS[lang].get(kind) or LABELS["en"].get(kind) or kind
+    found = LABELS[lang].get(kind) or LABELS["en"].get(kind)
+    if found:
+        return found
+    own = getattr((kinds or {}).get(kind), "label", None) or {}
+    return own.get(lang) or own.get("en") or kind
 
 
 def values(alert: NotifyAlert, lang: str, now: datetime) -> _Facts:
@@ -342,7 +348,7 @@ def group(alerts: list[NotifyAlert], event: str, lang: str, *, message_id: str, 
     lang = lang if lang in LANGUAGES else "en"
     kind = alerts[0].kind
     prefix = PREFIX[lang].get(event, PREFIX[lang]["fire"])
-    title = GROUP[lang]["title"].format(prefix=prefix, n=len(alerts), label=label(kind, lang))
+    title = GROUP[lang]["title"].format(prefix=prefix, n=len(alerts), label=label(kind, lang, kinds))
     rows = []
     for a in alerts:
         line, _ = lines(a, "resolve" if event == "resolve" else "fire", lang, now, kinds, item=True)

@@ -220,7 +220,7 @@ describe("notifications", () => {
   // ---------------------------------------------------------------- 1.6.4 PR 2: the Events tab and quiet hours
   const kind = (k: string, over = {}) => ({ kind: k, group: "machines", severity: "error", on: true, default_on: true, threshold: null,
     threshold_default: null, threshold_range: null, unit: null, wait_seconds: 0, repeat_hours: 24, resolve: true, extension: false,
-    channels: [3], ...over });
+    channels: [3], label: null, description: null, ...over });
   const KINDS_REPLY = { kinds: [
     kind("machine.offline", { threshold: 2, threshold_default: 2, threshold_range: [1, 1440], unit: "minutes", wait_seconds: 120 }),
     kind("machine.agent_outdated", { severity: "info", on: false, default_on: false, repeat_hours: null, channels: [3] }),
@@ -252,7 +252,7 @@ describe("notifications", () => {
     expect(within(rows[1]).getByText("Waiting · Warning")).toBeTruthy();
     expect(within(rows[1]).getByRole("button", { name: "Unmute" })).toBeTruthy();
     expect(within(rows[2]).getByText("gpu-03 has no certificate for its replicas")).toBeTruthy();   // a finding: its title
-    expect(within(rows[0]).getAllByRole("button").map((b) => b.textContent)).toEqual(["1 h", "8 h", "24 h"]);
+    expect(within(rows[0]).getAllByRole("button").map((b) => b.textContent)).toEqual(["1 h", "8 h", "1 day"]);   // whole days in days
     await act(async () => fireEvent.click(within(rows[0]).getByRole("button", { name: "8 h" })));
     const post = fetch.mock.calls.find(([u]) => u === "/api/notify/alerts/7/mute")!;
     expect(body(post[1])).toEqual({ hours: 8 });
@@ -325,6 +325,72 @@ describe("notifications", () => {
     expect(screen.getByRole("heading", { name: "目前的警示" })).toBeTruthy();
     expect(screen.getByRole("checkbox", { name: "機器離線" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "8 小時" })).toBeTruthy();
+  });
+
+  // 1.6.4 (#191, extension-texts): an extension's kind by its own name; repeats and mutes in days when whole days.
+  const EXT_KINDS = { kinds: [
+    kind("ee-licence-expiring", { group: "extensions", severity: "warning", repeat_hours: null, extension: true,
+      label: { en: "Licence expiring", "zh-TW": "授權即將到期" }, description: { en: "The licence ends within 30 days.", "zh-TW": "授權將在 30 天內到期。" } }),
+    kind("ee-licence-ended", { group: "extensions", repeat_hours: 168, extension: true, label: { en: "Licence ended" } }),
+    kind("ee-nameless", { group: "extensions", severity: "info", repeat_hours: null, extension: true }),
+    kind("machine.offline", { repeat_hours: 24 }),
+    kind("gpu.temperature", { repeat_hours: 12 }),
+    kind("deployment.failing", { repeat_hours: 1 }),
+  ], channels: [{ id: 3, name: "ops-discord", kind: "discord", enabled: true }] };
+  const EXT_ALERT = { ...ALERT, id: 11, key: "ee-licence-ended@server", kind: "ee-licence-ended", scope: "server",
+    facts: { finding: "ee-licence-ended", title: "The licence has ended" } };
+  const extServer = (fetch?: (url: string, init?: RequestInit) => unknown) => server(OWNER, (url, init) => {
+    if (url === "/api/notify/alerts/11/mute") return { status: 200, body: { alert: { ...EXT_ALERT, muted_until: "2026-12-01T02:00:00Z" } } };
+    if (url === "/api/notify/alerts") return { status: 200, body: alertsReply([EXT_ALERT]) };
+    if (url === "/api/notify/kinds") return { status: 200, body: EXT_KINDS };
+    void fetch?.(url, init);
+    return advisor(url);
+  });
+
+  it("FY-WEB-1160 the Events tab names an extension's kind by its label and description in the reader's language, English when it gave no other, its id when none", async () => {
+    extServer();
+    mount("/notifications?tab=events");
+    expect(await screen.findByRole("checkbox", { name: "Licence expiring" })).toBeTruthy();
+    expect(screen.getByText(/The licence ends within 30 days\./)).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "Licence ended" })).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "ee-nameless" })).toBeTruthy();
+    const table = await screen.findByRole("table");
+    expect(within(table).getByText("Licence ended")).toBeTruthy();          // the alert's kind line
+    cleanup();
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    extServer();
+    mount("/notifications?tab=events");
+    expect(await screen.findByRole("checkbox", { name: "授權即將到期" })).toBeTruthy();
+    expect(screen.getByText(/授權將在 30 天內到期。/)).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "Licence ended" })).toBeTruthy();   // English only: its English
+    expect(screen.getByRole("checkbox", { name: "ee-nameless" })).toBeTruthy();
+    expect(screen.queryByText("ee-licence-expiring")).toBeNull();
+  });
+
+  it("FY-WEB-1161 repeats and mutes read in days when they are whole days, in hours otherwise, in both languages", async () => {
+    extServer();
+    mount("/notifications?tab=events");
+    const row = async (name: string) => (await screen.findByRole("checkbox", { name })).closest("li") as HTMLElement;
+    expect(within(await row("Licence ended")).getByText(/Sent again every 7 days while it lasts\./)).toBeTruthy();
+    expect(within(await row("Machine offline")).getByText(/Sent again every day while it lasts\./)).toBeTruthy();
+    expect(within(await row("GPU temperature")).getByText(/Sent again every 12 hours while it lasts\./)).toBeTruthy();
+    expect(within(await row("Deployment keeps failing")).getByText(/Sent again every hour while it lasts\./)).toBeTruthy();
+    expect(screen.queryByText(/168/)).toBeNull();
+    const table = await screen.findByRole("table");
+    await act(async () => fireEvent.click(within(table).getByRole("button", { name: "1 day" })));
+    expect(await screen.findByText("Alerts about The licence has ended are muted for 1 day.")).toBeTruthy();
+    cleanup();
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    extServer();
+    mount("/notifications?tab=events");
+    expect(within(await row("Licence ended")).getByText(/持續發生時，每 7 天再送一次。/)).toBeTruthy();
+    expect(within(await row("機器離線")).getByText(/持續發生時，每天再送一次。/)).toBeTruthy();
+    expect(within(await row("GPU 溫度")).getByText(/持續發生時，每 12 小時再送一次。/)).toBeTruthy();
+    expect(screen.queryByText(/168/)).toBeNull();
+    const zhTable = await screen.findByRole("table");
+    expect(within(zhTable).getAllByRole("button").map((b) => b.textContent)).toEqual(["1 小時", "8 小時", "1 天"]);
+    await act(async () => fireEvent.click(within(zhTable).getByRole("button", { name: "1 天" })));
+    expect(await screen.findByText("「The licence has ended」的警示已靜音 1 天。")).toBeTruthy();
   });
 
   // 1.6.4 PR 3: the heartbeat ping

@@ -86,7 +86,7 @@ you tick (several channels may take one kind; a new channel takes every kind tha
   first waits 30 seconds for the others. PagerDuty and the webhook get one message per alert.
 - **Flapping**: an alert that fired and resolved 4 times in an hour sends one message saying so, then
   nothing until it has stayed the same for 15 minutes, then where it stands.
-- **Mute**: in the alerts list, mute one alert for 1, 8 or 24 hours. It stays in the list; nothing is
+- **Mute**: in the alerts list, mute one alert for 1 hour, 8 hours or 1 day. It stays in the list; nothing is
   sent about it meanwhile, except a resolved message when the channels heard it fire (so a PagerDuty
   incident closes). Still firing when the mute ends, it is sent then.
 - **Quiet hours**: each channel can have one daily window (for example 22:00 to 07:00, in the time zone of
