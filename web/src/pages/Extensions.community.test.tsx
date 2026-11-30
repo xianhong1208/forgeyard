@@ -31,6 +31,7 @@ afterEach(() => {
 });
 
 describe("community edition", () => {
+  // /notifications: the community Notifications page (1.6.4, #191), in the phone menu list for admins.
   it("FY-WEB-1035 the slots are empty: the menu, Usage and Setup health ask nothing more and show nothing more", async () => {
     expect([routes, navItems, usageTabs, setupHealthCards, teamPageTabs].map((l) => l.length)).toEqual([0, 0, 0, 0, 0]);
     const fetch = server();
@@ -40,7 +41,7 @@ describe("community edition", () => {
     expect(within(panel).queryByText(/Extensions loaded/)).toBeNull();
     const nav = screen.getByRole("navigation", { name: "Main" });
     expect(within(nav).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(
-      ["/machines", "/serving", "/models", "/cloud", "/playground", "/keys", "/usage", "/requests", "/teams", "/users", "/audit", "/start", "/guide", "/account"]);
+      ["/machines", "/serving", "/models", "/cloud", "/playground", "/keys", "/usage", "/requests", "/teams", "/users", "/audit", "/start", "/notifications", "/guide", "/account"]);
     expect(fetch.mock.calls.some(([u]) => u === "/api/info")).toBe(false);
   });
 });

@@ -1302,6 +1302,43 @@ agent 遇到 401、403 和 404 會停止（並顯示伺服器的說明），遇�
 
 拆下的卡原本放了哪些部署（`deployments`），只會寫在稽核紀錄和設定健康檢查裡，不會出現在 `GET /api/machines`。以下不算變更：機器的第一次回報（或升級到 1.5.4 後的第一次回報）、以新的 key 回報並註明舊 key 的卡，以及該次回報中收集器失敗的廠商的卡。每次變更都會記錄稽核事件 `node.gpus_changed`（執行者為 `agent`）：`added`、`removed`，以及變更後這台機器的 GPU 數量 `gpus`。對應的設定健康檢查項目是 `machine-gpus-hidden`、`machine-gpu-not-allowed`、`machine-gpu-added` 和 `machine-gpu-removed`（[表格](#setup-health-checks)）。
 
+## 透過 API 管理通知
+
+1.6.4。僅限管理員（其他人會收到 403 `forbidden`）。密鑰只能寫入：回應裡只有 `secret_hints`（網址顯示成
+`scheme://host/…末四碼`，權杖顯示成 `…末四碼`，密碼、簽章密鑰和標頭值只顯示 `set`），不會有密鑰本身。各種通知管道
+怎麼設定：[通知](notifications.md)。
+
+| 方法與路徑 | 用途 |
+|---|---|
+| `GET /api/notify/channels` | 列出通知管道、所有類型（`discord`、`slack`、`telegram`、`line`、`teams`、`email`、`webhook`、`ntfy`、`pagerduty`）及其每分鐘則數上限與預設值，以及語言（`en`、`zh-TW`） |
+| `POST /api/notify/channels` | 新增：`name`、`kind`、`language`、`inside_network`、`enabled`、`config`（非機密的設定）與 `secret`。成功回 201；名稱重複回 409 `name_taken`；設定錯誤回 422 `bad_kind`、`bad_language`，或帶有 `field` 的 `bad_setting` |
+| `PATCH /api/notify/channels/{id}` | 變更。有給 `config` 就整份取代；`secret` 會合併：有值就取代，`""` 會移除選填的密鑰，沒送的密鑰保持不變 |
+| `DELETE /api/notify/channels/{id}` | 刪除，連同它的送出紀錄 |
+| `POST /api/notify/channels/{id}/test` | 立刻送出測試訊息並等待回應（最多 10 秒）：`ok`、`status`（`sent` 或 `dropped`）、失敗時的 `code` 與 `error`、`ms`。不會重試；會計入該通知管道的每分鐘則數 |
+| `GET /api/notify/deliveries` | 送出紀錄，最新的在前：`channel_id`、`status`（`pending`、`failed`、`sent`、`dropped`）、`before`（上一頁的 `next_before`）、`limit`（最多 200）。另有各狀態的 `counts` 與 `kept_days`（30） |
+
+各類型的 `config` 與 `secret`：
+
+| 類型 | `config` | `secret` |
+|---|---|---|
+| `discord`、`slack`、`teams` | — | `url` |
+| `telegram` | `chat_id`、`api_url`（預設 `https://api.telegram.org`） | `bot_token` |
+| `line` | `to`（使用者 ID，最多 20 個）、`api_url`（預設 `https://api.line.me`） | `access_token` |
+| `email` | `host`、`port`（587）、`security`（`starttls`、`tls`，或僅限網路內的 `none`）、`username`、`sender`、`to`（最多 20 個） | `password` |
+| `webhook` | `url` | `signing_secret`（至少 16 個字元）、`headers`（名稱: 值） |
+| `ntfy` | `server`（預設 `https://ntfy.sh`）、`topic` | `token` |
+| `pagerduty` | `api_url`（預設 `https://events.pagerduty.com/v2/enqueue`） | `routing_key` |
+
+傳送失敗時的 `code`：`refused`（4xx，不重試）、`rate_limited`（429）、`server_error`（5xx 或 408）、`unreachable`、
+`timeout`、`redirect`（一律不跟隨）、`egress_refused`、`line_monthly_limit`，電子郵件另有 `auth_failed`、
+`recipients_refused`、`no_starttls`、`smtp_error`、`tls_failed`。
+
+稽核紀錄的動作：`notify.channel_created`、`notify.channel_changed`（記錄哪些設定變了，以及哪些密鑰被設定、取代或移除，
+不記錄密鑰的值）、`notify.channel_deleted`、`notify.channel_tested`。
+
+Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒數）與 `X-Forgeyard-Signature`（`sha256=` 加上以簽章密鑰
+對 `<timestamp>.<body>` 計算的 HMAC-SHA256 十六進位值）：請見[驗證 Webhook 的簽章](notifications.md#check-a-webhooks-signature)。
+
 ## 設定健康檢查的項目
 
 管理員會在 **開始使用 → 設定健康檢查** 看到這些檢查結果，頂端列會顯示錯誤和警告的數量，相關的頁面也會以橫幅顯示。一般使用者和 operator 都看不到。每項檢查都在頁面要求時，根據設定、資料庫和各 agent 最後一次的回報執行。*錯誤*會一直顯示到修好為止；*警告*或*提示*（API 裡是 `info`）管理員可以延後 30 天，只對自己隱藏。使用方式：[檢查設定健康狀態](how-to.md#check-the-setup-health)。

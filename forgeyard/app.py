@@ -29,6 +29,7 @@ from forgeyard.api import (
     metrics as metrics_api,
     mfa as mfa_api,
     models,
+    notify as notify_api,
     onboarding,
     passthrough,
     prices,
@@ -57,6 +58,7 @@ from forgeyard.migrate import upgrade
 from forgeyard.security import crypto, tls
 from forgeyard.security.middleware import GuardMiddleware, WebSocketHostGuard
 from forgeyard.models import trials
+from forgeyard.notify import outbox as notify_outbox
 from forgeyard.workloads import autoscale, pins, sleep
 
 STATIC = Path(__file__).with_name("static")
@@ -108,6 +110,9 @@ async def lifespan(_app: FastAPI):
     scaler = asyncio.create_task(autoscale.run_forever())  # 1.5.0: automatic replicas follow the gateway's load
     trial_runs = asyncio.create_task(trials.run_forever())  # 1.5.2 (#95): engine trials move on
     request_prune = asyncio.create_task(requestlog.prune_forever())  # 1.6.3 (#40): rows past the retention go hourly
+    # 1.6.4 (#191): notifications that are due go out; the sent log keeps 30 days. Nothing is due without a channel.
+    notify_sender = asyncio.create_task(notify_outbox.run_forever())
+    notify_prune = asyncio.create_task(notify_outbox.prune_forever())
     # 1.6.3 (#40): an extension's jobs (exporters, checkpoints); none without one
     jobs = [asyncio.create_task(extensions.run_background(fn, seconds))
             for fn, seconds in extensions.registry.background_jobs]
@@ -115,7 +120,8 @@ async def lifespan(_app: FastAPI):
         yield
     finally:
         hub.close_all(CLOSE_RESTART, "server restarting")  # agents reconnect on their own
-        for task in (sweeper, usage_writer, renewer, alerts, videos, sleeper, scaler, trial_runs, request_prune, *jobs):
+        for task in (sweeper, usage_writer, renewer, alerts, videos, sleeper, scaler, trial_runs, request_prune, notify_sender,
+                     notify_prune, *jobs):
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
@@ -175,6 +181,7 @@ def create_app() -> FastAPI:
     app.include_router(teams_api.router)
     app.include_router(audit_log.router)
     app.include_router(requests_api.router)
+    app.include_router(notify_api.router)
     app.include_router(machines.router)
     app.include_router(workloads.router)
     app.include_router(models.router)

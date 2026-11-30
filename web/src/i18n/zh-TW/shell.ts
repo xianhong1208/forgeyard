@@ -13,6 +13,7 @@ export default {
   "shell.nav.teams": "團隊",
   "shell.nav.users": "使用者",
   "shell.nav.audit": "稽核紀錄",
+  "shell.nav.notifications": "通知",
   "shell.nav.start": "開始使用",
   "shell.nav.guide": "使用指南",
   "shell.nav.account": "我的帳號",

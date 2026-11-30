@@ -8,6 +8,25 @@ version until 1.0.
 
 ### Added
 
+- **Notification channels** (#191, community edition). Admins add, change, test and delete channels on the new
+  **Notifications** page (account menu, between Get started and Guide; also linked from Get started): Discord, Slack,
+  Microsoft Teams (Workflows), Telegram, LINE (Messaging API), e-mail over SMTP (STARTTLS or TLS, the certificate
+  checked against the server's name; no encryption only inside your network), a webhook signed with
+  `X-Forgeyard-Timestamp` / `X-Forgeyard-Signature`, ntfy and PagerDuty Events v2. Several channels of any kind; each
+  sends in English or Traditional Chinese. A channel's secrets (webhook URLs, tokens, the SMTP password, the signing
+  secret, header values) are stored encrypted, answered only as their last four characters or "set", and kept out of
+  every log line (also httpx's request lines), the audit log and the sent log. Everything goes through the egress
+  rules of cloud providers (https and public addresses unless **Inside your network**; no redirect followed). A
+  message that fails is retried after 10 s, doubling up to 15 minutes with jitter, or after the service's
+  Retry-After; a 4xx refusal is not retried; after 24 hours it is given up. Each channel sends at most its kind's
+  messages a minute. **Send a test** sends at once and shows the service's answer; **Sent** lists 30 days of messages
+  (pruned hourly). Audit: `notify.channel_created`, `_changed`, `_deleted`, `_tested`. `python -m forgeyard secrets
+  reset` drops channel secrets it cannot read and turns those channels off. Migration `0026_notifications` adds
+  `notify_channels`, `notify_alerts` and `notify_deliveries`. The alerts themselves come next in 1.6.4. Guide:
+  [Notifications](docs/guide/notifications.md).
+- **One webhook signature** (`forgeyard/security/signing.py`): the HMAC-SHA256 format the enterprise log export uses,
+  now in the community edition, with a test vector in the guide.
+
 - **A request log, metadata only** (#40, community edition). One row for each gateway request (`/v1` and the
   Playground) and each finished video job: when, the answer's `X-Request-Id`, the key, team and person, the endpoint
   and model, the deployment, machine and replica or the provider model that answered, the tier and why it spilled,

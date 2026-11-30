@@ -95,6 +95,12 @@ them where they fit, and every program calls them at `/v1` with an API key.
   rows follows Usage, and requests never wait for the log. **Requests** finds one request by its id, filters by key,
   model, deployment, machine or error, and downloads the rows as CSV or JSON lines
   ([what it records](docs/guide/concepts.md#the-request-log), [find a request](docs/guide/how-to.md#find-a-request)).
+- **Notifications (1.6.4).** Admins add channels on **Notifications** (account menu): Discord, Slack, Microsoft
+  Teams, Telegram, LINE, e-mail over SMTP, a signed webhook, ntfy and PagerDuty, as many as needed, each in English
+  or Traditional Chinese. Their webhook URLs, tokens and passwords are stored encrypted and never shown again, logged
+  or audited. **Send a test** checks a channel at once; failures are retried with backoff for 24 hours, each channel
+  stays under its service's rate limit, and **Sent** keeps 30 days of what went out
+  ([how to set up each one](docs/guide/notifications.md)).
 - **Machines without internet.** Engine images carried over as files run the built-in recipes as
   they are; the agent checks a loaded image against the pinned one before it runs it. Placement
   prefers machines that already have the model and engine, avoids one that could not reach Hugging

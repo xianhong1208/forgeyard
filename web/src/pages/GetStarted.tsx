@@ -1,7 +1,8 @@
-import { IconArrowRight, IconCheck } from "@tabler/icons-react";
+import { IconArrowRight, IconBell, IconCheck } from "@tabler/icons-react";
 import { useState } from "react";
 import { Link, Navigate } from "react-router";
 
+import { useAuth } from "../auth";
 import { SetupHealth } from "../components/Advisor";
 import { HelpLink, HelpLinks } from "../components/HelpLink";
 import { CopyBox, Notice, PageHeader, TrustHint } from "../components/ui";
@@ -109,6 +110,8 @@ function GetStarted({ c: polled, reload }: { c: Checklist; reload: () => void })
 
       <SetupHealth />
 
+      <AlertsLink />
+
       <ExampleCall c={c} />
 
       <div className="onb-foot">
@@ -125,6 +128,23 @@ function GetStarted({ c: polled, reload }: { c: Checklist; reload: () => void })
         )}
       </div>
     </>
+  );
+}
+
+// 1.6.4 (#191): admins find where alerts go from here too (Notifications is in the account menu, not the bar).
+function AlertsLink() {
+  const t = useT();
+  const { user } = useAuth();
+  if (user?.role !== "admin") return null;
+  return (
+    <section className="panel onb-alerts" aria-labelledby="onb-alerts-title">
+      <IconBell size={22} aria-hidden="true" />
+      <div>
+        <h2 id="onb-alerts-title">{t("start.alerts.title")}</h2>
+        <p className="muted">{t("start.alerts.why")}</p>
+      </div>
+      <Link to="/notifications" className="btn">{t("start.alerts.open")}</Link>
+    </section>
   );
 }
 

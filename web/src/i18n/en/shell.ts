@@ -12,6 +12,7 @@ export default {
   "shell.nav.teams": "Teams",
   "shell.nav.users": "Users",
   "shell.nav.audit": "Audit log",
+  "shell.nav.notifications": "Notifications",
   "shell.nav.start": "Get started",
   "shell.nav.guide": "Guide",
   "shell.nav.account": "My account",
