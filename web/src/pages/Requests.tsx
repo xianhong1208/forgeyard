@@ -18,6 +18,10 @@ import { useApi } from "../lib/useApi";
 
 const MAX_DOWNLOAD = 100_000;
 const COLUMNS = 8;
+const NO_KEY = "none";
+
+// A request refused before a key was checked (1.6.3): no key, no person, no team.
+const keyless = (r: RequestRow) => r.source === "api" && !r.key && !r.team && r.user.id === 0;
 
 // The draft of the filter form: the address's values, as text.
 type Draft = Record<"key" | "user" | "model" | "deployment" | "machine" | "status" | "error_code" | "period" | "since" | "until", string>;
@@ -86,6 +90,13 @@ export function RequestsPage() {
             from: exact(data.not_logged.first_dropped_at), to: exact(data.not_logged.last_dropped_at) })}
         </Notice>
       )}
+      {data?.unkeyed_not_logged && data.unkeyed_not_logged.not_logged > 0 && (
+        <Notice tone="warn">
+          {t.plural("requests.unkeyed", data.unkeyed_not_logged.not_logged, {
+            from: exact(data.unkeyed_not_logged.first_at), to: exact(data.unkeyed_not_logged.last_at),
+            max: data.unkeyed_not_logged.per_minute })}
+        </Notice>
+      )}
 
       <FindRequest id={found} days={days} onId={(id) => {
         const next = new URLSearchParams(search);
@@ -133,7 +144,8 @@ function Filters({ search, people, everyone, onApply }: { search: URLSearchParam
   const deployments = useApi<DeploymentsResponse>("/deployments");
   const machines = useApi<MachinesResponse>("/machines");
   const keyList = keys.data?.keys ?? [];
-  const chosenKey = d.key && !keyList.some((k) => k.id === d.key);
+  // "none": requests refused before a key was checked (admins, in everyone's rows).
+  const chosenKey = d.key && d.key !== NO_KEY && !keyList.some((k) => k.id === d.key);
   const chosenDeployment = d.deployment && !(deployments.data?.deployments ?? []).some((x) => String(x.id) === d.deployment);
   const chosenMachine = d.machine && !(machines.data?.machines ?? []).some((x) => String(x.id) === d.machine);
   const custom = d.period === "custom";
@@ -188,6 +200,7 @@ function Filters({ search, people, everyone, onApply }: { search: URLSearchParam
           <label htmlFor="req-key">{t("requests.filter.key")}</label>
           <select id="req-key" value={d.key} onChange={set("key")}>
             <option value="">{t("requests.filter.anyKey")}</option>
+            {(everyone || d.key === NO_KEY) && <option value={NO_KEY}>{t("requests.filter.noKey")}</option>}
             {chosenKey && <option value={d.key}>{t("requests.filter.thisKey")}</option>}
             {keyList.map((k) => <option key={k.id} value={k.id}>{k.name} ({k.prefix}…){everyone && k.user.username ? ` · ${k.team ? k.team.title : k.user.username}` : ""}</option>)}
           </select>
@@ -312,6 +325,7 @@ function kept(t: Translator, days: number | undefined): string {
 function who(t: Translator, r: RequestRow): { main: string; sub: string | null } {
   const person = r.user.username ?? t("requests.deleted");
   if (r.source === "console" && !r.key) return { main: t("requests.playground"), sub: person };
+  if (keyless(r)) return { main: t("requests.noKey"), sub: t("requests.noKeySub") };
   const key = r.key?.name ?? t("requests.deletedKey");
   return { main: key, sub: r.team ? t("requests.ofTeam", { name: r.team.title ?? r.team.name ?? "—" }) : person };
 }
@@ -377,10 +391,11 @@ export function Detail({ r, admin }: { r: RequestRow; admin: boolean }) {
     [t("requests.field.at"), exact(r.at)],
     [t("requests.field.source"), r.source === "console" ? t("requests.playground") : t("requests.source.api")],
     ...(r.key ? [[t("requests.field.key"), <>{named(r.key.name, "/keys")}{r.key.prefix && <span className="mono muted"> {r.key.prefix}…</span>}</>] as [string, ReactNode]] : []),
+    ...(keyless(r) ? [[t("requests.field.key"), t("requests.noKeyDetail")] as [string, ReactNode]] : []),
     ...(r.team ? [[t("requests.field.team"), named(r.team.title ?? r.team.name, r.team.name ? `/teams/${encodeURIComponent(r.team.name)}` : null)] as [string, ReactNode]] : []),
-    [t("requests.field.person"), r.user.username ?? <span className="muted">{t("requests.deleted")}</span>],
-    [t("requests.field.endpoint"), <code>/v1/{r.endpoint}</code>],
-    [t("requests.field.model"), <code>{r.model}</code>],
+    [t("requests.field.person"), r.user.id === 0 ? t("requests.nobody") : r.user.username ?? <span className="muted">{t("requests.deleted")}</span>],
+    [t("requests.field.endpoint"), r.endpoint ? <code>/v1/{r.endpoint}</code> : "—"],
+    [t("requests.field.model"), r.model ? <code>{r.model}</code> : "—"],
     [t("requests.field.target"), isProvider(r.target)
       ? <>{t("requests.target.provider")} <code>{r.target_name ?? t("requests.deletedCloud", { id: r.target.slice(3) })}</code></>
       : r.deployment || r.machine ? t("requests.target.local") : t("requests.target.none")],

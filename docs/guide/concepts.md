@@ -559,6 +559,10 @@ answer of `/v1` carries an `X-Request-Id` that names its row, so a person can qu
 - **The client's address** is not kept, unless an admin turns it on (it is personal data); the change is audited.
 - **Who sees which rows** follows Usage: everyone their own keys' and Playground requests, a team's managers the
   team's, admins everyone's.
+- **Requests refused before a key was checked** (no key, an unknown, revoked or expired key, a host name the server
+  does not answer to, an endpoint the gateway does not have) get a row too, with no key, no person and no model. Only
+  admins see these rows. At most 60 of them are kept in each minute, for the whole server: the rest are counted and the
+  Requests page says how many, so a flood of bad keys cannot push other rows out.
 - **Requests never wait for it.** Rows are written every 5 seconds; when the database cannot take them, at most
   200,000 wait in memory and then the oldest are dropped, counted and shown in Setup health. Usage still counts every
   request, so totals, budgets and quotas are never affected.

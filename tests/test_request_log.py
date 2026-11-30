@@ -433,3 +433,174 @@ def test_fy_req_014_a_finished_video_job_has_a_row_of_its_own(owner):
         assert row["request_id"] != r.headers["x-request-id"] and row["key"]["name"] == "laptop"
     finally:
         next(gen, None)
+
+
+# ------------------------------------------------------------------ requests refused before a key was checked
+def _change_key(public_id: str, **values) -> None:
+    from forgeyard.db import ApiKey, User
+
+    db = new_session()
+    try:
+        k = db.scalar(select(ApiKey).where(ApiKey.public_id == public_id))
+        if "user_status" in values:
+            db.get(User, k.user_id).status = values.pop("user_status")
+        for name, v in values.items():
+            setattr(k, name, v)
+        db.commit()
+    finally:
+        db.close()
+
+
+def found_by(c, rid: str):
+    """GET /api/requests/<id> as `c`, after the queue was written."""
+    requestlog.write()
+    return c.get(f"/api/requests/{rid}")
+
+
+def test_fy_req_015_every_refusal_before_the_key_check_has_a_row_admins_find(gw, monkeypatch):  # noqa: F811
+    """FY-REQ-015: each way /v1 refuses a request before a key is accepted leaves a row for its X-Request-Id: no key,
+    a key that is not one, an unknown key, a revoked one, an expired one, a key whose account is disabled, the host
+    check's 421, an unknown endpoint, and the GET endpoints (models, videos) with a bad key. Each row has key 0, person
+    0, no team, no model, the status, Forgeyard's error code and the endpoint when it is one the gateway serves (never
+    the path a client made up). An admin finds each by its id and with key=none in everyone's rows; a plain user and a
+    team's manager never see them, not in the list, not by id, not in a download."""
+    revoked = new_key(gw.owner, "revoked")
+    gw.owner.delete(f"/api/keys/{revoked['api_key']['id']}")
+    expired = new_key(gw.owner, "expired")
+    _change_key(expired["api_key"]["id"], expires_at=utcnow() - timedelta(minutes=1))
+    add_user(gw.owner, "ursula")
+    u = sign_in(gw.owner, "ursula", PW)
+    add_user(gw.owner, "dora")
+    disabled = new_key(sign_in(gw.owner, "dora", PW), "dora-key")
+    _change_key(disabled["api_key"]["id"], user_status="disabled")
+    body = {"model": "chat", "messages": [{"role": "user", "content": "hi"}]}
+    cases = {   # what was sent -> (status, error code, endpoint)
+        "no key": (api_client(gw.owner).post("/v1/chat/completions", json=body), 401, "missing_api_key",
+                   "chat/completions"),
+        "not a key": (api_client(gw.owner, "sk-something").post("/v1/embeddings", json=body), 401, "invalid_api_key",
+                      "embeddings"),
+        "unknown key": (api_client(gw.owner, "fyk_wrong").post("/v1/chat/completions", json=body), 401,
+                        "invalid_api_key", "chat/completions"),
+        "revoked": (api_client(gw.owner, revoked["key"]).post("/v1/chat/completions", json=body), 401,
+                    "revoked_api_key", "chat/completions"),
+        "expired": (api_client(gw.owner, expired["key"]).post("/v1/audio/speech", json=body), 401, "expired_api_key",
+                    "audio/speech"),
+        "disabled": (api_client(gw.owner, disabled["key"]).post("/v1/chat/completions", json=body), 401,
+                     "account_disabled", "chat/completions"),
+        "host": (TestClient(gw.owner.app, base_url="http://evil.example").post("/v1/chat/completions", json=body), 421,
+                 "host_not_allowed", "chat/completions"),
+        "unknown endpoint": (gw.api.post("/v1/made-up-CANARY", json=body), 404, "unknown_endpoint", ""),
+        "models": (api_client(gw.owner, "fyk_wrong").get("/v1/models/chat"), 401, "invalid_api_key", "models"),
+        "videos": (api_client(gw.owner).get("/v1/videos/video_123"), 401, "missing_api_key", "videos"),
+    }
+    ids = {}
+    for name, (r, status, error_code, endpoint) in cases.items():
+        assert r.status_code == status, (name, r.text)
+        ids[name] = r.headers["x-request-id"]
+        found = found_by(gw.owner, ids[name])
+        assert found.status_code == 200, (name, found.text)
+        row = found.json()["request"]
+        assert (row["status"], row["error_code"], row["endpoint"]) == (status, error_code, endpoint), name
+        assert (row["source"], row["key"], row["team"], row["user"]["id"], row["model"]) == ("api", None, None, 0, ""), name
+        assert row["deployment"] is None and row["machine"] is None and row["ip"] is None and row["latency_ms"] >= 0
+    everyone = {x["request_id"] for x in rows(gw.owner, everyone=True, key="none")}
+    assert everyone == set(ids.values())
+    assert not {x["request_id"] for x in rows(gw.owner)} & set(ids.values())      # an admin's own rows: not these
+    assert not {x["request_id"] for x in rows(u, everyone=True)} & set(ids.values())
+    assert rows(u, key="none", everyone=True) == []
+    assert all(found_by(u, rid).json()["detail"]["code"] == "request_not_found" for rid in ids.values())
+    plain = u.get("/api/requests/download", params={"format": "jsonl", "everyone": "true"})
+    assert not {json.loads(x)["request_id"] for x in plain.text.splitlines() if x} & set(ids.values())
+    admin = gw.owner.get("/api/requests/download", params={"format": "jsonl", "everyone": "true", "key": "none"})
+    assert {json.loads(x)["request_id"] for x in admin.text.splitlines() if x} == set(ids.values())
+    assert u.get("/api/requests").json()["unkeyed_not_logged"] is None              # admins only
+
+
+def test_fy_req_016_a_teams_manager_never_sees_key_less_rows(team):  # noqa: F811
+    """FY-REQ-016: a team's manager asking for the team's rows, or looking one up by id, never gets a request refused
+    before a key was checked; admins do."""
+    r = api_client(team.owner, "fyk_wrong").post("/v1/chat/completions", json={"model": "chat"})
+    assert r.status_code == 401
+    rid = r.headers["x-request-id"]
+    assert found_by(team.mia, rid).status_code == 404
+    assert rid not in {x["request_id"] for x in rows(team.mia, team="ml")}
+    assert found_by(team.owner, rid).status_code == 200
+
+
+def test_fy_req_017_errors_after_the_key_was_accepted_are_that_keys_rows(gw, monkeypatch):  # noqa: F811
+    """FY-REQ-017: a request whose key was accepted and that ended in an error before the gateway knew its model (a
+    body too large, not JSON, without a model, `GET /v1/models/<unknown>`) gets a row with that key and its owner,
+    found by the owner; so does such an error in the Playground, with the person signed in. A /v1 answer below 400
+    without a row of its own (the model list) adds none; the Playground's own 401 (not signed in) adds none; an error
+    answer whose code is not one of Forgeyard's keeps no code."""
+    from fastapi.responses import JSONResponse
+
+    key_id = gw.owner.get("/api/keys").json()["keys"][0]["id"]
+    not_json = gw.api.post("/v1/chat/completions", content=b"{nope", headers={"Content-Type": "application/json"})
+    no_model = gw.api.post("/v1/chat/completions", json={"messages": []})
+    unknown = gw.api.get("/v1/models/nope")
+    listed = gw.api.get("/v1/models")
+    monkeypatch.setattr("forgeyard.gateway.proxy.body_ceiling", lambda: 8)
+    large = gw.api.post("/v1/chat/completions", json={"model": "chat", "messages": []})
+    in_playground = gw.owner.post("/api/playground/chat/completions", json={"model": "chat", "messages": []})
+    signed_out = TestClient(gw.owner.app, base_url="http://localhost", headers={"X-Forgeyard": "1"}).post(
+        "/api/playground/chat/completions", json={"model": "chat"})
+    monkeypatch.undo()
+
+    async def engine_text(*_, **__):        # an error answer that names no row and whose code is not Forgeyard's
+        return JSONResponse({"error": {"message": "x", "code": "Say CANARY please"}}, status_code=400)
+
+    monkeypatch.setattr("forgeyard.gateway.proxy.forward", engine_text)
+    foreign = chat(gw.api)
+    assert [x.status_code for x in (not_json, no_model, unknown, listed, large, in_playground, signed_out, foreign)] == \
+        [400, 400, 404, 200, 413, 413, 401, 400]
+    for r, code_, endpoint in ((not_json, "invalid_json", "chat/completions"),
+                               (no_model, "invalid_request", "chat/completions"),
+                               (unknown, "model_not_found", "models"), (large, "request_too_large", "chat/completions"),
+                               (foreign, None, "chat/completions")):
+        row = found_by(gw.owner, r.headers["x-request-id"]).json()["request"]
+        assert (row["status"], row["error_code"], row["endpoint"]) == (r.status_code, code_, endpoint)
+        assert row["key"]["id"] == key_id and row["user"]["username"] == "owner" and row["model"] == ""
+    row = found_by(gw.owner, in_playground.headers["x-request-id"]).json()["request"]
+    assert (row["source"], row["key"], row["user"]["username"], row["status"]) == ("console", None, "owner", 413)
+    assert found_by(gw.owner, listed.headers["x-request-id"]).status_code == 404
+    assert found_by(gw.owner, signed_out.headers["x-request-id"]).status_code == 404
+    assert rows(gw.owner, everyone=True, key="none") == []
+
+
+def test_fy_req_018_at_most_60_key_less_rows_a_minute_the_rest_counted(gw):  # noqa: F811
+    """FY-REQ-018: in one minute (the server's clock, driven here) the first 60 requests refused before a key was
+    checked get rows, the 61st and later do not and are counted for that minute (GET /api/requests for admins, the
+    metric); requests with a key keep getting rows meanwhile; the next minute stores key-less rows again. With the log
+    off they get none and nothing is counted; the client's address only while an admin turned it on."""
+    now = [1_800_000_000.0]     # the start of a minute
+    requestlog.unkeyed.clock = lambda: now[0]
+    bad = api_client(gw.owner, "fyk_wrong")
+    before = value(scrape(gw.owner), "forgeyard_request_log_unkeyed_not_logged_total")
+    sent = [bad.get("/v1/models").headers["x-request-id"] for _ in range(63)]
+    good = chat(gw.api)
+    assert good.status_code == 200
+    stored_ids = {x["request_id"] for x in rows(gw.owner, everyone=True, key="none")}
+    assert stored_ids == set(sent[:60])
+    assert found_by(gw.owner, good.headers["x-request-id"]).status_code == 200
+    out = gw.owner.get("/api/requests").json()["unkeyed_not_logged"]
+    assert (out["not_logged"], out["per_minute"]) == (3, 60)
+    assert out["minutes"] == [{"minute": "2027-01-15T08:00:00+00:00", "not_logged": 3}]
+    assert value(scrape(gw.owner), "forgeyard_request_log_unkeyed_not_logged_total") - before == 3
+    now[0] += 59.9               # still the same minute
+    late = bad.get("/v1/models").headers["x-request-id"]
+    now[0] += 0.2                # the next one
+    nxt = bad.get("/v1/models").headers["x-request-id"]
+    assert found_by(gw.owner, late).status_code == 404 and found_by(gw.owner, nxt).status_code == 200
+    out = gw.owner.get("/api/requests").json()["unkeyed_not_logged"]
+    assert out["not_logged"] == 4 and [m["not_logged"] for m in out["minutes"]] == [4]
+    gw.owner.put("/api/requests/settings", json={"ip": True})
+    with_ip = bad.get("/v1/models").headers["x-request-id"]
+    gw.owner.put("/api/requests/settings", json={"ip": False, "enabled": False})
+    now[0] += 60
+    off = [bad.get("/v1/models").headers["x-request-id"] for _ in range(70)]
+    gw.owner.put("/api/requests/settings", json={"enabled": True})
+    assert found_by(gw.owner, with_ip).json()["request"]["ip"] == "testclient"
+    assert found_by(gw.owner, nxt).json()["request"]["ip"] is None
+    assert all(found_by(gw.owner, rid).status_code == 404 for rid in off)
+    assert gw.owner.get("/api/requests").json()["unkeyed_not_logged"]["not_logged"] == 4

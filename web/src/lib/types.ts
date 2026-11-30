@@ -985,4 +985,9 @@ export type RequestsResponse = {
   requests: RequestRow[]; next_before: number | null; everyone: boolean; team: TeamBrief | null; teams: TeamBrief[];
   is_admin: boolean; settings: RequestLogSettings;
   not_logged: { dropped: number; first_dropped_at: string | null; last_dropped_at: string | null };
+  // Admins only (null for others): requests refused before a key was checked that got no row, over `per_minute`.
+  unkeyed_not_logged: {
+    not_logged: number; first_at: string | null; last_at: string | null; per_minute: number;
+    minutes: { minute: string; not_logged: number }[];
+  } | null;
 };

@@ -41,6 +41,17 @@ version until 1.0.
   (`forgeyard/exports.py`); the audit helper also answers audit rows that PostgreSQL committed after a higher id. One
   serialiser per log, `export_row`, gives a row's fields. Without an extension nothing changes: no job runs and the
   prune deletes by age only.
+- **Requests refused before a key was checked have a row too** (#40, decided 2026-11-30): no key, an unknown, revoked
+  or expired key, a key whose account is disabled, the host check's 421, an endpoint the gateway does not have. The
+  row has key 0, person 0, no team and no model, with the status, Forgeyard's error code and the endpoint (empty for
+  one the gateway does not have: the path is not kept). Only admins see these rows: in everyone's rows, by their id,
+  in downloads, and with the new filter **No key** (`key=none`). At most 60 such rows a minute for the whole server;
+  the requests over that are counted per minute, shown on the Requests page ("N requests refused before a key was
+  checked were not logged") and in `forgeyard_request_log_unkeyed_not_logged_total`, so a flood of bad keys cannot
+  push other rows out of the memory queue. A request whose key was accepted and that ended in an error before the
+  gateway read its model (a body too large, not JSON or without a model, `GET /v1/models/<unknown>`) now also gets a
+  row, with its key. Both come from one place, the middleware that sets `X-Request-Id`: an error answer that no row
+  was noted for.
 - **Setup health:** `request-log-dropped` (a warning when the request log dropped rows since the server started) and
   `request-log-large` (a note when the log passes about 5 GiB on SQLite).
 
@@ -68,7 +79,10 @@ clients ignore. Every other answer stays the same.
   otherwise, 422 `bad_request_id` for something that is not an id.
 - `GET /api/requests/download?format=csv|jsonl` with the list's filter: at most 100,000 rows, `X-Forgeyard-Rows`
   and `X-Forgeyard-More` headers; audited as `request_log.downloaded`.
-- `/metrics` gains `forgeyard_request_log_rows_total` and `forgeyard_request_log_dropped_total`.
+- `/metrics` gains `forgeyard_request_log_rows_total`, `forgeyard_request_log_dropped_total` and
+  `forgeyard_request_log_unkeyed_not_logged_total`.
+- `GET /api/requests` takes `key=none` (requests refused before a key was checked); for admins the answer has
+  `unkeyed_not_logged` (how many of those got no row, per minute), `null` for others.
 
 ## [1.6.2] — 2026-11-29
 

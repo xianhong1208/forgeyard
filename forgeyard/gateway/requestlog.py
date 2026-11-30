@@ -24,6 +24,17 @@ refused because of it.** Usage, budgets and quotas keep reading `usage_daily`, w
 
 One writer, one transaction at a time: ids grow in the order rows were written, on both databases.
 
+**Requests refused before a key was checked** (an unknown, missing, revoked or expired key, the host check's 421, an
+unknown endpoint, …) get a row too (decided 2026-11-30): key 0, person 0, no team, the endpoint (a known one, else
+empty: a path is the client's text), no model (the body was never read), the status and Forgeyard's error code (read
+from the first ERROR_HEAD bytes of the answer). Only admins see them. `RequestIds` makes that row in one place: an
+answer of 400 or above that no row was noted for. At most UNKEYED_PER_MINUTE of them are kept in each minute for the
+whole server (`Unkeyed`: fixed one-minute windows, a few integers of memory however many requests come); the others
+are counted per minute (`forgeyard_request_log_unkeyed_not_logged_total`, the Requests page), so a flood of bad keys
+can never push real rows out of the queue. A request whose key was accepted (`caller_known`) and that ended in an
+error without a row (a body too large or not JSON, `GET /v1/models/<model>` for an unknown model, …) gets the same
+fallback row with its key, outside that limit, like every other row of that key.
+
 **Retention.** Rows older than `request_log.retention_days` (7 by default) are deleted every hour, at most SLICE rows
 per transaction, oldest ids first, so SQLite's write lock is never held for long. An extension's retention floor
 (forgeyard/extensions.py) keeps the rows from its id up (an exporter's rows not delivered yet), but never longer than
@@ -41,13 +52,14 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import json
 import logging
 import os
 import threading
 import time
 from collections import deque
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from sqlalchemy import and_, delete, func, insert, select
@@ -79,6 +91,12 @@ COLUMNS = ("at", "request_id", "source", "key_id", "team_id", "user_id", "endpoi
            "bytes_in", "bytes_out", "cost_micros", "ip")
 # Paths whose answers carry X-Request-Id: the gateway and the Playground (which goes through the same code).
 PLAYGROUND = "/api/playground/"
+UNKEYED_PER_MINUTE = 60     # rows a minute for requests refused before a key was checked, whole server (not a setting)
+UNKEYED_MINUTES = 60        # how many of the latest minutes over that limit the Requests page can list
+ERROR_HEAD = 4096           # bytes of an error answer kept to read its error code
+# /v1 paths that are not one of route.ENDPOINTS, as their row names them (anything else: empty).
+_OTHER_ENDPOINTS = ("models", "videos", "audio/voices", "images/variations")
+_CODE_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_.-")
 
 
 # ------------------------------------------------------------------ ids
@@ -224,11 +242,91 @@ class Queue:
 queue = Queue()
 
 
+# ------------------------------------------------------------------ requests refused before a key was checked
+class Unkeyed:
+    """How many rows of requests refused before a key was checked a minute may add: `per_minute` in each UTC minute
+    (fixed windows of `clock()`), for the whole server. Over that, `take()` says no and counts it: in all, the first and
+    last time, and per minute for the latest UNKEYED_MINUTES such minutes. Its memory never grows with the traffic."""
+
+    def __init__(self, per_minute: int = UNKEYED_PER_MINUTE, clock=time.time):
+        self.per_minute = per_minute
+        self.clock = clock
+        self._lock = threading.Lock()
+        self.reset()
+
+    def reset(self) -> None:
+        with self._lock:
+            self._minute: Optional[int] = None
+            self._used = 0
+            self.skipped = 0
+            self.first_skip: Optional[datetime] = None
+            self.last_skip: Optional[datetime] = None
+            self._minutes: deque = deque(maxlen=UNKEYED_MINUTES)   # [minute number, how many were not logged]
+
+    def take(self) -> bool:
+        now = self.clock()
+        minute = int(now // 60)
+        with self._lock:
+            if minute != self._minute:
+                self._minute, self._used = minute, 0
+            if self._used < self.per_minute:
+                self._used += 1
+                return True
+            self.skipped += 1
+            self.last_skip = datetime.fromtimestamp(now, timezone.utc)
+            self.first_skip = self.first_skip or self.last_skip
+            if self._minutes and self._minutes[-1][0] == minute:
+                self._minutes[-1][1] += 1
+            else:
+                self._minutes.append([minute, 1])
+        metrics.request_log_unkeyed_not_logged(1)
+        return False
+
+    def out(self) -> dict:
+        with self._lock:
+            minutes = [{"minute": datetime.fromtimestamp(m * 60, timezone.utc), "not_logged": n}
+                       for m, n in self._minutes]
+        return {"not_logged": self.skipped, "first_at": self.first_skip, "last_at": self.last_skip,
+                "per_minute": self.per_minute, "minutes": minutes}
+
+
+unkeyed = Unkeyed()
+
+
+def _endpoint(path: str) -> str:
+    """A /v1 path's endpoint as rows name it: one the gateway serves, else empty (the path is the client's text)."""
+    from forgeyard.gateway.route import ENDPOINTS
+
+    rest = path[len("/v1/"):] if path.startswith("/v1/") else ""
+    if rest in ENDPOINTS:
+        return rest
+    return next((e for e in _OTHER_ENDPOINTS if rest == e or rest.startswith(e + "/")), "")
+
+
+def _error_code(head: bytes) -> Optional[str]:
+    """Forgeyard's error code in an error answer's JSON (`error.code`, or `detail.code` for the console's errors), when
+    it looks like one of ours (lower case letters, digits, `_.-`); else None."""
+    try:
+        obj = json.loads(head)
+    except ValueError:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    for outer in ("error", "detail"):
+        inner = obj.get(outer)
+        code = inner.get("code") if isinstance(inner, dict) else None
+        if isinstance(code, str) and 0 < len(code) <= 48 and set(code) <= _CODE_CHARS:
+            return code
+    return None
+
+
 # ------------------------------------------------------------------ rows from requests
 class Pending:
-    """One request's id and, until its answer has been sent, its rows (bytes in and out are added at the end)."""
+    """One request's id and, until its answer has been sent, its rows (bytes in and out are added at the end); for the
+    row of an error answer no row was noted for: when it started, its status, the start of its body and the caller
+    once its key (or Playground session) was accepted."""
 
-    __slots__ = ("request_id", "rows", "bytes_in", "bytes_out", "closed")
+    __slots__ = ("request_id", "rows", "bytes_in", "bytes_out", "closed", "started", "status", "head", "caller")
 
     def __init__(self, request_id: str):
         self.request_id = request_id
@@ -236,6 +334,10 @@ class Pending:
         self.bytes_in = 0
         self.bytes_out = 0
         self.closed = False
+        self.started = time.monotonic()
+        self.status = 0
+        self.head = b""
+        self.caller = None
 
 
 _pending: contextvars.ContextVar[Optional[Pending]] = contextvars.ContextVar("forgeyard_request_log", default=None)
@@ -245,6 +347,13 @@ def request_id() -> Optional[str]:
     """The X-Request-Id of the request being answered, if any."""
     p = _pending.get()
     return p.request_id if p is not None else None
+
+
+def caller_known(caller) -> None:
+    """The request being answered has a caller whose key (or Playground session) was accepted (a KeyCaller)."""
+    p = _pending.get()
+    if p is not None:
+        p.caller = caller
 
 
 def _row(fields: dict, request_id: str, bytes_in: int, bytes_out: int, ip: Optional[str]) -> tuple:
@@ -264,17 +373,12 @@ def note(*, source: str, key_id: int, user_id: int, team_id: Optional[int] = Non
     try:
         if not current.value.enabled:
             return
-        fields = {"source": (source or "")[:8], "key_id": int(key_id or 0), "team_id": team_id or None,
-                  "user_id": int(user_id or 0), "endpoint": (endpoint or "")[:24], "model": (model or "")[:128],
-                  "deployment_id": deployment_id, "node_id": node_id, "replica_id": replica_id,
-                  "target": (target or "local")[:32], "tier": tier, "spilled": (spilled or None) and spilled[:16],
-                  "stream": bool(stream), "status": int(status), "error_code": (error_code or None) and error_code[:48],
-                  "prompt_tokens": max(0, int(prompt_tokens or 0)),
-                  "completion_tokens": max(0, int(completion_tokens or 0)),
-                  "cached_tokens": max(0, int(cached_tokens or 0)), "reasoning_tokens": max(0, int(reasoning_tokens or 0)),
-                  "latency_ms": max(0, int(latency_ms)),
-                  "first_byte_ms": None if first_byte_ms is None else max(0, int(first_byte_ms)),
-                  "wait_ms": max(0, int(wait_ms or 0)), "cost_micros": max(0, int(cost_micros or 0))}
+        fields = _fields(source=source, key_id=key_id, user_id=user_id, team_id=team_id, endpoint=endpoint,
+                         model=model, deployment_id=deployment_id, status=status, latency_ms=latency_ms,
+                         prompt_tokens=prompt_tokens, completion_tokens=completion_tokens, cached_tokens=cached_tokens,
+                         reasoning_tokens=reasoning_tokens, target=target, spilled=spilled, error_code=error_code,
+                         node_id=node_id, replica_id=replica_id, tier=tier, stream=stream, first_byte_ms=first_byte_ms,
+                         wait_ms=wait_ms, cost_micros=cost_micros)
         p = None if own_id else _pending.get()
         if p is not None and not p.closed:
             p.rows.append(fields)   # written once its answer is sent, with the bytes
@@ -284,10 +388,48 @@ def note(*, source: str, key_id: int, user_id: int, team_id: Optional[int] = Non
         log.exception("The request log could not take a request's row")
 
 
+def _fields(*, source, key_id, user_id, team_id, endpoint, model, deployment_id, status, latency_ms, prompt_tokens=0,
+            completion_tokens=0, cached_tokens=0, reasoning_tokens=0, target="local", spilled=None, error_code=None,
+            node_id=None, replica_id=None, tier=None, stream=False, first_byte_ms=None, wait_ms=0,
+            cost_micros=0) -> dict:
+    """A row's fields, each bounded."""
+    return {"source": (source or "")[:8], "key_id": int(key_id or 0), "team_id": team_id or None,
+            "user_id": int(user_id or 0), "endpoint": (endpoint or "")[:24], "model": (model or "")[:128],
+            "deployment_id": deployment_id, "node_id": node_id, "replica_id": replica_id,
+            "target": (target or "local")[:32], "tier": tier, "spilled": (spilled or None) and spilled[:16],
+            "stream": bool(stream), "status": int(status), "error_code": (error_code or None) and error_code[:48],
+            "prompt_tokens": max(0, int(prompt_tokens or 0)),
+            "completion_tokens": max(0, int(completion_tokens or 0)),
+            "cached_tokens": max(0, int(cached_tokens or 0)), "reasoning_tokens": max(0, int(reasoning_tokens or 0)),
+            "latency_ms": max(0, int(latency_ms)),
+            "first_byte_ms": None if first_byte_ms is None else max(0, int(first_byte_ms)),
+            "wait_ms": max(0, int(wait_ms or 0)), "cost_micros": max(0, int(cost_micros or 0))}
+
+
+def _unnoted(p: Pending, path: str) -> Optional[dict]:
+    """The row of an error answer (400 and above) no row was noted for: with its caller once a key or Playground session
+    was accepted, else (only on /v1) a key-less one, if `unkeyed` still takes one this minute. None: no row."""
+    if p.status < 400 or not current.value.enabled:
+        return None
+    c = p.caller
+    if c is None and not (path == "/v1" or path.startswith("/v1/")):
+        return None          # the Playground's 401: the console's sign-in, not a gateway request
+    if c is None and not unkeyed.take():
+        return None
+    return _fields(source=c.source if c is not None else "api", key_id=c.key_id if c is not None else 0,
+                   user_id=c.user_id if c is not None else 0,
+                   team_id=(c.team_id or None) if c is not None and c.source == "api" else None,
+                   endpoint=_endpoint(path), model="", deployment_id=None, status=p.status,
+                   latency_ms=(time.monotonic() - p.started) * 1000, error_code=_error_code(p.head))
+
+
 def _finish(p: Pending, scope) -> None:
     p.closed = True
     if not p.rows:
-        return
+        fields = _unnoted(p, scope.get("path", ""))
+        if fields is None:
+            return
+        p.rows = [fields]
     ip = None
     if current.value.ip:
         from starlette.requests import Request
@@ -336,9 +478,13 @@ class RequestIds:
             nonlocal started
             if message["type"] == "http.response.start":
                 started = True
+                p.status = int(message.get("status") or 0)
                 message = {**message, "headers": [*(message.get("headers") or []), header]}
             elif message["type"] == "http.response.body":
-                p.bytes_out += len(message.get("body") or b"")
+                chunk = message.get("body") or b""
+                p.bytes_out += len(chunk)
+                if p.status >= 400 and len(p.head) < ERROR_HEAD:   # an error's code, should no row name it
+                    p.head += chunk[:ERROR_HEAD - len(p.head)]
             await send(message)
 
         try:
@@ -491,4 +637,6 @@ def reset() -> None:
     """Tests: a server that just started."""
     queue.reset()
     current.reset()
+    unkeyed.reset()
+    unkeyed.clock = time.time
 

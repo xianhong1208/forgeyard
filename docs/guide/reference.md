@@ -954,6 +954,7 @@ they end:
 | `forgeyard_autoscale_total` | counter | `deployment`, `direction` | 1.5.0: replicas the autoscaler added (`up`) and removed after draining them (`down`) |
 | `forgeyard_request_log_rows_total` | counter | | 1.6.3: rows written to the [request log](#the-request-log) |
 | `forgeyard_request_log_dropped_total` | counter | | 1.6.3: requests the request log dropped because its queue in memory was full (the requests were answered and are in Usage) |
+| `forgeyard_request_log_unkeyed_not_logged_total` | counter | | 1.6.3: requests refused before a key was checked that got no row, over the 60 such rows kept a minute |
 
 When a replica of a model deployment becomes ready (1.5.0):
 
@@ -1002,8 +1003,8 @@ What it records and what it never records: [The request log](concepts.md#the-req
 | `at` | When the answer ended (a video job: when it finished) |
 | `request_id` | The answer's `X-Request-Id`. A finished video job, which no answer carries, has one of its own |
 | `source` | `api` (an API key) or `console` (the Playground) |
-| `key`, `team`, `user` | The API key (`id`, `name`, `prefix`; none for the Playground), a team key's team, and the key's owner or the person signed in. A name is `null` once what it names was deleted |
-| `endpoint`, `model` | `chat/completions`, `embeddings`, `videos`, …, and the model name the request asked for |
+| `key`, `team`, `user` | The API key (`id`, `name`, `prefix`; none for the Playground), a team key's team, and the key's owner or the person signed in. A name is `null` once what it names was deleted. A request refused before a key was checked has no key, no team and person 0 |
+| `endpoint`, `model` | `chat/completions`, `embeddings`, `videos`, `models`, …, and the model name the request asked for. Both are empty when the gateway did not get that far: an endpoint it does not have (the path is not kept), or a body it did not read |
 | `deployment`, `machine`, `replica_id` | Where it was served locally |
 | `target`, `target_name`, `tier`, `spilled` | `local`, or `pm:<provider model id>` for a provider; that provider model as `<provider>/<model>` (`null` for local answers and once it was deleted); the route's tier it was last tried in (0: the first); why it left the first tier (`unavailable`, `busy`, `waking`, `refused`, `too_long`, `budget`) |
 | `stream` | The client asked for a stream |
@@ -1019,6 +1020,16 @@ database cannot keep up or cannot be written to, the oldest are dropped and coun
 `forgeyard_request_log_dropped_total`, the Setup health warning `request-log-dropped`). A request is never held up or
 refused because of the log. Usage, budgets and quotas never depend on it: they count every request.
 
+A request refused before its key was checked (401 `missing_api_key`, `invalid_api_key`, `revoked_api_key`,
+`expired_api_key` or `account_disabled`, 421 `host_not_allowed`, 404 `unknown_endpoint`, …) gets a row with `key_id`
+0, `user_id` 0 and no team: only admins see it, in everyone's rows, by its id and with `key=none`. At most 60 such
+rows are kept in each minute for the whole server (a fixed limit, not a setting); the requests over it are counted per
+minute (`unkeyed_not_logged` below, the metric `forgeyard_request_log_unkeyed_not_logged_total`, a line on the
+Requests page). The limit never slows down or refuses a request, and a flood of bad keys can never push other rows out
+of the memory queue. A request whose key was accepted and that ended in an error before the gateway read its model
+(413 `request_too_large`, 400 `invalid_json`, a model `GET /v1/models/<model>` does not know, …) gets a row with its
+key, outside that limit, like the key's other rows.
+
 Every hour the rows older than the retention are deleted, 10,000 at a time. A SQLite file does not shrink: it stays at
 the size of one retention period. At 10 requests a second, 7 days take about 2 GB.
 
@@ -1032,15 +1043,17 @@ the size of one retention period. At 10 requests a second, 7 days take about 2 G
 | `everyone=true` | Admins: everyone's |
 | `team=<name>` | A team's rows (its keys' requests), for admins and the team's managers (403 `not_team_manager` for a member, 404 `team_not_found` otherwise) |
 | `since`, `until` | Rows that ended at or after `since` and before `until` (ISO 8601 times) |
-| `key` | An API key's id |
+| `key` | An API key's id, or `none`: the requests refused before a key was checked (admins, with `everyone=true`) |
 | `user` | A person's username |
 | `model`, `deployment`, `machine`, `status`, `error_code` | A model name, a deployment's id, a machine's id, an HTTP status, an error code |
 | `errors=true` | Only answers with a status of 400 or above |
 | `limit`, `before` | Up to `limit` rows (100 by default, at most 1,000) with an id below `before`: pass the answer's `next_before` for the next page (`null` on the last) |
 
 A filter only narrows what you may see. Sign in once with a cookie jar, as for the other console APIs. The answer also holds `settings`, `not_logged` (`dropped`, and the first and
-last time a row was dropped since the server started) and `teams` (the teams whose rows you may ask for: every team for
-admins, the teams you manage for others).
+last time a row was dropped since the server started), `unkeyed_not_logged` (admins only, `null` for others: how many
+requests refused before a key was checked got no row since the server started, `first_at`, `last_at`, `per_minute`,
+and `minutes`: the latest 60 minutes that had any, each with its `not_logged`) and `teams` (the teams whose rows you
+may ask for: every team for admins, the teams you manage for others).
 
 `GET /api/requests/<request id>` (1.6.3) answers `{"request": …}`: the row of one `X-Request-Id` (any case), among
 every row you may see: your own, the teams you manage, and everyone's for admins. Anything else, including an id
