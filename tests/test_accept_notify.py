@@ -192,3 +192,15 @@ def test_fy_ant_007_quiet_window_and_heartbeat_gaps(nt):
         start = now - timedelta(hours=1)
         assert q["start"] == start.strftime("%H:%M")
     assert nt.ping_gaps([0.0, 60.2, 119.9]) == [60.2, 59.7]
+
+
+def test_fy_ant_008_two_alerts_naming_one_key_are_told_apart(nt):
+    """FY-ANT-008: a key's 80 % and 100 % budget messages both name the key: the 80 % one is the message with its
+    percentage, the 100 % one the other message, whichever came first."""
+    hit = lambda: nt.Hit(0, "slack", "s", "POST", "/", {}, b"")  # noqa: E731
+    used = nt.Got(hit(), title="[Forgeyard] FIRING: the key k-1 used its whole budget for 2026-11", event="fire")
+    eighty = nt.Got(hit(), title="[Forgeyard] FIRING: the key k-1 used 80% of its budget for 2026-11", event="fire")
+    msgs = [used, eighty]
+    assert nt.about(msgs, "fire", "k-1", also="80%") is eighty
+    assert nt.about(msgs, "fire", "k-1", besides=(eighty,)) is used
+    assert nt.about([eighty], "fire", "k-1", besides=(eighty,)) is None

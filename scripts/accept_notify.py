@@ -471,12 +471,15 @@ def names(name: str) -> re.Pattern:
     return re.compile(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])")
 
 
-def about(messages: list[Got], event: str, name: str, since: float = 0.0) -> Optional[Got]:
+def about(messages: list[Got], event: str, name: str, since: float = 0.0, also: str = "",
+          besides: tuple = ()) -> Optional[Got]:
     """The first message of `event` that came at `since` or later and names `name` (in its title, or a line of a
-    grouped message's text); a PagerDuty resolve has no text: it is the one whose dedup_key a matching trigger had
-    (that trigger may have come before `since`)."""
+    grouped message's text), and has `also` in it; a PagerDuty resolve has no text: it is the one whose dedup_key a
+    matching trigger had (that trigger may have come before `since`). `besides`: messages already matched to another
+    alert about the same name (a key's 80 % and 100 % alerts both name the key)."""
     pat = names(name)
-    later = [m for m in messages if m.hit is None or m.hit.at >= since]
+    later = [m for m in messages if (m.hit is None or m.hit.at >= since) and all(m.hit is not b.hit for b in besides)
+             and also in m.title + "\n" + m.text]
     if event == "resolve" and any(m.hit is not None and m.hit.route == "pagerduty" for m in messages):
         keys = {m.key for m in messages if m.event == "fire" and pat.search(m.title)}
         return next((m for m in later if m.event == "resolve" and m.key in keys), None)
@@ -548,13 +551,15 @@ class Notify:
         return [c for c in self.ours() if c.label != QUIET or severity == "error"]
 
     def wait_for(self, what: str, chans: list[Chan], event: str, name: str, timeout: float,
-                 since: float) -> dict[str, Optional[Got]]:
+                 since: float, also: str = "", besides: Optional[dict] = None) -> dict[str, Optional[Got]]:
         found: dict[str, Optional[Got]] = {}
 
         def poll():
             for c in chans:
                 if found.get(c.label) is None:
-                    found[c.label] = about(received(self.s, c), event, name, since)
+                    other = (besides or {}).get(c.label)
+                    found[c.label] = about(received(self.s, c), event, name, since, also,
+                                           (other,) if other is not None else ())
             left = [c.label for c in chans if found.get(c.label) is None]
             return not left, ("waiting for " + ", ".join(left)) if left else "all arrived"
 
@@ -796,10 +801,14 @@ class Notify:
             self.check(name, False, f"spent {spent} of {budget} micro-USD; the next answer {r1.status} {r1.code()}; {e}")
             return
         ok = True
+        first: dict = {}
         for kind in ("budget.80", "budget.100"):
             al = keys[kind]
+            # Both name the key: the 80 % one says its percentage, the 100 % one is the other message.
             found = self.wait_for(f"{kind} at every channel", self.expected(al["severity"]), "fire",
-                                  k["api_key"]["name"], SETTLE, since)
+                                  k["api_key"]["name"], SETTLE, since,
+                                  also=f"{al['facts'].get('percent')}%" if kind == "budget.80" else "", besides=first)
+            first = {label: g for label, g in found.items() if g is not None}
             ok = self.judge(f"{kind} ({al['severity']}): the key {k['api_key']['name']} at {al['facts'].get('percent')}% of "
                             "its budget reaches every channel, in its language", self.expected(al["severity"]), found) and ok
             self.fired.append({"alert": al, "name": k["api_key"]["name"]})
