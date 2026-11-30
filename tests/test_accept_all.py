@@ -14,7 +14,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "accept_all.py"
 ORDER = ["server", "machines", "models", "gateway", "cloud", "requests", "tts", "img", "video", "vision", "transformers", "relay", "images",
-         "scale", "console"]
+         "notify", "scale", "console"]
 
 
 @pytest.fixture(scope="module")
@@ -28,14 +28,14 @@ def acc():
 
 
 def test_fy_acc_001_groups_in_order_and_their_needs(acc):
-    """FY-ACC-001: the fifteen groups run in this order (1.3 adds tts, img and video, 1.4 vision, relay and images,
-    1.5 scale, 1.5.4 transformers, 1.6.3 requests; the workloads and passthrough groups went with apps in 1.5.3, #89);
+    """FY-ACC-001: the sixteen groups run in this order (1.3 adds tts, img and video, 1.4 vision, relay and images,
+    1.5 scale, 1.5.4 transformers, 1.6.3 requests, 1.6.4 notify; the workloads and passthrough groups went with apps in 1.5.3, #89);
     gateway, cloud and requests need the models group, the others make their own."""
     assert list(acc.GROUPS) == ORDER
     assert acc.GROUPS["gateway"].needs == ("models",) and acc.GROUPS["cloud"].needs == ("models",)
     assert acc.GROUPS["requests"].needs == ("models",)
     assert all(not acc.GROUPS[g].needs for g in ("server", "machines", "models", "tts", "img", "video", "vision", "transformers",
-                                                  "relay", "images", "scale", "console"))
+                                                  "relay", "images", "notify", "scale", "console"))
 
 
 def test_fy_acc_002_arguments(acc):
@@ -72,7 +72,7 @@ def test_fy_acc_003_plan_keeps_what_a_chosen_group_needs(acc):
     plan = acc.plan_groups([], ["models", "console"], ORDER, needs)
     assert plan == [("server", ""), ("machines", ""), ("models", "needed by gateway"),
                     ("gateway", ""), ("cloud", ""), ("requests", ""), ("tts", ""), ("img", ""), ("video", ""),
-                    ("vision", ""), ("transformers", ""), ("relay", ""), ("images", ""), ("scale", "")]
+                    ("vision", ""), ("transformers", ""), ("relay", ""), ("images", ""), ("notify", ""), ("scale", "")]
     assert acc.plan_groups(["cloud", "gateway"], [], ORDER, needs) == [
         ("models", "needed by gateway"), ("gateway", ""), ("cloud", "")]
     with pytest.raises(ValueError, match="unknown group 'x'"):
