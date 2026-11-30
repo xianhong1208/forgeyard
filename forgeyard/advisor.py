@@ -1394,6 +1394,22 @@ def request_log_large(ctx: Context) -> Iterator[Finding]:
 ORDER = {s: i for i, s in enumerate(SEVERITIES)}
 
 
+@check
+def notify_channel_failing(ctx: Context) -> Iterator[Finding]:
+    """1.6.4 (#191): a notification channel whose alert messages have failed for an hour or more (a revoked webhook, a
+    changed password, a full LINE quota). It is also sent to the other channels (notify.channel_failing)."""
+    from forgeyard.notify import events
+
+    for c, since in events.failing_channels(ctx.db, ctx.now):
+        hours = max(1, int((ctx.now - since).total_seconds() // 3600))
+        yield Finding("notify-channel-failing", "warning", f"Alerts to {c.name} are not getting through",
+                      f"Messages to the notification channel {c.name} have failed for {_plural(hours, 'hour')}"
+                      + (f": {c.last_error}" if c.last_error else ".")
+                      + " Check its settings on Notifications and send a test.",
+                      "/notifications", "Open Notifications", scope=f"channel:{c.id}", pages=("notifications",),
+                      facts={"channel": c.name, "hours": hours, "error": c.last_error or ""})
+
+
 def run(db: DbSession, settings: Settings, *, now: Optional[datetime] = None, request_host: Optional[str] = None,
         strict: bool = False) -> list[Finding]:
     """Every finding, errors first. A check that fails is logged and skipped (`strict` raises)."""

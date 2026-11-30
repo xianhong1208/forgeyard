@@ -22,8 +22,24 @@ version until 1.0.
   messages a minute. **Send a test** sends at once and shows the service's answer; **Sent** lists 30 days of messages
   (pruned hourly). Audit: `notify.channel_created`, `_changed`, `_deleted`, `_tested`. `python -m forgeyard secrets
   reset` drops channel secrets it cannot read and turns those channels off. Migration `0026_notifications` adds
-  `notify_channels`, `notify_alerts` and `notify_deliveries`. The alerts themselves come next in 1.6.4. Guide:
-  [Notifications](docs/guide/notifications.md).
+  `notify_channels`, `notify_alerts` and `notify_deliveries`. Guide: [Notifications](docs/guide/notifications.md).
+- **Alerts** (#191, community edition). Every 15 seconds the server works out what is wrong now and sends a message
+  when it starts and when it is over: a machine offline (2 minutes), GPUs that new processes cannot open, GPUs added
+  or removed, a GPU at 90 °C for 5 minutes, a deployment that keeps failing (3 restarts in 15 minutes) or cannot be
+  placed, a nearly full model cache, budgets at 80 % and 100 %, a provider's or the `/v1` gateway's error rate (from
+  request counts kept in memory for 5 minutes, only while a channel is on), any other Setup health error, and a
+  channel that has failed for an hour (to the other channels; also a Setup health warning,
+  `notify-channel-failing`). Off by default: outdated agents, slow wakes, Setup health warnings. Errors are sent again
+  every 24 hours while they last; warnings are not. Messages of one kind within 30 seconds are grouped into one
+  (PagerDuty and the webhook keep one per alert); an alert that changes state 4 times in an hour is held until it has
+  been stable for 15 minutes; no wait counts from before 3 minutes after the server started, so a restart sends
+  nothing when the agents reconnect. Admins mute one alert for 1, 8 or 24 hours, and give each channel a daily quiet
+  window that holds warnings and notes for one summary at its end (errors still go). Messages in English or
+  Traditional Chinese, per channel. The new **Events** tab lists the alerts now and each kind with its on/off,
+  threshold and channels. Setup health runs in the background every minute while a channel is on. State is kept in
+  `notify_alerts` (from `0026_notifications`; no new migration), so a restart neither repeats nor loses an alert.
+  Audit: `notify.kinds_changed`, `notify.alert_muted`. Extensions get `notify_defaults`, `notify_route` and
+  `notify_hold`, and `forgeyard.notify.enqueue`. With no channel turned on nothing is worked out.
 - **One webhook signature** (`forgeyard/security/signing.py`): the HMAC-SHA256 format the enterprise log export uses,
   now in the community edition, with a test vector in the guide.
 

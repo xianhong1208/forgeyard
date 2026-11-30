@@ -1311,11 +1311,15 @@ agent 遇到 401、403 和 404 會停止（並顯示伺服器的說明），遇�
 | 方法與路徑 | 用途 |
 |---|---|
 | `GET /api/notify/channels` | 列出通知管道、所有類型（`discord`、`slack`、`telegram`、`line`、`teams`、`email`、`webhook`、`ntfy`、`pagerduty`）及其每分鐘則數上限與預設值，以及語言（`en`、`zh-TW`） |
-| `POST /api/notify/channels` | 新增：`name`、`kind`、`language`、`inside_network`、`enabled`、`config`（非機密的設定）與 `secret`。成功回 201；名稱重複回 409 `name_taken`；設定錯誤回 422 `bad_kind`、`bad_language`，或帶有 `field` 的 `bad_setting` |
+| `POST /api/notify/channels` | 新增：`name`、`kind`、`language`、`inside_network`、`enabled`、`config`（非機密的設定）、`secret`，以及（1.6.4）`kinds`（它接收的事件種類；null 表示所有開啟的種類）和 `quiet`（`{"start": "22:00", "end": "07:00", "tz": "Asia/Taipei"}` 或 null）。成功回 201；名稱重複回 409 `name_taken`；設定錯誤回 422 `bad_kind`、`bad_language`、`bad_quiet`，或帶有 `field` 的 `bad_setting` |
 | `PATCH /api/notify/channels/{id}` | 變更。有給 `config` 就整份取代；`secret` 會合併：有值就取代，`""` 會移除選填的密鑰，沒送的密鑰保持不變 |
 | `DELETE /api/notify/channels/{id}` | 刪除，連同它的送出紀錄 |
 | `POST /api/notify/channels/{id}/test` | 立刻送出測試訊息並等待回應（最多 10 秒）：`ok`、`status`（`sent` 或 `dropped`）、失敗時的 `code` 與 `error`、`ms`。不會重試；會計入該通知管道的每分鐘則數 |
-| `GET /api/notify/deliveries` | 送出紀錄，最新的在前：`channel_id`、`status`（`pending`、`failed`、`sent`、`dropped`）、`before`（上一頁的 `next_before`）、`limit`（最多 200）。另有各狀態的 `counts` 與 `kept_days`（30） |
+| `GET /api/notify/deliveries` | 送出紀錄，最新的在前：`channel_id`、`status`（`pending`、`failed`、`sent`、`dropped`）、`before`（上一頁的 `next_before`）、`limit`（最多 200）。另有各狀態的 `counts` 與 `kept_days`（30）；警示的訊息另有 `alert_kind` 與 `alert_scope` |
+| `GET /api/notify/kinds` | 1.6.4：事件種類：`on`、有門檻的種類另有 `threshold`、`threshold_range` 與 `unit`，以及 `severity`、`wait_seconds`、`repeat_hours`、`resolve`，和 `channels`（接收這種事件的通知管道 ID） |
+| `PATCH /api/notify/kinds/{kind}` | 變更一種事件：`on`、`threshold`、`channels`（接收它的通知管道 ID，整份取代）。404 `not_found`；422 `bad_threshold`、`bad_channel` |
+| `GET /api/notify/alerts` | 目前的警示（`pending`、`firing`；`state=all` 會加上 30 天內已解除的）：`kind`、`scope`、`severity`、`state`、`facts`、`since_at`、`fired_at`、`resolved_at`、`muted_until`、`flapping`、`held`。另有 `evaluated_at`、`every_seconds`（15）、`advisor_ms`（上一次在背景執行設定健康檢查花的時間）與 `channels_on` |
+| `POST /api/notify/alerts/{id}/mute` | 將一則警示靜音：`hours` 為 1、8 或 24（0 為取消靜音）。422 `bad_hours` |
 
 各類型的 `config` 與 `secret`：
 
@@ -1334,7 +1338,13 @@ agent 遇到 401、403 和 404 會停止（並顯示伺服器的說明），遇�
 `recipients_refused`、`no_starttls`、`smtp_error`、`tls_failed`。
 
 稽核紀錄的動作：`notify.channel_created`、`notify.channel_changed`（記錄哪些設定變了，以及哪些密鑰被設定、取代或移除，
-不記錄密鑰的值）、`notify.channel_deleted`、`notify.channel_tested`。
+不記錄密鑰的值）、`notify.channel_deleted`、`notify.channel_tested`、`notify.kinds_changed`（某種事件的開關、門檻與通知管道）、
+`notify.alert_muted`。
+
+事件種類（預設值請見[警示](notifications.md#alerts)）：`machine.offline`、`machine.gpu_lost`、`machine.gpus_changed`、
+`machine.agent_outdated`、`gpu.temperature`、`deployment.failing`、`deployment.cannot_place`、`deployment.slow_wake`、
+`cache.full`、`budget.80`、`budget.100`、`provider.errors`、`gateway.error_rate`、`setup.error`、`setup.warning`、
+`notify.channel_failing`。警示的鍵是 `<kind>@<scope>`；設定健康檢查結果的 scope 是該結果自己的鍵（`<id>@<scope>`）。
 
 Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒數）與 `X-Forgeyard-Signature`（`sha256=` 加上以簽章密鑰
 對 `<timestamp>.<body>` 計算的 HMAC-SHA256 十六進位值）：請見[驗證 Webhook 的簽章](notifications.md#check-a-webhooks-signature)。
@@ -1402,6 +1412,7 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 | `keys-idle-never-expire` | 提示 | 永不過期的金鑰已經 90 天沒有使用 |
 | `request-log-dropped` | 警告 | 1.6.3：伺服器啟動以來，[請求紀錄](#the-request-log)在記憶體裡的佇列滿過而捨棄了一些列（這些請求都有回應，也都計入用量）：資料庫跟不上，或無法寫入 |
 | `request-log-large` | 提示 | 1.6.3：在 SQLite 上，請求紀錄大約有 5 GiB 以上（依列數估計）：請改用 PostgreSQL，或縮短保留天數 |
+| `notify-channel-failing` | 警告 | 1.6.4：某個通知管道的警示訊息已經失敗一小時以上，之後也沒有成功送出過（webhook 被撤銷、密碼改了、LINE 的月額度用完）；這則警示也會送到其他通知管道。請到[通知](notifications.md)修正設定，再傳一則測試訊息 |
 
 ## 命令列
 

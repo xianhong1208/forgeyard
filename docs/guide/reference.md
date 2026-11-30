@@ -1826,11 +1826,15 @@ How to set up each kind: [Notifications](notifications.md).
 | Method and path | What it does |
 |---|---|
 | `GET /api/notify/channels` | The channels, the kinds (`discord`, `slack`, `telegram`, `line`, `teams`, `email`, `webhook`, `ntfy`, `pagerduty`) with their messages a minute and defaults, and the languages (`en`, `zh-TW`) |
-| `POST /api/notify/channels` | Add one: `name`, `kind`, `language`, `inside_network`, `enabled`, `config` (what is not secret) and `secret`. 201; 409 `name_taken`; 422 `bad_kind`, `bad_language`, or `bad_setting` with the `field` |
+| `POST /api/notify/channels` | Add one: `name`, `kind`, `language`, `inside_network`, `enabled`, `config` (what is not secret), `secret`, and (1.6.4) `kinds` (the event kinds it takes; null: every kind that is on) and `quiet` (`{"start": "22:00", "end": "07:00", "tz": "Asia/Taipei"}` or null). 201; 409 `name_taken`; 422 `bad_kind`, `bad_language`, `bad_quiet`, or `bad_setting` with the `field` |
 | `PATCH /api/notify/channels/{id}` | Change one. `config`, when given, replaces the settings; `secret` is merged: a value replaces, `""` removes an optional one, a secret not sent is kept |
 | `DELETE /api/notify/channels/{id}` | Delete one, with its sent log |
 | `POST /api/notify/channels/{id}/test` | Send a test message now and wait for the answer (10 s at most): `ok`, `status` (`sent` or `dropped`), `code` and `error` when it failed, `ms`. Never retried; counts against the channel's messages a minute |
-| `GET /api/notify/deliveries` | The sent log, newest first: `channel_id`, `status` (`pending`, `failed`, `sent`, `dropped`), `before` (the last page's `next_before`), `limit` (at most 200). Also `counts` by status and `kept_days` (30) |
+| `GET /api/notify/deliveries` | The sent log, newest first: `channel_id`, `status` (`pending`, `failed`, `sent`, `dropped`), `before` (the last page's `next_before`), `limit` (at most 200). Also `counts` by status and `kept_days` (30); an alert's message has `alert_kind` and `alert_scope` |
+| `GET /api/notify/kinds` | 1.6.4: the event kinds: `on`, `threshold` with `threshold_range` and `unit` where a kind has one, `severity`, `wait_seconds`, `repeat_hours`, `resolve`, and `channels` (the ids of the channels that take it) |
+| `PATCH /api/notify/kinds/{kind}` | Change a kind: `on`, `threshold`, `channels` (the ids that take it; replaces the list). 404 `not_found`; 422 `bad_threshold`, `bad_channel` |
+| `GET /api/notify/alerts` | The alerts now (`pending`, `firing`; `state=all` adds those resolved in the last 30 days): `kind`, `scope`, `severity`, `state`, `facts`, `since_at`, `fired_at`, `resolved_at`, `muted_until`, `flapping`, `held`. Also `evaluated_at`, `every_seconds` (15), `advisor_ms` (the last background Setup health run) and `channels_on` |
+| `POST /api/notify/alerts/{id}/mute` | Mute one alert: `hours` 1, 8 or 24 (0 unmutes). 422 `bad_hours` |
 
 `config` and `secret` of each kind:
 
@@ -1849,7 +1853,14 @@ A failed send's `code`: `refused` (a 4xx: not retried), `rate_limited` (429), `s
 `auth_failed`, `recipients_refused`, `no_starttls`, `smtp_error`, `tls_failed`.
 
 Audit log actions: `notify.channel_created`, `notify.channel_changed` (which settings, and which secrets were set,
-replaced or removed, never their values), `notify.channel_deleted`, `notify.channel_tested`.
+replaced or removed, never their values), `notify.channel_deleted`, `notify.channel_tested`, `notify.kinds_changed`
+(a kind's on/off, threshold and channels), `notify.alert_muted`.
+
+Event kinds (their defaults: [Alerts](notifications.md#alerts)): `machine.offline`, `machine.gpu_lost`,
+`machine.gpus_changed`, `machine.agent_outdated`, `gpu.temperature`, `deployment.failing`, `deployment.cannot_place`,
+`deployment.slow_wake`, `cache.full`, `budget.80`, `budget.100`, `provider.errors`, `gateway.error_rate`,
+`setup.error`, `setup.warning`, `notify.channel_failing`. An alert's key is `<kind>@<scope>`; a Setup health finding's
+scope is the finding's own key (`<id>@<scope>`).
 
 A webhook channel's requests carry `X-Forgeyard-Timestamp` (Unix seconds) and `X-Forgeyard-Signature`
 (`sha256=` and the hex HMAC-SHA256 of `<timestamp>.<body>` with the signing secret):
@@ -1922,6 +1933,7 @@ to use it: [Check the setup health](how-to.md#check-the-setup-health).
 | `keys-idle-never-expire` | note | Keys that never expire were not used for 90 days |
 | `request-log-dropped` | warning | 1.6.3: since the server started, the [request log](#the-request-log)'s queue in memory was full and dropped rows (the requests were answered and counted in Usage): the database could not keep up or could not be written to |
 | `request-log-large` | note | 1.6.3: on SQLite, the request log holds about 5 GiB or more (estimated from its rows): use PostgreSQL or keep fewer days |
+| `notify-channel-failing` | warning | 1.6.4: a notification channel's alert messages have failed for an hour or more and none has gone through since (a revoked webhook, a changed password, a used-up LINE quota); the alert also goes to the other channels. Fix it on [Notifications](notifications.md), then send a test |
 
 ## Command line
 

@@ -38,7 +38,7 @@ const channel = (over: Partial<Channel> = {}): Channel => ({
   id: 3, name: "ops-discord", kind: "discord", kind_label: "Discord", language: "en", inside_network: false, enabled: true,
   config: {}, secret_hints: { url: "https://discord.com/…a1b2" }, cap_per_minute: 20, created_by: "owner",
   created_at: "2026-11-30T01:00:00Z", updated_at: "2026-11-30T01:00:00Z", last_ok_at: null, last_error_at: null,
-  last_error: null, ...over,
+  last_error: null, kinds: null, quiet: null, ...over,
 });
 const advisor = (url: string): Reply | undefined =>
   url.startsWith("/api/advisor") ? { status: 200, body: { findings: [], counts: { error: 0, warning: 0, info: 0 }, badge: 0 } } : undefined;
@@ -103,7 +103,7 @@ describe("notifications", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Add the channel" })));
     const post = fetch.mock.calls.find(([u, i]) => u === "/api/notify/channels" && i?.method === "POST")!;
     expect(body(post[1])).toEqual({ name: "tg", kind: "telegram", language: "en", inside_network: false, enabled: true,
-      config: { chat_id: "-100777", api_url: "https://api.telegram.org" }, secret: { bot_token: "123456789:AAsecret" } });
+      config: { chat_id: "-100777", api_url: "https://api.telegram.org" }, secret: { bot_token: "123456789:AAsecret" }, quiet: null });
     expect(await screen.findByText("tg was added. Send a test to check that it arrives.")).toBeTruthy();
   });
 
@@ -216,5 +216,111 @@ describe("notifications", () => {
     expect(screen.getByLabelText("郵件伺服器")).toBeTruthy();
     expect(screen.getByRole("option", { name: "STARTTLS（通常是 587 連接埠）" })).toBeTruthy();
     expect((screen.getByLabelText("訊息語言") as HTMLSelectElement).value).toBe("zh-TW");
+  });
+  // ---------------------------------------------------------------- 1.6.4 PR 2: the Events tab and quiet hours
+  const kind = (k: string, over = {}) => ({ kind: k, group: "machines", severity: "error", on: true, default_on: true, threshold: null,
+    threshold_default: null, threshold_range: null, unit: null, wait_seconds: 0, repeat_hours: 24, resolve: true, extension: false,
+    channels: [3], ...over });
+  const KINDS_REPLY = { kinds: [
+    kind("machine.offline", { threshold: 2, threshold_default: 2, threshold_range: [1, 1440], unit: "minutes", wait_seconds: 120 }),
+    kind("machine.agent_outdated", { severity: "info", on: false, default_on: false, repeat_hours: null, channels: [3] }),
+    kind("budget.80", { group: "budgets", severity: "warning", repeat_hours: null, resolve: false }),
+  ], channels: [{ id: 3, name: "ops-discord", kind: "discord", enabled: true }, { id: 4, name: "oncall", kind: "telegram", enabled: true }] };
+  const ALERT = { id: 7, key: "machine.offline@machine:3", kind: "machine.offline", scope: "machine:3", severity: "error", state: "firing",
+    facts: { machine: "gpu-01", deployments: ["chat"], path: "/machines/3" }, since_at: "2026-11-30T02:00:00Z", fired_at: "2026-11-30T02:02:00Z",
+    resolved_at: null, last_sent_at: "2026-11-30T02:02:30Z", muted_until: null, flapping: false, held: null, sent: "fire" };
+  const alertsReply = (alerts: unknown[], over = {}) => ({ alerts, evaluated_at: "2026-11-30T02:03:00Z", every_seconds: 15,
+    advisor_ms: 40, advisor_every_seconds: 120, channels_on: 1, mute_hours: [1, 8, 24], ...over });
+
+  it("FY-WEB-1120 the Events tab lists the alerts now, links each to its page, and mutes one for the hours chosen", async () => {
+    const fetch = server(OWNER, (url, init) => {
+      if (url === "/api/notify/alerts/7/mute") return { status: 200, body: { alert: { ...ALERT, muted_until: "2026-11-30T10:00:00Z" } } };
+      if (url === "/api/notify/alerts") return { status: 200, body: alertsReply([ALERT, { ...ALERT, id: 8, kind: "gpu.temperature",
+        severity: "warning", state: "pending", facts: { machine: "gpu-02", gpu: 2, celsius: 93 }, muted_until: "2026-11-30T09:00:00Z" }]) };
+      if (url === "/api/notify/kinds") return { status: 200, body: KINDS_REPLY };
+      void init;
+      return advisor(url);
+    });
+    mount("/notifications?tab=events");
+    const table = await screen.findByRole("table");
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(within(rows[0]).getByRole("link", { name: "gpu-01" }).getAttribute("href")).toBe("/machines/3");
+    expect(within(rows[0]).getByText("Machine offline")).toBeTruthy();
+    expect(within(rows[0]).getByText("Firing · Error")).toBeTruthy();
+    expect(within(rows[1]).getByText("gpu-02 GPU #2 at 93 °C")).toBeTruthy();
+    expect(within(rows[1]).getByText("Waiting · Warning")).toBeTruthy();
+    expect(within(rows[1]).getByRole("button", { name: "Unmute" })).toBeTruthy();
+    await act(async () => fireEvent.click(within(rows[0]).getByRole("button", { name: "8 h" })));
+    const post = fetch.mock.calls.find(([u]) => u === "/api/notify/alerts/7/mute")!;
+    expect(body(post[1])).toEqual({ hours: 8 });
+    expect(await screen.findByText("Alerts about gpu-01 are muted for 8 h.")).toBeTruthy();
+  });
+
+  it("FY-WEB-1121 with no channel on the Events tab says nothing is worked out", async () => {
+    server(OWNER, (url) => {
+      if (url === "/api/notify/alerts") return { status: 200, body: alertsReply([], { channels_on: 0, evaluated_at: null }) };
+      if (url === "/api/notify/kinds") return { status: 200, body: { ...KINDS_REPLY, channels: [] } };
+      return advisor(url);
+    });
+    mount("/notifications?tab=events");
+    expect(await screen.findByText("Nothing is worked out while no channel is on: add a channel first.")).toBeTruthy();
+    expect(screen.getByText("No channels yet: kinds that are on are sent once a channel exists.")).toBeTruthy();
+  });
+
+  it("FY-WEB-1122 each event kind: on or off, its threshold, its channels, saved with one PATCH", async () => {
+    const fetch = server(OWNER, (url, init) => {
+      if (url === "/api/notify/kinds/machine.offline" && init?.method === "PATCH") return { status: 200, body: KINDS_REPLY };
+      if (url === "/api/notify/alerts") return { status: 200, body: alertsReply([]) };
+      if (url === "/api/notify/kinds") return { status: 200, body: KINDS_REPLY };
+      return advisor(url);
+    });
+    mount("/notifications?tab=events");
+    const item = (await screen.findByRole("checkbox", { name: "Machine offline" })).closest("li")!;
+    const save = within(item as HTMLElement).getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    expect(screen.getByRole("heading", { name: "Budgets" })).toBeTruthy();
+    expect((screen.getByRole("checkbox", { name: "Agent out of date" }) as HTMLInputElement).checked).toBe(false);
+    fireEvent.change(within(item as HTMLElement).getByLabelText("Minutes"), { target: { value: "5" } });
+    fireEvent.click(within(item as HTMLElement).getByRole("checkbox", { name: "oncall" }));
+    expect(save.disabled).toBe(false);
+    await act(async () => fireEvent.click(save));
+    const patch = fetch.mock.calls.find(([u, i]) => u === "/api/notify/kinds/machine.offline" && i?.method === "PATCH")!;
+    expect(body(patch[1])).toEqual({ on: true, channels: [3, 4], threshold: 5 });
+    expect(await screen.findByText("Machine offline was saved.")).toBeTruthy();
+  });
+
+  it("FY-WEB-1123 a channel's quiet hours are sent with the browser's time zone, and shown in the list", async () => {
+    const fetch = server(OWNER, (url, init) => {
+      if (url === "/api/notify/channels" && init?.method === "POST") return { status: 201, body: { channel: channel({ id: 9, name: "night" }) } };
+      if (url === "/api/notify/channels") return { status: 200, body: { channels: [channel({ quiet: { start: "22:00", end: "07:00", tz: "Asia/Taipei" } })],
+        kinds: KINDS, languages: ["en", "zh-TW"] } };
+      return advisor(url);
+    });
+    mount("/notifications");
+    expect(await screen.findByText("Quiet 22:00–07:00 (Asia/Taipei)")).toBeTruthy();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Add a channel" })));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "night" } });
+    fireEvent.change(screen.getByLabelText("Webhook URL"), { target: { value: "https://discord.com/api/webhooks/1/abc" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Quiet hours/ }));
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "23:30" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Add the channel" })));
+    const post = fetch.mock.calls.find(([u, i]) => u === "/api/notify/channels" && i?.method === "POST")!;
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    expect(body(post[1]).quiet).toEqual({ start: "23:30", end: "07:00", tz: zone });
+  });
+
+  it("FY-WEB-1124 the Events tab in Traditional Chinese", async () => {
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    server(OWNER, (url) => {
+      if (url === "/api/notify/alerts") return { status: 200, body: alertsReply([ALERT]) };
+      if (url === "/api/notify/kinds") return { status: 200, body: KINDS_REPLY };
+      return advisor(url);
+    });
+    mount("/notifications?tab=events");
+    expect(await screen.findByRole("tab", { name: "事件" })).toBeTruthy();
+    expect(await screen.findByText("警示中 · 錯誤")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "目前的警示" })).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "機器離線" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "8 小時" })).toBeTruthy();
   });
 });

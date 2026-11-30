@@ -1,6 +1,6 @@
-import { IconBell, IconPencil, IconPlus, IconSend, IconTrash } from "@tabler/icons-react";
+import { IconBell, IconBellOff, IconPencil, IconPlus, IconSend, IconTrash } from "@tabler/icons-react";
 import { useState, type FormEvent } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 
 import { HelpLink, HelpLinks } from "../components/HelpLink";
 import { Field, Notice, PageHeader } from "../components/ui";
@@ -10,20 +10,23 @@ import { exact, when } from "../lib/format";
 import { guideHref } from "../lib/guide";
 import { useApi } from "../lib/useApi";
 
-// 1.6.4 (#191): the admins' Notifications page. Channels (where alerts go: add, change, send a test, delete) and
-// Sent (what went out, kept 30 days). The event kinds each channel takes come with the Events tab (PR 2).
+// 1.6.4 (#191): the admins' Notifications page. Channels (where alerts go: add, change, send a test, delete; a quiet
+// window each), Events (the alerts now, with mute; each event kind on or off, its threshold and its channels) and
+// Sent (what went out, kept 30 days).
 
 export type ChannelKind = "discord" | "slack" | "telegram" | "line" | "teams" | "email" | "webhook" | "ntfy" | "pagerduty";
 export type Channel = {
   id: number; name: string; kind: ChannelKind; kind_label: string; language: string; inside_network: boolean;
   enabled: boolean; config: Record<string, unknown>; secret_hints: Record<string, string>; cap_per_minute: number | null;
   created_by: string | null; created_at: string; updated_at: string; last_ok_at: string | null;
-  last_error_at: string | null; last_error: string | null;
+  last_error_at: string | null; last_error: string | null; kinds: string[] | null; quiet: Quiet | null;
 };
+export type Quiet = { start: string; end: string; tz: string };
 type KindInfo = { kind: ChannelKind; label: string; cap_per_minute: number; secrets: string[]; required_secrets: string[];
   defaults: Record<string, unknown> };
 type ChannelsResponse = { channels: Channel[]; kinds: KindInfo[]; languages: string[] };
-type Delivery = { id: number; channel_id: number; channel: string; kind: ChannelKind; alert_id: number | null; event: string;
+type Delivery = { id: number; channel_id: number; channel: string; kind: ChannelKind; alert_id: number | null;
+  alert_kind: string | null; alert_scope: string | null; event: string;
   status: "pending" | "failed" | "sent" | "dropped"; attempts: number; created_at: string; sent_at: string | null;
   next_at: string | null; error: string | null };
 type DeliveriesResponse = { deliveries: Delivery[]; next_before: number | null; counts: Record<string, number>; kept_days: number };
@@ -108,7 +111,8 @@ export function testText(t: Translator, r: TestResult): string {
 export function NotificationsPage() {
   const t = useT();
   const [search, setSearch] = useSearchParams();
-  const tab = search.get("tab") === "sent" ? "sent" : "channels";
+  const asked = search.get("tab");
+  const tab = asked === "sent" || asked === "events" ? asked : "channels";
   const [adding, setAdding] = useState(false);
   return (
     <>
@@ -126,10 +130,12 @@ export function NotificationsPage() {
       <div className="tabs" role="tablist" aria-label={t("notify.tabs")}>
         <button type="button" role="tab" aria-selected={tab === "channels"} className={tab === "channels" ? "on" : ""}
           onClick={() => setSearch({})}>{t("notify.tab.channels")}</button>
+        <button type="button" role="tab" aria-selected={tab === "events"} className={tab === "events" ? "on" : ""}
+          onClick={() => setSearch({ tab: "events" })}>{t("notify.tab.events")}</button>
         <button type="button" role="tab" aria-selected={tab === "sent"} className={tab === "sent" ? "on" : ""}
           onClick={() => setSearch({ tab: "sent" })}>{t("notify.tab.sent")}</button>
       </div>
-      {tab === "channels" ? <Channels adding={adding} setAdding={setAdding} /> : <Sent />}
+      {tab === "channels" ? <Channels adding={adding} setAdding={setAdding} /> : tab === "events" ? <Events /> : <Sent />}
     </>
   );
 }
@@ -230,6 +236,7 @@ function ChannelState({ c }: { c: Channel }) {
         : c.last_ok_at ? <span className="chip chip-tone-ok">{t("notify.state.ok")}</span>
         : <span className="chip">{t("notify.state.untested")}</span>}
       {c.last_ok_at && <div className="muted" title={exact(c.last_ok_at)}>{t("notify.lastOk", { when: when(c.last_ok_at) })}</div>}
+      {c.quiet && <div className="muted">{t("notify.quiet.shown", { start: c.quiet.start, end: c.quiet.end, tz: c.quiet.tz })}</div>}
       {failing && c.last_error && <div className="notify-error" title={exact(c.last_error_at)}>{c.last_error}</div>}
     </div>
   );
@@ -259,6 +266,10 @@ function ChannelForm({ kinds, channel, onCancel, onSaved }: { kinds: KindInfo[];
   const [language, setLanguage] = useState(channel?.language ?? (lang === "zh-TW" ? "zh-TW" : "en"));
   const [inside, setInside] = useState(channel?.inside_network ?? false);
   const [enabled, setEnabled] = useState(channel?.enabled ?? true);
+  const [quietOn, setQuietOn] = useState(Boolean(channel?.quiet));
+  const [quietStart, setQuietStart] = useState(channel?.quiet?.start ?? "22:00");
+  const [quietEnd, setQuietEnd] = useState(channel?.quiet?.end ?? "07:00");
+  const quietTz = channel?.quiet?.tz ?? browserZone();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; field?: string } | null>(null);
 
@@ -282,7 +293,8 @@ function ChannelForm({ kinds, channel, onCancel, onSaved }: { kinds: KindInfo[];
       config[f.name] = f.type === "list" ? raw.split(/[\s,;]+/).filter(Boolean) : f.type === "number" ? Number(raw) : raw.trim();
     }
     try {
-      const body = { name: name.trim() || kindLabel(t, kind, info?.label ?? kind), language, inside_network: inside, enabled, config, secret };
+      const quiet = quietOn ? { start: quietStart, end: quietEnd, tz: quietTz } : null;
+      const body = { name: name.trim() || kindLabel(t, kind, info?.label ?? kind), language, inside_network: inside, enabled, config, secret, quiet };
       const r = channel
         ? await api<{ channel: Channel }>(`/notify/channels/${channel.id}`, { method: "PATCH", body })
         : await api<{ channel: Channel }>("/notify/channels", { method: "POST", body: { ...body, kind } });
@@ -381,7 +393,27 @@ function ChannelForm({ kinds, channel, onCancel, onSaved }: { kinds: KindInfo[];
           <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
           <span>{t("notify.form.enabled")}</span>
         </label>
-        {error && !specs.some((f) => f.name === error.field) && error.field !== "name" && <Notice tone="error">{error.text}</Notice>}
+        <fieldset className="notify-quiet">
+          <label className="check provider-check">
+            <input type="checkbox" checked={quietOn} onChange={(e) => setQuietOn(e.target.checked)} />
+            <span>{t.rich("notify.quiet.on", { strong: (x) => <strong>{x}</strong> })}</span>
+          </label>
+          {quietOn && (
+            <div className="notify-quiet-times">
+              <div className="field">
+                <label htmlFor="nf-quiet-start">{t("notify.quiet.start")}</label>
+                <input id="nf-quiet-start" type="time" value={quietStart} required onChange={(e) => setQuietStart(e.target.value)} />
+              </div>
+              <div className="field">
+                <label htmlFor="nf-quiet-end">{t("notify.quiet.end")}</label>
+                <input id="nf-quiet-end" type="time" value={quietEnd} required onChange={(e) => setQuietEnd(e.target.value)} />
+              </div>
+              <p className="field-hint">{t("notify.quiet.hint", { tz: quietTz })}</p>
+            </div>
+          )}
+          {error?.field === "quiet" && <p className="field-error">{error.text}</p>}
+        </fieldset>
+        {error && !specs.some((f) => f.name === error.field) && error.field !== "name" && error.field !== "quiet" && <Notice tone="error">{error.text}</Notice>}
         <div className="row-gap notify-actions">
           <button type="submit" className="btn btn-primary" disabled={busy}>{channel ? t("notify.form.save") : t("notify.form.add")}</button>
           <button type="button" className="btn btn-quiet" onClick={onCancel}>{t("common.cancel")}</button>
@@ -448,7 +480,10 @@ function Sent() {
                 <tr key={d.id}>
                   <td data-label={t("notify.sent.when")} className="small" title={exact(d.created_at)}>{when(d.created_at)}</td>
                   <td data-label={t("notify.col.channel")}><div className="strong">{d.channel}</div></td>
-                  <td data-label={t("notify.sent.what")} className="small">{t.maybe(`notify.event.${d.event}`, d.event)}</td>
+                  <td data-label={t("notify.sent.what")} className="small">
+                    <div>{t.maybe(`notify.event.${d.event}`, d.event)}</div>
+                    {d.alert_kind && <div className="muted">{kindName(t, d.alert_kind)}</div>}
+                  </td>
                   <td data-label={t("notify.sent.status")}>
                     <span className={`chip ${STATUS_TONE[d.status]}`}>{t(`notify.status.${d.status}`)}</span>
                     {d.attempts > 1 && <div className="muted small">{t("notify.sent.attempts", { n: String(d.attempts) })}</div>}
@@ -469,5 +504,216 @@ function Sent() {
         {data?.next_before && <button type="button" className="btn btn-quiet" onClick={() => setBefore([...before, data.next_before!])}>{t("notify.sent.older")}</button>}
       </div>
     </>
+  );
+}
+
+// The browser's time zone: a channel's quiet window is kept in it (the server compares in that zone).
+export function browserZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
+
+// ------------------------------------------------------------------ Events (1.6.4 PR 2)
+type EventKind = { kind: string; group: string; severity: Severity; on: boolean; default_on: boolean; threshold: number | null;
+  threshold_default: number | null; threshold_range: [number, number] | null; unit: string | null; wait_seconds: number;
+  repeat_hours: number | null; resolve: boolean; extension: boolean; channels: number[] };
+type KindsResponse = { kinds: EventKind[]; channels: { id: number; name: string; kind: ChannelKind; enabled: boolean }[] };
+type Severity = "error" | "warning" | "info";
+export type Alert = { id: number; key: string; kind: string; scope: string; severity: Severity; state: "pending" | "firing" | "resolved";
+  facts: Record<string, unknown>; since_at: string; fired_at: string | null; resolved_at: string | null; last_sent_at: string | null;
+  muted_until: string | null; flapping: boolean; held: string | null; sent: string | null };
+type AlertsResponse = { alerts: Alert[]; evaluated_at: string | null; every_seconds: number; advisor_ms: number | null;
+  advisor_every_seconds: number; channels_on: number; mute_hours: number[] };
+
+const SEVERITY_TONE: Record<Severity, string> = { error: "chip-tone-bad", warning: "chip-tone-run", info: "chip-tone-wait" };
+const GROUP_ORDER = ["machines", "deployments", "budgets", "gateway", "setup", "notifications", "extensions"];
+
+// An event kind's name in the reader's language: an extension's kinds are its finding ids, named by the server.
+export function kindName(t: Translator, kind: string): string {
+  return t.maybe(`notify.eventKind.${kind}`, kind);
+}
+
+// What an alert is about, from its facts (names the server sent; a finding's title stays in English).
+export function alertSubject(t: Translator, a: Pick<Alert, "kind" | "facts">): string {
+  const f = a.facts;
+  const s = (k: string) => (f[k] === undefined || f[k] === null ? "" : String(f[k]));
+  switch (a.kind) {
+    case "gpu.temperature": return t("notify.subject.gpu", { machine: s("machine"), gpu: s("gpu"), celsius: s("celsius") });
+    case "budget.80": case "budget.100": return t("notify.subject.budget", { name: s("name"), percent: s("percent") });
+    case "provider.errors": return t("notify.subject.rate", { name: s("provider"), percent: s("percent") });
+    case "gateway.error_rate": return t("notify.subject.rate", { name: "/v1", percent: s("percent") });
+    case "notify.channel_failing": return s("channel");
+    default:
+      return s("deployment") || s("machine") || s("title") || a.kind;
+  }
+}
+
+function Events() {
+  const t = useT();
+  const alerts = useApi<AlertsResponse>("/notify/alerts");
+  const kinds = useApi<KindsResponse>("/notify/kinds");
+  const [msg, setMsg] = useState<Msg>(null);
+  const mute = async (a: Alert, hours: number) => {
+    setMsg(null);
+    try {
+      await api(`/notify/alerts/${a.id}/mute`, { method: "POST", body: { hours } });
+      setMsg({ tone: "ok", text: hours ? t("notify.alerts.muted", { what: alertSubject(t, a), hours: String(hours) })
+        : t("notify.alerts.unmuted", { what: alertSubject(t, a) }) });
+      alerts.reload();
+    } catch (e) {
+      setMsg({ tone: "error", text: errorText(e) });
+    }
+  };
+  const data = alerts.data;
+  return (
+    <>
+      {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
+      <section className="panel notify-alerts" aria-labelledby="notify-alerts-title">
+        <div className="row-gap notify-alerts-head">
+          <h2 id="notify-alerts-title">{t("notify.alerts.title")}</h2>
+          <button type="button" className="btn btn-quiet btn-small" onClick={alerts.reload}>{t("notify.sent.refresh")}</button>
+        </div>
+        {alerts.error && <Notice tone="error">{alerts.error}</Notice>}
+        {data && data.channels_on === 0 && <p className="muted">{t("notify.alerts.noChannel")}</p>}
+        {data && data.channels_on > 0 && (
+          <p className="muted small">{data.evaluated_at
+            ? t("notify.alerts.checked", { when: when(data.evaluated_at), seconds: String(data.every_seconds) })
+            : t("notify.alerts.notYet", { seconds: String(data.every_seconds) })}</p>
+        )}
+        {data && data.channels_on > 0 && data.alerts.length === 0 && <p className="muted">{t("notify.alerts.none")}</p>}
+        {data && data.alerts.length > 0 && (
+          <div className="table-wrap">
+            <table className="table notify-alerts-table">
+              <thead><tr><th>{t("notify.alerts.what")}</th><th>{t("notify.alerts.state")}</th><th>{t("notify.alerts.since")}</th>
+                <th>{t("notify.alerts.mute")}</th></tr></thead>
+              <tbody>
+                {data.alerts.map((a) => (
+                  <tr key={a.id}>
+                    <td data-label={t("notify.alerts.what")}>
+                      <div className="strong">{typeof a.facts.path === "string" && a.facts.path.startsWith("/")
+                        ? <Link to={a.facts.path}>{alertSubject(t, a)}</Link> : alertSubject(t, a)}</div>
+                      <div className="muted small">{kindName(t, a.kind)}</div>
+                    </td>
+                    <td data-label={t("notify.alerts.state")}>
+                      <div className="notify-state">
+                        <span className={`chip ${a.state === "firing" ? SEVERITY_TONE[a.severity] : "chip-tone-off"}`}>
+                          {t(`notify.alertState.${a.state}`)} · {t(`advisor.severity.${a.severity}`)}</span>
+                        {a.flapping && <span className="chip chip-tone-wait">{t("notify.alerts.flapping")}</span>}
+                        {a.held && <span className="chip chip-tone-wait" title={a.held}>{t("notify.alerts.held")}</span>}
+                      </div>
+                    </td>
+                    <td data-label={t("notify.alerts.since")} className="small" title={exact(a.since_at)}>{when(a.since_at)}</td>
+                    <td data-label={t("notify.alerts.mute")} className="small">
+                      {a.muted_until ? (
+                        <div className="notify-state">
+                          <span className="muted" title={exact(a.muted_until)}>{t("notify.alerts.mutedUntil", { when: exact(a.muted_until) })}</span>
+                          <button type="button" className="btn btn-quiet btn-small" onClick={() => void mute(a, 0)}>{t("notify.alerts.unmute")}</button>
+                        </div>
+                      ) : (
+                        <div className="row-gap notify-mute" role="group" aria-label={t("notify.alerts.muteAria", { what: alertSubject(t, a) })}>
+                          <IconBellOff size={14} aria-hidden="true" />
+                          {data.mute_hours.map((h) => (
+                            <button key={h} type="button" className="btn btn-quiet btn-small" onClick={() => void mute(a, h)}>
+                              {t("notify.alerts.hours", { n: String(h) })}</button>
+                          ))}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+      {kinds.error && <Notice tone="error">{kinds.error}</Notice>}
+      {kinds.data && <KindsTable data={kinds.data} onSaved={(_r, text) => { kinds.reload(); setMsg({ tone: "ok", text }); }}
+        onError={(text) => setMsg({ tone: "error", text })} />}
+    </>
+  );
+}
+
+function KindsTable({ data, onSaved, onError }: { data: KindsResponse; onSaved: (r: KindsResponse, text: string) => void;
+  onError: (text: string) => void }) {
+  const t = useT();
+  const groups = GROUP_ORDER.filter((g) => data.kinds.some((k) => k.group === g));
+  return (
+    <section className="panel notify-kinds" aria-labelledby="notify-kinds-title">
+      <h2 id="notify-kinds-title">{t("notify.kinds.title")}</h2>
+      <p className="muted small">{t("notify.kinds.lead")}</p>
+      {data.channels.length === 0 && <p className="muted">{t("notify.kinds.noChannels")}</p>}
+      {groups.map((g) => (
+        <div key={g} className="notify-kind-group">
+          <h3>{t.maybe(`notify.kindGroup.${g}`, g)}</h3>
+          <ul className="notify-kind-list">
+            {data.kinds.filter((k) => k.group === g).map((k) => (
+              // Keyed by what was saved: a saved change starts the row again from the server's answer.
+              <KindRow key={`${k.kind}:${k.on}:${k.threshold}:${k.channels.join(",")}`} k={k} channels={data.channels} onSaved={onSaved} onError={onError} />
+            ))}
+          </ul>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function KindRow({ k, channels, onSaved, onError }: { k: EventKind; channels: KindsResponse["channels"];
+  onSaved: (r: KindsResponse, text: string) => void; onError: (text: string) => void }) {
+  const t = useT();
+  const [on, setOn] = useState(k.on);
+  const [threshold, setThreshold] = useState(k.threshold === null ? "" : String(k.threshold));
+  const [picked, setPicked] = useState<number[]>(k.channels);
+  const [busy, setBusy] = useState(false);
+  const same = (a: number[], b: number[]) => a.length === b.length && a.every((x) => b.includes(x));
+  const dirty = on !== k.on || (k.threshold !== null && Number(threshold) !== k.threshold) || !same(picked, k.channels);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const body: Record<string, unknown> = { on, channels: picked };
+      if (k.threshold !== null) body.threshold = Number(threshold);
+      const r = await api<KindsResponse>(`/notify/kinds/${encodeURIComponent(k.kind)}`, { method: "PATCH", body });
+      onSaved(r, t("notify.kinds.saved", { kind: kindName(t, k.kind) }));
+    } catch (e) {
+      onError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const id = `kind-${k.kind.replace(/[^a-z0-9]/gi, "-")}`;
+  return (
+    <li className={`notify-kind${on ? "" : " row-off"}`}>
+      <div className="notify-kind-main">
+        <label className="check" htmlFor={`${id}-on`}>
+          <input id={`${id}-on`} type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} />
+          <span className="strong">{kindName(t, k.kind)}</span>
+        </label>
+        <span className={`chip ${SEVERITY_TONE[k.severity]}`}>{t(`advisor.severity.${k.severity}`)}</span>
+        <p className="muted small">{t.maybe(`notify.eventDesc.${k.kind}`, "")}{" "}
+          {k.repeat_hours && k.severity === "error" ? t("notify.kinds.repeats", { hours: String(k.repeat_hours) }) : ""}</p>
+      </div>
+      {k.threshold_range && (
+        <div className="field notify-threshold">
+          <label htmlFor={`${id}-threshold`}>{t.maybe(`notify.unit.${k.unit ?? "number"}`, t("notify.unit.number"))}</label>
+          <input id={`${id}-threshold`} type="number" min={k.threshold_range[0]} max={k.threshold_range[1]} step="1"
+            value={threshold} onChange={(e) => setThreshold(e.target.value)} />
+        </div>
+      )}
+      <fieldset className="notify-kind-channels">
+        <legend className="sr-only">{t("notify.kinds.channelsFor", { kind: kindName(t, k.kind) })}</legend>
+        {channels.map((c) => (
+          <label key={c.id} className={`check${c.enabled ? "" : " muted"}`}>
+            <input type="checkbox" checked={picked.includes(c.id)}
+              onChange={(e) => setPicked((p) => (e.target.checked ? [...p, c.id] : p.filter((x) => x !== c.id)))} />
+            <span>{c.name}</span>
+          </label>
+        ))}
+      </fieldset>
+      <div className="notify-kind-save">
+        <button type="button" className="btn btn-small" disabled={!dirty || busy} onClick={() => void save()}>{t("notify.form.save")}</button>
+      </div>
+    </li>
   );
 }

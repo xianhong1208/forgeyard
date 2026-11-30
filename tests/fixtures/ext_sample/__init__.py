@@ -10,7 +10,11 @@ placement check and the machine filter were given (1.6.2).
 
 Its background job (1.6.3) is an exporter in miniature: every JOB_SECONDS it reads the request log and the audit log
 after its cursors with the read helpers (while EXPORTING holds "on"), appends the events to EXPORTED, and stores a note in its own table (so a job's
-session is committed). Its retention floor keeps the request log's rows from FLOOR["requests"] up, when set."""
+session is committed). Its retention floor keeps the request log's rows from FLOOR["requests"] up, when set.
+
+Notifications (1.6.4): notify_defaults makes its finding "sample-licence" (found while LICENCE_ENDS is set) a kind of
+its own, on, repeated weekly, with templates in both languages; notify_route sends every alert to the channel named in
+ROUTE_TO instead (when set); notify_hold holds every alert while HOLD_UNTIL is in the future (a maintenance window)."""
 
 from __future__ import annotations
 
@@ -38,6 +42,15 @@ CURSORS: dict = {}                 # the job's cursors: "requests", "audit", and
 RUNS: list[int] = []               # one entry per run of the background job
 EXPORTING: set[str] = set()        # "on": the job reads and writes (other tests leave the database to themselves)
 FLOOR: dict[str, int] = {}         # the retention floor per stream (none when absent)
+LICENCE_ENDS: dict[str, str] = {}  # "date": the sample-licence finding is found, with that end date (1.6.4)
+ROUTE_TO: dict[str, str] = {}      # "channel": every alert goes to the channel of that name (1.6.4)
+HOLD_UNTIL: dict = {}              # "until": every alert is held until then (1.6.4)
+NOTIFY_DEFAULTS = {"sample-licence": {
+    "on": True, "severity": "warning", "repeat_hours": 168,
+    "templates": {"en": {"fire": "the sample licence ends on {ends}", "text": "Renew it.",
+                         "resolve": "the sample licence was renewed", "resolve_text": ""},
+                  "zh-TW": {"fire": "範例授權將於 {ends} 到期", "text": "請續約。", "resolve": "範例授權已續約",
+                            "resolve_text": ""}}}}
 
 router = APIRouter(prefix="/api/ext/sample", tags=["sample extension"])
 
@@ -82,6 +95,28 @@ def usage_observer(rows):
 def findings(ctx):
     yield Finding("sample-extension", "info", "The sample extension is loaded",
                   "It refuses what the tests tell it to.", "/start", scope="server")
+    if LICENCE_ENDS.get("date"):
+        yield Finding("sample-licence", "warning", "The sample licence ends soon", "Renew it.", "/start",
+                      scope="server", facts={"ends": LICENCE_ENDS["date"]})
+
+
+def notify_route(db, alert, channels):
+    if "notify_route" in RAISE:
+        raise RuntimeError("sample notification route is broken")
+    if not ROUTE_TO.get("channel"):
+        return channels
+    from sqlalchemy import select
+
+    from forgeyard.db import NotifyChannel
+
+    return list(db.scalars(select(NotifyChannel).where(NotifyChannel.name == ROUTE_TO["channel"])).all())
+
+
+def notify_hold(db, alert, now):
+    if "notify_hold" in RAISE:
+        raise RuntimeError("sample notification hold is broken")
+    until = HOLD_UNTIL.get("until")
+    return "sample maintenance window" if until is not None and now < until else None
 
 
 def switch_policy(db, deployment, recipe):
@@ -130,6 +165,9 @@ class SampleExtension:
         reg.switch_policy(switch_policy)
         reg.background(export_job, JOB_SECONDS)
         reg.retention_floor(retention_floor)
+        reg.notify_defaults(NOTIFY_DEFAULTS)
+        reg.notify_route(notify_route)
+        reg.notify_hold(notify_hold)
 
 
 def extension() -> SampleExtension:
@@ -140,5 +178,5 @@ def extension() -> SampleExtension:
 def reset() -> None:
     for s in (REFUSE_PLACEMENT, REFUSE_ADDING, HIDDEN, REFUSE_KEYS, RAISE, EXPORTING):
         s.clear()
-    for x in (OBSERVED, ASKED, FILTERED, EXTRA_FIELDS, EXPORTED, CURSORS, RUNS, FLOOR):
+    for x in (OBSERVED, ASKED, FILTERED, EXTRA_FIELDS, EXPORTED, CURSORS, RUNS, FLOOR, LICENCE_ENDS, ROUTE_TO, HOLD_UNTIL):
         x.clear()

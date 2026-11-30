@@ -1,0 +1,868 @@
+"""Alerts (1.6.4 PR 2, #191; FY-NTE-*): the event kinds and their decided defaults, the evaluator's states (pending,
+firing, resolved), the server-start grace, grouping within 30 s, repeats (errors every 24 h, warnings never),
+flapping, mute, quiet hours with a digest, messages in English and Traditional Chinese, the error-rate counters, the
+background Setup health run, the failing-channel finding, the kinds and alerts API, and the extension hooks
+(notify_defaults, notify_route, notify_hold, notify.enqueue). Every time is an injected clock: no test sleeps."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import select
+
+from forgeyard import extensions
+from forgeyard.config import get_settings
+from forgeyard.db import (AuditEvent, BudgetAlert, Node, NotifyAlert, NotifyChannel, NotifyDelivery,
+                          Workload, WorkloadEvent, new_session)
+from forgeyard.gateway import outcomes as counters_mod
+from forgeyard.notify import events, kinds, outbox, templates
+from forgeyard.gateway.outcomes import counters
+from tests.conftest import add_user, sign_in
+from tests.test_extensions import no_extension, sample  # noqa: F401  (the fixtures)
+from tests.notify_helpers import PD_KEY, FakeService, add_channel
+from tests.workload_helpers import make_node
+
+PW = "quiet-meadow-4821"
+T0 = datetime(2026, 11, 30, 2, 0, tzinfo=timezone.utc)      # 10:00 in Taipei
+
+
+REAL_ADVISOR = None
+
+
+@pytest.fixture(autouse=True)
+def quiet_loops(monkeypatch):
+    """The server's own loops stay asleep (tests call evaluate() and tick()), and Setup health finds nothing unless a
+    test says what it finds (a test server has findings of its own: no PUBLIC_URL, loopback addresses)."""
+    from forgeyard import advisor
+
+    global REAL_ADVISOR
+    REAL_ADVISOR = REAL_ADVISOR or advisor.run
+    monkeypatch.setattr(outbox, "TICK_SECONDS", 3600.0)
+    monkeypatch.setattr(outbox, "PRUNE_FIRST", 3600.0)
+    monkeypatch.setattr(advisor, "run", lambda db, settings, **kw: [])
+    yield
+
+
+@pytest.fixture()
+def private_ok(monkeypatch):
+    monkeypatch.setenv("PROVIDER_ALLOW_PRIVATE_HOSTS", "true")
+    get_settings.cache_clear()
+
+
+@pytest.fixture()
+def slack(private_ok):
+    s = FakeService("slack")
+    yield s
+    s.close()
+
+
+@pytest.fixture()
+def pd(private_ok):
+    s = FakeService("pagerduty")
+    yield s
+    s.close()
+
+
+def slack_channel(c, s: FakeService, name: str = "ops", **extra) -> dict:
+    from tests.notify_helpers import HOOK_TOKEN
+
+    return add_channel(c, "slack", name=name, secret={"url": f"{s.base}/services/T000/B000/{HOOK_TOKEN}"}, **extra)
+
+
+def pd_channel(c, s: FakeService, name: str = "pager") -> dict:
+    return add_channel(c, "pagerduty", name=name, config={"api_url": f"{s.base}/v2/enqueue"},
+                       secret={"routing_key": PD_KEY})
+
+
+def started(at: datetime) -> None:
+    """The server started at `at` (its grace ends 3 minutes later)."""
+    events.server_started(at)
+
+
+def ev(now: datetime) -> dict:
+    return events.evaluate(now)
+
+
+def send(now: datetime) -> int:
+    return asyncio.run(outbox.tick(now))
+
+
+def texts(s: FakeService) -> list[str]:
+    return [e["json"]["text"] for e in s.seen if e.get("json")]
+
+
+def alerts() -> dict[str, NotifyAlert]:
+    db = new_session()
+    try:
+        out = {a.key: a for a in db.scalars(select(NotifyAlert)).all()}
+        for a in out.values():
+            db.expunge(a)
+        return out
+    finally:
+        db.close()
+
+
+def deliveries() -> list[NotifyDelivery]:
+    db = new_session()
+    try:
+        out = list(db.scalars(select(NotifyDelivery).order_by(NotifyDelivery.id)).all())
+        for d in out:
+            db.expunge(d)
+        return out
+    finally:
+        db.close()
+
+
+def set_node(node_id: int, **fields) -> None:
+    db = new_session()
+    try:
+        n = db.get(Node, node_id)
+        for k, v in fields.items():
+            setattr(n, k, v)
+        db.commit()
+    finally:
+        db.close()
+
+
+def offline(node_id: int, since: datetime) -> None:
+    set_node(node_id, status="offline", last_heartbeat_at=since)
+
+
+def online(node_id: int, at: datetime) -> None:
+    set_node(node_id, status="online", last_heartbeat_at=at)
+
+
+def set_temp(node_id: int, index: int, celsius: int) -> None:
+    from forgeyard.db import Accelerator
+
+    db = new_session()
+    try:
+        a = db.scalar(select(Accelerator).where(Accelerator.node_id == node_id, Accelerator.index == index,
+                                                Accelerator.vendor != "cpu"))
+        a.temperature = celsius
+        db.commit()
+    finally:
+        db.close()
+
+
+def audit_actions() -> list[str]:
+    db = new_session()
+    try:
+        return [a.action for a in db.scalars(select(AuditEvent).where(AuditEvent.action.like("notify.%"))).all()]
+    finally:
+        db.close()
+
+
+# ------------------------------------------------------------------ the catalog
+def test_fy_nte_001_the_decided_defaults():
+    """FY-NTE-001: the kinds and their defaults as decided on #191 (2026-11-30): on for machine offline (2 min), GPU
+    lost or changed, temperature, failing deployments, cannot place, cache full, budgets at 80/100 %, provider errors,
+    the gateway's error rate, Setup health errors and a failing channel; off for outdated agents, slow wakes and
+    warnings. Errors repeat every 24 h; budgets never repeat and resolve silently."""
+    k = kinds.catalog()
+    on = {n for n, x in k.items() if x.on}
+    assert on == {"machine.offline", "machine.gpu_lost", "machine.gpus_changed", "gpu.temperature",
+                  "deployment.failing", "deployment.cannot_place", "cache.full", "budget.80", "budget.100",
+                  "provider.errors", "gateway.error_rate", "setup.error", "notify.channel_failing"}
+    assert set(k) - on == {"machine.agent_outdated", "deployment.slow_wake", "setup.warning"}
+    assert k["machine.offline"].wait == 120 and k["gpu.temperature"].wait == 300
+    assert k["gpu.temperature"].threshold.default == 90
+    assert k["machine.offline"].repeat == 24 * 3600
+    assert k["budget.80"].repeat is None and k["budget.100"].repeat is None
+    assert not k["budget.80"].resolve and not k["budget.100"].resolve
+    assert events.GROUP_WAIT == timedelta(seconds=30) and events.GRACE == timedelta(minutes=3)
+    assert (events.FLAP_CHANGES, events.FLAP_WINDOW, events.FLAP_STABLE) == (4, timedelta(hours=1),
+                                                                            timedelta(minutes=15))
+    assert events.MUTE_HOURS == (1, 8, 24) and events.TICK_SECONDS == 3600.0  # (conftest; 15 s in the server)
+
+
+def test_fy_nte_002_templates_in_both_languages():
+    """FY-NTE-002: every built-in kind has the same template keys in English and Traditional Chinese, each renders a
+    title and a resolved title in both with its sample facts and nothing left unfilled, and the Chinese uses Taiwan
+    words (none of the mainland terms of the console's glossary)."""
+    mainland = ("默認", "信息", "視頻", "網絡", "服務器", "數據", "內存", "軟件", "用戶", "支持", "運行", "配置", "登錄",
+                "創建", "緩存", "加載", "日誌", "線程", "端口", "實時", "文本", "顯卡", "兼容", "並發", "批量", "隊列",
+                "質量", "您")
+    from types import SimpleNamespace
+
+    for name in kinds.catalog():
+        assert name in templates.TEMPLATES, name
+        en, zh = templates.TEMPLATES[name]["en"], templates.TEMPLATES[name]["zh-TW"]
+        assert set(en) == set(zh), name
+        assert name in templates.LABELS["en"] and name in templates.LABELS["zh-TW"]
+        for lang in ("en", "zh-TW"):
+            for state in ("firing", "resolved"):
+                a = SimpleNamespace(id=1, kind=name, scope="x", severity="warning", state=state,
+                                    facts={**templates.sample_facts(name), "_": {"sent": "fire"}}, since_at=T0,
+                                    fired_at=T0, resolved_at=T0 + timedelta(minutes=14))
+                title, text = templates.lines(a, "resolve" if state == "resolved" else "fire", lang,
+                                              T0 + timedelta(minutes=3))
+                assert title and "{" not in title + text and "?" not in title, (name, lang, title, text)
+                if lang == "zh-TW":
+                    assert not any(w in title + text for w in mainland), (name, title, text)
+    for lang in ("en", "zh-TW"):
+        for table in (templates.PREFIX, templates.DIGEST, templates.GROUP, templates.FLAPPING, templates.REPEAT):
+            assert lang in table
+
+
+# ------------------------------------------------------------------ nothing without a channel
+def test_fy_nte_003_nothing_is_worked_out_without_a_channel(owner):
+    """FY-NTE-003: with no channel (or only one turned off) an evaluation works nothing out: no alert row, no Setup
+    health run, and the gateway's counters do not count."""
+    started(T0 - timedelta(hours=1))
+    node = make_node("gpu-01")
+    offline(node, T0 - timedelta(hours=1))
+    assert ev(T0) == {"channels": 0}
+    assert alerts() == {} and events.findings.at is None
+    counters.note("local", 500)
+    assert counters.window() == {}
+    add_channel(owner, "slack", name="off", enabled=False, secret={"url": "https://hooks.slack.com/services/a/b/c"})
+    assert ev(T0) == {"channels": 0} and alerts() == {}
+
+
+# ------------------------------------------------------------------ machine offline, grace, resolve, restart
+def test_fy_nte_004_machine_offline_fires_resolves_and_survives_a_restart(owner, slack):
+    """FY-NTE-004: a machine offline is pending for 2 minutes, then fires (one message after the 30 s grouping wait),
+    resolves when it is back with how long it was away, and a server restart neither sends it again nor loses it."""
+    started(T0 - timedelta(hours=1))
+    slack_channel(owner, slack)
+    node = make_node("gpu-01")
+    offline(node, T0)
+    ev(T0 + timedelta(seconds=30))
+    assert alerts()["machine.offline@machine:%d" % node].state == "pending"
+    ev(T0 + timedelta(seconds=119))
+    assert alerts()["machine.offline@machine:%d" % node].state == "pending"
+    ev(T0 + timedelta(seconds=121))
+    a = alerts()["machine.offline@machine:%d" % node]
+    assert a.state == "firing" and a.severity == "warning"    # no replicas there
+    assert send(T0 + timedelta(seconds=140)) == 0              # the grouping wait
+    assert send(T0 + timedelta(seconds=152)) == 1
+    assert texts(slack)[-1].startswith("*[Forgeyard] FIRING: machine gpu-01 is offline*\nNo heartbeat for 2 min.")
+    # A restart: the state is in the table; nothing is sent again.
+    started(T0 + timedelta(minutes=5))
+    ev(T0 + timedelta(minutes=6))
+    assert len([d for d in deliveries() if d.event == "fire"]) == 1
+    online(node, T0 + timedelta(minutes=16))
+    ev(T0 + timedelta(minutes=16))
+    a = alerts()["machine.offline@machine:%d" % node]
+    assert a.state == "resolved"
+    send(T0 + timedelta(minutes=17))
+    assert "*[Forgeyard] RESOLVED: machine gpu-01 is back online*\nIt was offline for 16 min." in texts(slack)[-1]
+
+
+def test_fy_nte_005_server_start_grace(owner, slack):
+    """FY-NTE-005: right after a server start every machine is offline until its agent reconnects: no machine's wait
+    counts from before start + 3 minutes, so one that comes back in time sends nothing, and one that never does
+    fires 5 minutes after the start."""
+    start = T0
+    started(start)
+    slack_channel(owner, slack)
+    back, gone = make_node("back-soon"), make_node("gone")
+    for n in (back, gone):
+        offline(n, start - timedelta(hours=2))      # its last heartbeat: before the server stopped
+    ev(start + timedelta(minutes=1))
+    assert {a.state for a in alerts().values()} == {"pending"}
+    online(back, start + timedelta(minutes=1, seconds=30))
+    ev(start + timedelta(minutes=4, seconds=59))
+    assert alerts()[f"machine.offline@machine:{gone}"].state == "pending"
+    assert f"machine.offline@machine:{back}" not in alerts()
+    ev(start + timedelta(minutes=5, seconds=1))
+    assert alerts()[f"machine.offline@machine:{gone}"].state == "firing"
+    send(start + timedelta(minutes=6))
+    assert len(texts(slack)) == 1 and "gone" in texts(slack)[0]
+
+
+def test_fy_nte_006_grouping_within_30_seconds(owner, slack, pd):
+    """FY-NTE-006: three machines that go offline together are one message on a chat channel ("FIRING (3)"), but
+    three PagerDuty events (one incident per alert, each with its own dedup key)."""
+    started(T0 - timedelta(hours=1))
+    slack_channel(owner, slack)
+    pd_channel(owner, pd)
+    ids = [make_node(n) for n in ("a-01", "a-02", "a-03")]
+    for n in ids:
+        offline(n, T0)
+    ev(T0 + timedelta(minutes=2, seconds=5))
+    assert send(T0 + timedelta(minutes=2, seconds=6)) == 3     # PagerDuty at once, each alone
+    assert send(T0 + timedelta(minutes=2, seconds=36)) == 1    # Slack: one message for the three
+    assert len(slack.seen) == 1
+    text = texts(slack)[0]
+    assert text.startswith("*[Forgeyard] FIRING (3): Machine offline*")
+    assert all(f"- machine {n} is offline" in text for n in ("a-01", "a-02", "a-03"))
+    keys = {e["json"]["dedup_key"] for e in pd.seen}
+    assert len(pd.seen) == 3 and len(keys) == 3
+    assert {r.status for r in deliveries()} == {"sent"}
+
+
+def test_fy_nte_007_errors_repeat_every_24_hours_warnings_never(owner, slack, monkeypatch):
+    """FY-NTE-007: a firing error (a machine offline with replicas) is sent again 24 hours after it was last sent; a
+    warning (one without) never is."""
+    from forgeyard.workloads import placement
+
+    started(T0 - timedelta(hours=1))
+    slack_channel(owner, slack)
+    err, warn = make_node("busy"), make_node("idle")
+    held = {err}
+    real = placement.holding
+
+    def holding(db, node_id):
+        if node_id in held:
+            return [type("R", (), {"workload": type("W", (), {"name": "chat-small"})()})()]
+        return real(db, node_id)
+
+    monkeypatch.setattr(placement, "holding", holding)
+    offline(err, T0)
+    ev(T0 + timedelta(minutes=3))
+    offline(warn, T0 + timedelta(minutes=3))
+    ev(T0 + timedelta(minutes=6))
+    a = alerts()
+    assert a[f"machine.offline@machine:{err}"].severity == "error"
+    assert a[f"machine.offline@machine:{warn}"].severity == "warning"
+    send(T0 + timedelta(minutes=4))
+    assert "Replicas of chat-small are placed there." in texts(slack)[0]
+    ev(T0 + timedelta(hours=24, minutes=2))
+    assert not [d for d in deliveries() if d.event == "repeat"]
+    ev(T0 + timedelta(hours=24, minutes=3, seconds=1))
+    rep = [d for d in deliveries() if d.event == "repeat"]
+    assert len(rep) == 1 and rep[0].alert_id == a[f"machine.offline@machine:{err}"].id
+    send(T0 + timedelta(hours=24, minutes=4))
+    assert texts(slack)[-1].startswith("*[Forgeyard] STILL FIRING: machine busy is offline*")
+    assert "Still firing after 1 d." in texts(slack)[-1]
+    ev(T0 + timedelta(hours=72))
+    assert len([d for d in deliveries() if d.event == "repeat" and d.alert_id == a[f"machine.offline@machine:{warn}"].id]) == 0
+
+
+def test_fy_nte_008_flapping_is_held_until_stable(owner, slack):
+    """FY-NTE-008: an alert that fired and resolved 4 times in an hour sends one FLAPPING message, then nothing while
+    it keeps changing, and where it stands once it has stayed the same for 15 minutes."""
+    started(T0 - timedelta(hours=1))
+    slack_channel(owner, slack)
+    node = make_node("flappy")
+    t = T0
+    for _ in range(2):
+        offline(node, t)
+        ev(t + timedelta(minutes=2, seconds=1))                 # fires
+        online(node, t + timedelta(minutes=3))
+        ev(t + timedelta(minutes=3))                            # resolves
+        t += timedelta(minutes=4)
+    events_sent = [d.event for d in deliveries()]
+    assert events_sent.count("flapping") == 1 and events_sent[:3] == ["fire", "resolve", "fire"]
+    assert alerts()[f"machine.offline@machine:{node}"].flaps == 4
+    offline(node, t)
+    ev(t + timedelta(minutes=2, seconds=1))                     # fires again: still flapping, nothing sent
+    assert [d.event for d in deliveries()].count("fire") == 2
+    ev(t + timedelta(minutes=10))
+    assert len(deliveries()) == 4
+    ev(t + timedelta(minutes=17, seconds=2))                    # stable (firing) for 15 minutes: sent where it stands
+    assert [d.event for d in deliveries()][-1] == "fire" and len(deliveries()) == 5
+    send(t + timedelta(minutes=18))
+    assert any(x.startswith("*[Forgeyard] FLAPPING: machine flappy is offline*") for x in texts(slack))
+    assert "changed state 4 times in the last hour" in "\n".join(texts(slack))
+
+
+def test_fy_nte_009_mute(owner, slack):
+    """FY-NTE-009: muting an alert (1, 8 or 24 h; admins only; audited) sends nothing about it while muted; a resolved
+    message still goes for a fire the channels heard; one never heard of and still firing when the mute ends is sent
+    then."""
+    started(T0 - timedelta(hours=1))
+    slack_channel(owner, slack)
+    a_node, b_node = make_node("m-a"), make_node("m-b")
+    offline(a_node, T0)
+    ev(T0 + timedelta(minutes=1))
+    pending = alerts()[f"machine.offline@machine:{a_node}"]
+    add_user(owner, "ops", role="operator", password=PW)
+    op = sign_in(owner, "ops", PW)
+    assert op.post(f"/api/notify/alerts/{pending.id}/mute", json={"hours": 1}).status_code == 403
+    r = owner.post(f"/api/notify/alerts/{pending.id}/mute", json={"hours": 2})
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "bad_hours"
+    assert owner.post("/api/notify/alerts/999/mute", json={"hours": 1}).status_code == 404
+    db = new_session()
+    try:
+        a = db.get(NotifyAlert, pending.id)
+        events.mute(db, a, 1, T0 + timedelta(minutes=1))        # as the API does, at the injected time
+        db.commit()
+    finally:
+        db.close()
+    r = owner.post(f"/api/notify/alerts/{pending.id}/mute", json={"hours": 8})
+    assert r.status_code == 200 and "notify.alert_muted" in audit_actions()
+    db = new_session()
+    try:
+        db.get(NotifyAlert, pending.id).muted_until = T0 + timedelta(hours=1, minutes=1)
+        db.commit()
+    finally:
+        db.close()
+    ev(T0 + timedelta(minutes=3))
+    assert alerts()[f"machine.offline@machine:{a_node}"].state == "firing" and deliveries() == []
+    ev(T0 + timedelta(hours=1, minutes=2))                     # the mute is over, still firing: sent now
+    assert [d.event for d in deliveries()] == ["fire"]
+    # b: heard firing, then muted, then resolved: the resolve still goes.
+    offline(b_node, T0 + timedelta(hours=2))
+    ev(T0 + timedelta(hours=2, minutes=3))
+    b = alerts()[f"machine.offline@machine:{b_node}"]
+    owner.post(f"/api/notify/alerts/{b.id}/mute", json={"hours": 24})
+    online(b_node, T0 + timedelta(hours=2, minutes=5))
+    ev(T0 + timedelta(hours=2, minutes=5))
+    assert [d.event for d in deliveries() if d.alert_id == b.id] == ["fire", "resolve"]
+
+
+def test_fy_nte_010_quiet_hours_hold_warnings_for_a_digest(owner, slack):
+    """FY-NTE-010: in a channel's daily quiet window (its own time zone) a warning waits for the window's end and goes
+    in one summary with where each alert stands then; an error goes at once."""
+    started(T0 - timedelta(hours=1))
+    # 10:00 Taipei is T0; quiet 09:00-11:00 there.
+    slack_channel(owner, slack, quiet={"start": "09:00", "end": "11:00", "tz": "Asia/Taipei"})
+    w1, w2 = make_node("w-01"), make_node("w-02")
+    offline(w1, T0)
+    offline(w2, T0 + timedelta(minutes=5))
+    ev(T0 + timedelta(minutes=2, seconds=1))
+    ev(T0 + timedelta(minutes=7, seconds=1))
+    online(w1, T0 + timedelta(minutes=20))
+    ev(T0 + timedelta(minutes=20))                             # w1 resolved during the quiet hours
+    rows = deliveries()
+    assert {r.event for r in rows} == {"digest"}
+    assert {r.next_at.replace(tzinfo=timezone.utc) for r in rows} == {T0 + timedelta(hours=1)}
+    assert send(T0 + timedelta(minutes=59)) == 0
+    assert send(T0 + timedelta(hours=1)) == 1
+    text = texts(slack)[0]
+    assert text.startswith("*[Forgeyard] Quiet hours summary: 2 alerts*")
+    assert "- resolved: machine w-01 is back online" in text and "- still firing: machine w-02 is offline" in text
+    # An error goes at once, quiet or not.
+    db = new_session()
+    try:
+        db.add(BudgetAlert(scope="key", scope_id=1, month="2026-12", threshold=100, spent_micros=50_200_000,
+                           budget_micros=50_000_000, at=T0 + timedelta(hours=25)))
+        db.commit()
+    finally:
+        db.close()
+    ev(T0 + timedelta(hours=25))       # 11:00 Taipei the next day: in the quiet window again
+    assert [d.event for d in deliveries()][-1] == "fire"
+
+
+def test_fy_nte_011_a_channel_in_traditional_chinese(owner, slack):
+    """FY-NTE-011: a channel set to Traditional Chinese gets its messages in it, budgets included."""
+    started(T0 - timedelta(hours=1))
+    slack_channel(owner, slack, language="zh-TW")
+    node = make_node("gpu-01")
+    offline(node, T0)
+    db = new_session()
+    try:
+        db.add(BudgetAlert(scope="team", scope_id=99, month=T0.strftime("%Y-%m"), threshold=80, spent_micros=41_000_000,
+                           budget_micros=50_000_000, at=T0))
+        db.commit()
+    finally:
+        db.close()
+    ev(T0 + timedelta(minutes=2, seconds=1))
+    send(T0 + timedelta(minutes=3))
+    joined = "\n".join(texts(slack))
+    assert "*[Forgeyard] 警示：機器 gpu-01 已離線*\n已經 3 分鐘沒有收到它的心跳。" in joined
+    assert "[Forgeyard] 警示：團隊 #99 已用掉 2026-11 預算的 82%" in joined
+    assert "已花費 US$41.00，預算為 US$50.00。" in joined
+
+
+# ------------------------------------------------------------------ the other sources
+def test_fy_nte_012_budgets_fire_once_and_end_with_the_month(owner, slack):
+    """FY-NTE-012: a budget crossing 80 % (a budget_alerts row this month) fires budget.80 with its numbers; nothing
+    repeats; when the month ends it resolves with no message."""
+    started(T0 - timedelta(hours=1))
+    slack_channel(owner, slack)
+    from tests.conftest import OWNER  # noqa: F401
+
+    assert owner.post("/api/keys", json={"name": "ci-bot"}).status_code == 201
+    from forgeyard.db import ApiKey
+
+    db = new_session()
+    try:
+        key_id = db.scalar(select(ApiKey.id).where(ApiKey.name == "ci-bot"))
+    finally:
+        db.close()
+    db = new_session()
+    try:
+        db.add(BudgetAlert(scope="key", scope_id=key_id, month="2026-11", threshold=80,
+                           spent_micros=41_000_000, budget_micros=50_000_000, at=T0))
+        db.commit()
+    finally:
+        db.close()
+    ev(T0)
+    send(T0 + timedelta(seconds=31))
+    assert texts(slack)[0].startswith("*[Forgeyard] FIRING: the key ci-bot used 82% of its budget for 2026-11*\n"
+                                      "US$41.00 spent of US$50.00.")
+    ev(T0 + timedelta(days=2))
+    ev(datetime(2026, 12, 1, 0, 1, tzinfo=timezone.utc))
+    assert alerts()[f"budget.80@key:{key_id}"].state == "resolved"
+    send(datetime(2026, 12, 1, 0, 2, tzinfo=timezone.utc))
+    assert len(slack.seen) == 1
+
+
+def test_fy_nte_013_gpu_temperature_with_a_gap(owner, slack):
+    """FY-NTE-013: a GPU at 90 °C or more for 5 minutes fires; between 85 and 90 it neither fires (a pending alert
+    ends) nor resolves (a firing one stays); below 85 for 5 minutes it resolves. The threshold can be changed."""
+    started(T0 - timedelta(hours=1))
+    slack_channel(owner, slack)
+    node = make_node("hot")
+    key = f"gpu.temperature@gpu:{node}:2"
+    set_temp(node, 2, 91)
+    for m in (0, 1, 2, 3, 4):
+        online(node, T0 + timedelta(minutes=m))
+        ev(T0 + timedelta(minutes=m))
+    assert alerts()[key].state == "pending"
+    online(node, T0 + timedelta(minutes=5, seconds=1))
+    ev(T0 + timedelta(minutes=5, seconds=1))
+    assert alerts()[key].state == "firing"
+    set_temp(node, 2, 87)
+    online(node, T0 + timedelta(minutes=20))
+    ev(T0 + timedelta(minutes=20))
+    assert alerts()[key].state == "firing"
+    set_temp(node, 2, 80)
+    online(node, T0 + timedelta(minutes=21))
+    ev(T0 + timedelta(minutes=21))
+    online(node, T0 + timedelta(minutes=26))
+    ev(T0 + timedelta(minutes=26))
+    assert alerts()[key].state == "resolved"
+    send(T0 + timedelta(minutes=27))
+    assert "GPU #2 on hot is at 91 °C" in texts(slack)[0] and "below 85 °C again" in texts(slack)[-1]
+    r = owner.patch("/api/notify/kinds/gpu.temperature", json={"threshold": 200})
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "bad_threshold"
+    r = owner.patch("/api/notify/kinds/gpu.temperature", json={"threshold": 80})
+    assert r.status_code == 200
+    online(node, T0 + timedelta(minutes=30))
+    ev(T0 + timedelta(minutes=30))
+    assert alerts()[key].state == "pending"
+
+
+def _deployment(owner) -> tuple[int, str]:
+    from tests.test_deploy_edit import CPU_BODY
+    from tests.test_scheduler import deploy, seed_catalog
+
+    from tests.test_scheduler import MODELS
+
+    seed_catalog()
+    make_node("cpu-box", features=MODELS)
+    d = deploy(owner, "chat-small", **CPU_BODY)
+    return d["deployment"]["id"], d["deployment"]["workload"]["name"] if "workload" in d["deployment"] else "chat-small"
+
+
+def _replica(name: str, **fields) -> None:
+    db = new_session()
+    try:
+        w = db.scalar(select(Workload).where(Workload.name == name))
+        for r in w.replicas:
+            for k, v in fields.items():
+                setattr(r, k, v)
+        db.commit()
+    finally:
+        db.close()
+
+
+def _event(name: str, kind: str, message: str, at: datetime) -> None:
+    db = new_session()
+    try:
+        w = db.scalar(select(Workload).where(Workload.name == name))
+        db.add(WorkloadEvent(workload_id=w.id, kind=kind, message=message, at=at, replica=0))
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_fy_nte_014_a_deployment_that_keeps_failing(owner, slack):
+    """FY-NTE-014: a replica in back-off with 3 restarts in 15 minutes fires deployment.failing (an error, with the
+    last reason); while its replicas are not all healthy it does not resolve; healthy for 5 minutes, it does."""
+    started(T0 - timedelta(hours=1))
+    slack_channel(owner, slack)
+    dep_id, wname = _deployment(owner)
+    _replica(wname, state="backoff", reason="exited with code 1")
+    for i in range(2):
+        _event(wname, "state", f"Replica 0 on cpu-box: backoff — exited with code 1 ({i})", T0 - timedelta(minutes=5))
+    ev(T0)
+    assert f"deployment.failing@deployment:{dep_id}" not in alerts()
+    _event(wname, "state", "Replica 0 on cpu-box: backoff — exited with code 1", T0)
+    ev(T0 + timedelta(seconds=15))
+    a = alerts()[f"deployment.failing@deployment:{dep_id}"]
+    assert a.state == "firing" and a.severity == "error"
+    _replica(wname, state="starting", reason=None)
+    ev(T0 + timedelta(minutes=30))
+    assert alerts()[f"deployment.failing@deployment:{dep_id}"].state == "firing"
+    _replica(wname, state="healthy")
+    ev(T0 + timedelta(minutes=31))
+    ev(T0 + timedelta(minutes=36, seconds=1))
+    assert alerts()[f"deployment.failing@deployment:{dep_id}"].state == "resolved"
+    send(T0 + timedelta(minutes=37))
+    joined = "\n".join(texts(slack))
+    assert "deployment chat-small keeps failing" in joined and "3 restarts in the last 15 minutes." in joined
+    assert "Last reason: exited with code 1" in joined and "deployment chat-small is running again" in joined
+
+
+def test_fy_nte_015_error_rates_from_the_gateway_counters(owner, slack, monkeypatch):
+    """FY-NTE-015: /v1 answers counted in memory while a channel is on: 50 or more in 5 minutes with 10 % or more
+    5xx fires gateway.error_rate; a provider's 20 with 20 % fires provider.errors; fewer requests never do; under the
+    clear rate for 10 minutes they resolve."""
+    started(T0 - timedelta(hours=1))
+    slack_channel(owner, slack)
+    ev(T0)
+    assert counters.active
+    clock = [1000.0]
+    monkeypatch.setattr(counters_mod.time, "monotonic", lambda: clock[0])
+    for i in range(45):
+        counters.note("local", 503 if i < 10 else 200)
+    ev(T0 + timedelta(seconds=15))
+    assert "gateway.error_rate@server" not in alerts()           # 45 < 50
+    for i in range(10):
+        counters.note("local", 200)
+    ev(T0 + timedelta(seconds=30))
+    a = alerts()["gateway.error_rate@server"]
+    assert a.state == "firing" and a.facts["percent"] == 18 and a.facts["total"] == 55
+    clock[0] += 400                                              # the window moved on: no request is an error
+    ev(T0 + timedelta(minutes=1))
+    ev(T0 + timedelta(minutes=11, seconds=1))
+    assert alerts()["gateway.error_rate@server"].state == "resolved"
+    send(T0 + timedelta(minutes=12))
+    assert "18% of /v1 requests failed" in texts(slack)[0] and "/v1 errors are back to normal" in texts(slack)[-1]
+
+
+def test_fy_nte_016_setup_health_findings_in_the_background(owner, slack, monkeypatch):
+    """FY-NTE-016: Setup health runs in the background while a channel is on, at most every ADVISOR_SECONDS; an error
+    finding no kind covers is setup.error (one alert per finding); a warning is setup.warning, off by default; a
+    finding a kind covers (a full model cache) is that kind, not also setup.*."""
+    from forgeyard import advisor
+
+    started(T0 - timedelta(hours=1))
+    slack_channel(owner, slack)
+    node = make_node("disk")
+    runs = []
+    F = advisor.Finding
+
+    def fake_run(db, settings, *, now=None, **kw):
+        runs.append(now)
+        return [F("provider-no-key", "error", "OpenAI has no API key", "Add one.", "/cloud", scope="provider:1"),
+                F("public-url-unset", "warning", "PUBLIC_URL is not set", "Set it.", "/start"),
+                F("model-cache-full", "warning", "The model cache on disk is nearly full", "…", "/machines",
+                  scope=f"machine:{node}")]
+
+    monkeypatch.setattr(advisor, "run", fake_run)
+    set_node(node, model_cache={"free_bytes": 5 * 1024**3, "total_bytes": 100 * 1024**3})
+    ev(T0)
+    ev(T0 + timedelta(seconds=events.ADVISOR_SECONDS - 1))
+    assert len(runs) == 1
+    ev(T0 + timedelta(seconds=events.ADVISOR_SECONDS))
+    assert len(runs) == 2
+    keys = set(alerts())
+    assert keys == {"setup.error@provider-no-key@provider:1", f"cache.full@machine:{node}"}
+    send(T0 + timedelta(seconds=events.ADVISOR_SECONDS + 31))
+    joined = "\n".join(texts(slack))
+    assert "OpenAI has no API key" in joined and "5.0 GiB of 100.0 GiB free" in joined
+
+
+def test_fy_nte_017_a_failing_channel(owner, slack, pd):
+    """FY-NTE-017: a channel whose alert messages have failed for an hour is a Setup health warning (with a link to
+    Notifications) and a notify.channel_failing alert sent to the other channels only; it resolves when a message
+    goes through."""
+    from forgeyard import advisor
+
+    started(T0 - timedelta(hours=1))
+    s = slack_channel(owner, slack)
+    pd_channel(owner, pd)
+    node = make_node("x-01")
+    offline(node, T0)
+    ev(T0 + timedelta(minutes=2, seconds=1))
+    slack.script = [(500, "boom", {})] * 20
+    send(T0 + timedelta(minutes=3))
+    assert [d.status for d in deliveries() if d.channel_id == s["id"]] == ["failed"]
+    ev(T0 + timedelta(minutes=50))
+    assert "notify.channel_failing@channel:%d" % s["id"] not in alerts()
+    db = new_session()
+    try:
+        ctx = advisor.Context(db, get_settings(), now=T0 + timedelta(hours=1, minutes=3))
+        found = list(advisor.notify_channel_failing(ctx))
+    finally:
+        db.close()
+    assert len(found) == 1 and found[0].fix_url == "/notifications" and found[0].scope == f"channel:{s['id']}"
+    ev(T0 + timedelta(hours=1, minutes=3))
+    a = alerts()["notify.channel_failing@channel:%d" % s["id"]]
+    assert a.state == "firing"
+    to = {d.channel_id for d in deliveries() if d.alert_id == a.id}
+    assert s["id"] not in to and len(to) == 1
+    slack.script = []
+    send(T0 + timedelta(hours=2))
+    ev(T0 + timedelta(hours=2, minutes=1))
+    assert alerts()["notify.channel_failing@channel:%d" % s["id"]].state == "resolved"
+
+
+# ------------------------------------------------------------------ the API
+def test_fy_nte_018_the_kinds_api(owner, slack):
+    """FY-NTE-018: admins see every kind with its setting and channels; changing on/off, the threshold or the
+    channels is audited; a kind turned off ends its alerts silently; operators get 403; unknown kinds 404."""
+    started(T0 - timedelta(hours=1))
+    a = slack_channel(owner, slack)
+    b = slack_channel(owner, slack, name="second", kinds=["budget.80"])
+    r = owner.get("/api/notify/kinds")
+    assert r.status_code == 200
+    by = {k["kind"]: k for k in r.json()["kinds"]}
+    assert by["machine.offline"]["channels"] == [a["id"]] and by["budget.80"]["channels"] == sorted([a["id"], b["id"]])
+    assert by["gpu.temperature"]["threshold"] == 90 and by["setup.warning"]["on"] is False
+    add_user(owner, "ops", role="operator", password=PW)
+    op = sign_in(owner, "ops", PW)
+    assert op.get("/api/notify/kinds").status_code == 403
+    assert op.patch("/api/notify/kinds/machine.offline", json={"on": False}).status_code == 403
+    assert owner.patch("/api/notify/kinds/nope", json={"on": False}).status_code == 404
+    r = owner.patch("/api/notify/kinds/machine.offline", json={"channels": [b["id"]]})
+    by = {k["kind"]: k for k in r.json()["kinds"]}
+    assert by["machine.offline"]["channels"] == [b["id"]]
+    assert by["budget.80"]["channels"] == sorted([a["id"], b["id"]])
+    r = owner.patch("/api/notify/kinds/machine.offline", json={"channels": [123]})
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "bad_channel"
+    node = make_node("gone")
+    offline(node, T0)
+    ev(T0 + timedelta(minutes=3))
+    assert alerts()[f"machine.offline@machine:{node}"].state == "firing"
+    owner.patch("/api/notify/kinds/machine.offline", json={"on": False})
+    n = len(deliveries())
+    ev(T0 + timedelta(minutes=4))
+    assert alerts()[f"machine.offline@machine:{node}"].state == "resolved" and len(deliveries()) == n
+    assert audit_actions().count("notify.kinds_changed") == 2
+    r = owner.get("/api/notify/alerts?state=all")
+    assert r.status_code == 200 and r.json()["alerts"][0]["kind"] == "machine.offline"
+    assert "_" not in r.json()["alerts"][0]["facts"]
+    assert owner.get("/api/notify/alerts?state=x").status_code == 422
+
+
+def test_fy_nte_019_a_channels_kinds_and_quiet_window_are_checked(owner):
+    """FY-NTE-019: a channel's kinds must exist; its quiet window needs HH:MM start and end that differ and a real
+    time zone; both are kept and shown."""
+    hook = {"url": "https://hooks.slack.com/services/a/b/c"}
+    bad = [({"kinds": ["machine.nope"]}, "bad_kind"), ({"quiet": {"start": "25:00", "end": "07:00"}}, "bad_quiet"),
+           ({"quiet": {"start": "22:00", "end": "22:00"}}, "bad_quiet"),
+           ({"quiet": {"start": "22:00", "end": "07:00", "tz": "Mars/Base"}}, "bad_quiet")]
+    for extra, code in bad:
+        r = owner.post("/api/notify/channels", json={"name": "x", "kind": "slack", "secret": hook, **extra})
+        assert r.status_code == 422 and r.json()["detail"]["code"] == code, extra
+    c = add_channel(owner, "slack", name="q", secret=hook, kinds=["budget.80", "budget.80"],
+                    quiet={"start": "22:00", "end": "07:00", "tz": "Asia/Taipei"})
+    assert c["kinds"] == ["budget.80"] and c["quiet"] == {"start": "22:00", "end": "07:00", "tz": "Asia/Taipei"}
+    r = owner.patch(f"/api/notify/channels/{c['id']}", json={"quiet": None, "kinds": None})
+    assert r.json()["channel"]["quiet"] is None and r.json()["channel"]["kinds"] is None
+
+
+def test_fy_nte_020_quiet_window_edges():
+    """FY-NTE-020: a quiet window over midnight holds from its start to its end the next morning; outside it nothing is
+    held; the end is given in UTC."""
+    q = {"start": "22:00", "end": "07:00", "tz": "Asia/Taipei"}
+    taipei_23 = datetime(2026, 11, 30, 15, 0, tzinfo=timezone.utc)
+    assert events.quiet_end(q, taipei_23) == datetime(2026, 11, 30, 23, 0, tzinfo=timezone.utc)
+    assert events.quiet_end(q, datetime(2026, 11, 30, 22, 59, tzinfo=timezone.utc)) == \
+        datetime(2026, 11, 30, 23, 0, tzinfo=timezone.utc)
+    assert events.quiet_end(q, datetime(2026, 11, 30, 23, 0, tzinfo=timezone.utc)) is None     # 07:00 Taipei
+    assert events.quiet_end(q, datetime(2026, 11, 30, 13, 59, tzinfo=timezone.utc)) is None    # 21:59
+    assert events.quiet_end({"start": "09:00", "end": "11:00", "tz": "UTC"}, T0) is None
+    assert events.quiet_end(None, T0) is None
+
+
+def test_fy_nte_021_the_webhook_gets_one_event_per_alert(owner, private_ok):
+    """FY-NTE-021: the signed webhook gets one JSON event per alert, firing and resolved, with its kind, scope and
+    facts (never the evaluator's own bookkeeping)."""
+    from tests.test_notify_channels import SIGNING_SECRET
+
+    s = FakeService("webhook")
+    try:
+        started(T0 - timedelta(hours=1))
+        add_channel(owner, "webhook", name="hook", config={"url": f"{s.base}/hooks/fy"},
+                    secret={"signing_secret": SIGNING_SECRET})
+        node = make_node("w-01")
+        offline(node, T0)
+        ev(T0 + timedelta(minutes=2, seconds=1))
+        send(T0 + timedelta(minutes=2, seconds=2))
+        online(node, T0 + timedelta(minutes=5))
+        ev(T0 + timedelta(minutes=5))
+        send(T0 + timedelta(minutes=5, seconds=1))
+        fire, resolve = (e["json"] for e in s.seen)
+        assert (fire["kind"], fire["state"], fire["scope"]) == ("machine.offline", "firing", f"machine:{node}")
+        assert resolve["state"] == "resolved" and fire["facts"]["machine"] == "w-01" and "_" not in fire["facts"]
+    finally:
+        s.close()
+
+
+# ------------------------------------------------------------------ extensions
+def test_fy_nte_022_extension_hooks(sample, owner, slack, monkeypatch):  # noqa: F811
+    """FY-NTE-022: the sample extension, loaded from its entry point: notify_defaults makes its finding a kind of its
+    own with its templates (in both languages); notify_route sends an alert to the channel it names; notify_hold holds
+    every message until the hold ends, when a still-firing alert is sent; notify.enqueue queues a message (an
+    escalation); a hook that raises is ignored (the alert goes to its kind's channels, unheld)."""
+    from forgeyard import advisor, notify
+
+    started(T0 - timedelta(hours=1))
+    first = slack_channel(owner, slack)
+    second = slack_channel(owner, slack, name="escalation", language="zh-TW")
+    assert kinds.catalog()["sample-licence"].repeat == 168 * 3600
+    monkeypatch.setattr(advisor, "run", REAL_ADVISOR)
+    sample.LICENCE_ENDS["date"] = "2026-12-20"
+    sample.ROUTE_TO["channel"] = "escalation"
+    sample.HOLD_UNTIL["until"] = T0 + timedelta(minutes=10)
+    ev(T0)
+    a = alerts()["sample-licence@sample-licence@server"]
+    assert a.state == "firing" and deliveries() == []              # held
+    assert owner.get("/api/notify/alerts").json()["alerts"][0]["held"] == "sample maintenance window"
+    ev(T0 + timedelta(minutes=11))
+    rows = deliveries()
+    assert [r.channel_id for r in rows] == [second["id"]]          # routed
+    send(T0 + timedelta(minutes=12))
+    assert texts(slack)[0].startswith("*[Forgeyard] 警示：範例授權將於 2026-12-20 到期*\n請續約。")
+    db = new_session()
+    try:
+        row = notify.enqueue(db, a.id, first["id"], "repeat")
+        db.commit()
+        assert row is not None and row.event == "repeat"
+        with pytest.raises(ValueError):
+            notify.enqueue(db, a.id, first["id"], "explode")
+        assert notify.enqueue(db, 9999, first["id"], "fire") is None
+    finally:
+        db.close()
+    sample.RAISE.update({"notify_route", "notify_hold"})
+    node = make_node("n-01")
+    offline(node, T0)
+    ev(T0 + timedelta(minutes=13))
+    fired = alerts()[f"machine.offline@machine:{node}"]
+    assert {d.channel_id for d in deliveries() if d.alert_id == fired.id} == {first["id"], second["id"]}
+
+
+def test_fy_nte_023_without_an_extension_nothing_changes(no_extension, owner, slack):  # noqa: F811
+    """FY-NTE-023: with no extension the route hook answers the channels it was given and nothing is held; an
+    extension finding without notify_defaults follows setup.error / setup.warning."""
+    started(T0 - timedelta(hours=1))
+    slack_channel(owner, slack)
+    db = new_session()
+    try:
+        chans = list(db.scalars(select(NotifyChannel)).all())
+        assert extensions.registry.notify_channels(db, None, chans) == chans
+        assert extensions.registry.notify_held(db, None, T0) is None
+    finally:
+        db.close()
+    assert set(kinds.catalog()) == {k.name for k in kinds.BUILT_IN}
+
+
+def test_fy_nte_024_the_alerts_list(owner, slack):
+    """FY-NTE-024: GET /api/notify/alerts lists open alerts (firing first, errors first), with when the evaluator
+    last ran and how long Setup health took; muted and flapping are shown."""
+    started(T0 - timedelta(hours=1))
+    slack_channel(owner, slack)
+    node = make_node("one")
+    offline(node, T0)
+    ev(T0 + timedelta(minutes=3))
+    r = owner.get("/api/notify/alerts").json()
+    assert [a["kind"] for a in r["alerts"]] == ["machine.offline"]
+    assert r["alerts"][0]["facts"]["machine"] == "one" and r["alerts"][0]["muted_until"] is None
+    assert r["channels_on"] == 1 and r["mute_hours"] == [1, 8, 24] and r["evaluated_at"]
+
+
+def test_fy_nte_025_slow_wake(owner, slack):
+    """FY-NTE-025: deployment.slow_wake (off by default) fires when a wake took more than twice the start before it."""
+    started(T0 - timedelta(hours=1))
+    slack_channel(owner, slack)
+    owner.patch("/api/notify/kinds/deployment.slow_wake", json={"on": True})
+    dep_id, wname = _deployment(owner)
+    _event(wname, "ready", "Replica 0 on cpu-box: ready in 60.0 s", T0 - timedelta(minutes=30))
+    _event(wname, "woken", "Woken by a request (generation 2).", T0 - timedelta(minutes=10))
+    _event(wname, "ready", "Replica 0 on cpu-box: ready in 130.0 s", T0 - timedelta(minutes=8))
+    ev(T0)
+    a = alerts()[f"deployment.slow_wake@deployment:{dep_id}"]
+    assert a.state == "firing" and a.facts["seconds"] == 130 and a.facts["usual"] == 60
+    send(T0 + timedelta(seconds=31))
+    assert "deployment chat-small took 130 s to wake" in texts(slack)[0]
