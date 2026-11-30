@@ -2161,6 +2161,7 @@ saying so. The groups, in the order they run:
 | `vision` | detection, segmentation and depth models with the vision recipe: the results, refusals, keys and usage |
 | `relay` | models through the server: with the CPU machine's **Internet access for downloads** set to **Always through the server**, **Download to…** of a small GGUF (26 MB) arrives through the server; then a second machine (`--relay-second-machine`, default the second CPU machine, else the GPU machine) gets it from the first machine's cache. Both machines' setting goes back, and the model leaves their caches |
 | `images` | on a machine with Docker or Podman (`--engine-machine`, default the GPU machine): its engine images; an image file of a few KB that the script builds is uploaded, copied to a second machine that takes images (`--second-engine-machine`), and removed with **Remove engine image** (a recipe names it for a few seconds, since only images a recipe names may be removed) |
+| `notify` | [notifications](notifications.md): ten channels, one of each kind and a second webhook with a quiet window around now, half in English and half in Traditional Chinese, all sending to stand-ins the script starts on its own computer (an HTTP receiver that answers like each service, and an SMTP sink; `--notify-host`). Their secrets appear in no answer and no audit event; a test message reaches each one in its service's shape and in its language, and the webhook's signature verifies. With `--cpu-machine`, a small deployment that crash-loops (its catalog entry passes llama-server an argument it does not know) fires **Deployment failing**, which resolves once it is deleted; with `--cloud-provider`, a key past 80 % of its budget fires both budget alerts; with `--stoppable-agent` (as for `scale`), the machine goes offline, its alert is muted while it waits to fire (nothing is sent), unmuted (sent), and resolves when the machine is back. Errors go through the quiet window, warnings wait for its end; **Sent** lists every message that arrived; the heartbeat ping arrives every 60 seconds (only when the server has no ping URL yet); the server's own channels stay as they were |
 | `scale` | sleep when idle, waking (by a request, **Wake now**, the Playground), spill while waking, `model_waking`, `cannot_wake`, **Stop**, automatic replicas with draining, start times and their metrics ([below](#check-sleep-waking-and-automatic-replicas)) |
 | `console` | every main page as an admin and as a plain user, at 1440, 1100, 900 and 390 px: it loads, names itself in the tab, has no errors and no sideways scroll, and nothing on an engine card shows outside the card |
 
@@ -2171,10 +2172,10 @@ failed, 2 when the run could not start.
 What to know before you run it:
 
 - **It cleans up after itself.** Everything it creates is named `accept-<run>-…`: deployments,
-  routes, API keys, a throwaway user, and catalog entries it had to add. It removes them
+  routes, API keys, a throwaway user, catalog entries it had to add, and notification channels. It removes them
   at the end, also after a failure or **Ctrl-C**, with the relay group's model in the machines'
   caches, their fetch setting, and the images group's image and recipe. Usage rows and audit events
-  of the run stay. Only on an agent older than 1.4.2, which cannot remove images, the tiny image
+  of the run stay; so do the alerts the `notify` group caused, which end on their own. Only on an agent older than 1.4.2, which cannot remove images, the tiny image
   `accept-<run>-image:1` stays, and the report says so.
 - **A card shared with other work** (1.4.5): a deployment the server cannot place, because no
   card has the memory free, is skipped after `--place-timeout` seconds (5 minutes) with the server's
@@ -2185,9 +2186,19 @@ What to know before you run it:
   deployments are only stopped: the console group shows one; the speech-to-text model stays while
   `tts` may use it), so each group has the run's share of the card to itself. The report's notes list
   what was freed.
-- **One request reaches the cloud provider,** a fixed short prompt, so it costs a fraction of a
-  cent. The provider's monthly budget is changed for a few seconds and put back; the other budget
+- **Two requests reach the cloud provider** (one from `cloud`, one from `notify`), each a fixed short prompt, so
+  they cost a fraction of a cent. The provider's monthly budget is changed for a few seconds and put back; the other budget
   checks use the run's own keys and user.
+- **The `notify` group's alerts reach the server's own channels too.** It makes its own channels, but the machine
+  that goes offline, the deployment that keeps failing and the key over its budget are real alerts: a Discord or
+  e-mail channel an admin set up for that kind gets them as well, so tell its readers before you run it. The group
+  never changes, turns off or deletes a channel it did not make, and does not turn on a kind the server has turned
+  off (the parts that need it are skipped). Its stand-ins listen on 127.0.0.1 unless `--notify-host` names an address
+  of your computer that the server reaches, so run it on the server's computer or give one. It takes about 10
+  minutes: machine offline waits 2 minutes before it fires, and a failing deployment resolves 5 minutes after it
+  is gone. Run it at most once an hour with the same `--stoppable-agent`: a machine's offline alert that fires and
+  resolves 4 times within an hour is held as flapping, so the group skips that part when the last run was less
+  than an hour ago.
 - **Five failed sign-ins** on the throwaway user: the server allows 30 failures per address in 15
   minutes, so wait between runs if you run it many times in a row.
 - **Time:** about 15 to 20 minutes when the machines already have the models (3 minutes without a GPU
