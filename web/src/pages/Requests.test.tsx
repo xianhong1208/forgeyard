@@ -48,7 +48,7 @@ const row = (over: Partial<RequestRow> = {}): RequestRow => ({
 const page = (rows: RequestRow[], over: Partial<RequestsResponse> = {}): RequestsResponse => ({
   requests: rows, next_before: null, everyone: false, team: null, teams: [], is_admin: false,
   settings: { enabled: true, retention_days: 7, ip: false }, not_logged: { dropped: 0, first_dropped_at: null, last_dropped_at: null },
-  ...over,
+  unkeyed_not_logged: null, ...over,
 });
 const lists = (url: string): Reply | undefined => {
   if (url.startsWith("/api/keys")) return { status: 200, body: { keys: [{ id: "k1", name: "laptop", prefix: "fyk_abcd1234", status: "active", user: { id: 1, username: "owner" }, team: null }], is_admin: false } };
@@ -278,6 +278,62 @@ describe("the requests page", () => {
     expect(screen.getByRole("button", { name: "套用" })).toBeTruthy();
     expect(screen.getByLabelText("用請求 ID 尋找")).toBeTruthy();
     expect(screen.getByRole("link", { name: "下載 CSV" })).toBeTruthy();
+  });
+});
+
+describe("requests refused before a key was checked (1.6.3)", () => {
+  const keyless = row({ id: 52, key: null, team: null, user: { id: 0, username: null }, model: "", endpoint: "", deployment: null,
+    machine: null, replica_id: null, tier: null, stream: false, status: 401, error_code: "invalid_api_key", prompt_tokens: 0,
+    completion_tokens: 0, first_byte_ms: null, bytes_in: 0, bytes_out: 120 });
+  const over = { not_logged: 940, first_at: "2026-11-29T09:00:05Z", last_at: "2026-11-29T09:00:59Z", per_minute: 60,
+    minutes: [{ minute: "2026-11-29T09:00:00Z", not_logged: 940 }] };
+
+  it("FY-WEB-1073 an admin sees such a row as no key and no person, the line of those not logged, and filters by no key", async () => {
+    const fetch = server(OWNER, (url) => {
+      if (url.startsWith("/api/requests?")) return { status: 200, body: page([keyless], { is_admin: true, everyone: true, unkeyed_not_logged: over }) };
+      if (url === "/api/requests/settings") return { status: 200, body: { settings: { enabled: true, retention_days: 7, ip: false }, max_retention_days: 365 } };
+      return lists(url);
+    });
+    mount("/requests?everyone=true");
+    await screen.findByRole("table");
+    expect(screen.getByText(/^940 requests refused before a key was checked were not logged, between .+ and .+: at most 60 such requests are logged a minute/)).toBeTruthy();
+    const table = screen.getByRole("table");
+    expect(within(table).getByText("No key")).toBeTruthy();
+    expect(within(table).getByText("refused before a key was checked")).toBeTruthy();
+    expect(within(table).queryByText("A deleted key")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    const detail = document.getElementById("req-detail-52")!;
+    expect(within(detail).getByText("None: refused before a key was checked")).toBeTruthy();
+    expect(within(detail).getByText("None")).toBeTruthy();                    // the person
+    expect(within(detail).queryByText("deleted")).toBeNull();
+    expect(within(detail).getByText("invalid_api_key")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("API key"), { target: { value: "none" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Apply" })));
+    expect(screen.getByTestId("where").textContent).toBe("/requests?everyone=true&key=none");
+    await waitFor(() => expect(listCalls(fetch).at(-1)?.get("key")).toBe("none"));
+    expect(screen.getByRole("option", { name: "No key (refused before a key was checked)" })).toBeTruthy();
+  });
+
+  it("FY-WEB-1074 a person sees neither the line nor the no-key choice; in Traditional Chinese the line reads in Taiwan's words", async () => {
+    server(MIA, (url) => {
+      if (url.startsWith("/api/requests?")) return { status: 200, body: page([row()]) };
+      return lists(url);
+    });
+    mount("/requests");
+    await screen.findByRole("table");
+    expect(screen.queryByText(/refused before a key was checked/)).toBeNull();
+    expect(screen.queryByRole("option", { name: "No key (refused before a key was checked)" })).toBeNull();
+    cleanup();
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    server(OWNER, (url) => {
+      if (url.startsWith("/api/requests?")) return { status: 200, body: page([keyless], { is_admin: true, everyone: true, unkeyed_not_logged: over }) };
+      if (url === "/api/requests/settings") return { status: 200, body: { settings: { enabled: true, retention_days: 7, ip: false }, max_retention_days: 365 } };
+      return lists(url);
+    });
+    mount("/requests?everyone=true");
+    await screen.findByRole("table");
+    expect(screen.getByText(/之間有 940 個在檢查金鑰前就被拒絕的請求沒有記錄下來：這類請求每分鐘最多記錄 60 個/)).toBeTruthy();
+    expect(within(screen.getByRole("table")).getByText("沒有金鑰")).toBeTruthy();
   });
 });
 

@@ -3,7 +3,8 @@
 `GET /api/requests`: rows, newest first, paged by id (`before`). Who sees which rows is the Usage page's rule: your
 own (your keys and your Playground), everyone's for admins with ?everyone=true, a team's (its keys' requests) for
 admins and the team's managers with ?team=<name>. Filters narrow that: time, key, person, model, deployment, machine,
-status (or every error) and error code. The client address is shown to admins only.
+status (or every error) and error code, or `key=none`: the requests refused before a key was checked (key 0, person 0,
+no team: admins see them with ?everyone=true, nobody else ever does). The client address is shown to admins only.
 
 `GET /api/requests/{request_id}`: the row of one X-Request-Id, among every row the caller may see (their own, the
 teams they manage, everyone's for admins); 404 `request_not_found` otherwise, whether it never existed, was pruned or
@@ -50,6 +51,7 @@ DOWNLOAD_PAGE = 2_000       # rows read at a time while a download is sent
 # rows that ended in this window around that time (the index on `at`), never the whole table.
 LOOKUP_BEFORE = timedelta(minutes=1)
 LOOKUP_AFTER = timedelta(days=1)
+NO_KEY = "none"             # ?key=none: requests refused before a key was checked (key 0, person 0)
 # CSV cells a spreadsheet would read as a formula start with one of these (only text cells are guarded).
 _FORMULA = ("=", "+", "-", "@", "\t", "\r")
 
@@ -156,7 +158,8 @@ def the_filter(
     until: Optional[datetime] = Query(None, description="Rows that ended before this time."),
     everyone: bool = Query(False, description="Admins: everyone's rows."),
     team: Optional[str] = Query(None, max_length=64, description="A team's rows (admins and its managers)."),
-    key: Optional[str] = Query(None, max_length=64, description="An API key's id."),
+    key: Optional[str] = Query(None, max_length=64, description="An API key's id, or `none`: requests refused before "
+                                                                 "a key was checked (admins, with everyone=true)."),
     user: Optional[str] = Query(None, max_length=64, description="A person's username."),
     model: Optional[str] = Query(None, max_length=128),
     deployment: Optional[int] = Query(None, ge=1),
@@ -186,7 +189,9 @@ def _scoped(db: DbSession, f: Filter, caller: Caller) -> Scoped:
     elif not (f.everyone and admin):
         stmt = stmt.where(RequestLog.user_id == caller.user.id)   # your keys and your Playground, as on Usage
     nothing = False
-    if f.key is not None:
+    if f.key == NO_KEY:   # 1.6.3: requests refused before a key was checked (only admins' everyone has them)
+        stmt = stmt.where(RequestLog.key_id == 0, RequestLog.user_id == 0, RequestLog.source == "api")
+    elif f.key is not None:
         k = db.scalar(select(ApiKey).where(ApiKey.public_id == f.key))
         nothing = k is None
         stmt = stmt.where(RequestLog.key_id == (k.id if k else -1))
@@ -234,6 +239,8 @@ def list_requests(
         "settings": requestlog.current.value.out(),
         # Since this server started: rows the full memory queue dropped (the requests were answered and are in Usage).
         "not_logged": requestlog.queue.drops(),
+        # Admins: requests refused before a key was checked that got no row (over UNKEYED_PER_MINUTE in a minute).
+        "unkeyed_not_logged": requestlog.unkeyed.out() if s.admin else None,
     }
 
 

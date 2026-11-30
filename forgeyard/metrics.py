@@ -94,6 +94,10 @@ REQUEST_LOG_ROWS = Counter("forgeyard_request_log_rows", "Rows written to the re
 REQUEST_LOG_DROPPED = Counter("forgeyard_request_log_dropped", "Requests the request log dropped because its memory "
                               "queue was full (the database could not keep up, or could not be written to); the "
                               "requests themselves were answered and are in Usage", registry=REGISTRY)
+REQUEST_LOG_UNKEYED_NOT_LOGGED = Counter("forgeyard_request_log_unkeyed_not_logged", "Requests refused before a key "
+                                         "was checked (no, an unknown or a revoked key, a refused host name, …) that "
+                                         "got no request log row: over the limit of rows of that kind a minute",
+                                         registry=REGISTRY)
 
 SPILL_REASONS = frozenset({"unavailable", "busy", "waking", "refused", "too_long", "budget"})
 WOKEN_BY = frozenset({"request", "person"})
@@ -441,5 +445,12 @@ def request_log_rows(n: int) -> None:
 def request_log_dropped(n: int) -> None:
     try:
         REQUEST_LOG_DROPPED.inc(n)
+    except Exception:
+        log.exception("Counting a metric failed")
+
+
+def request_log_unkeyed_not_logged(n: int) -> None:
+    try:
+        REQUEST_LOG_UNKEYED_NOT_LOGGED.inc(n)
     except Exception:
         log.exception("Counting a metric failed")

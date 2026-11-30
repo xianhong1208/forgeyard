@@ -2126,8 +2126,10 @@ def group_requests(run: Run) -> None:
                                                  "deployment": dep["id"], "machine": None, "prompt_tokens": 0,
                                                  "completion_tokens": 0, "key": k_rpm["api_key"]["id"]}, c))
     r = post_v1(run, "fyk_" + secrets.token_urlsafe(24), "chat/completions", chat_body(model, said), hdr)
+    # Refused before a key was checked: key 0, person 0, no team; the body was never read, so no model (1.6.3).
     sent.append(("a key that does not exist (401)", r, {"status": r.status, "error_code": r.code() or None,
-                                                         "model": model}, c))
+                                                         "source": "api", "endpoint": "chat/completions", "model": "",
+                                                         "key": None, "team": None, "user": 0}, c))
     r = c.request("POST", "/api/playground/chat/completions", chat_body(model, said), headers=hdr)
     tok = answer_usage(r)
     sent.append(("the Playground", r, {**local, "source": "console", "key": None, "user": me["id"], "stream": False,

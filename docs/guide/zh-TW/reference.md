@@ -738,6 +738,7 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 | `forgeyard_autoscale_total` | counter | `deployment`、`direction` | 1.5.0：自動調整加上（`up`）和排空後移除（`down`）的副本數 |
 | `forgeyard_request_log_rows_total` | counter | | 1.6.3：寫進[請求紀錄](#the-request-log)的列數 |
 | `forgeyard_request_log_dropped_total` | counter | | 1.6.3：請求紀錄因為記憶體裡的佇列已滿而捨棄的請求數（這些請求都有回應，也都計入用量） |
+| `forgeyard_request_log_unkeyed_not_logged_total` | counter | | 1.6.3：在檢查金鑰前就被拒絕、超過每分鐘 60 列上限而沒有記錄成列的請求數 |
 
 模型部署的副本就緒時（1.5.0）：
 
@@ -780,8 +781,8 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 | `at` | 回應結束的時間（影片工作：完成的時間） |
 | `request_id` | 回應的 `X-Request-Id`。完成的影片工作沒有回應帶著它，所以有自己的一個 |
 | `source` | `api`（API 金鑰）或 `console`（試用區） |
-| `key`、`team`、`user` | API 金鑰（`id`、`name`、`prefix`；試用區沒有）、團隊金鑰所屬的團隊，以及金鑰的擁有者或登入的人。對象被刪除後，名稱會是 `null` |
-| `endpoint`、`model` | `chat/completions`、`embeddings`、`videos` 等，以及請求指定的模型名稱 |
+| `key`、`team`、`user` | API 金鑰（`id`、`name`、`prefix`；試用區沒有）、團隊金鑰所屬的團隊，以及金鑰的擁有者或登入的人。對象被刪除後，名稱會是 `null`。在檢查金鑰前就被拒絕的請求沒有金鑰、沒有團隊，使用者為 0 |
+| `endpoint`、`model` | `chat/completions`、`embeddings`、`videos`、`models` 等，以及請求指定的模型名稱。閘道還沒處理到那一步時兩者都是空的：閘道沒有的端點（不保留路徑），或是沒有讀取的請求內容 |
 | `deployment`、`machine`、`replica_id` | 在本機由哪裡處理 |
 | `target`、`target_name`、`tier`、`spilled` | `local`，或供應商的 `pm:<供應商模型 id>`；該供應商模型的 `<供應商>/<模型>`（本機回應或已刪除時為 `null`）；最後嘗試的路由層（0：第一層）；離開第一層的原因（`unavailable`、`busy`、`waking`、`refused`、`too_long`、`budget`） |
 | `stream` | 用戶端要求串流 |
@@ -793,6 +794,8 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 | `ip` | 用戶端的位址，只有管理員開啟時才會記錄；只有管理員看得到 |
 
 每 5 秒寫入一次，在用量之後寫入。在那之前列會先放在記憶體裡，最多 200,000 列：資料庫跟不上或無法寫入時，最舊的列會被捨棄並計數（下方的 `not_logged`、指標 `forgeyard_request_log_dropped_total`、設定健康檢查的警告 `request-log-dropped`）。請求絕不會因為請求紀錄而延遲或被拒絕。用量、預算和配額都不依賴它：它們計入每一個請求。
+
+在檢查金鑰前就被拒絕的請求（401 `missing_api_key`、`invalid_api_key`、`revoked_api_key`、`expired_api_key` 或 `account_disabled`，421 `host_not_allowed`，404 `unknown_endpoint` 等）會記錄一列，`key_id` 為 0、`user_id` 為 0，沒有團隊：只有管理員看得到，在所有人的列裡、用 ID 查詢，或用 `key=none` 篩選。整台伺服器每分鐘最多保留 60 列這類請求（固定的上限，不是設定）；超過的請求按分鐘計數（下方的 `unkeyed_not_logged`、指標 `forgeyard_request_log_unkeyed_not_logged_total`、請求紀錄頁面上的一行說明）。這個上限絕不會讓請求變慢或被拒絕，大量用錯金鑰的請求也絕不會把其他列擠出記憶體佇列。金鑰已通過檢查、但在閘道讀到模型之前就以錯誤結束的請求（413 `request_too_large`、400 `invalid_json`、`GET /v1/models/<模型>` 不認得的模型等）會記錄一列並帶著它的金鑰，不受這個上限限制，和這把金鑰的其他列一樣。
 
 每小時刪除超過保留天數的列，每次 10,000 列。SQLite 檔案不會變小：它會維持在一個保留期間的大小。每秒 10 個請求時，7 天大約佔 2 GB。
 
@@ -806,13 +809,13 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 | `everyone=true` | 管理員：所有人的 |
 | `team=<name>` | 某個團隊的列（團隊金鑰的請求），給管理員和該團隊的管理者（成員得到 403 `not_team_manager`，其他人得到 404 `team_not_found`） |
 | `since`、`until` | 在 `since` 當時或之後、`until` 之前結束的列（ISO 8601 時間） |
-| `key` | API 金鑰的 id |
+| `key` | API 金鑰的 id，或 `none`：在檢查金鑰前就被拒絕的請求（管理員，搭配 `everyone=true`） |
 | `user` | 某個人的使用者名稱 |
 | `model`、`deployment`、`machine`、`status`、`error_code` | 模型名稱、部署的 id、機器的 id、HTTP 狀態碼、錯誤代碼 |
 | `errors=true` | 只列出狀態碼 400 以上的回應 |
 | `limit`、`before` | 最多 `limit` 列（預設 100，最多 1,000），編號小於 `before`：下一頁就傳回應裡的 `next_before`（最後一頁為 `null`） |
 
-篩選條件只會縮小你能看到的範圍。和其他主控台 API 一樣，先用 cookie 檔登入一次。回應裡還有 `settings`、`not_logged`（伺服器啟動以來捨棄的列數 `dropped`，以及第一次和最後一次捨棄的時間）和 `teams`（你可以查看哪些團隊的列：管理員是所有團隊，其他人是自己管理的團隊）。
+篩選條件只會縮小你能看到的範圍。和其他主控台 API 一樣，先用 cookie 檔登入一次。回應裡還有 `settings`、`not_logged`（伺服器啟動以來捨棄的列數 `dropped`，以及第一次和最後一次捨棄的時間）、`unkeyed_not_logged`（只有管理員有，其他人為 `null`：伺服器啟動以來有幾個在檢查金鑰前就被拒絕的請求沒有記錄成列、`first_at`、`last_at`、`per_minute`，以及 `minutes`：最近 60 個有這種情況的分鐘，各自的 `not_logged`）和 `teams`（你可以查看哪些團隊的列：管理員是所有團隊，其他人是自己管理的團隊）。
 
 `GET /api/requests/<請求 ID>`（1.6.3）回應 `{"request": …}`：在你看得到的所有列中（你自己的、你管理的團隊的，管理員則是所有人的），找出某個 `X-Request-Id`（大小寫皆可）的那一列。其他情況，包括超過保留天數或別人的 ID，都回應 404 `request_not_found`；不是請求 ID 的字串回應 422 `bad_request_id`。它只讀取在 ID 所標示的時間之後一天內結束的列，所以紀錄再大也一樣快。
 
