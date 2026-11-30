@@ -87,6 +87,15 @@ Groups, in the order they run (`--only` and `--skip` take comma-separated names)
              (--second-engine-machine, default another given machine that can load images; same content as the
              source, audited); then removed through Remove engine image, with a short-lived custom recipe
              naming it so that Forgeyard may (no `docker rmi` of an image no recipe names)
+  notify     notifications (1.6.4, scripts/accept_notify.py's checks): ten channels, one of each kind (Discord,
+             Slack, Telegram, LINE, Teams, e-mail, a signed webhook, ntfy, PagerDuty) and a webhook with quiet hours, half
+             in English and half in Traditional Chinese, all sending to local stand-ins this script starts
+             (--notify-host): secrets never shown, a test message to each in its service's shape and its language, the
+             webhook's signature; a CPU deployment that crash-loops (deployment.failing fires, and resolves once it is
+             deleted); with --cloud-provider a key past 80% of its budget; with --stoppable-agent (as scale) the machine
+             offline, its alert muted while pending (nothing sent) and unmuted (sent), then back online (resolved); errors
+             through quiet hours, warnings held; the sent log; the heartbeat ping every 60 s; the server's own channels
+             untouched (they get this group's alerts too)
   scale      sleep when idle, waking and automatic replicas (1.5, scripts/accept_scale.py's checks): a CPU model on
              the CPU machine that sleeps after --scale-idle-minutes (1): its replicas stop, its reservation is freed,
              /v1/models still lists it, its files stay; --scale-parallel (20) requests wake it once; Wake now and the
@@ -116,7 +125,7 @@ Everything the run creates is named accept-<run>-… (the run id is printed firs
 end, also after a failure or Ctrl-C: deployments, routes, API keys, the throwaway user,
 the catalog entries it added (models it found in the catalog stay), the relay group's model in the
 machines' caches and their fetch_via, the images group's image (accept-<run>-image:1, a few KB) and its
-custom recipe. When a machine's agent cannot remove images (older than 1.4.2), that tiny image stays
+custom recipe, the notify group's channels and the heartbeat URL it set. When a machine's agent cannot remove images (older than 1.4.2), that tiny image stays
 there and the report says so. A provider's budget goes back
 to what it was. Nothing it did not create is changed, except that one budget for a few seconds. Usage
 rows and audit events of the run stay, like those of any request. Objects left by an earlier run
@@ -515,6 +524,8 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
                     "own); fewer is faster")
     ap.add_argument("--video-no-expiry", action="store_true", help="the video group skips its expiry check (a wait of "
                     "about two minutes)")
+    ap.add_argument("--notify-host", default="127.0.0.1", help="the address the notify group's stand-ins listen on, "
+                    "which the server must reach (default 127.0.0.1: run the script on the server's computer)")
     ap.add_argument("--shots", help="save the console group's screenshots in this directory")
     ap.add_argument("--chrome", default="/opt/google/chrome/chrome", help="Chrome for the console group")
     ap.add_argument("--install-playwright", action="store_true",
@@ -967,7 +978,8 @@ def leftovers(run: Run) -> None:
     found = []
     for kind, path, key, field_ in (("deployment", "/api/deployments", "deployments", "name"),
                                     ("route", "/api/routes", "routes", "served_name"),
-                                    ("user", "/api/users", "users", "username")):
+                                    ("user", "/api/users", "users", "username"),
+                                    ("notification channel", "/api/notify/channels", "channels", "name")):
         for x in run.admin.ok("GET", path).get(key) or []:
             if pat.match(str(x.get(field_, ""))):
                 found.append(f"{kind} {x[field_]}")
@@ -3176,6 +3188,16 @@ def group_images(run: Run) -> None:
     img.drop_recipe()
     r = c.request("GET", f"/api/recipes/{img.recipe}")
     run.check("the recipe that named it is gone again", r.status == 404, f"{r.status}")
+
+
+# ------------------------------------------------------------------ group: notify (1.6.4)
+@group("notify", "notifications: every channel kind against local stand-ins, alerts that fire and resolve")
+def group_notify(run: Run) -> None:
+    """scripts/accept_notify.py's checks (its docstring lists them and their options)."""
+    sys.path.insert(0, str(HERE))
+    import accept_notify
+
+    accept_notify.exercise(run)
 
 
 # ------------------------------------------------------------------ group: scale (1.5.0)

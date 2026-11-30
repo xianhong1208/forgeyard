@@ -61,6 +61,20 @@ version until 1.0.
   alerts on the Events tab use it. The community edition fills none.
 - **One webhook signature** (`forgeyard/security/signing.py`): the HMAC-SHA256 format the enterprise log export uses,
   now in the community edition, with a test vector in the guide.
+- **`scripts/accept_all.py` group `notify`** (#191; `scripts/accept_notify.py`). It starts stand-ins on the script's
+  computer (`--notify-host`, default 127.0.0.1): one HTTP receiver that answers like Discord, Slack, Telegram, LINE,
+  Teams, ntfy, PagerDuty and a signed webhook, and an SMTP sink on asyncio streams (no new dependency). It makes ten
+  channels "inside your network" (one of each kind and a webhook with a quiet window around now; five in English,
+  five in Traditional Chinese) and checks: no answer or audit event shows a secret; a test message reaches each one
+  in its service's shape and its language, and the webhook signature verifies with the guide's recipe; with
+  `--cpu-machine`, a CPU deployment that crash-loops fires `deployment.failing`, which resolves once it is deleted;
+  with `--cloud-provider`, a key past 80 % of its budget fires `budget.80` and `budget.100` (one more short request to
+  the provider); with `--stoppable-agent` / `--agent-stop` / `--agent-start` (as for `scale`), `machine.offline` muted
+  while pending sends nothing, unmuted is sent, and resolves when the agent is back; errors go through quiet hours and
+  warnings wait as a digest; the sent log has a row for every message that arrived; the heartbeat ping arrives every
+  60 seconds (when the server has none set); the server's own channels are untouched. A kind the server has turned off
+  is not turned on: its part is skipped. Everything it made is removed at the end; leftover channels of a killed run
+  are listed at the start. The server's own channels get the group's alerts too (the how-to says so).
 
 ## [1.6.3] — 2026-11-30
 
