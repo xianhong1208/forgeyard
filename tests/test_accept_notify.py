@@ -150,10 +150,10 @@ def test_fy_ant_004_events_and_languages_from_the_server_s_titles(nt):
         t = messages.test(message_id="i", language=lang, by="a", channel="c", at=datetime.now(timezone.utc))
         assert nt.event_of(t.title) == "test"
         assert nt.Got(None, title=t.title).language == lang
-    grouped = [nt.Got(None, title="[Forgeyard] FIRING (2): Machine offline", text="- machine cpu-2 is offline\n- machine "
-                      "cpu-20 is offline", event="fire")]
-    assert nt.about(grouped, "fire", "cpu-2") is grouped[0] and nt.about(grouped, "fire", "cpu-3") is None
-    assert nt.about([nt.Got(None, title="machine cpu-20 is offline", event="fire")], "fire", "cpu-2") is None
+    grouped = [nt.Got(None, title="[Forgeyard] FIRING (2): Machine offline", text="- machine gpu-2 is offline\n- machine "
+                      "gpu-20 is offline", event="fire")]
+    assert nt.about(grouped, "fire", "gpu-2") is grouped[0] and nt.about(grouped, "fire", "gpu-3") is None
+    assert nt.about([nt.Got(None, title="machine gpu-20 is offline", event="fire")], "fire", "gpu-2") is None
 
 
 def test_fy_ant_005_the_sent_log_counted_by_message(nt):

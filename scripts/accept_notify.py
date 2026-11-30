@@ -14,9 +14,9 @@ each kind and a second webhook with a daily quiet window around now. And it chec
 1. secrets are write-only: no answer of the channel list and no audit event holds a token;
 2. a test message to each channel arrives with the service's shape, in the channel's language (PagerDuty: a trigger
    and its resolve; the webhook: the signature verifies with the guide's recipe: HMAC-SHA256 over "<timestamp>.<body>");
-3. with --cpu-machine: a CPU deployment of a 26 MB GGUF whose catalog entry passes llama-server an argument it does not
-   know, so it crash-loops: deployment.failing reaches every channel in its language, and once the deployment is
-   deleted the resolved message follows (its kind waits 5 minutes);
+3. with --cpu-machine: a CPU deployment of the models group's Qwen3-1.7B GGUF whose catalog entry passes llama-server
+   an argument it does not know, so it crash-loops: deployment.failing reaches every channel in its language, and once
+   the deployment is deleted the resolved message follows (its kind waits 5 minutes);
 4. with --cloud-provider (an outside, priced one): a throwaway key makes one request to the provider (CLOUD_PROMPT),
    gets a budget just above what it spent, and the next request is refused: budget.80 and budget.100 fire;
 5. with --stoppable-agent and its --agent-stop / --agent-start commands (as the scale group): the machine's agent is
@@ -467,7 +467,7 @@ def received(s: StandIns, chan: Chan, since: float = 0.0) -> list[Got]:
 
 
 def names(name: str) -> re.Pattern:
-    """`name` as a whole word in a message (cpu-2, not cpu-20)."""
+    """`name` as a whole word in a message (gpu-2, not gpu-20)."""
     return re.compile(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])")
 
 
@@ -680,11 +680,15 @@ class Notify:
         if why:
             self.skip(name, why)
             return None
-        spec = {"model": self.run.name("crash-gguf"), "source": A.RELAY_MODEL["source"], "file": A.RELAY_MODEL["file"],
-                "task": "chat", "engine_args": {"llama-cpp": [CRASH_ARG]}}
+        # The models group's GGUF (in the machine's cache after a regression), under a catalog entry of its own that
+        # adds the argument. (The relay group's 26 MB GGUF cannot be deployed: it knows 128 tokens of context and the
+        # llama-cpp recipe takes 256 at least.)
+        cpu = A.MODELS[0]
+        spec = {"model": self.run.name("crash-gguf"), "source": cpu["source"], "file": cpu["file"], "task": "chat",
+                "engine_args": {"llama-cpp": [CRASH_ARG]}}
         A.ensure_model(self.run, spec)
         d = A.deploy(self.run, "crashloop", {**spec, "recipe": "llama-cpp", "device": "cpu",
-                                             "params": {"gpus": 0, "context": 512, "concurrency": 1, "threads": 2}}, m)
+                                             "params": {"gpus": 0, "context": 1024, "concurrency": 1, "threads": 2}}, m)
         if d is None:
             return None
         dep = d["deployment"]
@@ -781,7 +785,7 @@ class Notify:
 
         def both():
             for kind in ("budget.80", "budget.100"):
-                if kind not in keys:
+                if not keys.get(kind):
                     keys[kind] = next((x for x in self.alerts() if x["kind"] == kind and x["state"] == "firing"
                                        and (x.get("facts") or {}).get("name") == k["api_key"]["name"]), None)
             return all(keys.values()), ", ".join(kk for kk, v in keys.items() if v) or "none yet"
@@ -1000,14 +1004,24 @@ def exercise(run) -> None:
     n = Notify(run)
     if not n.setup():
         return
-    n.tests()
-    beating = n.heartbeat_start()
-    crash = n.crash_loop()
-    n.budget()
-    n.offline()
-    n.crash_resolved(crash)
-    n.quiet_hours()
-    n.sent_log()
+
+    def part(name: str, fn, *args):
+        """One part; a call to the server that fails ends that part with a FAIL, not the group (the later parts and
+        the checks of what was sent still run)."""
+        try:
+            return fn(*args)
+        except A.Fail as e:
+            run.check(f"{name}: the part stopped", False, str(e))
+            return None
+
+    part("test messages", n.tests)
+    beating = part("heartbeat", n.heartbeat_start)
+    crash = part("deployment.failing", n.crash_loop)
+    part("budgets", n.budget)
+    part("machine.offline", n.offline)
+    part("deployment.failing resolved", n.crash_resolved, crash)
+    part("quiet hours", n.quiet_hours)
+    part("the sent log", n.sent_log)
     if beating:
-        n.heartbeat_check()
+        part("heartbeat", n.heartbeat_check)
     n.theirs_untouched()
