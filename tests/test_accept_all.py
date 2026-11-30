@@ -13,7 +13,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "accept_all.py"
-ORDER = ["server", "machines", "models", "gateway", "cloud", "tts", "img", "video", "vision", "transformers", "relay", "images",
+ORDER = ["server", "machines", "models", "gateway", "cloud", "requests", "tts", "img", "video", "vision", "transformers", "relay", "images",
          "scale", "console"]
 
 
@@ -28,11 +28,12 @@ def acc():
 
 
 def test_fy_acc_001_groups_in_order_and_their_needs(acc):
-    """FY-ACC-001: the fourteen groups run in this order (1.3 adds tts, img and video, 1.4 vision, relay and images,
-    1.5 scale, 1.5.4 transformers; the workloads and passthrough groups went with apps in 1.5.3, #89); gateway and cloud
-    need the models group, the others make their own."""
+    """FY-ACC-001: the fifteen groups run in this order (1.3 adds tts, img and video, 1.4 vision, relay and images,
+    1.5 scale, 1.5.4 transformers, 1.6.3 requests; the workloads and passthrough groups went with apps in 1.5.3, #89);
+    gateway, cloud and requests need the models group, the others make their own."""
     assert list(acc.GROUPS) == ORDER
     assert acc.GROUPS["gateway"].needs == ("models",) and acc.GROUPS["cloud"].needs == ("models",)
+    assert acc.GROUPS["requests"].needs == ("models",)
     assert all(not acc.GROUPS[g].needs for g in ("server", "machines", "models", "tts", "img", "video", "vision", "transformers",
                                                   "relay", "images", "scale", "console"))
 
@@ -70,7 +71,7 @@ def test_fy_acc_003_plan_keeps_what_a_chosen_group_needs(acc):
     needs = {"gateway": ("models",), "cloud": ("models",)}
     plan = acc.plan_groups([], ["models", "console"], ORDER, needs)
     assert plan == [("server", ""), ("machines", ""), ("models", "needed by gateway"),
-                    ("gateway", ""), ("cloud", ""), ("tts", ""), ("img", ""), ("video", ""),
+                    ("gateway", ""), ("cloud", ""), ("requests", ""), ("tts", ""), ("img", ""), ("video", ""),
                     ("vision", ""), ("transformers", ""), ("relay", ""), ("images", ""), ("scale", "")]
     assert acc.plan_groups(["cloud", "gateway"], [], ORDER, needs) == [
         ("models", "needed by gateway"), ("gateway", ""), ("cloud", "")]
@@ -716,3 +717,75 @@ def test_fy_acc_025_what_it_deploys_says_where_it_runs(acc):
     assert got == [(f"deployment {run.name('tts-gpu')}", "tts", True, "/api/deployments/21"),
                    (f"deployment {run.name('tts-cpu')}", "tts", False, "/api/deployments/21")]
     assert run.cleanup.items()[0]["dep_id"] == 21
+
+
+def test_fy_acc_026_the_canary_is_found_wherever_it_is(acc):
+    """FY-ACC-026: the requests group's canary is a fresh random string each run, and canary_hits names every source
+    (text or bytes, as a file is read) that holds it, and none that does not."""
+    a, b = acc.new_canary(), acc.new_canary()
+    assert a != b and a.startswith("fycanary") and len(a) == 32
+    sources = {"api": '{"model": "m"}', "csv": f"row_id,model\r\n1,{a}\r\n", "db": b"SQLite format 3\0" + a.encode(),
+               "log": b"GET /v1/models 200", "other": b}
+    assert acc.canary_hits(a, sources) == ["csv", "db"]
+    assert acc.canary_hits(a, {"api": "", "log": b""}) == []
+
+
+def test_fy_acc_027_a_row_against_what_the_client_saw(acc):
+    """FY-ACC-027: a row from GET /api/requests is compared by the ids of what it names (key, team, person,
+    deployment, machine); every field that differs is named with both values, and a field the want leaves out is not
+    compared."""
+    row = {"request_id": "01KAZ", "source": "api", "endpoint": "chat/completions", "model": "m", "status": 200,
+           "error_code": None, "stream": True, "target": "local", "target_name": None, "tier": 0, "spilled": None,
+           "prompt_tokens": 12, "completion_tokens": 8, "key": {"id": "k1", "name": "x", "prefix": "fyk_"},
+           "team": None, "user": {"id": 7, "username": "tony"}, "deployment": {"id": 3, "name": "d"},
+           "machine": {"id": 2, "name": "cpu-01"}, "latency_ms": 40}
+    want = {"status": 200, "stream": True, "prompt_tokens": 12, "completion_tokens": 8, "key": "k1", "user": 7,
+            "team": None, "deployment": 3, "machine": 2, "target": "local", "tier": 0, "spilled": None}
+    assert acc.row_mismatches(row, want) == []
+    wrong = acc.row_mismatches({**row, "stream": False, "machine": None, "completion_tokens": 0}, want)
+    assert wrong == ["stream False (the answer: True)", "completion_tokens 0 (the answer: 8)",
+                     "machine None (the answer: 2)"]
+    assert acc.row_mismatches(row, {"user": 0}) == ["user 7 (the answer: 0)"]   # a team key's row is no person's
+
+
+def test_fy_acc_028_the_two_downloads_compared_cell_by_cell(acc):
+    """FY-ACC-028: a CSV and a JSON-lines download agree when every cell is the JSON value written the CSV way (the
+    guide's rules: empty for null, true and false, a ' before a cell a spreadsheet would run); a changed cell, a
+    missing row or other columns are each reported."""
+    objs = [{"row_id": 2, "model": "=cmd", "stream": True, "error_code": None, "status": 200},
+            {"row_id": 1, "model": "qwen", "stream": False, "error_code": "model_not_found", "status": 404}]
+    jsonl = "".join(json.dumps(o) + "\n" for o in objs)
+    header = "row_id,model,stream,error_code,status\r\n"
+    good = header + "2,'=cmd,true,,200\r\n1,qwen,false,model_not_found,404\r\n"
+    assert acc.download_differences(good, jsonl) == []
+    assert acc.download_differences(good.replace("404", "400"), jsonl) == ["row 2 status: CSV '400', JSON 404"]
+    assert acc.download_differences(good.replace("'=cmd", "=cmd"), jsonl) == ["row 1 model: CSV '=cmd', JSON '=cmd'"]
+    assert acc.download_differences(header + "2,'=cmd,true,,200\r\n", jsonl) == ["1 CSV rows, 2 JSON lines"]
+    assert acc.download_differences(good.replace("status", "code"), jsonl)[0].startswith("row 1: JSON fields")
+    assert acc.download_differences("", jsonl) == ["the CSV has no header row"]
+
+
+def test_fy_acc_029_a_streamed_answer_s_usage_and_request_ids(acc):
+    """FY-ACC-029: the usage of a streamed answer is its last chunk with usage; an answer's tokens as Forgeyard counts
+    them; an X-Request-Id is one the server's own generator makes (a ULID), not any 26 characters."""
+    from forgeyard.gateway import requestlog
+
+    body = (b'data: {"choices":[{"delta":{"content":"a"}}]}\n\n'
+            b'data: {"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":5}}\n\ndata: [DONE]\n\n')
+    assert acc.sse_usage(body) == {"prompt_tokens": 11, "completion_tokens": 5}
+    assert acc.sse_usage(b"data: not json\n\n") is None
+    def counted(usage):
+        return acc.answer_usage(acc_resp(200, {"usage": usage}))
+
+    assert counted({"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}) == {
+        "prompt_tokens": 3, "completion_tokens": 2, "reasoning_tokens": 0}
+    # Gemini's thinking, only in total_tokens: counted as completion and reasoning (the guide, Cost and prices).
+    assert counted({"prompt_tokens": 20, "completion_tokens": 50, "total_tokens": 99}) == {
+        "prompt_tokens": 20, "completion_tokens": 79, "reasoning_tokens": 29}
+    assert counted({"prompt_tokens": 9, "completion_tokens": 30, "total_tokens": 39,
+                    "completion_tokens_details": {"reasoning_tokens": 12}})["reasoning_tokens"] == 12
+    assert acc.answer_usage(acc_resp(404, {"error": {"code": "model_not_found"}})) == {
+        "prompt_tokens": 0, "completion_tokens": 0, "reasoning_tokens": 0}
+    assert all(acc.REQUEST_ID.match(requestlog.new_id()) for _ in range(200))
+    for bad in ("", "8" + "0" * 25, "0" * 25, "0" * 25 + "I", "0" * 25 + "u", "0" * 27):
+        assert not acc.REQUEST_ID.match(bad), bad
