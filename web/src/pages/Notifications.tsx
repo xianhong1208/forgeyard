@@ -1,10 +1,11 @@
-import { IconBell, IconBellOff, IconPencil, IconPlus, IconSend, IconTrash } from "@tabler/icons-react";
+import { IconBell, IconBellOff, IconHeartbeat, IconPencil, IconPlus, IconSend, IconTrash } from "@tabler/icons-react";
 import { useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 
 import { HelpLink, HelpLinks } from "../components/HelpLink";
 import { Field, Notice, PageHeader } from "../components/ui";
 import { useLang, useT, type Translator } from "../i18n/react";
+import { extText } from "../lib/advisor";
 import { api, ApiError, errorText } from "../lib/api";
 import { exact, when } from "../lib/format";
 import { guideHref } from "../lib/guide";
@@ -222,7 +223,109 @@ function Channels({ adding, setAdding }: { adding: boolean; setAdding: (v: boole
           </table>
         </div>
       )}
+      <Heartbeat />
     </>
+  );
+}
+
+// 1.6.4 PR 3: the heartbeat ping URL (forgeyard/notify/heartbeat.py). The server calls it every minute while its
+// background work runs; the outside service alerts when the pings stop. The URL is write-only, like channel secrets.
+export type HeartbeatInfo = { set: boolean; hint: string | null; inside_network: boolean; updated_by: string | null;
+  updated_at: string | null; every_seconds: number; last_ok_at: string | null; last_ms: number | null;
+  last_error_at: string | null; last_error: string | null; last_code: string | null; not_sending: string | null };
+
+// The last error in the reader's language: explained by its code, with the server's own words.
+export function heartbeatError(t: Translator, hb: HeartbeatInfo): string {
+  const msg = hb.last_error ?? "";
+  if (t.lang === "en") return msg;
+  return t.maybe(hb.last_code === "not_sent" ? "notify.hb.notSent" : `notify.result.${hb.last_code}`, "{message}").replace("{message}", msg);
+}
+
+function Heartbeat() {
+  const t = useT();
+  const lang = useLang();
+  const { data, error, reload } = useApi<{ heartbeat: HeartbeatInfo }>("/notify/heartbeat");
+  const [editing, setEditing] = useState(false);
+  const [url, setUrl] = useState("");
+  const [inside, setInside] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<Msg>(null);
+  const [fieldError, setFieldError] = useState<string | null>(null);
+  const hb = data?.heartbeat;
+  const open = () => { setUrl(""); setInside(hb?.inside_network ?? false); setFieldError(null); setEditing(true); };
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setFieldError(null);
+    try {
+      await api("/notify/heartbeat", { method: "PUT", body: { url: url.trim() || null, inside_network: inside } });
+      setEditing(false);
+      setMsg({ tone: "ok", text: t("notify.hb.saved") });
+      reload();
+    } catch (err) {
+      setFieldError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async () => {
+    if (!window.confirm(t("notify.hb.removeConfirm"))) return;
+    try {
+      await api("/notify/heartbeat", { method: "DELETE" });
+      setMsg({ tone: "ok", text: t("notify.hb.removed") });
+      reload();
+    } catch (err) {
+      setMsg({ tone: "error", text: errorText(err) });
+    }
+  };
+  const failing = !!hb?.last_error_at && (!hb.last_ok_at || hb.last_error_at > hb.last_ok_at);
+  return (
+    <section className="panel notify-heartbeat" aria-labelledby="notify-hb-title">
+      <h2 id="notify-hb-title">{t("notify.hb.title")}</h2>
+      <p className="muted small">{t("notify.hb.lead")}{" "}
+        <a href={guideHref("notifications", "when-the-server-itself-is-down", lang)} target="_blank" rel="noreferrer">{t("notify.hb.howTo")}</a></p>
+      {error && <Notice tone="error">{error}</Notice>}
+      {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
+      {hb && hb.set && !editing && (
+        <div className="notify-hb-now">
+          <div className="notify-hb-url">
+            <span className="mono small cell-url">{hb.hint}</span>
+            {hb.inside_network && <span className="chip">{t("notify.hb.inside")}</span>}
+          </div>
+          <div className="notify-state small">
+            {failing ? <span className="chip chip-tone-bad">{hb.last_code === "not_sent" ? t("notify.hb.stopped") : t("notify.state.failing")}</span>
+              : hb.last_ok_at ? <span className="chip chip-tone-ok">{t("notify.state.ok")}</span>
+              : <span className="chip">{t("notify.hb.waiting", { seconds: String(hb.every_seconds) })}</span>}
+            {hb.last_ok_at && <div className="muted" title={exact(hb.last_ok_at)}>{t("notify.hb.lastOk", { when: when(hb.last_ok_at), ms: String(hb.last_ms ?? 0) })}</div>}
+            {failing && hb.last_error && <div className="notify-error" title={exact(hb.last_error_at)}>{heartbeatError(t, hb)}</div>}
+          </div>
+          <div className="row-gap">
+            <button type="button" className="btn btn-small" onClick={open}><IconPencil size={14} aria-hidden="true" /> {t("notify.edit")}</button>
+            <button type="button" className="btn btn-quiet btn-small" onClick={() => void remove()}>
+              <IconTrash size={14} aria-hidden="true" /> {t("notify.hb.remove")}</button>
+            <button type="button" className="btn btn-quiet btn-small" onClick={reload}>{t("notify.sent.refresh")}</button>
+          </div>
+        </div>
+      )}
+      {hb && !hb.set && !editing && (
+        <button type="button" className="btn" onClick={open}><IconHeartbeat size={16} aria-hidden="true" /> {t("notify.hb.set")}</button>
+      )}
+      {editing && (
+        <form onSubmit={save} className="notify-hb-form">
+          <Field label={t("notify.hb.url")} name="hb-url" id="hb-url" type="password" autoComplete="off" value={url}
+            placeholder="https://hc-ping.com/…" onChange={(e) => setUrl(e.target.value)} required={!hb?.set}
+            hint={hb?.set && hb.hint ? t("notify.form.keep", { hint: hb.hint }) : t("notify.hb.urlHint")} error={fieldError} />
+          <label className="check provider-check">
+            <input type="checkbox" checked={inside} onChange={(e) => setInside(e.target.checked)} />
+            <span>{t.rich("notify.hb.insideLong", { strong: (s) => <strong>{s}</strong> })}</span>
+          </label>
+          <div className="row-gap notify-actions">
+            <button type="submit" className="btn btn-primary" disabled={busy}>{t("notify.form.save")}</button>
+            <button type="button" className="btn btn-quiet" onClick={() => setEditing(false)}>{t("common.cancel")}</button>
+          </div>
+        </form>
+      )}
+    </section>
   );
 }
 
@@ -536,10 +639,13 @@ export function kindName(t: Translator, kind: string): string {
   return t.maybe(`notify.eventKind.${kind}`, kind);
 }
 
-// What an alert is about, from its facts (names the server sent; a finding's title stays in English).
+// What an alert is about, from its facts (names the server sent). A finding's title stays in English, except an
+// extension's own finding, which its `findingTexts` entry writes in the reader's language (1.6.4, web/src/ext).
 export function alertSubject(t: Translator, a: Pick<Alert, "kind" | "facts">): string {
   const f = a.facts;
   const s = (k: string) => (f[k] === undefined || f[k] === null ? "" : String(f[k]));
+  const own = typeof f.finding === "string" ? extText("title", f.finding, t.lang, f) : null;
+  if (own !== null) return own;
   switch (a.kind) {
     case "gpu.temperature": return t("notify.subject.gpu", { machine: s("machine"), gpu: s("gpu"), celsius: s("celsius") });
     case "budget.80": case "budget.100": return t("notify.subject.budget", { name: s("name"), percent: s("percent") });

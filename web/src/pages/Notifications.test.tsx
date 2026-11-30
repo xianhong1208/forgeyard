@@ -326,4 +326,61 @@ describe("notifications", () => {
     expect(screen.getByRole("checkbox", { name: "機器離線" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "8 小時" })).toBeTruthy();
   });
+
+  // 1.6.4 PR 3: the heartbeat ping
+  const HB = { set: false, hint: null, inside_network: false, updated_by: null, updated_at: null, every_seconds: 60, last_ok_at: null,
+    last_ms: null, last_error_at: null, last_error: null, last_code: null, not_sending: null };
+  const channelsReply = { status: 200, body: { channels: [], kinds: KINDS, languages: ["en", "zh-TW"] } };
+
+  it("FY-WEB-1156 the heartbeat: added from the Channels tab (the URL sent once, write-only), then its hint and its last ping", async () => {
+    let hb: Record<string, unknown> = HB;
+    const fetch = server(OWNER, (url, init) => {
+      if (url === "/api/notify/heartbeat" && init?.method === "PUT") {
+        hb = { ...HB, set: true, hint: "https://hc-ping.com/…4a5b", inside_network: false, updated_by: "owner" };
+        return { status: 200, body: { heartbeat: hb } };
+      }
+      if (url === "/api/notify/heartbeat") return { status: 200, body: { heartbeat: hb } };
+      if (url === "/api/notify/channels") return channelsReply;
+      return advisor(url);
+    });
+    mount("/notifications");
+    const panel = await screen.findByRole("region", { name: "Heartbeat ping" });
+    fireEvent.click(await within(panel).findByRole("button", { name: "Add a ping URL" }));
+    const input = within(panel).getByLabelText("Ping URL") as HTMLInputElement;
+    expect(input.type).toBe("password");
+    fireEvent.change(input, { target: { value: "https://hc-ping.com/f1a2b3c4-d5e6-4f70-8a9b-0c1d2e3f4a5b" } });
+    await act(async () => fireEvent.click(within(panel).getByRole("button", { name: "Save" })));
+    const put = fetch.mock.calls.find(([u, i]) => u === "/api/notify/heartbeat" && i?.method === "PUT")!;
+    expect(body(put[1])).toEqual({ url: "https://hc-ping.com/f1a2b3c4-d5e6-4f70-8a9b-0c1d2e3f4a5b", inside_network: false });
+    expect(await within(panel).findByText("https://hc-ping.com/…4a5b")).toBeTruthy();
+    expect(within(panel).getByText("First ping within 60 s")).toBeTruthy();
+    expect(panel.textContent).not.toContain("f1a2b3c4");
+    // Changing it: an empty URL keeps the stored one (sent as null).
+    fireEvent.click(within(panel).getByRole("button", { name: "Change" }));
+    expect(within(panel).getByText("Stored: https://hc-ping.com/…4a5b. Leave empty to keep it.")).toBeTruthy();
+    fireEvent.click(within(panel).getByRole("checkbox"));
+    await act(async () => fireEvent.click(within(panel).getByRole("button", { name: "Save" })));
+    const puts = fetch.mock.calls.filter(([u, i]) => u === "/api/notify/heartbeat" && i?.method === "PUT");
+    expect(body(puts[1][1])).toEqual({ url: null, inside_network: true });
+  });
+
+  it("FY-WEB-1157 the heartbeat's state: working with its last ping, not sending (a stopped loop) explained in Traditional Chinese", async () => {
+    const ok = { ...HB, set: true, hint: "https://hc-ping.com/…4a5b", last_ok_at: "2026-11-30T02:00:00Z", last_ms: 84 };
+    server(OWNER, (url) => (url === "/api/notify/heartbeat" ? { status: 200, body: { heartbeat: ok } }
+      : url === "/api/notify/channels" ? channelsReply : advisor(url)));
+    mount("/notifications");
+    const panel = await screen.findByRole("region", { name: "Heartbeat ping" });
+    expect(await within(panel).findByText("Working")).toBeTruthy();
+    expect(within(panel).getByText(/Last ping .* \(84 ms\)/)).toBeTruthy();
+    cleanup();
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    const stopped = { ...ok, last_error_at: "2026-11-30T02:05:00Z", last_code: "not_sent",
+      last_error: "Not sent: the alert evaluator has not finished a round for 130 s.", not_sending: "the alert evaluator has not finished a round for 130 s" };
+    server(OWNER, (url) => (url === "/api/notify/heartbeat" ? { status: 200, body: { heartbeat: stopped } }
+      : url === "/api/notify/channels" ? channelsReply : advisor(url)));
+    mount("/notifications");
+    const zh = await screen.findByRole("region", { name: "心跳偵測" });
+    expect(await within(zh).findByText("已暫停送出")).toBeTruthy();
+    expect(within(zh).getByText("伺服器的背景工作沒有正常執行，所以沒有送出：Not sent: the alert evaluator has not finished a round for 130 s.")).toBeTruthy();
+  });
 });

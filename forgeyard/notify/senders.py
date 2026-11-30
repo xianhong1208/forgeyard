@@ -368,17 +368,38 @@ SENDERS = {"discord": _discord, "slack": _slack, "telegram": _telegram, "line": 
            "email": _email, "webhook": _webhook, "ntfy": _ntfy, "pagerduty": _pagerduty}
 
 
-async def send(kind: str, config: dict, secret: dict, inside: bool, msg: Message) -> float:
-    """Send `msg`; the milliseconds it took. SendError when it did not go."""
-    secrets = channels.secret_values(secret)
-    for s in secrets:
-        _sending[s] = _sending.get(s, 0) + 1
-    started = time.monotonic()
-    try:
-        await SENDERS[kind](config, secret, inside, msg, secrets)
-    finally:
-        for s in secrets:
+class _Hidden:
+    """While inside: these secrets are cut out of httpx's log lines."""
+
+    def __init__(self, secrets: list[str]):
+        self.secrets = secrets
+
+    def __enter__(self) -> None:
+        for s in self.secrets:
+            _sending[s] = _sending.get(s, 0) + 1
+
+    def __exit__(self, *exc) -> None:
+        for s in self.secrets:
             _sending[s] -= 1
             if not _sending[s]:
                 del _sending[s]
+
+
+async def send(kind: str, config: dict, secret: dict, inside: bool, msg: Message) -> float:
+    """Send `msg`; the milliseconds it took. SendError when it did not go."""
+    secrets = channels.secret_values(secret)
+    started = time.monotonic()
+    with _Hidden(secrets):
+        await SENDERS[kind](config, secret, inside, msg, secrets)
+    return (time.monotonic() - started) * 1000
+
+
+async def ping(url: str, *, inside: bool, label: str = "The heartbeat URL") -> float:
+    """GET `url` (the heartbeat ping, 1.6.4) through the same egress rules; the milliseconds it took. SendError when
+    it did not answer with a success. The URL is a secret (a ping URL's path is its key): never in an error or a log."""
+    secrets = channels.secret_values({"url": url})
+    started = time.monotonic()
+    with _Hidden(secrets):
+        r = await _request("GET", url, label=label, inside=inside, secrets=secrets, headers={"Accept": "*/*"})
+        _check(r, label, secrets)
     return (time.monotonic() - started) * 1000

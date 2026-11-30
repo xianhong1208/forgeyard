@@ -279,5 +279,44 @@ sha256=926f0905b24f40364515db642c9f4091306f5fae3410aecc1b0048ebfdc46f57
 
 ## When the server itself is down
 
-Notifications are sent by the server: if the server stops, nothing is sent. Watch it from outside with
-any uptime monitor pointed at `GET /api/health` (no sign-in needed; it answers `{"ok": true, …}`).
+Notifications are sent by the server: if the server stops, nothing is sent. Two ways to notice it from
+outside, both free to self-host. Use the heartbeat ping if you can: it also catches a server that still
+answers HTTP while its background work has stopped.
+
+### A heartbeat ping
+
+Under **Notifications → Channels → Heartbeat ping**, paste the ping URL of an outside check. Forgeyard
+sends a `GET` to it every 60 seconds, and the outside service alerts you, through its own channels, when
+the pings stop. A ping goes out only while:
+
+- every background loop of the server is running (machine liveness, usage, alerts, the sender of these
+  messages, sleep and autoscaling, and an extension's jobs), and
+- the alert evaluator and the sender have each finished a round, database included, within the last
+  2 minutes.
+
+So a server that stopped, hangs on its database, or lost a loop stops pinging, even if its web pages
+still load. The page shows the last ping and, when pings are not going out, why. The URL is stored
+encrypted and never shown again (it is the check's key); only its host and last four characters are.
+It goes through the same address rules as channels: https and public addresses, unless you tick
+**Inside your network** for a monitor on your LAN. A failed ping is not retried before the next minute.
+Without a URL nothing is sent.
+
+Services that take such a ping:
+
+- **Healthchecks** ([healthchecks.io](https://healthchecks.io), free for 20 checks; or
+  [self-hosted](https://github.com/healthchecks/healthchecks), BSD-3): add a check with a period of
+  1 minute and a grace time of 2 to 3 minutes, and paste its ping URL (`https://hc-ping.com/<uuid>`).
+- **Uptime Kuma** ([self-hosted](https://github.com/louislam/uptime-kuma), MIT): add a monitor of type
+  **Push** with a heartbeat interval of 60 seconds and 2 or 3 retries, and paste its push URL
+  (`https://kuma.example.org/api/push/<token>?status=up&msg=OK&ping=`). On your LAN over http, tick
+  **Inside your network**.
+- **Better Stack** and other heartbeat monitors work the same way: a URL that expects a request at a fixed
+  period.
+
+Run the outside service on another machine than Forgeyard: a check on the same host stops with it.
+
+### Outside checks of /api/health
+
+Any uptime monitor can poll `GET /api/health`. It needs no sign-in and answers `{"ok": true, "version": …}`
+while the server answers HTTP. It does not catch a server whose background loops stopped (the heartbeat
+does), so use it next to the heartbeat, or where the monitor cannot be reached from the server.

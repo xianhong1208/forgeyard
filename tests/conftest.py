@@ -18,7 +18,8 @@ from forgeyard.gateway.budgets import ledger
 from forgeyard.gateway.limits import key_limiter
 from forgeyard.gateway.proxy import forget_ceiling
 from forgeyard.gateway import requestlog
-from forgeyard.notify import events as notify_events, outbox as notify_outbox
+from forgeyard.notify import events as notify_events, heartbeat as notify_heartbeat, outbox as notify_outbox
+from forgeyard import webbuild
 from forgeyard.gateway.usage import recorder
 from forgeyard.machines import imagecopy, relay, upload
 from forgeyard.models import reach, signatures, trials
@@ -124,14 +125,15 @@ def isolated(tmp_path, monkeypatch):
     reset_engine()
     # 1.6.4 (#191): the server's alert evaluator waits a tick before its first run; tests run it with evaluate().
     monkeypatch.setattr(notify_events, "TICK_SECONDS", 3600.0)
-    for state in (limiter, balancer, key_limiter, recorder, ledger, hub, crypto, tls.live, reach, relay, upload, imagecopy, idle, waking, autoscaler, pins, signatures, trials.runner, sso.pending, oidc.cache, extension_registry, requestlog, notify_outbox, notify_events):  # in-memory state of one server
+    monkeypatch.setattr(notify_heartbeat, "EVERY_SECONDS", 3600.0)   # 1.6.4 PR 3: tests call heartbeat.ping()
+    for state in (limiter, balancer, key_limiter, recorder, ledger, hub, crypto, tls.live, reach, relay, upload, imagecopy, idle, waking, autoscaler, pins, signatures, trials.runner, sso.pending, oidc.cache, extension_registry, requestlog, notify_outbox, notify_events, notify_heartbeat, webbuild):  # in-memory state of one server
         state.reset()
     forget_ceiling()
     yield
     _close_sessions()  # tests open sessions with next(get_db()); PostgreSQL would keep their locks
     reset_engine()
     get_settings.cache_clear()
-    for state in (limiter, balancer, key_limiter, recorder, ledger, hub, crypto, tls.live, reach, relay, upload, imagecopy, idle, waking, autoscaler, pins, signatures, trials.runner, sso.pending, oidc.cache, extension_registry, requestlog, notify_outbox, notify_events):
+    for state in (limiter, balancer, key_limiter, recorder, ledger, hub, crypto, tls.live, reach, relay, upload, imagecopy, idle, waking, autoscaler, pins, signatures, trials.runner, sso.pending, oidc.cache, extension_registry, requestlog, notify_outbox, notify_events, notify_heartbeat, webbuild):
         state.reset()
 
 
