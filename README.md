@@ -129,6 +129,12 @@ the latest download to each machine, engine cards wrap their text instead of cut
 bar's links go behind the menu button. It also changes the internal extension interface (an extension built for 1.6.1
 must be rebuilt). No migration, and the agents need no update ([release notes](CHANGELOG.md#162--2026-11-29)).
 
+1.6.3 adds a **request log** in the community edition: one row of metadata for each gateway request (who sent it,
+the model, where it was served, the status, tokens and timings; never the prompt or the output), kept 7 days. Every
+`/v1` answer carries an `X-Request-Id`, and the **Requests** page finds that request, filters the rows and downloads
+them as CSV or JSON lines ([how](docs/guide/how-to.md#find-a-request)). One migration runs on start; admins can turn
+the log off, and the agents need no update ([release notes](CHANGELOG.md#163--2026-11-30)).
+
 ## What's new in 1.5
 
 1.5.0 uses GPUs only while they are needed. A deployment can **sleep when idle** and give its memory back; the
@@ -214,7 +220,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.2
+  docker.io/tonyhuang1101/forgeyard:1.6.3
 sudo docker logs forgeyard
 ```
 
@@ -260,7 +266,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.2
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.3
 ```
 
 The join token works once, within 15 minutes. AMD, CPU-only and Windows machines:

@@ -45,6 +45,8 @@
 
 1.6.2 讓主控台更整齊：目錄只列出進行中或過去一天內失敗的下載，模型的頁面會列出每台機器最近一次的下載，推論引擎卡片上的文字改成換行、不再被截斷，寬度不到 1120 px 時頂端列的連結會收進選單按鈕。這一版也變更了內部的擴充介面（為 1.6.1 建置的擴充必須重新建置）。沒有資料庫遷移，agent 也不必更新（[版本說明](CHANGELOG.md#162--2026-11-29)（英文））。
 
+1.6.3 在社群版加入**請求紀錄**：每個閘道請求記一列中繼資料（誰送的、哪個模型、由哪裡回答、狀態碼、token 數和時間；絕不記錄提示或輸出），保留 7 天。`/v1` 的每個回應都帶有 `X-Request-Id`，**請求紀錄** 頁面可以找出那個請求、篩選各列，並下載成 CSV 或 JSON Lines（[作法](docs/guide/zh-TW/how-to.md#find-a-request)）。啟動時會執行一個資料庫遷移；管理員可以關閉這份紀錄，agent 也不必更新（[版本說明](CHANGELOG.md#163--2026-11-30)（英文））。
+
 ## 1.5 的新功能
 
 1.5.0 只在需要時使用 GPU。部署可以**閒置時休眠**，把記憶體還回來；下一個請求會喚醒它，不論同時來了多少個請求都只喚醒一次，
@@ -89,7 +91,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.2
+  docker.io/tonyhuang1101/forgeyard:1.6.3
 sudo docker logs forgeyard
 ```
 
@@ -132,7 +134,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.2
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.3
 ```
 
 加入權杖只能用一次，而且 15 分鐘內有效。AMD、純 CPU 與 Windows 機器：
