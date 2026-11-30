@@ -18,6 +18,11 @@ vi.mock("../ext", () => ({
   setupHealthCards: [{ id: "licence", feature: "quotas", render: () => createElement("p", null, "licence valid until 2027-11-26") }],
   teamPageTabs: [{ id: "team-quotas", feature: "quotas", label: () => "Team quotas",
     render: (team: { name: string }) => createElement("p", null, `the quotas of ${team.name}`) }],
+  // 1.6.4: an extension's own finding in the console's language, from its facts (Traditional Chinese only here).
+  findingTexts: [{ id: "ee-licence-expiring",
+    title: (lang: string, facts: Record<string, unknown>) => (lang === "zh-TW" ? `授權將在 ${String(facts.days)} 天後到期` : null),
+    detail: (lang: string, facts: Record<string, unknown>) => (lang === "zh-TW" ? `客戶 ${String(facts.customer)} 的授權即將到期。` : null) },
+    { id: "ee-broken", title: () => { throw new Error("an extension's bug"); }, detail: () => { throw new Error("an extension's bug"); } }],
 }));
 
 const OWNER = { id: 1, username: "owner", email: null, role: "admin", status: "active", is_owner: true, has_password: true, created_at: "2026-11-09T00:00:00Z", last_login_at: null };
@@ -51,6 +56,7 @@ function mount(path: string) {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  localStorage.clear();
 });
 
 describe("extension slots", () => {
@@ -118,5 +124,58 @@ describe("extension slots", () => {
     mount("/teams/ml");
     expect(await screen.findByRole("heading", { name: "Machine learning" })).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Team quotas" })).toBeNull();
+  });
+
+  // 1.6.4 (#191): the findingTexts slot.
+  const FINDING = (id: string, title: string, facts: Record<string, unknown>) => ({ id, key: `${id}:x`, severity: "warning", title,
+    detail: `server detail of ${id}`, fix_url: "", fix_label: "", scope: "server", pages: [], snoozable: true, facts });
+  const withFindings = (findings: unknown[], extra: (url: string) => unknown = () => null) => {
+    const fetch = vi.fn(async (url: string) => {
+      const body = url === "/api/auth/state" ? { needs_setup: false, registration: "off", user: OWNER }
+        : url === "/api/advisor" ? { ...REPORT, findings, counts: { error: 0, warning: findings.length, info: 0 }, badge: findings.length }
+          : url === "/api/onboarding" ? CHECKLIST
+            : url === "/api/info" ? { version: "1.6.4", edition: "enterprise", features: [], audit_actions: [], build: null } : extra(url);
+      return new Response(JSON.stringify(body ?? {}), { status: body ? 200 : 404 });
+    });
+    vi.stubGlobal("fetch", fetch);
+  };
+  const LICENCE = FINDING("ee-licence-expiring", "Licence expires in 12 days", { days: 12, customer: "acme" });
+  const BROKEN = FINDING("ee-broken", "A finding whose texts fail", {});
+
+  it("FY-WEB-1158 Setup health writes an extension's finding in the reader's language from its facts; English and a failing entry keep the server's words", async () => {
+    localStorage.setItem("forgeyard.lang", "zh-TW");
+    withFindings([LICENCE, BROKEN]);
+    mount("/start");
+    const panel = await screen.findByRole("region", { name: "設定健康檢查" });
+    expect(await within(panel).findByText("授權將在 12 天後到期")).toBeTruthy();
+    expect(within(panel).getByText("客戶 acme 的授權即將到期。")).toBeTruthy();
+    expect(within(panel).getByText("A finding whose texts fail")).toBeTruthy();
+    expect(within(panel).getByText("server detail of ee-broken")).toBeTruthy();
+    cleanup();
+    localStorage.clear();
+    withFindings([LICENCE]);
+    mount("/start");
+    const en = await screen.findByRole("region", { name: "Setup health" });
+    expect(await within(en).findByText("Licence expires in 12 days")).toBeTruthy();
+    expect(within(en).getByText("server detail of ee-licence-expiring")).toBeTruthy();
+  });
+
+  it("FY-WEB-1159 the Notifications Events tab names an extension's finding alert with the same words", async () => {
+    const alert = { id: 5, key: "ee-licence-expiring@x", kind: "ee-licence-expiring", scope: "x", severity: "warning", state: "firing",
+      facts: { finding: "ee-licence-expiring", title: "Licence expires in 12 days", days: 12, customer: "acme", path: "/start" },
+      since_at: "2026-11-30T02:00:00Z", fired_at: "2026-11-30T02:02:00Z", resolved_at: null, last_sent_at: null, muted_until: null,
+      flapping: false, held: null, sent: "fire" };
+    const extra = (url: string) => (url === "/api/notify/alerts" ? { alerts: [alert], evaluated_at: "2026-11-30T02:03:00Z", every_seconds: 15,
+      advisor_ms: 40, advisor_every_seconds: 60, channels_on: 1, mute_hours: [1, 8, 24] }
+      : url === "/api/notify/kinds" ? { kinds: [], channels: [] } : null);
+    localStorage.setItem("forgeyard.lang", "zh-TW");
+    withFindings([], extra);
+    mount("/notifications?tab=events");
+    expect(await screen.findByRole("link", { name: "授權將在 12 天後到期" })).toBeTruthy();
+    cleanup();
+    localStorage.clear();
+    withFindings([], extra);
+    mount("/notifications?tab=events");
+    expect(await screen.findByRole("link", { name: "Licence expires in 12 days" })).toBeTruthy();
   });
 });

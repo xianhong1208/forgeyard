@@ -34,4 +34,7 @@ export default {
   // 1.6.1 (#190): an extension's page whose server part this server does not have, or has switched off.
   "shell.unavailable.title": "Not available here",
   "shell.unavailable.lead": "This page belongs to an extension this server does not offer.",
+  // 1.6.4 PR 3: the server runs another build than this page (lib/update.ts); never reloads by itself.
+  "shell.updated": "Forgeyard was updated. Reload to use the new version.",
+  "shell.updated.reload": "Reload",
 } as const;

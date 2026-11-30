@@ -44,7 +44,7 @@ class FakeService:
 
             def do_POST(self):
                 raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-                entry = {"path": self.path, "headers": dict(self.headers), "raw": raw}
+                entry = {"path": self.path, "method": self.command, "headers": dict(self.headers), "raw": raw}
                 try:
                     entry["json"] = json.loads(raw) if raw else None
                 except ValueError:
@@ -64,6 +64,8 @@ class FakeService:
                     self.send_header(k, v)
                 self.end_headers()
                 self.wfile.write(data)
+
+            do_GET = do_POST     # the heartbeat ping (1.6.4 PR 3) is a GET
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True

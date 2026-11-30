@@ -34,4 +34,6 @@ export default {
   "shell.goToMachines": "前往機器",
   "shell.unavailable.title": "這裡無法使用",
   "shell.unavailable.lead": "這個頁面屬於擴充功能，而這部伺服器沒有提供。",
+  "shell.updated": "Forgeyard 已更新，請重新載入以使用新版本。",
+  "shell.updated.reload": "重新載入",
 } satisfies Record<keyof typeof en, string>;

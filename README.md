@@ -104,6 +104,9 @@ them where they fit, and every program calls them at `/v1` with an API key.
   GPUs lost or too hot, deployments failing or waiting for room, a full model cache, budgets at 80 % and 100 %,
   error rates, Setup health errors. Errors repeat daily, messages within 30 seconds are grouped, and each alert can
   be muted and each channel given quiet hours (**Events** tab; [the kinds and their defaults](docs/guide/notifications.md#alerts)).
+  A heartbeat ping to an outside check (healthchecks.io, Uptime Kuma) tells you when the server itself is down
+  ([how](docs/guide/notifications.md#when-the-server-itself-is-down)), and an open console says when Forgeyard was
+  updated and offers to reload.
 - **Machines without internet.** Engine images carried over as files run the built-in recipes as
   they are; the agent checks a loaded image against the pinned one before it runs it. Placement
   prefers machines that already have the model and engine, avoids one that could not reach Hugging

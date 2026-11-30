@@ -40,6 +40,25 @@ version until 1.0.
   `notify_alerts` (from `0026_notifications`; no new migration), so a restart neither repeats nor loses an alert.
   Audit: `notify.kinds_changed`, `notify.alert_muted`. Extensions get `notify_defaults`, `notify_route` and
   `notify_hold`, and `forgeyard.notify.enqueue`. With no channel turned on nothing is worked out.
+- **Heartbeat ping** (#191, community edition). Under **Notifications → Channels**, an admin pastes the ping URL of
+  an outside check (healthchecks.io or a self-hosted Healthchecks, an Uptime Kuma push monitor, Better Stack); the
+  server sends a `GET` to it every 60 seconds, and the outside service alerts when the pings stop, so a server that
+  is down is noticed too. A ping goes out only while every background loop of the server runs and the alert
+  evaluator and the notifications' sender have each finished a round, database included, in the last 2 minutes: a
+  server that still answers HTTP while its background work stopped or hangs stops pinging. The page shows the last
+  ping, and why pings are not going out. The URL is stored encrypted in the `notify.heartbeat` setting (reserved by
+  `0026_notifications`; no new migration), shown only as its host and last four characters, and goes through the
+  egress rules (https and public addresses unless **Inside your network**). No URL: nothing is sent. API
+  `GET`/`PUT`/`DELETE /api/notify/heartbeat` (admins); audit `notify.heartbeat_set`, `notify.heartbeat_cleared`. The
+  guide's [When the server itself is down](docs/guide/notifications.md#when-the-server-itself-is-down) explains the
+  heartbeat and outside checks of `/api/health`.
+- **"Forgeyard was updated" banner.** `npm run build` writes a build id into the built `index.html` (12 hex
+  characters over the built files' names), and `GET /api/info` answers it as `build`, next to `version`. A signed-in
+  console asks every 5 minutes while its tab is visible, and when the tab becomes visible again; when the server runs
+  another build or version, a banner offers **Reload**. It never reloads by itself.
+- **Extension finding texts.** A sixth console slot, `findingTexts` in `web/src/ext/index.ts`: an extension writes
+  its own Setup health findings in the console's language, from the facts each finding sends; Setup health and the
+  alerts on the Events tab use it. The community edition fills none.
 - **One webhook signature** (`forgeyard/security/signing.py`): the HMAC-SHA256 format the enterprise log export uses,
   now in the community edition, with a test vector in the guide.
 

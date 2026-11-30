@@ -16,6 +16,9 @@ sent again; an empty value removes an optional one.
     GET    /api/notify/alerts                 the alerts now (pending and firing; `state=all` adds those resolved in
                                               the last 30 days)
     POST   /api/notify/alerts/{id}/mute       mute one alert for 1, 8 or 24 hours (0: unmute)
+    GET    /api/notify/heartbeat              the heartbeat ping URL (its hint only) and this server's last results
+    PUT    /api/notify/heartbeat              set it ({"url", "inside_network"}; no url: keep it, change the rest)
+    DELETE /api/notify/heartbeat              remove it: no ping goes out any more
 
 A channel also has `kinds` (the event kinds it takes; null: every kind that is on) and `quiet` (one daily window,
 {"start": "22:00", "end": "07:00", "tz": "Asia/Taipei"}, that holds warnings and info for a summary at its end).
@@ -38,7 +41,7 @@ from sqlalchemy.orm import Session as DbSession
 from forgeyard import audit
 from forgeyard.api.deps import Caller, fail, require_admin
 from forgeyard.db import NotifyAlert, NotifyChannel, NotifyDelivery, get_db, new_session, utcnow
-from forgeyard.notify import channels, events, kinds as kinds_mod, outbox
+from forgeyard.notify import channels, events, heartbeat, kinds as kinds_mod, outbox
 
 router = APIRouter(prefix="/api/notify", tags=["notifications"])
 
@@ -399,3 +402,41 @@ def mute_alert(alert_id: int, body: MuteIn, caller: Caller = Depends(require_adm
                  hours=body.hours, until=until.isoformat() if until else None)
     db.commit()
     return {"alert": events.alert_out(a, now)}
+
+
+# ------------------------------------------------------------------ the heartbeat ping (1.6.4 PR 3)
+class HeartbeatIn(BaseModel):
+    # None: keep the stored URL (it is never sent back to the console).
+    url: Optional[str] = Field(default=None, max_length=channels.MAX_URL)
+    inside_network: bool = False
+
+
+@router.get("/heartbeat")
+def get_heartbeat(_: Caller = Depends(require_admin), db: DbSession = Depends(get_db)):
+    return {"heartbeat": heartbeat.info(db)}
+
+
+@router.put("/heartbeat")
+def set_heartbeat(body: HeartbeatIn, caller: Caller = Depends(require_admin), db: DbSession = Depends(get_db)):
+    """Set the URL an outside service expects a ping on every minute. Stored encrypted; never returned."""
+    before = heartbeat.info(db)
+    url = body.url.strip() if body.url is not None and body.url.strip() else None
+    try:
+        heartbeat.put(db, url, body.inside_network, caller.user.username)
+    except channels.ChannelError as e:
+        raise fail(422, "bad_setting", e.message, field=e.field) from None
+    after = heartbeat.info(db)
+    # The host only (the hint's path ends are the URL's key): never the URL.
+    audit.record(db, "notify.heartbeat_set", actor=caller.user, ip=caller.ip,
+                 host=after["hint"].split("/…")[0] if after["hint"] else None, url_changed=url is not None or None,
+                 inside_network=body.inside_network or None, before_set=before["set"] or None)
+    db.commit()
+    return {"heartbeat": heartbeat.info(db)}
+
+
+@router.delete("/heartbeat")
+def clear_heartbeat(caller: Caller = Depends(require_admin), db: DbSession = Depends(get_db)):
+    if heartbeat.clear(db):
+        audit.record(db, "notify.heartbeat_cleared", actor=caller.user, ip=caller.ip)
+        db.commit()
+    return {"heartbeat": heartbeat.info(db)}

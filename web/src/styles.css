@@ -2156,3 +2156,14 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .onb-alerts h2 { margin: 0 0 2px; font-size: 16px; }
 .onb-alerts p { margin: 0; }
 @media (max-width: 600px) { .onb-alerts { flex-wrap: wrap; } }
+/* 1.6.4 PR 3: the heartbeat ping (Notifications → Channels) and the "Forgeyard was updated" banner. */
+.notify-heartbeat { margin-top: 16px; }
+.notify-heartbeat h2 { margin: 0 0 4px; }
+.notify-heartbeat > p { margin: 0 0 12px; }
+.notify-hb-now { display: grid; gap: 10px; justify-items: start; }
+.notify-hb-url { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; max-width: 100%; }
+.notify-hb-url .cell-url { overflow-wrap: anywhere; }
+.notify-hb-form { max-width: 640px; }
+.notify-hb-form .check { margin-top: 4px; }
+.update-banner { margin-bottom: 20px; }
+.update-banner-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }

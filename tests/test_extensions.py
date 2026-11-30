@@ -83,8 +83,10 @@ def events(c, dep_id: int) -> list[str]:
 def test_fy_ext_001_without_an_extension_the_community_edition(no_extension, owner):
     """FY-EXT-001: nothing installed: /api/info says community with no features (signed in only), Setup health lists
     no extension, no extension route, one migration head (the community's)."""
-    assert owner.get("/api/info").json() == {"version": __version__, "edition": "community", "features": [],
-                                             "audit_actions": []}
+    info = owner.get("/api/info").json()
+    assert "build" in info      # the built console's id (1.6.4; FY-HB-009), or None without a built console
+    info.pop("build")
+    assert info == {"version": __version__, "edition": "community", "features": [], "audit_actions": []}
     assert owner.get("/api/advisor").json()["extensions"] == []
     r = owner.get("/api/ext/sample/ping")
     assert r.status_code == 404 and r.json()["detail"]["code"] == "not_found"
@@ -106,8 +108,10 @@ def test_fy_ext_002_loaded_from_its_entry_point(sample, caplog):
                                                 "password": OWNER[1]})
             assert r.status_code == 200, r.text
             assert c.get("/api/ext/sample/ping").json() == {"ok": True, "from": "sample"}
-            assert c.get("/api/info").json() == {"version": __version__, "edition": "enterprise",
-                                                 "features": ["sample"], "audit_actions": ["sample."]}
+            info = c.get("/api/info").json()
+            info.pop("build")
+            assert info == {"version": __version__, "edition": "enterprise", "features": ["sample"],
+                            "audit_actions": ["sample."]}
             report = c.get("/api/advisor").json()
             assert report["extensions"] == [{"name": "sample", "version": "0.1.0"}]
             assert [f for f in report["findings"] if f["id"] == "sample-extension"][0]["severity"] == "info"

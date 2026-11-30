@@ -35,7 +35,7 @@ from sqlalchemy.orm import Session as DbSession
 from forgeyard import exports
 from forgeyard.agent.backoff import Backoff
 from forgeyard.db import NotifyAlert, NotifyChannel, NotifyDelivery, as_utc, new_session, utcnow
-from forgeyard.notify import channels, messages, senders
+from forgeyard.notify import channels, heartbeat, messages, senders
 
 log = logging.getLogger("forgeyard")
 
@@ -325,6 +325,8 @@ async def run_forever() -> None:
             await tick()
         except Exception:
             log.exception("Sending notifications failed; trying again shortly")
+        else:
+            heartbeat.passed("sender")      # the heartbeat ping follows this loop's rounds (1.6.4 PR 3)
         await asyncio.sleep(TICK_SECONDS)
 
 

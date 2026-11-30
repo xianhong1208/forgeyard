@@ -51,7 +51,7 @@ from forgeyard.db import (
     ApiKey, BudgetAlert, Deployment, Node, NotifyAlert, NotifyChannel, NotifyDelivery, Provider, ProviderModel,
     Team, User, Workload, WorkloadEvent, as_utc, new_session, utcnow,
 )
-from forgeyard.notify import kinds as kinds_mod
+from forgeyard.notify import heartbeat, kinds as kinds_mod
 from forgeyard.gateway.outcomes import counters
 
 log = logging.getLogger("forgeyard")
@@ -669,6 +669,8 @@ async def run_forever() -> None:
             await asyncio.to_thread(evaluate)
         except Exception:
             log.exception("Working out notifications failed; trying again shortly")
+        else:
+            heartbeat.passed("alerts")      # the heartbeat ping follows this loop's rounds (1.6.4 PR 3)
 
 
 # ------------------------------------------------------------------ the console

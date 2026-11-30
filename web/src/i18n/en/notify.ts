@@ -216,4 +216,22 @@ export default {
   "notify.eventDesc.setup.error": "Any other Setup health error.",
   "notify.eventDesc.setup.warning": "Any other Setup health warning. Off by default.",
   "notify.eventDesc.notify.channel_failing": "A channel's messages failed for an hour. Sent to the other channels.",
+
+  // 1.6.4 PR 3: the heartbeat ping (forgeyard/notify/heartbeat.py)
+  "notify.hb.title": "Heartbeat ping",
+  "notify.hb.lead": "Alerts come from this server, so a server that stops sends nothing. Paste the ping URL of an outside check (healthchecks.io, an Uptime Kuma push monitor): Forgeyard calls it every minute while its background work runs, and that service alerts you when the pings stop.",
+  "notify.hb.howTo": "How to set one up",
+  "notify.hb.set": "Add a ping URL",
+  "notify.hb.url": "Ping URL",
+  "notify.hb.urlHint": "Stored encrypted and never shown again. Forgeyard sends a GET to it every minute.",
+  "notify.hb.inside": "Inside your network",
+  "notify.hb.insideLong": "<strong>Inside your network</strong>: allow a private address and plain http (a self-hosted Uptime Kuma or Healthchecks on your LAN).",
+  "notify.hb.saved": "The ping URL was saved. The first ping goes out within a minute.",
+  "notify.hb.removed": "The ping URL was removed. No pings go out any more.",
+  "notify.hb.removeConfirm": "Remove the ping URL? The outside service will then report this server as down.",
+  "notify.hb.remove": "Remove",
+  "notify.hb.waiting": "First ping within {seconds} s",
+  "notify.hb.lastOk": "Last ping {when} ({ms} ms)",
+  "notify.hb.stopped": "Not sending",
+  "notify.hb.notSent": "{message}",
 } as const;
