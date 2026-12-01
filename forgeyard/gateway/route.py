@@ -16,6 +16,7 @@ from forgeyard.gateway import classify, imagegen, pricing, speech, videogen
 from forgeyard.gateway.balancer import Target
 from forgeyard.gateway.errors import GatewayError
 from forgeyard.gateway.keys import KeyCaller
+from forgeyard.machines import replica_address
 from forgeyard.machines.protocol import FEATURE_REPLICA_KEYS
 from forgeyard.models import modalities
 from forgeyard.security import replica_tls
@@ -148,6 +149,8 @@ def not_ready_reason(w: Workload) -> str:
         state = r.reason or r.state
         if r.node is not None and offline.skipped(r.node) and not r.final:
             state = f"the machine is {r.node.status}" + (f"; {r.reason}" if r.reason else "")  # 1.4.5 (#164)
+        elif r.state in ("healthy", "running") and replica_address.refused(r.ports):
+            state = "the server does not dial the address its machine reported (see Setup health)"  # 1.6.5
         parts.append(f"replica {r.ordinal}{where}: {state}")
     return ("No replica is ready yet: " + "; ".join(parts))[:400] if parts else "The deployment has no replicas."
 

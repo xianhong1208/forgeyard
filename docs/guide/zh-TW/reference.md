@@ -35,6 +35,7 @@
 |---|---|---|
 | `ALLOWED_HOSTS` | — | 其他要回應的主機名稱，以逗號分隔。`localhost` 和 IP 位址一律可用；其他名稱會得到 421 |
 | `TRUSTED_PROXIES` | — | 信任其 `X-Forwarded-For` 和 `X-Forwarded-Proto` 的代理，以逗號分隔的 IP |
+| `REPLICA_NETWORKS` | — | 機器可以在「不是它連線時所用的位址」上公開副本的網段，以逗號分隔的 CIDR 或位址（1.4.6）。留空：副本的位址必須是它的機器連到伺服器時所用的位址。請看[伺服器拒絕了機器回報的位址](troubleshooting.md#the-server-refuses-the-address-a-machine-reported) |
 | `METRICS_TOKEN` | — | `GET /metrics`（Prometheus）。留空：只有來自伺服器本機的直接請求可以讀取（其他得到 403）。有設定：每次收集都要 `Authorization: Bearer <token>`，不論從哪裡來（否則 401）。請看[指標](#metrics) |
 
 ### HTTPS
@@ -1011,6 +1012,7 @@ agent 遇到 401、403 和 404 會停止（並顯示伺服器的說明），遇�
 | `machine-simulated` | 警告 | 某台機器回報的是模擬的硬體 |
 | `machine-offline-with-replicas` | 警告 | 某台機器離線超過 5 分鐘，上面還有放置的副本 |
 | `machine-loopback-address` | 警告 | 不是伺服器主機的機器把副本公開在 loopback 位址上（透過 tunnel 或 proxy），而且它的連接埠範圍沒有轉送到伺服器的主機（[做法](troubleshooting.md#a-machine-publishes-its-replicas-on-a-loopback-address)） |
+| `replica-address-refused` | 錯誤 | 機器的 agent 回報了伺服器不會連過去的副本位址：不是 IP 位址、既不是機器連線時所用的位址也不在 `REPLICA_NETWORKS` 裡，或連接埠超出它的範圍（1.4.6）。它的副本收不到任何請求（[做法](troubleshooting.md#the-server-refuses-the-address-a-machine-reported)） |
 | `machine-gpu-access-lost` | 錯誤 | 線上機器的新程序打不開它的 GPU（agent 每 5 分鐘以工作負載帳號檢查一次；只用 `--gpus` 啟動的 agent 容器，在主機執行 `systemctl daemon-reload` 後會失去這份存取權）。這段期間不會把程序類工作負載放到那些 GPU 上；修正連結會開啟機器的更新指令（[做法](troubleshooting.md#new-processes-on-a-machine-cannot-open-its-gpus)） |
 | `replica-margin-low` | 警告 | 某張有副本在執行的顯示卡，剩餘空間少於 `VRAM_HEADROOM_MIB`（至少 256 MiB） |
 | `deployment-waiting` | 警告 | 某個副本等待機器已超過 15 分鐘 |

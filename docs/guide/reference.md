@@ -44,6 +44,7 @@ are fine for almost everyone.
 |---|---|---|
 | `ALLOWED_HOSTS` | — | More host names to answer to, comma-separated. `localhost` and IP addresses always work; any other name gets 421 |
 | `TRUSTED_PROXIES` | — | Proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed, comma-separated IPs |
+| `REPLICA_NETWORKS` | — | Networks where machines may publish replicas on another address than the one they connect from, comma-separated CIDRs or addresses (1.4.6). Empty: a replica's address must be the address its machine connects to the server from. See [The server refuses the address a machine reported](troubleshooting.md#the-server-refuses-the-address-a-machine-reported) |
 | `METRICS_TOKEN` | — | `GET /metrics` (Prometheus). Empty: only a direct request from the server's own host may read it (403 otherwise). Set: every scrape needs `Authorization: Bearer <token>`, from anywhere (401 otherwise). See [Metrics](#metrics) |
 
 ### HTTPS
@@ -1357,6 +1358,7 @@ to use it: [Check the setup health](how-to.md#check-the-setup-health).
 | `machine-simulated` | warning | A machine reports simulated hardware |
 | `machine-offline-with-replicas` | warning | A machine has been offline for over 5 minutes with replicas placed on it |
 | `machine-loopback-address` | warning | A machine that is not the server's host publishes its replicas on a loopback address (through a tunnel or a proxy), and its port range is not forwarded to the server's host ([what to do](troubleshooting.md#a-machine-publishes-its-replicas-on-a-loopback-address)) |
+| `replica-address-refused` | error | A machine's agent reported a replica address the server does not dial: not an IP address, neither the address the machine connects from nor in `REPLICA_NETWORKS`, or a port outside its range (1.4.6). Its replicas get no requests ([what to do](troubleshooting.md#the-server-refuses-the-address-a-machine-reported)) |
 | `machine-gpu-access-lost` | error | New processes on an online machine cannot open its GPUs (the agent checks every 5 minutes as its workload account; an agent container started with `--gpus` alone loses that access when the host runs `systemctl daemon-reload`). Process workloads are not placed on those GPUs meanwhile; the fix opens the machine's update command ([what to do](troubleshooting.md#new-processes-on-a-machine-cannot-open-its-gpus)) |
 | `replica-margin-low` | warning | A card with a running replica has less free than `VRAM_HEADROOM_MIB` (at least 256 MiB) |
 | `deployment-waiting` | warning | A replica has waited for a machine for over 15 minutes |

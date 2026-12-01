@@ -35,11 +35,11 @@ def _hello(**runtime_info) -> dict:
 
 def test_fy_lba_001_the_address_is_kept_and_the_connection_only_compared(owner):
     """FY-LBA-001: the server keeps the address replicas are published on and whether the agent's own end of the
-    connection is the peer it sees (here not: the test client's peer is not an address); the connection itself is
-    not stored. Bad values are dropped, not refused; an agent before 1.4.5 sends neither, and nothing is added."""
+    connection is the peer it sees (here not: the test agent connects from 127.0.0.1:50000, another port); the
+    connection itself is not stored. Bad values are dropped, not refused; an agent before 1.4.5 sends neither, and nothing is added."""
     j = joined(owner)
     with connect(owner, j["credential"]) as ws:
-        ws.send_json(_hello(address="127.0.0.1", connection={"address": "127.0.0.1", "port": 50000}))
+        ws.send_json(_hello(address="127.0.0.1", connection={"address": "127.0.0.1", "port": 50001}))
         assert ws.receive_json()["type"] == "welcome"
         info = machine(owner, j["node_id"])["runtime_info"]
     assert info["address"] == "127.0.0.1" and info["same_host"] is False and "connection" not in info

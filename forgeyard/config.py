@@ -75,6 +75,9 @@ class Settings(BaseSettings):
     allowed_hosts: str = ""
     # Proxies whose X-Forwarded-For (and X-Forwarded-Proto) is believed, comma-separated IPs. Empty: none.
     trusted_proxies: str = ""
+    # Networks where machines may publish replicas on another address than the one they connect from (1.6.5),
+    # comma-separated CIDRs or addresses. Empty: a replica's address must be its machine's connection address.
+    replica_networks: str = ""
     # GET /metrics (Prometheus, 1.4.5, #165). Empty: only a direct request from this host (loopback, no proxy in
     # between) may read it; set: every scrape needs `Authorization: Bearer <token>`, from anywhere.
     metrics_token: str = ""
@@ -247,6 +250,20 @@ class Settings(BaseSettings):
         v = {"1": "true", "yes": "true", "on": "true", "0": "false", "no": "false", "off": "false"}.get(v, v)
         if v not in ("auto", "true", "false"):
             raise ValueError("COOKIE_SECURE must be 'auto', 'true' or 'false'")
+        return v
+
+    @field_validator("replica_networks")
+    @classmethod
+    def _replica_networks(cls, v: str) -> str:
+        import ipaddress
+
+        for part in v.split(","):
+            if part.strip():
+                try:
+                    ipaddress.ip_network(part.strip(), strict=False)
+                except ValueError:
+                    raise ValueError(f"REPLICA_NETWORKS: {part.strip()!r} is not an address or a network such as "
+                                     "10.8.0.0/24") from None
         return v
 
     @field_validator("tls")
