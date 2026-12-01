@@ -16,6 +16,7 @@ server. It works without internet access. [繁體中文版](zh-TW/README.md)
 | Add an AMD or CPU-only machine, run the server or the agent in Docker, upgrade, back up | [How-to](how-to.md) |
 | Run a machine that has no internet access of its own | [Run a machine without internet access](how-to.md#run-a-machine-without-internet-access) |
 | Add OpenAI, Anthropic, Gemini or Azure, and let a model spill to the cloud | [Cloud providers](cloud-providers.md) |
+| Get a message in chat, e-mail or PagerDuty when something needs you | [Notifications](notifications.md) |
 | Fix something that does not work | [Troubleshooting](troubleshooting.md) |
 | Look up a setting or a command | [Reference](reference.md) |
 
@@ -40,7 +41,10 @@ server. It works without internet access. [繁體中文版](zh-TW/README.md)
 5. [Cloud providers](cloud-providers.md): add OpenAI, Anthropic, Gemini, Azure OpenAI, OpenRouter
    or a server of your own; route a model to the cloud; when a request spills; which keys may use the
    cloud; what each provider's endpoint cannot do; what leaves your server.
-6. [Reference](reference.md): every server setting, every agent setting, the gateway's endpoints,
+6. [Notifications](notifications.md): send alerts to Discord, Slack, Microsoft Teams, Telegram, LINE,
+   e-mail, a webhook, ntfy or PagerDuty; how to set up each one, what it costs, and how to check a webhook's
+   signature.
+7. [Reference](reference.md): every server setting, every agent setting, the gateway's endpoints,
    headers and error codes, a replica's environment, what was removed with apps, the command line, files and ports.
 
 ## Conventions

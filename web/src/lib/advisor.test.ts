@@ -43,6 +43,12 @@ describe("Chinese spacing next to names (1.6.0, #39)", () => {
     expect(findingDetail({ id: "registrations-pending", detail: "x", facts: { people: ["bob"] } }, "en").detail).toBe("x");
   });
 
+  it("FY-WEB-1166 notify-off (FORGEYARD_NOTIFY=off) reads in Traditional Chinese, and as the server wrote it in English", () => {
+    expect(findingDetail({ id: "notify-off", detail: "server words" }, "zh-TW"))
+      .toEqual({ detail: expect.stringMatching(/^這台伺服器不會送出任何警示、測試訊息或心跳偵測，因為 FORGEYARD_NOTIFY 設為 off。/), translated: true });
+    expect(findingDetail({ id: "notify-off", detail: "server words" }, "en")).toEqual({ detail: "server words", translated: false });
+  });
+
   it("FY-WEB-1030 interpolate keeps a space only between Latin or digits and Chinese, in Traditional Chinese only", () => {
     expect(interpolate("{a} 申請", { a: "bob" }, "zh-TW")).toBe("bob 申請");
     expect(interpolate("{a} 申請", { a: "2 人" }, "zh-TW")).toBe("2 人申請");

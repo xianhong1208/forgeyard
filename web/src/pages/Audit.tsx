@@ -35,6 +35,7 @@ const FILTERS: { value: string; label: Key }[] = [
   { value: "budget.", label: "admin.audit.filter.budget" },
   { value: "team.", label: "admin.audit.filter.team" },
   { value: "request_log.", label: "admin.audit.filter.request_log" },
+  { value: "notify.", label: "admin.audit.filter.notify" },
 ];
 
 // An event's action: English shows the code as recorded (admins search by it); another language names it

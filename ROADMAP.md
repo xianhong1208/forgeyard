@@ -581,20 +581,47 @@ One migration (`0025_request_log`) adds a table; no existing row changes. The ag
 changed. Sending the request log and the audit log to other systems (webhook, file, syslog, OpenTelemetry) and
 tamper evidence (signed checkpoints, with an offline verifier) are in the enterprise edition.
 
+## Shipped: 1.6.4 (2026-12-01), notifications and alerts
+
+1. ✅ **Notification channels** (#337, for #191), in the community edition: Discord, Slack, Microsoft Teams,
+   Telegram, LINE, e-mail over SMTP, a signed webhook, ntfy and PagerDuty, as many as needed, each in English or
+   Traditional Chinese. Their secrets are stored encrypted and never shown again, logged or audited. **Send a test**
+   checks a channel at once; failed messages are retried for 24 hours, each channel stays under its service's rate
+   limit, and **Sent** keeps 30 days.
+2. ✅ **Alerts** (#339, for #191): machines offline, GPUs lost, changed or too hot, failing deployments, deployments
+   that cannot be placed, a full model cache, budgets at 80 % and 100 %, provider and gateway error rates, Setup
+   health errors and a failing channel. Each is sent when it starts and when it is over; errors repeat every 24
+   hours; messages within 30 seconds are grouped; an alert that keeps flapping is held; admins mute an alert and give
+   each channel quiet hours. With no channel turned on, nothing is worked out.
+3. ✅ **A heartbeat ping** (#340, for #191) to an outside check every 60 seconds, sent only while the server's
+   background work runs, so a server that is down or stuck is noticed too. The console also says when Forgeyard was
+   updated and offers to reload, and an extension's Setup health findings can come in the console's language.
+4. ✅ **`accept_all.py` checks every channel kind on a real server** (#341), against local stand-ins: the message
+   shapes, both languages, the webhook signature, firing and resolved alerts, a mute, quiet hours and the heartbeat.
+5. ✅ **What the enterprise package needed from the extension interface** (#343): the words of a finding's fix
+   button, kind labels in both languages, tabs on the Notifications page, and a way to reload what `GET /api/info`
+   lists. Repeat intervals are shown in days.
+6. ✅ **`FORGEYARD_NOTIFY=off`** (#344): a copy of a server's data (a restored backup, a test server) sends no alert,
+   test message or heartbeat ping to the real channels and monitor.
+
+One migration (`0026_notifications`) adds three tables; no existing row changes. Nothing is sent until an admin adds a
+channel. The agents need no update: no agent code changed. Routing rules, maintenance windows and escalation are in
+the enterprise edition.
+
 ## Community and enterprise editions
 
 Forgeyard is open source under the Apache License 2.0, and this repository is its **community edition**.
 The community edition keeps everything needed to run models on your own machines: machines and their
 GPUs, memory estimates, scheduling, the `/v1` gateway, cloud spill, per-key cloud policies and budgets,
 usage, local accounts and roles, teams with their own keys, deployments and cloud budget, GPU hours
-per deployment, team, machine and GPU model, the audit log of admin actions, a request log with metadata only, scale
-to zero and autoscaling,
+per deployment, team, machine and GPU model, the audit log of admin actions, a request log with metadata only,
+notifications to every channel kind with grouping, mutes and quiet hours, scale to zero and autoscaling,
 Prometheus metrics, and TLS between the gateway and the machines.
 
 Some features for larger organisations are planned for a separate **enterprise edition**: SAML,
 SCIM, group-to-team sync, sign-in through SSO only, more than one identity provider, team quotas (GPU hours, tokens), machine pools per team, priced cost
 reports per team, organisations above teams, sending the request log and the audit log to other
-systems with tamper evidence, PII masking, tunnels for machines at other sites, more than one server for high
+systems with tamper evidence, notification routing rules, maintenance windows and escalation, PII masking, tunnels for machines at other sites, more than one server for high
 availability, and extended support (longer support periods, with fixes back-ported to older releases). They
 are marked *(enterprise edition)* in the table below.
 Nothing that is in the community edition today moves to the enterprise edition.
@@ -613,8 +640,8 @@ the rest one release at a time.
 
 | Version | What you get |
 |---|---|
-| **1.6.4: notifications and alerts** | Alerts (machine offline, GPU errors and temperature, failing deployments, budgets at 80% and 100%, setup health errors) sent as **notifications to Discord, Slack, Telegram, LINE, email or any webhook**. Each kind of event goes to the channels chosen for it (#191). The console also says when Forgeyard was updated and offers to reload, and an extension's Setup health findings can come with their own translations. |
 | **1.6.5: Batch API** | An **OpenAI-compatible Batch API:** large jobs run at quiet times (#192). |
+| **1.6.6: directory sync** *(enterprise edition)* | **SCIM provisioning**: the identity provider creates, updates and deactivates accounts, and a deactivated account's personal API keys stop working. Identity-provider **groups map to teams**. Sign-in through SSO only, and more than one identity provider. SAML when a customer needs it (#336). |
 | **1.7.0: PII masking** *(enterprise edition)* | Personal data is masked in requests that go to a cloud tier, by a built-in filter or your own DLP hook. An optional, encrypted audit of request content (#193). |
 | **1.7.1: machines behind NAT** *(enterprise edition)* | A machine with no inbound ports serves through a **reverse tunnel**: requests travel over the agent's own outbound connection, so machines at other sites can join. Machines on the server's network keep being reached directly, as today, in the community edition (#194). |
 | **1.7.2: backups and safe upgrades** | Scheduled backup and restore of the server's data, and a check before an upgrade that says what it will change (migrations, agents to update; #195). |

@@ -1,4 +1,4 @@
-import { IconBook2, IconCheck, IconChecklist, IconChevronDown, IconLanguage, IconLock, IconLogout, IconMenu2, IconUserCircle, IconX } from "@tabler/icons-react";
+import { IconBell, IconBook2, IconCheck, IconChecklist, IconChevronDown, IconLanguage, IconLock, IconLogout, IconMenu2, IconRefresh, IconUserCircle, IconX } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet } from "react-router";
 
@@ -7,6 +7,7 @@ import { navItems as extNav } from "../ext";
 import { LANG_NAME, LANGS, setLang } from "../i18n/lang";
 import { useT } from "../i18n/react";
 import { shown, useInfo } from "../lib/info";
+import { useUpdated } from "../lib/update";
 import type { TeamsResponse } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { AdvisorProvider, HealthBadge } from "./Advisor";
@@ -45,6 +46,8 @@ export function Layout() {
   const overdue = setupOverdue(user);
   const admin = user?.role === "admin" && !overdue;
   const info = useInfo(extNav.length > 0 && !overdue);
+  // 1.6.4 PR 3 (#191): the server now runs another build than this page: say so, never reload by itself.
+  const updated = useUpdated(!!user);
   // 1.6.1 (#190): Teams is in the menu for admins, and for everyone else once there is a team they can see.
   const teams = useApi<TeamsResponse>(user && !admin && !overdue ? "/teams" : null);
   const showTeams = admin || (teams.data?.teams.length ?? 0) > 0;
@@ -98,6 +101,11 @@ export function Layout() {
                 {t("shell.nav.start")}
               </NavLink>
             )}
+            {admin && (
+              <NavLink to="/notifications" onClick={() => setNav(false)} className={({ isActive }) => `only-narrow${isActive ? " active" : ""}`}>
+                {t("shell.nav.notifications")}
+              </NavLink>
+            )}
             <NavLink to="/guide" onClick={() => setNav(false)} className="only-narrow">
               {t("shell.nav.guide")}
             </NavLink>
@@ -126,6 +134,12 @@ export function Layout() {
                     <IconChecklist size={16} aria-hidden="true" /> {t("shell.menu.start")}
                   </NavLink>
                 )}
+                {/* 1.6.4 (#191): where alerts go, for admins; a page set up once, so in this menu and not the bar. */}
+                {admin && (
+                  <NavLink to="/notifications" role="menuitem" onClick={() => setMenu(false)}>
+                    <IconBell size={16} aria-hidden="true" /> {t("shell.nav.notifications")}
+                  </NavLink>
+                )}
                 <NavLink to="/guide" role="menuitem" onClick={() => setMenu(false)}>
                   <IconBook2 size={16} aria-hidden="true" /> {t("shell.menu.guide")}
                 </NavLink>
@@ -147,6 +161,18 @@ export function Layout() {
         </div>
       </header>
       <main className="content">
+        {updated && (
+          <div className="update-banner">
+            <Notice tone="info">
+              <span className="update-banner-line">
+                {t("shell.updated")}
+                <button type="button" className="btn btn-small" onClick={() => window.location.reload()}>
+                  <IconRefresh size={14} aria-hidden="true" /> {t("shell.updated.reload")}
+                </button>
+              </span>
+            </Notice>
+          </div>
+        )}
         {plainHttp && (
           <div className="plain-http">
             <Notice tone="error">

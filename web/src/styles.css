@@ -2111,3 +2111,59 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .req-table th { position: relative; }
 .req-table .mono.small { font-size: 12px; }
 .req-detail-id .copybox code { font-size: 12.5px; }
+
+/* ---------------------------------------------------------------- notifications (1.6.4, #191) */
+.notify-actions { margin-top: 16px; }
+.notify-form { margin-bottom: 16px; }
+.notify-form .check { margin-top: 12px; }
+.notify-table td { vertical-align: top; }
+.notify-state { display: grid; gap: 4px; justify-items: start; }
+.notify-error { color: var(--bad); overflow-wrap: anywhere; max-width: 42ch; }
+.notify-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 0 14px; align-items: end;
+  margin-bottom: 8px; }
+.notify-filters .field { margin-bottom: 12px; min-width: 0; }
+.notify-filters select { width: 100%; min-width: 0; }
+.notify-filters .btn { margin-bottom: 12px; justify-self: start; }
+/* 1.6.4 PR 2: the Events tab (the alerts now; each event kind's on/off, threshold and channels) and quiet hours. */
+.notify-alerts-head { justify-content: space-between; align-items: center; margin-bottom: 4px; }
+.notify-alerts-head h2 { margin: 0; }
+.notify-mute { gap: 4px; align-items: center; flex-wrap: wrap; color: var(--muted); }
+.notify-kinds h3 { margin: 18px 0 2px; font-size: 14px; }
+.notify-kind-list { list-style: none; margin: 0; padding: 0; }
+.notify-kind { display: grid; grid-template-columns: minmax(0, 2.2fr) 150px minmax(0, 2fr) auto; gap: 8px 18px;
+  align-items: start; padding: 12px 0; border-top: 1px solid var(--line); }
+.notify-kind:first-child { border-top: 0; }
+.notify-kind-main .check { display: inline-flex; align-items: center; gap: 8px; margin: 0; }
+.notify-kind-main .chip { margin-left: 8px; vertical-align: middle; }
+.notify-kind-main p { margin: 4px 0 0; }
+.notify-kind.row-off .notify-kind-main .strong { color: var(--muted); }
+.notify-threshold { margin: 0; }
+.notify-threshold label { font-size: 12px; }
+.notify-threshold input { width: 100%; max-width: 140px; }
+.notify-kind-channels { border: 0; margin: 0; padding: 2px 0 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.notify-kind-channels .check { margin: 0; }
+.notify-kind-save { align-self: start; }
+.notify-quiet { border: 0; margin: 0; padding: 0; min-width: 0; }
+.notify-quiet-times { display: flex; flex-wrap: wrap; gap: 0 14px; align-items: end; margin-top: 8px; }
+.notify-quiet-times .field { margin-bottom: 6px; }
+.notify-quiet-times .field-hint { flex-basis: 100%; margin: 0; }
+@media (max-width: 760px) {
+  .notify-kind { grid-template-columns: minmax(0, 1fr); }
+  .notify-threshold-none { display: none; }
+}
+.onb-alerts { display: flex; align-items: center; gap: 14px; margin-top: 16px; }
+.onb-alerts > div { flex: 1; min-width: 0; }
+.onb-alerts h2 { margin: 0 0 2px; font-size: 16px; }
+.onb-alerts p { margin: 0; }
+@media (max-width: 600px) { .onb-alerts { flex-wrap: wrap; } }
+/* 1.6.4 PR 3: the heartbeat ping (Notifications → Channels) and the "Forgeyard was updated" banner. */
+.notify-heartbeat { margin-top: 16px; }
+.notify-heartbeat h2 { margin: 0 0 4px; }
+.notify-heartbeat > p { margin: 0 0 12px; }
+.notify-hb-now { display: grid; gap: 10px; justify-items: start; }
+.notify-hb-url { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; max-width: 100%; }
+.notify-hb-url .cell-url { overflow-wrap: anywhere; }
+.notify-hb-form { max-width: 640px; }
+.notify-hb-form .check { margin-top: 4px; }
+.update-banner { margin-bottom: 20px; }
+.update-banner-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }

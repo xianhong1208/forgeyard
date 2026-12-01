@@ -95,6 +95,20 @@ them where they fit, and every program calls them at `/v1` with an API key.
   rows follows Usage, and requests never wait for the log. **Requests** finds one request by its id, filters by key,
   model, deployment, machine or error, and downloads the rows as CSV or JSON lines
   ([what it records](docs/guide/concepts.md#the-request-log), [find a request](docs/guide/how-to.md#find-a-request)).
+- **Notifications (1.6.4).** Admins add channels on **Notifications** (account menu): Discord, Slack, Microsoft
+  Teams, Telegram, LINE, e-mail over SMTP, a signed webhook, ntfy and PagerDuty, as many as needed, each in English
+  or Traditional Chinese. Their webhook URLs, tokens and passwords are stored encrypted and never shown again, logged
+  or audited. **Send a test** checks a channel at once; failures are retried with backoff for 24 hours, each channel
+  stays under its service's rate limit, and **Sent** keeps 30 days of what went out
+  ([how to set up each one](docs/guide/notifications.md)). Alerts fire and resolve on their own: machines offline,
+  GPUs lost or too hot, deployments failing or waiting for room, a full model cache, budgets at 80 % and 100 %,
+  error rates, Setup health errors. Errors repeat daily, messages within 30 seconds are grouped, and each alert can
+  be muted and each channel given quiet hours (**Events** tab; [the kinds and their defaults](docs/guide/notifications.md#alerts)).
+  A heartbeat ping to an outside check (healthchecks.io, Uptime Kuma) tells you when the server itself is down
+  ([how](docs/guide/notifications.md#when-the-server-itself-is-down)), and an open console says when Forgeyard was
+  updated and offers to reload. A copy of a server's data (a restored backup, a test server) started with
+  `FORGEYARD_NOTIFY=off` sends nothing to the real channels or monitor
+  ([copies of a server](docs/guide/notifications.md#copies-of-a-server)).
 - **Machines without internet.** Engine images carried over as files run the built-in recipes as
   they are; the agent checks a loaded image against the pinned one before it runs it. Placement
   prefers machines that already have the model and engine, avoids one that could not reach Hugging
@@ -128,6 +142,14 @@ the model, where it was served, the status, tokens and timings; never the prompt
 `/v1` answer carries an `X-Request-Id`, and the **Requests** page finds that request, filters the rows and downloads
 them as CSV or JSON lines ([how](docs/guide/how-to.md#find-a-request)). One migration runs on start; admins can turn
 the log off, and the agents need no update ([release notes](CHANGELOG.md#163--2026-11-30)).
+
+1.6.4 adds **notifications** in the community edition. Admins add channels on **Notifications**: Discord, Slack,
+Microsoft Teams, Telegram, LINE, e-mail, a signed webhook, ntfy and PagerDuty. Alerts for machines offline, GPUs,
+failing deployments, budgets, error rates and Setup health errors are sent when they start and when they are over,
+grouped, with mutes and quiet hours ([how](docs/guide/notifications.md)). A heartbeat ping to an outside check tells
+you when the server itself is down. Nothing is sent until an admin adds a channel; start a copy of a server's data
+with `FORGEYARD_NOTIFY=off`. One migration runs on start, and the agents need no update
+([release notes](CHANGELOG.md#164--2026-12-01)).
 
 ## What's new in 1.5
 
@@ -214,7 +236,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.3
+  docker.io/tonyhuang1101/forgeyard:1.6.4
 sudo docker logs forgeyard
 ```
 
@@ -260,7 +282,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.3
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.4
 ```
 
 The join token works once, within 15 minutes. AMD, CPU-only and Windows machines:

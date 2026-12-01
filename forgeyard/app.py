@@ -12,7 +12,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from forgeyard import __version__, extensions, settings_check
+from forgeyard import __version__, extensions, settings_check, webbuild
 from forgeyard.api import (
     advisor as advisor_api,
     audit_log,
@@ -29,6 +29,7 @@ from forgeyard.api import (
     metrics as metrics_api,
     mfa as mfa_api,
     models,
+    notify as notify_api,
     onboarding,
     passthrough,
     prices,
@@ -57,6 +58,7 @@ from forgeyard.migrate import upgrade
 from forgeyard.security import crypto, tls
 from forgeyard.security.middleware import GuardMiddleware, WebSocketHostGuard
 from forgeyard.models import trials
+from forgeyard.notify import events as notify_events, heartbeat as notify_heartbeat, outbox as notify_outbox
 from forgeyard.workloads import autoscale, pins, sleep
 
 STATIC = Path(__file__).with_name("static")
@@ -87,6 +89,12 @@ async def lifespan(_app: FastAPI):
     if not settings.tls_on:
         log.warning("TLS=off: Forgeyard speaks plain HTTP. Only run it like this behind a proxy that terminates "
                     "TLS (docs/https-and-trust.md); admins see a warning while requests arrive over plain HTTP.")
+    if not settings.notify_sending:
+        log.warning("FORGEYARD_NOTIFY=%s: this server sends no notification, test message or heartbeat ping. Alerts "
+                    "are still shown on Notifications.", settings.forgeyard_notify.strip())
+    elif settings.notify_value_unknown:
+        log.warning("FORGEYARD_NOTIFY=%s is neither on nor off: notifications are sent. To stop them (on a copy of a "
+                    "server's data), set FORGEYARD_NOTIFY=off.", settings.forgeyard_notify.strip())
     db = new_session()
     try:
         # Misspelled, ignored or risky settings: logged here, and shown to admins by the setup advisor.
@@ -108,14 +116,30 @@ async def lifespan(_app: FastAPI):
     scaler = asyncio.create_task(autoscale.run_forever())  # 1.5.0: automatic replicas follow the gateway's load
     trial_runs = asyncio.create_task(trials.run_forever())  # 1.5.2 (#95): engine trials move on
     request_prune = asyncio.create_task(requestlog.prune_forever())  # 1.6.3 (#40): rows past the retention go hourly
+    # 1.6.4 (#191): notifications that are due go out; the sent log keeps 30 days. Nothing is due without a channel.
+    notify_sender = asyncio.create_task(notify_outbox.run_forever())
+    notify_prune = asyncio.create_task(notify_outbox.prune_forever())
+    # 1.6.4 PR 2: alerts worked out every 15 s (one small query while no channel is on); waits count from 3 minutes
+    # after this start at the earliest, since every machine is offline until its agent reconnects.
+    notify_events.server_started()
+    notify_evaluator = asyncio.create_task(notify_events.run_forever())
     # 1.6.3 (#40): an extension's jobs (exporters, checkpoints); none without one
     jobs = [asyncio.create_task(extensions.run_background(fn, seconds))
             for fn, seconds in extensions.registry.background_jobs]
+    # 1.6.4 PR 3: the outbound heartbeat pings an admin's URL every 60 s only while every loop above still runs and
+    # the alert evaluator and the sender keep finishing rounds (forgeyard/notify/heartbeat.py). No URL: nothing sent.
+    loops = {"liveness": sweeper, "usage": usage_writer, "tls": renewer, "budget alerts": alerts, "videos": videos,
+             "sleep": sleeper, "autoscale": scaler, "trials": trial_runs, "request log": request_prune,
+             "notifications sender": notify_sender, "notifications prune": notify_prune, "alerts": notify_evaluator,
+             **{f"extension job {i + 1}": job for i, job in enumerate(jobs)}}
+    notify_heartbeat.watch(loops)
+    pinger = asyncio.create_task(notify_heartbeat.run_forever())
     try:
         yield
     finally:
         hub.close_all(CLOSE_RESTART, "server restarting")  # agents reconnect on their own
-        for task in (sweeper, usage_writer, renewer, alerts, videos, sleeper, scaler, trial_runs, request_prune, *jobs):
+        for task in (sweeper, usage_writer, renewer, alerts, videos, sleeper, scaler, trial_runs, request_prune, notify_sender,
+                     notify_prune, notify_evaluator, pinger, *jobs):
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
@@ -163,9 +187,16 @@ def create_app() -> FastAPI:
     @app.get("/api/info")
     def info(_: Caller = Depends(current)):
         """The edition and what extensions add (1.6.1, #190): the console shows an extension's pages only for the
-        features listed here. Without an extension: the community edition, no features."""
+        features listed here. Without an extension: the community edition, no features. Also the version and the
+        built console's id (1.6.4), which the console compares with its own every 5 minutes."""
         return {"version": __version__, "edition": ext.edition, "features": list(ext.feature_names),
-                "audit_actions": list(ext.audit_prefixes)}
+                "audit_actions": list(ext.audit_prefixes),
+                # 1.6.4 PR 3: the built console's id (forgeyard/webbuild.py); a console that loaded another one shows
+                # "Forgeyard was updated". None without a built console.
+                "build": webbuild.build_id(STATIC / "index.html"),
+                # 1.6.4 (#191): False with FORGEYARD_NOTIFY=off: no notification or heartbeat ping goes out (a copy of
+                # a server's data); the console says so on Notifications.
+                "notify_sending": get_settings().notify_sending}
 
     app.include_router(auth.router)
     app.include_router(mfa_api.router)
@@ -175,6 +206,7 @@ def create_app() -> FastAPI:
     app.include_router(teams_api.router)
     app.include_router(audit_log.router)
     app.include_router(requests_api.router)
+    app.include_router(notify_api.router)
     app.include_router(machines.router)
     app.include_router(workloads.router)
     app.include_router(models.router)

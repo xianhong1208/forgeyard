@@ -34,6 +34,7 @@
 - **團隊（1.6.1）。** 團隊共用 API 金鑰、部署和每月的雲端預算。團隊金鑰屬於團隊：它的請求算在團隊上，建立它的人離開後仍然可以使用。團隊的管理者不必是操作員，也可以加入成員、建立團隊的金鑰、查看團隊的用量，並停止、啟動和變更團隊的部署。沒有團隊時，金鑰和部署都和以前一樣運作（[做法](docs/guide/zh-TW/how-to.md#share-models-with-a-team)）。
 - **GPU 時數（1.6.1）。** 每個部署、團隊、機器和 GPU 型號占用了多少 GPU 時間，從推論引擎啟動起算，到釋出顯示卡為止（下載和休眠期間不計算），旁邊附上忙碌比例。共用的顯示卡依保留量占該卡的比例計算。可以在 **用量** → **GPU 時數**、部署的頁面和 `/metrics` 查看（[做法](docs/guide/zh-TW/how-to.md#see-who-holds-the-gpus)）。
 - **請求紀錄（1.6.3）。** 每個閘道請求一列，保留 7 天：哪把金鑰、哪個團隊和哪個人、哪個模型、由哪台機器和副本或哪個供應商回答、哪一層以及為什麼溢出、狀態碼和 Forgeyard 自己的錯誤代碼、token 數和時間。`/v1` 的每個回應都帶有能找到那一列的 `X-Request-Id`。只記錄中繼資料：絕不記錄提示、輸出、標頭或錯誤的文字，用戶端的位址也只有在管理員開啟時才記錄。誰看得到哪些列和用量相同，請求也絕不會等它。**請求紀錄** 頁面可以用 ID 找出某一個請求，依金鑰、模型、部署、機器或錯誤篩選，並把紀錄下載成 CSV 或 JSON Lines（[會記錄什麼](docs/guide/zh-TW/concepts.md#the-request-log)、[找出某一個請求](docs/guide/zh-TW/how-to.md#find-a-request)）。
+- **通知（1.6.4）。** 管理員在帳號選單的 **通知** 新增通知管道：Discord、Slack、Microsoft Teams、Telegram、LINE、透過 SMTP 的電子郵件、有簽章的 Webhook、ntfy 和 PagerDuty，要幾個都可以，每個可以各自選英文或繁體中文。Webhook 網址、權杖和密碼都加密儲存，之後不再顯示，也不會寫進紀錄檔或稽核紀錄。**送出測試訊息** 可以立刻確認通知管道能不能用；送失敗的訊息會在 24 小時內逐步拉長間隔重試，每個通知管道都維持在該服務的頻率限制以下，**送出紀錄** 保留 30 天內送出的訊息（[各管道怎麼設定](docs/guide/zh-TW/notifications.md)）。警示會自動觸發與解除：機器離線、GPU 失效或過熱、部署一直失敗或等不到空間、模型快取快滿、預算用到 80% 和 100%、錯誤率，以及設定健康檢查的錯誤。錯誤每天重送一次，30 秒內的訊息會合併成一則，每則警示都可以靜音，每個通知管道也可以設定勿擾時段（**事件** 分頁；[事件種類與預設值](docs/guide/zh-TW/notifications.md#alerts)）。心跳偵測會定期呼叫外部監控服務（healthchecks.io、Uptime Kuma），伺服器本身停擺時也能通知你（[設定方式](docs/guide/zh-TW/notifications.md#when-the-server-itself-is-down)）；Forgeyard 更新後，開著的主控台會提示你重新載入。伺服器資料的複本（從備份還原的伺服器、測試用的伺服器）用 `FORGEYARD_NOTIFY=off` 啟動，就不會送任何東西到真正的通知管道或監控服務（[伺服器的複本](docs/guide/zh-TW/notifications.md#copies-of-a-server)）。
 - **沒有網路的機器。** 用檔案帶過去的推論引擎映像檔，就能照原樣執行內建的 recipe；agent 執行前會先核對載入的映像檔是不是釘選的那一個。放置副本時，會優先選已經有模型和推論引擎的機器，避開連不到 Hugging Face、GitHub 或映像檔 registry 的機器，並把卡在這種下載上的副本移到連得到的機器。
 
 ## 1.6 的新功能
@@ -45,6 +46,8 @@
 1.6.2 讓主控台更整齊：目錄只列出進行中或過去一天內失敗的下載，模型的頁面會列出每台機器最近一次的下載，推論引擎卡片上的文字改成換行、不再被截斷，寬度不到 1120 px 時頂端列的連結會收進選單按鈕。這一版也變更了內部的擴充介面（為 1.6.1 建置的擴充必須重新建置）。沒有資料庫遷移，agent 也不必更新（[版本說明](CHANGELOG.md#162--2026-11-29)（英文））。
 
 1.6.3 在社群版加入**請求紀錄**：每個閘道請求記一列中繼資料（誰送的、哪個模型、由哪裡回答、狀態碼、token 數和時間；絕不記錄提示或輸出），保留 7 天。`/v1` 的每個回應都帶有 `X-Request-Id`，**請求紀錄** 頁面可以找出那個請求、篩選各列，並下載成 CSV 或 JSON Lines（[作法](docs/guide/zh-TW/how-to.md#find-a-request)）。啟動時會執行一個資料庫遷移；管理員可以關閉這份紀錄，agent 也不必更新（[版本說明](CHANGELOG.md#163--2026-11-30)（英文））。
+
+1.6.4 在社群版加入**通知**。管理員在 **通知** 頁面新增通知管道：Discord、Slack、Microsoft Teams、Telegram、LINE、電子郵件、有簽章的 Webhook、ntfy 和 PagerDuty。機器離線、GPU、一直失敗的部署、預算、錯誤率和設定健康檢查錯誤的警示，會在發生和解除時各送一則訊息；30 秒內的訊息會合併成一則，每則警示可以靜音，每個通知管道也可以設定勿擾時段（[作法](docs/guide/zh-TW/notifications.md)）。心跳偵測會定期呼叫外部監控服務，伺服器本身停擺時也能通知你。管理員新增通知管道之前什麼都不會送出；用伺服器資料的複本啟動時，請加上 `FORGEYARD_NOTIFY=off`。啟動時會執行一個資料庫遷移，agent 也不必更新（[版本說明](CHANGELOG.md#164--2026-12-01)（英文））。
 
 ## 1.5 的新功能
 
@@ -90,7 +93,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.3
+  docker.io/tonyhuang1101/forgeyard:1.6.4
 sudo docker logs forgeyard
 ```
 
@@ -133,7 +136,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.3
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.4
 ```
 
 加入權杖只能用一次，而且 15 分鐘內有效。AMD、純 CPU 與 Windows 機器：

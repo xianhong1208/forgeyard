@@ -159,6 +159,14 @@ Media URLs also follow `EGRESS_PROXY`, `EGRESS_ALLOWED_HOSTS` and `EGRESS_CA_FIL
 when the environment still holds another value. Until an admin saves, those panels mark the values
 that came from the environment as *from .env*.
 
+### Notifications
+
+| Variable | Default | What it does |
+|---|---|---|
+| `FORGEYARD_NOTIFY` | `on` | 1.6.4: `off` (or `false`, `no`, `0`) on a copy of a server's data, such as a restored backup or a test or staging server: it sends no alert, no test message (409 `notify_off`) and no heartbeat ping, and drops the messages its outbox still holds instead of sending them. Alerts are still worked out and listed. Anything else sends; a value that is neither on nor off is logged at start. Read at start. See [Copies of a server](notifications.md#copies-of-a-server) |
+
+The channels, event kinds and heartbeat URL are set on **Notifications**, not here.
+
 ### Removed settings
 
 **Removed in 1.4.** These settings were deprecated in 1.3.1 and are no longer read. A server that
@@ -1112,7 +1120,7 @@ detection, segmentation, depth and image classification models deployed from **M
 
 ### What answers 410
 
-These addresses answer **410 Gone** in 1.5.3 and later, 1.6.3 included, so a script or program that still calls them
+These addresses answer **410 Gone** in 1.5.3 and later, 1.6.4 included, so a script or program that still calls them
 learns why. A later 1.6.x release makes them ordinary 404s; its release notes will say so.
 
 | Address | Was |
@@ -1817,6 +1825,55 @@ change is audited as `node.gpus_changed` (actor `agent`): `added`, `removed` and
 after it. The Setup health checks are `machine-gpus-hidden`, `machine-gpu-not-allowed`, `machine-gpu-added` and
 `machine-gpu-removed` ([table](#setup-health-checks)).
 
+## Notifications through the API
+
+1.6.4. Admins only (others get 403 `forbidden`). Secrets are write-only: an answer has `secret_hints` (a URL as
+`scheme://host/…last4`, a token as `…last4`, a password, signing secret or header values as `set`), never the secret.
+How to set up each kind: [Notifications](notifications.md).
+
+| Method and path | What it does |
+|---|---|
+| `GET /api/notify/channels` | The channels, the kinds (`discord`, `slack`, `telegram`, `line`, `teams`, `email`, `webhook`, `ntfy`, `pagerduty`) with their messages a minute and defaults, and the languages (`en`, `zh-TW`) |
+| `POST /api/notify/channels` | Add one: `name`, `kind`, `language`, `inside_network`, `enabled`, `config` (what is not secret), `secret`, and (1.6.4) `kinds` (the event kinds it takes; null: every kind that is on) and `quiet` (`{"start": "22:00", "end": "07:00", "tz": "Asia/Taipei"}` or null). 201; 409 `name_taken`; 422 `bad_kind`, `bad_language`, `bad_quiet`, or `bad_setting` with the `field` |
+| `PATCH /api/notify/channels/{id}` | Change one. `config`, when given, replaces the settings; `secret` is merged: a value replaces, `""` removes an optional one, a secret not sent is kept |
+| `DELETE /api/notify/channels/{id}` | Delete one, with its sent log |
+| `POST /api/notify/channels/{id}/test` | Send a test message now and wait for the answer (10 s at most): `ok`, `status` (`sent` or `dropped`), `code` and `error` when it failed, `ms`. Never retried; counts against the channel's messages a minute. 409 `notify_off` on a server started with [`FORGEYARD_NOTIFY=off`](#notifications): nothing is sent or recorded |
+| `GET /api/notify/deliveries` | The sent log, newest first: `channel_id`, `status` (`pending`, `failed`, `sent`, `dropped`), `before` (the last page's `next_before`), `limit` (at most 200). Also `counts` by status and `kept_days` (30); an alert's message has `alert_kind` and `alert_scope` |
+| `GET /api/notify/kinds` | 1.6.4: the event kinds: `on`, `threshold` with `threshold_range` and `unit` where a kind has one, `severity`, `wait_seconds`, `repeat_hours`, `resolve`, `channels` (the ids of the channels that take it), and `label` and `description` (an extension's kind: its words per language, `{"en": …, "zh-TW": …}`; `null` for built-in kinds and when it gave none) |
+| `PATCH /api/notify/kinds/{kind}` | Change a kind: `on`, `threshold`, `channels` (the ids that take it; replaces the list). 404 `not_found`; 422 `bad_threshold`, `bad_channel` |
+| `GET /api/notify/alerts` | The alerts now (`pending`, `firing`; `state=all` adds those resolved in the last 30 days): `kind`, `scope`, `severity`, `state`, `facts`, `since_at`, `fired_at`, `resolved_at`, `muted_until`, `flapping`, `held`. Also `evaluated_at`, `every_seconds` (15), `advisor_ms` (the last background Setup health run) and `channels_on` |
+| `POST /api/notify/alerts/{id}/mute` | Mute one alert: `hours` 1, 8 or 24 (0 unmutes). 422 `bad_hours` |
+
+`config` and `secret` of each kind:
+
+| Kind | `config` | `secret` |
+|---|---|---|
+| `discord`, `slack`, `teams` | — | `url` |
+| `telegram` | `chat_id`, `api_url` (default `https://api.telegram.org`) | `bot_token` |
+| `line` | `to` (user ids, at most 20), `api_url` (default `https://api.line.me`) | `access_token` |
+| `email` | `host`, `port` (587), `security` (`starttls`, `tls`, or `none` inside your network), `username`, `sender`, `to` (at most 20) | `password` |
+| `webhook` | `url` | `signing_secret` (at least 16 characters), `headers` (name: value) |
+| `ntfy` | `server` (default `https://ntfy.sh`), `topic` | `token` |
+| `pagerduty` | `api_url` (default `https://events.pagerduty.com/v2/enqueue`) | `routing_key` |
+
+A failed send's `code`: `refused` (a 4xx: not retried), `rate_limited` (429), `server_error` (5xx or 408),
+`unreachable`, `timeout`, `redirect` (never followed), `egress_refused`, `line_monthly_limit`, and for e-mail
+`auth_failed`, `recipients_refused`, `no_starttls`, `smtp_error`, `tls_failed`.
+
+Audit log actions: `notify.channel_created`, `notify.channel_changed` (which settings, and which secrets were set,
+replaced or removed, never their values), `notify.channel_deleted`, `notify.channel_tested`, `notify.kinds_changed`
+(a kind's on/off, threshold and channels), `notify.alert_muted`.
+
+Event kinds (their defaults: [Alerts](notifications.md#alerts)): `machine.offline`, `machine.gpu_lost`,
+`machine.gpus_changed`, `machine.agent_outdated`, `gpu.temperature`, `deployment.failing`, `deployment.cannot_place`,
+`deployment.slow_wake`, `cache.full`, `budget.80`, `budget.100`, `provider.errors`, `gateway.error_rate`,
+`setup.error`, `setup.warning`, `notify.channel_failing`. An alert's key is `<kind>@<scope>`; a Setup health finding's
+scope is the finding's own key (`<id>@<scope>`).
+
+A webhook channel's requests carry `X-Forgeyard-Timestamp` (Unix seconds) and `X-Forgeyard-Signature`
+(`sha256=` and the hex HMAC-SHA256 of `<timestamp>.<body>` with the signing secret):
+[Check a webhook's signature](notifications.md#check-a-webhooks-signature).
+
 ## Setup health checks
 
 Admins see these under **Get started → Setup health**, as a count in the top bar (errors and
@@ -1884,6 +1941,8 @@ to use it: [Check the setup health](how-to.md#check-the-setup-health).
 | `keys-idle-never-expire` | note | Keys that never expire were not used for 90 days |
 | `request-log-dropped` | warning | 1.6.3: since the server started, the [request log](#the-request-log)'s queue in memory was full and dropped rows (the requests were answered and counted in Usage): the database could not keep up or could not be written to |
 | `request-log-large` | note | 1.6.3: on SQLite, the request log holds about 5 GiB or more (estimated from its rows): use PostgreSQL or keep fewer days |
+| `notify-channel-failing` | warning | 1.6.4: a notification channel's alert messages have failed for an hour or more and none has gone through since (a revoked webhook, a changed password, a used-up LINE quota); the alert also goes to the other channels. Fix it on [Notifications](notifications.md), then send a test |
+| `notify-off` | info | 1.6.4: the server was started with `FORGEYARD_NOTIFY=off`: no alert, test message or heartbeat ping goes out. Right on a copy of a server's data; on the server people rely on, remove the setting and restart ([Copies of a server](notifications.md#copies-of-a-server)) |
 
 ## Command line
 
@@ -1893,7 +1952,7 @@ to use it: [Check the setup health](how-to.md#check-the-setup-health).
 |---|---|
 | `uv run python main.py` | Start the server (same as `python -m forgeyard serve`, or `python -m forgeyard` alone). Database changes run on start |
 | `python -m forgeyard secrets reset --yes` | The secret key is lost: make a new one and drop what it encrypted (stop the server first). Without `--yes` it only says what it would drop |
-| `python -m forgeyard secrets restore FILE` | Put back the secret key and the CA from a key backup downloaded from the console (stop the server first). Asks for the passphrase. `--data-dir DIR`: another data folder; `--force`: replace a different key or CA already there (the old files are kept as `<name>.replaced-<time>`); `--passphrase-file PATH`: the passphrase from a file's first line. Exit 2, nothing written, on a wrong passphrase, a damaged file or a different key already there |
+| `python -m forgeyard secrets restore FILE` | Put back the secret key and the CA from a key backup downloaded from the console (stop the server first). Asks for the passphrase. `--data-dir DIR`: another data folder; `--force`: replace a different key or CA already there (the old files are kept as `<name>.replaced-<time>`); `--passphrase-file PATH`: the passphrase from a file's first line. Exit 2, nothing written, on a wrong passphrase, a damaged file or a different key already there. When it is done it reminds you that a copy next to a running server needs [`FORGEYARD_NOTIFY=off`](#notifications) |
 | `python -m forgeyard users reset-mfa NAME` | Remove an account's two-factor sign-in (authenticators, recovery codes) and end its sessions, for someone, the owner included, who lost both the phone and the codes ([how](how-to.md#if-you-lose-your-authenticator-and-recovery-codes)). Audited as `user.mfa_reset` with the actor `cli`. Works with the server running; needs no secret key. Exit 2: no such account or no database there; 0: done, or nothing to remove |
 | `python -m forgeyard check-apps` | Lists what upgrading to 1.5.3 removes (apps, API keys' `/x/` access), or removed, without changing anything ([Before you upgrade](#before-you-upgrade)). Exit 1: something will be removed; 0: nothing will, or the database is already upgraded. `--json`: machine-readable |
 | `python -m forgeyard --version` | The version |
@@ -2322,7 +2381,7 @@ pins by digest):
 | `docker.io/tonyhuang1101/forgeyard` | The server (`Dockerfile.server`) | linux/amd64, linux/arm64 |
 | `docker.io/tonyhuang1101/forgeyard-agent` | The agent (`Dockerfile.agent`) | linux/amd64, linux/arm64 (AMD GPUs: amd64 only) |
 
-- **Tags**: `1.6.3` (exactly that release), `1.6` (its newest patch release), `latest` (the newest
+- **Tags**: `1.6.4` (exactly that release), `1.6` (its newest patch release), `latest` (the newest
   release). A pre-release only gets its own version. Each image carries OCI labels (source,
   licence, version, revision), its build provenance and an SBOM.
 - **The server image** runs `python main.py` as the account `forgeyard` (uid 10001), with

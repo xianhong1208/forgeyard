@@ -167,13 +167,16 @@ def _stored_sql() -> dict:
 
 
 @sqlite_only
-def test_fy_sid_005_the_migration_changes_only_how_ids_are_given(team):  # noqa: F811
+def test_fy_sid_005_the_migration_changes_only_how_ids_are_given(team, monkeypatch):  # noqa: F811
     """FY-SID-005: going down and up keeps every table's columns, foreign keys (with their ON DELETE), indexes and rows
     exactly; after it, foreign keys are still enforced (deleting the deployment deletes its gateway route), the
     tables listed are AUTOINCREMENT on SQLite and no other is, the table text differs only in where the primary key is
     written, and every key keeps answering."""
     personal = new_key(team.mia, "mine")["key"]
     recorder.flush()
+    # The app's usage writer (every 5 s) would add GPU and RAM time to gpu_usage_daily between the two snapshots when the
+    # migration takes longer than that (seen once in a full run on a loaded machine): the rows are compared as written.
+    monkeypatch.setattr(recorder, "flush", lambda *a, **k: None)
     migrate("0024_stable_ids")   # the tables this migration is about (0025 adds request_log, a table of its own)
     up_sql = _stored_sql()
     assert {t for t, s in up_sql.items() if "AUTOINCREMENT" in (s or "")} == STABLE
@@ -347,7 +350,8 @@ def test_fy_sid_008_new_installs_make_the_tables_with_autoincrement():
 
     made = {t.name for t in Base.metadata.sorted_tables
             if "AUTOINCREMENT" in str(CreateTable(t).compile(dialect=sqlite.dialect()))}
-    assert made == STABLE | {"request_log"}    # 1.6.3: the request log's ids are never given out twice either
+    # 1.6.3: the request log's ids are never given out twice either; 1.6.4: nor the notification tables'.
+    assert made == STABLE | {"request_log", "notify_channels", "notify_alerts", "notify_deliveries"}
     assert Deployment.__table__.dialect_options["sqlite"]["autoincrement"] is True
 
 
@@ -366,7 +370,7 @@ def test_fy_sid_009_a_reference_broken_before_the_upgrade_does_not_stop_it(team)
     upgrade()
     with get_engine().connect() as conn:
         assert conn.exec_driver_sql("SELECT count(*) FROM team_members WHERE team_id = 777").scalar() == 1
-        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar() == "0025_request_log"
+        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar() == "0026_notifications"
 
 
 @sqlite_only

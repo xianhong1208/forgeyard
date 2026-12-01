@@ -7,6 +7,7 @@
 // Internal and versioned to the exact release, like the server's extension interface: not a public plugin API.
 import type { ReactNode } from "react";
 
+import type { Lang } from "../i18n/lang";
 import type { Translator } from "../i18n/react";
 import type { Team } from "../lib/types";
 
@@ -18,11 +19,26 @@ export type ExtNavItem = { to: string; feature: string; admin?: boolean; label: 
 export type ExtUsageTab = { id: string; feature: string; admin?: boolean; label: (t: Translator) => string; render: () => ReactNode };
 /** A section at the end of a team's page (1.6.1: added with the Teams page), given the team as the page shows it. */
 export type ExtTeamPageTab = { id: string; feature: string; admin?: boolean; label: (t: Translator) => string; render: (team: Team) => ReactNode };
+/** A tab on the Notifications page (admins), after Channels, Events and Sent (1.6.4, #191), selected by `?tab=<id>`. */
+export type ExtNotifyTab = { id: string; feature: string; admin?: boolean; label: (t: Translator) => string; render: () => ReactNode };
 /** A card at the end of Setup health (admins). */
 export type ExtSetupHealthCard = { id: string; feature: string; render: () => ReactNode };
+/** The words of an extension's own Setup health findings, in the console's language (1.6.4, #191), made from the
+ * finding's `facts`. Used in Setup health and for the alerts the Notifications page lists. null (or no entry for an
+ * id): the server's English, as before. No feature gate: a finding only exists when the server sent it.
+ * `fix` (optional): the words of the finding's fix button in Setup health; without it, null, or when it throws, the
+ * button keeps the server's `fix_label`. */
+export type ExtFindingText = {
+  id: string;
+  title: (lang: Lang, facts: Record<string, unknown>) => string | null;
+  detail: (lang: Lang, facts: Record<string, unknown>) => string | null;
+  fix?: (lang: Lang, facts: Record<string, unknown>) => string | null;
+};
 
 export const routes: ExtRoute[] = [];
 export const navItems: ExtNavItem[] = [];
 export const usageTabs: ExtUsageTab[] = [];
 export const teamPageTabs: ExtTeamPageTab[] = [];
 export const setupHealthCards: ExtSetupHealthCard[] = [];
+export const findingTexts: ExtFindingText[] = [];
+export const notifyTabs: ExtNotifyTab[] = [];

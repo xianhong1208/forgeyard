@@ -846,6 +846,85 @@ class ServerSetting(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class NotifyChannel(Base):
+    """Where alerts go (1.6.4, #191; forgeyard/notify): a Discord, Slack or Teams channel, a Telegram chat, LINE users,
+    e-mail addresses, a webhook, an ntfy topic or a PagerDuty service. Admins only. `config` holds what is not secret
+    (and is shown to admins); `secret` the rest, as one JSON object, encrypted: a webhook URL with its token, a bot
+    token, an access token, an SMTP password, a signing secret, header values. Write-only: never returned, logged or
+    audited (the API shows its last four characters, or only that it is set)."""
+
+    __tablename__ = "notify_channels"
+    __table_args__ = STABLE_IDS
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True)
+    kind: Mapped[str] = mapped_column(String(16))           # forgeyard/notify/channels.py: KINDS
+    config: Mapped[dict] = mapped_column(JSON, default=dict)
+    secret: Mapped[Optional[str]] = mapped_column(EncryptedText("notify_channels.secret"), nullable=True)
+    # The event kinds this channel takes (1.6.4 PR 2); NULL: every kind that is on.
+    kinds: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    language: Mapped[str] = mapped_column(String(8), default="en")     # en | zh-TW
+    # Private addresses and plain http allowed: a self-hosted ntfy, a webhook or a mail relay on your network.
+    inside_network: Mapped[bool] = mapped_column(Boolean, default=False)
+    # A daily quiet window (1.6.4 PR 2), e.g. {"start": "22:00", "end": "07:00"}; NULL: none.
+    quiet: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_ok_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)   # redacted: no URL path, no token
+
+
+class NotifyAlert(Base):
+    """An alert's state (1.6.4 PR 2, #191), so a restart neither repeats nor loses one: `kind@scope` is pending until
+    its wait is over, then firing, then resolved. `facts` are what the messages use: names, counts, times; never a
+    secret or a prompt."""
+
+    __tablename__ = "notify_alerts"
+    __table_args__ = STABLE_IDS
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    key: Mapped[str] = mapped_column(String(160), unique=True)          # kind@scope, e.g. machine.offline@machine:3
+    kind: Mapped[str] = mapped_column(String(48))
+    scope: Mapped[str] = mapped_column(String(100))
+    severity: Mapped[str] = mapped_column(String(8))                    # error | warning | info
+    state: Mapped[str] = mapped_column(String(10))                      # pending | firing | resolved
+    facts: Mapped[dict] = mapped_column(JSON, default=dict)
+    since_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    fired_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    flaps: Mapped[int] = mapped_column(Integer, default=0)
+    muted_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class NotifyDelivery(Base):
+    """One message to one channel (1.6.4, #191): the outbox and, for 30 days, the log of what was sent. A sender claims
+    a due row by moving its `next_at` on with a conditional UPDATE (forgeyard/notify/outbox.py), so two servers never
+    send one row twice. `error` is redacted: never a URL's path, a token or a password."""
+
+    __tablename__ = "notify_deliveries"
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True)
+    alert_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)        # NULL: a test message
+    channel_id: Mapped[int] = mapped_column(ForeignKey("notify_channels.id", ondelete="CASCADE"))
+    event: Mapped[str] = mapped_column(String(10))       # fire | resolve | repeat | digest | test
+    status: Mapped[str] = mapped_column(String(8))       # pending | failed (retried) | sent | dropped
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    error: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (
+        Index("ix_notify_deliveries_due", "status", "next_at"),
+        Index("ix_notify_deliveries_created", "created_at"),
+        Index("ix_notify_deliveries_channel", "channel_id", "id"),
+        STABLE_IDS,
+    )
+
 
 class VideoJob(Base):
     """A video being made (1.3, /v1/videos): asked through the gateway, made by one replica, which holds

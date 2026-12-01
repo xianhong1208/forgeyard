@@ -1,5 +1,6 @@
 // The setup advisor (GET /api/advisor, admins only): findings about the setup, with where to fix them.
 
+import { findingTexts } from "../ext";
 import { hasKey, labels, lookup, t, tMaybe, tPlural, translateMaybe } from "../i18n/core";
 import { formatDate, formatTime, pluralForm } from "../i18n/format";
 import { getLang, type Lang } from "../i18n/lang";
@@ -84,10 +85,25 @@ export function summary(counts: Record<Severity, number>): string {
 // A finding in the reader's language (#189): the server writes them in English and the API does not change, so
 // another language names what the finding is about by its id, and keeps the server's own words (with its
 // machine and model names) as the detail. English: the server's title as sent.
-export function findingTitle(f: Pick<Finding, "id" | "title">, lang: Lang = getLang()): { title: string; translated: boolean } {
+export function findingTitle(f: Pick<Finding, "id" | "title" | "facts">, lang: Lang = getLang()): { title: string; translated: boolean } {
+  const ext = extText("title", f.id, lang, f.facts);
+  if (ext !== null) return { title: ext, translated: lang !== "en" };
   const key = `advisor.finding.${f.id}`;
   if (lang === "en" || !hasKey(key)) return { title: f.title, translated: false };
   return { title: lookup(lang, key), translated: true };
+}
+
+// An extension's words for its own finding (1.6.4, web/src/ext `findingTexts`), or null: no entry for the id, nothing
+// for this language, or an entry that failed (an extension's bug never hides a finding: the server's words stay).
+export function extText(part: "title" | "detail" | "fix", id: string, lang: Lang, facts: Record<string, unknown> | undefined): string | null {
+  const entry = findingTexts.find((e) => e.id === id);
+  if (!entry) return null;
+  try {
+    const text = entry[part]?.(lang, facts ?? {});
+    return typeof text === "string" && text.trim() ? text : null;
+  } catch {
+    return null;
+  }
 }
 
 // "tony, uma, vera and 2 more" / "tony、uma、vera 和另外 2 人", as the server names people (at most three).
@@ -111,7 +127,10 @@ const strings = (v: unknown): string[] | null => (Array.isArray(v) && v.every((x
 // A finding's detail in the reader's language, for the findings that send what it is made of (`facts`); else the
 // server's English words, as sent (translated: false).
 export function findingDetail(f: Pick<Finding, "id" | "detail" | "facts">, lang: Lang = getLang()): { detail: string; translated: boolean } {
+  const ext = extText("detail", f.id, lang, f.facts);
+  if (ext !== null) return { detail: ext, translated: lang !== "en" };
   const facts = f.facts ?? {};
+  if (lang !== "en" && f.id === "notify-off") return { detail: lookup(lang, "advisor.detail.notifyOff"), translated: true };
   if (lang !== "en" && f.id === "admins-without-mfa") {
     const admins = strings(facts.admins);
     if (admins?.length) {
@@ -143,5 +162,10 @@ export function findingDetail(f: Pick<Finding, "id" | "detail" | "facts">, lang:
 // The fix button's words: the server's labels are a small fixed set.
 export function fixLabel(label: string): string {
   return tMaybe(`advisor.fix.${label}`, label);
+}
+
+// A finding's fix button: an extension's own words for its finding (`findingTexts` `fix`, 1.6.4), else the label.
+export function findingFix(f: Pick<Finding, "id" | "fix_label" | "facts">, lang: Lang = getLang()): string {
+  return extText("fix", f.id, lang, f.facts) ?? fixLabel(f.fix_label);
 }
 

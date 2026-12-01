@@ -92,6 +92,8 @@ export default {
   "advisor.finding.model-cache-full": "有機器的模型快取快滿了",
   "advisor.finding.request-log-dropped": "請求紀錄漏記了一些請求",
   "advisor.finding.request-log-large": "請求紀錄在 SQLite 上已經很大",
+  "advisor.finding.notify-channel-failing": "有通知管道的警示一直送不出去",
+  "advisor.finding.notify-off": "這台伺服器不傳送通知（FORGEYARD_NOTIFY=off）",
   "advisor.finding.prices-stale": "模型價格已經很久沒更新",
   "advisor.finding.private-hosts-allowed": "請求可以連到私有位址",
   "advisor.finding.process-workloads-off": "有機器關閉了行程執行",
@@ -105,6 +107,8 @@ export default {
   "advisor.detail.registrationsPending.one": "{names} 申請了帳號。請在「使用者」頁面核准或移除。",
   "advisor.detail.registrationsPending.other": "{names} 申請了帳號。請在「使用者」頁面核准或移除。",
   "advisor.names.more": "{names} 和另外 {more} 人",
+  "advisor.detail.notifyOff":
+    "這台伺服器不會送出任何警示、測試訊息或心跳偵測，因為 FORGEYARD_NOTIFY 設為 off。伺服器資料的複本（從備份還原的伺服器、測試或預備用的伺服器）這樣設定沒錯；但在大家實際使用的伺服器上，請拿掉這項設定再重新啟動，否則它的警示沒有人會收到。",
   "advisor.detail.adminsWithoutMfa.one":
     "{names} 只用密碼登入。管理員帳號能變更這裡的所有設定：請到「我的帳號」加入驗證器 App（每位管理員各自替自己的帳號加入）。",
   "advisor.detail.adminsWithoutMfa.other":
