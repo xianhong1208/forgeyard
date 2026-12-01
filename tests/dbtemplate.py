@@ -97,6 +97,7 @@ def _copy_template() -> None:
         for suffix in ("", "-wal", "-shm", "-journal"):
             Path(f"{path}{suffix}").unlink(missing_ok=True)
         shutil.copyfile(_template, path)
+        path.chmod(0o600)  # as a new server makes its database (forgeyard/security/datadir.py); copyfile follows umask
     else:
         with _admin(url.render_as_string(hide_password=False)) as conn:
             conn.exec_driver_sql(f'DROP DATABASE "{url.database}" WITH (FORCE)')
