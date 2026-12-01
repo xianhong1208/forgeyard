@@ -394,7 +394,9 @@ def test_fy_gpuh_014_the_migration_adds_and_drops_the_table(chat):
     with get_engine().begin() as conn:
         cfg.attributes["connection"] = conn
         command.downgrade(cfg, "0022_teams")
-    # request_log (0025, 1.6.3) and the notification tables (0026, 1.6.4) come with later migrations.
-    assert tables() == before - {"gpu_usage_daily", "request_log", "notify_channels", "notify_alerts", "notify_deliveries"}
+    # request_log (0025, 1.6.3), the notification tables (0026, 1.6.4) and the batch tables (0027, 1.6.6) come with
+    # later migrations.
+    assert tables() == before - {"gpu_usage_daily", "request_log", "notify_channels", "notify_alerts", "notify_deliveries",
+                                 "batch_files", "batches"}
     upgrade()
     assert tables() == before and rows() == []

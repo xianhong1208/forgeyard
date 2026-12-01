@@ -609,7 +609,7 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 ```python
 from openai import OpenAI
 
-client = OpenAI(base_url="https://<伺服器>:7860/v1", api_key="fyk_…")
+client = OpenAI(base_url="https://<server>:7860/v1", api_key="fyk_…")
 f = client.files.create(file=open("requests.jsonl", "rb"), purpose="batch")
 print(f.id, f.bytes, f.expires_at)
 ```
@@ -638,7 +638,7 @@ print(f.id, f.bytes, f.expires_at)
 **設定**（管理員）：`GET /api/batches/settings` 回應 `retention_days`、`storage_gb` 和 `used_bytes`；用 `PUT /api/batches/settings` 送其中任一個欄位就能變更（每次變更都會記錄在稽核紀錄裡，動作是 `batch.settings_changed`，附上變更前後的值）。批次檔案用到 `storage_gb` 的 80 % 時，設定健康檢查會提出警告（`batch-storage-high`），用滿 100 % 時回報錯誤（`batch-storage-full`）。
 
 ```bash
-curl -X PUT https://<伺服器>:7860/api/batches/settings -b cookies.txt -H 'Content-Type: application/json' \
+curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Content-Type: application/json' \
   -H 'X-Forgeyard: 1' -d '{"retention_days": 3, "storage_gb": 50}'
 ```
 

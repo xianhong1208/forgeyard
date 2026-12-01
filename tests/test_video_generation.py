@@ -789,12 +789,13 @@ def test_fy_vid_026_the_migration_adds_only_the_jobs_table(owner):
         command.downgrade(cfg, "0013_passthrough")
     # model_downloads (0015), image_pins (0016, 1.5.2), engine_trials (0018), the two-factor tables (0020, 1.6.0) and
     # the single sign-on tables (0021), the team tables (0022, 1.6.1), gpu_usage_daily (0023), request_log (0025,
-    # 1.6.3) and the notification tables (0026, 1.6.4) come with later migrations, so going down to 0013 drops them too.
+    # 1.6.3), the notification tables (0026, 1.6.4) and the batch tables (0027, 1.6.6) come with later migrations, so
+    # going down to 0013 drops them too.
     assert tables() == before - {"video_jobs", "model_downloads", "image_pins", "engine_trials", "mfa_factors",
                                  "recovery_codes", "login_challenges", "identity_providers",
                                  "user_identities", "teams", "team_members", "gpu_usage_daily",
                                  "request_log", "notify_channels", "notify_alerts",
-                                 "notify_deliveries"} and keys() == n
+                                 "notify_deliveries", "batch_files", "batches"} and keys() == n
     upgrade()
     assert tables() == before and keys() == n
     with get_engine().connect() as conn:
