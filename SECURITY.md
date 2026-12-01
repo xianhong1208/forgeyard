@@ -37,7 +37,8 @@ face the internet on its own; put it behind a VPN or a reverse proxy you trust (
   [docs/design.md](docs/design.md).
 - **The server's data directory is the crown jewels.** It holds the database, the certificate
   authority's key (`data/tls/`) and the key that encrypts stored secrets (`data/secret.key`). Back
-  it up, keep it private, and never commit it.
+  it up, keep it private, and never commit it. The server makes it 700 and the SQLite database 600, and tightens
+  them on start (1.4.6).
 
 ## What a report can expect us to treat as a vulnerability
 

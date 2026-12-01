@@ -27,6 +27,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 from forgeyard.config import get_settings
+from forgeyard.security import datadir
 from forgeyard.security.crypto import EncryptedText, SpecJSON
 
 
@@ -704,8 +705,9 @@ def get_engine():
         settings = get_settings()
         url = settings.db_url
         kwargs = {}
+        # 1.4.6: the data directory 0700 and the SQLite file 0600, made so or tightened (forgeyard/security/datadir.py).
+        datadir.secure(settings.data_dir, datadir.sqlite_file(url))
         if url.startswith("sqlite"):
-            settings.data_dir.mkdir(parents=True, exist_ok=True)
             kwargs["connect_args"] = {"check_same_thread": False}
         _engine = create_engine(url, **kwargs)
         if url.startswith("sqlite"):
