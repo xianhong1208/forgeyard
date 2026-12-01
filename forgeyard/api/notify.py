@@ -3,7 +3,9 @@
 A channel's secrets (webhook URLs with their token, bot and access tokens, the SMTP password, a webhook's signing
 secret and header values, the PagerDuty routing key) are write-only: stored encrypted, never answered (only their last
 four characters, or only that they are set), never logged or audited. Changing a channel keeps a secret that is not
-sent again; an empty value removes an optional one.
+sent again; an empty value removes an optional one. A change of address to another origin (or another mail server,
+port or encryption) drops the stored secrets the same change does not send again (1.6.5): the answer lists them
+under `dropped_secrets`, and a required one not sent again is refused with 422 secret_needed_for_new_address.
 
     GET    /api/notify/channels               the channels and the kinds a channel can be
     POST   /api/notify/channels               add one
@@ -214,11 +216,21 @@ def change_channel(channel_id: int, body: ChannelPatch, caller: Caller = Depends
         c.quiet = _quiet(body.quiet)
     inside = body.inside_network if "inside_network" in fields and body.inside_network is not None else c.inside_network
     stored = _secret(c)
-    merged = dict(stored)
-    for key, value in (body.secret or {}).items():
-        merged[key] = value
+    sent = dict(body.secret or {})
     config = body.config if "config" in fields and body.config is not None else dict(c.config or {})
-    new_config, new_secret = _clean(c.kind, config, merged, inside)
+    new_config, new_secret = _clean(c.kind, config, {**stored, **sent}, inside)
+    dropped: list[str] = []
+    if channels.moved(c.kind, c.config or {}, new_config):
+        # 1.6.5: the stored secrets belong to the old address; only those sent with this change go to the new one.
+        dropped = sorted(k for k in stored if k not in sent)
+        try:
+            new_config, new_secret = channels.clean(c.kind, config, sent, inside=inside)
+        except channels.ChannelError as e:
+            if e.field in dropped:
+                raise fail(422, "secret_needed_for_new_address",
+                           f"{e.field}: the address changed, so give {e.field} again. A stored secret is never sent "
+                           "to a new address.", field=e.field) from None
+            raise fail(422, "bad_setting", e.message, field=e.field) from None
     if inside != c.inside_network:
         changes["inside_network"] = {"before": c.inside_network, "after": inside}
         c.inside_network = inside
@@ -231,12 +243,14 @@ def change_channel(channel_id: int, body: ChannelPatch, caller: Caller = Depends
         changes["secrets"] = {k: "removed" if k not in new_secret else "set" if k not in stored else "replaced"
                               for k in sorted(set(new_secret) | set(stored)) if new_secret.get(k) != stored.get(k)}
         c.secret = json.dumps(new_secret) if new_secret else None
+    if dropped:
+        changes["secrets_dropped_for_new_address"] = dropped
     if changes:
         c.updated_at = utcnow()
         audit.record(db, "notify.channel_changed", actor=caller.user, target=c.name, ip=caller.ip, channel_id=c.id,
                      changes=changes)
     db.commit()
-    return {"channel": channel_out(c)}
+    return {"channel": channel_out(c), "dropped_secrets": dropped}
 
 
 @router.delete("/channels/{channel_id}")
