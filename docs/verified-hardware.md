@@ -36,6 +36,8 @@ name machines and networks. Only the hardware models and the counts are.
 
 | Release | Run | Machines | Passed | Failed |
 |---|---|---|---|---|
+| 1.4.6 | full regression (`accept_all.py`, all groups) on a new 1.4.6 server with a fresh data folder and a 1.4.6 agent on the CPU, which publishes its replicas on its own connection address, so every replica passed the new address check; the data folder started as 0700 and the database as 0600. The lab's GPU and Ryzen agents serve the 1.6 server and did not take part: 36 checks skipped: 25 because no GPU machine, cloud provider, second machine or container engine was given; a limited key's refusal of another model, which needs a second deployment; workload templates, which run only when asked; the console group, run on its own in the next row; 4 of the key-guard binding-name checks need a second machine serving TLS; an expired key (covered by a unit test); 2 picture and speech checks that need a model this run did not deploy; 1 information line (streamed speech). Then 40 wrong passwords sent at once to one account: 5 checked (401), 35 answered 429; `/api/docs` 404 and a Content-Security-Policy on the console | the A100 host's CPU | 134 | 0 |
+| 1.4.6 | the web console (`accept_all.py` console group), the same server | the same | 31 | 0 |
 | 1.4.5 | full regression of 1.4.5rc1 (`accept_all.py`, 13 checks skipped), with both machines on the rc agent, so the gateway reached every replica over TLS | A100 host, x86-64 CPU machine, Gemini | 432 | 0 |
 | 1.4.5 | during development: full regression after the gateway and agent supervisor were split into smaller parts (#173; 29 checks skipped) | A100 host, x86-64 CPU machine, Gemini | 380 | 0 |
 | 1.4.5 | during development: Gemma 4 12B at a 16k context on vLLM 0.32, the KV cache estimate against the engine's own figure (#201): 2.091 GiB estimated, 2.09 GiB in vLLM | A100 | 1 | 0 |
@@ -46,6 +48,6 @@ name machines and networks. Only the hardware models and the counts are.
 | 1.4.3 | full regression (`accept_all.py`) | A100 host, x86-64 CPU machine, Ryzen AI MAX+ 395, Gemini | 303 | 0 |
 | 1.4.3 | the web console (`accept_all.py` console group) | the same | 31 | 0 |
 
-The Ryzen AI MAX+ 395 machine was not part of the 1.4.5 runs.
+The Ryzen AI MAX+ 395 machine was not part of the 1.4.5 and 1.4.6 runs.
 
 Reports from other machines are welcome: see [CONTRIBUTING.md](../CONTRIBUTING.md).

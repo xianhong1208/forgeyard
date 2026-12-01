@@ -1605,8 +1605,8 @@ pins by digest):
 | `docker.io/tonyhuang1101/forgeyard` | The server (`Dockerfile.server`) | linux/amd64, linux/arm64 |
 | `docker.io/tonyhuang1101/forgeyard-agent` | The agent (`Dockerfile.agent`) | linux/amd64, linux/arm64 (AMD GPUs: amd64 only) |
 
-- **Tags**: `1.4.5` (exactly that release), `1.4` (its newest patch release), `latest` (the newest
-  release). A pre-release only gets its own version. Each image carries OCI labels (source,
+- **Tags**: `1.4.6` (exactly that release), `1.4` (its newest patch release), `latest` (the newest
+  release of the newest line; a 1.4 release from 1.4.6 on does not move it). A pre-release only gets its own version. Each image carries OCI labels (source,
   licence, version, revision), its build provenance and an SBOM.
 - **The server image** runs `python main.py` as the account `forgeyard` (uid 10001), with
   `DATA_DIR=/data` (a volume), `HOST=0.0.0.0` and `PORT=7860` (exposed), and a health check on
