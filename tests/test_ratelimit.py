@@ -198,3 +198,16 @@ def test_fy_rl_013_tries_that_go_through_are_not_counted(owner, clock, monkeypat
         add_user(owner, f"erin{i}")
         r = c.post("/api/auth/login", json={"username": f"erin{i}", "password": "quiet-meadow-4821"})
         assert r.status_code == 200, (i, r.text)
+
+def test_fy_rl_014_tries_handed_back_leave_the_free_tries_whole(owner, clock, monkeypatch):
+    """FY-RL-014 (1.4.6): tries handed back leave no count behind. After 7 sign-ups that went through from one
+    address, 5 wrong tries there (a name that is taken) are still checked (409), and only the 6th waits (429)."""
+    monkeypatch.setenv("REGISTRATION", "approval")
+    get_settings.cache_clear()
+    c = _from(owner.app)
+    for i in range(7):
+        assert c.post("/api/auth/register", json={"username": f"dana{i}", "password": "violet-harbor-3317"}
+                      ).status_code == 200, i
+    codes = [c.post("/api/auth/register", json={"username": "dana0", "password": "violet-harbor-3317"}).status_code
+             for _ in range(6)]
+    assert codes == [409] * 5 + [429], codes
