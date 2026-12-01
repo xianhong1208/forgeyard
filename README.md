@@ -151,6 +151,13 @@ you when the server itself is down. Nothing is sent until an admin adds a channe
 with `FORGEYARD_NOTIFY=off`. One migration runs on start, and the agents need no update
 ([release notes](CHANGELOG.md#164--2026-12-01)).
 
+1.6.5 is a **security release**. The server now decides where the gateway sends a replica's requests, sign-in limits
+hold for requests sent at the same moment, only the owner gets the owner's password link, a stored secret no longer
+follows a change of address, the data folder is private to the server's account, and the console's origin runs no
+third-party script. A SQLite database is copied before every migration. No migration runs, and the agents need no
+update; an agent that publishes on another address than it connects from needs `REPLICA_NETWORKS`
+([release notes](CHANGELOG.md#165--2026-12-02)). The same fixes are in 1.4.6 for the 1.4 long-term support line.
+
 ## What's new in 1.5
 
 1.5.0 uses GPUs only while they are needed. A deployment can **sleep when idle** and give its memory back; the
@@ -236,7 +243,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.4
+  docker.io/tonyhuang1101/forgeyard:1.6.5
 sudo docker logs forgeyard
 ```
 
@@ -282,7 +289,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.4
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.5
 ```
 
 The join token works once, within 15 minutes. AMD, CPU-only and Windows machines:
