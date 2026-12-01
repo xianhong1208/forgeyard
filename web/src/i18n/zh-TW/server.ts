@@ -61,6 +61,7 @@ export default {
   "server.code.bad_domain": "這不是網域名稱：{message}",
   "server.code.name_taken": "這個名稱已經有人用了：{message}",
   "server.code.bad_setting": "這個設定不正確：{message}",
+  "server.code.secret_needed_for_new_address": "位址現在在另一台伺服器上：請再輸入一次這個機密資料。原本存的機密資料不會送到新的位址。",
   "server.code.bad_language": "請選擇英文或繁體中文。",
   "server.code.served_name_taken": "已經有別的部署或路由使用這個模型名稱：{message}",
   "server.code.machine_offline": "那台機器的 agent 沒有連線，等它上線後再試一次：{message}",

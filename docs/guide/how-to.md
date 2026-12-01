@@ -1995,7 +1995,9 @@ the journal: `journalctl -u forgeyard -f`.
 
 ## Upgrade the server and the agents
 
-1. **Back up** the server first ([how](#back-up-and-restore)).
+1. **Back up** the server first ([how](#back-up-and-restore)). From 1.6.5 on, a server on SQLite also copies its
+   database by itself before a start changes it ([Go back to the previous version](#go-back-to-the-previous-version));
+   on PostgreSQL take a `pg_dump` now.
 2. **The server**, in its folder:
 
    ```bash
@@ -2040,6 +2042,53 @@ From 1.4.5 on, a server and an agent of different versions keep working together
 order: each side ignores a message it does not know (with a warning in its log), and a server leaves out a card
 of a kind it does not know yet instead of refusing the agent. The machine's page then lists it under
 **Detection notes** as *unknown vendor*; update the server to use that card.
+
+## Go back to the previous version
+
+From 1.6.5 on, a start that changes the database copies it first (SQLite): to
+`data/backups/forgeyard-before-<version>-<time>.db`, with SQLite's online backup (the folder 700, the file 600). The
+server keeps the last 3 copies and names the file in its log:
+
+```
+Backed up the database to data/backups/forgeyard-before-1.6.5-20261201T080000Z.db before migrating it (revision 0026_notifications to …)
+```
+
+A start that changes nothing makes no copy, and neither does a new, empty database. If the copy cannot be made (a
+full disk, for example), the server stops before it changes anything: make room and start it again.
+
+To go back to the version you ran before the upgrade:
+
+1. Stop the server.
+2. Remove the newer database's write-ahead files, then put the copy in its place:
+
+   ```bash
+   rm -f data/forgeyard.db-wal data/forgeyard.db-shm
+   cp data/backups/forgeyard-before-1.6.5-20261201T080000Z.db data/forgeyard.db
+   ```
+
+3. Install the previous version (`git checkout v1.6.4`, then the build steps under
+   [Upgrade the server and the agents](#upgrade-the-server-and-the-agents)) and start it.
+
+What changed after the upgrade (new users, keys, usage) is not in the copy. `secret.key` and `tls/` do not change in an
+upgrade: keep them as they are. An older version started on the upgraded database without the copy stops with
+`Can't locate revision …`: put the copy back first.
+
+**In Docker** the copies are in the `/data` volume. Stop the container, put the copy back with the new image, then
+start the previous tag with the same volume:
+
+```bash
+docker stop forgeyard
+docker run --rm -v forgeyard-data:/data --entrypoint sh tonyhuang1101/forgeyard:1.6.5 -c \
+  'rm -f /data/forgeyard.db-wal /data/forgeyard.db-shm && cp /data/backups/forgeyard-before-1.6.5-20261201T080000Z.db /data/forgeyard.db'
+```
+
+**PostgreSQL** is not copied by Forgeyard; the log only says that a migration runs. Take a dump before each upgrade
+(the first line), and to go back restore it with the server stopped (the second):
+
+```bash
+pg_dump -Fc -d forgeyard -f forgeyard-before-1.6.5.dump
+pg_restore --clean --if-exists -d forgeyard forgeyard-before-1.6.5.dump
+```
 
 ## Update an agent
 
@@ -2359,6 +2408,11 @@ machines, memory, spend) is read from the database at each scrape: scrape every 
 | `data/secret.key` | it encrypts stored secrets (Hugging Face tokens, replicas' keys, provider keys). Keep it **apart** from the database backup |
 | `data/tls/` | the CA every device and agent trusts. Without it, every device and agent has to trust a new one |
 | `.env` | your settings |
+
+The data folder is the server's alone: from 1.6.5 on the server makes it 700 and `forgeyard.db` 600, and tightens them
+on start if another account could read them (one log line says so). Back them up as the server's account or as root.
+The copies the server makes before a migration are in `data/backups/` ([Go back to the previous
+version](#go-back-to-the-previous-version)); they are not a backup schedule.
 
 A consistent copy of the SQLite database while the server runs:
 

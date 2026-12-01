@@ -88,7 +88,8 @@ Required two-factor sign-in (1.6.0) is not an environment setting: admins set it
 Single sign-on (1.6.0) is not an environment setting either, apart from `SSO_CA_FILE`: admins set the one identity
 provider on **Users** (`GET` / `PUT` / `DELETE /api/identity-provider`, and `POST /api/identity-provider/check` with
 `{"issuer"}` to read its discovery document). `client_secret` is write-only: left out of a `PUT` it is kept, `""`
-removes it, and answers only say `has_client_secret`. `new_accounts` is `approve` (default) or `automatic`, which
+removes it, and answers only say `has_client_secret`. Left out of a `PUT` that moves the issuer to another origin
+(scheme, host or port), it is removed instead (1.6.5): the answer's `dropped_secrets` is then `["client_secret"]`. `new_accounts` is `approve` (default) or `automatic`, which
 needs `allowed_domains`; `role_claim` with `role_mapping` (`{"<claim value>": "admin" | "operator" | "user"}`) sets
 roles at each sign-in. The sign-in itself is `POST /api/auth/sso/start` (`purpose`: `login`, `link` or `reauth`)
 and `POST /api/auth/sso/finish` from the web UI's `/sso/callback` page; `GET /api/auth/sso/identities` and `POST
@@ -1835,7 +1836,7 @@ How to set up each kind: [Notifications](notifications.md).
 |---|---|
 | `GET /api/notify/channels` | The channels, the kinds (`discord`, `slack`, `telegram`, `line`, `teams`, `email`, `webhook`, `ntfy`, `pagerduty`) with their messages a minute and defaults, and the languages (`en`, `zh-TW`) |
 | `POST /api/notify/channels` | Add one: `name`, `kind`, `language`, `inside_network`, `enabled`, `config` (what is not secret), `secret`, and (1.6.4) `kinds` (the event kinds it takes; null: every kind that is on) and `quiet` (`{"start": "22:00", "end": "07:00", "tz": "Asia/Taipei"}` or null). 201; 409 `name_taken`; 422 `bad_kind`, `bad_language`, `bad_quiet`, or `bad_setting` with the `field` |
-| `PATCH /api/notify/channels/{id}` | Change one. `config`, when given, replaces the settings; `secret` is merged: a value replaces, `""` removes an optional one, a secret not sent is kept |
+| `PATCH /api/notify/channels/{id}` | Change one. `config`, when given, replaces the settings; `secret` is merged: a value replaces, `""` removes an optional one, a secret not sent is kept. Except (1.6.5) when the address moves to another origin (scheme, host or port; for `email` another host, port or security): then only the secrets sent with the change are kept, the answer's `dropped_secrets` names the others, and a required one not sent again is 422 `secret_needed_for_new_address` with the `field` |
 | `DELETE /api/notify/channels/{id}` | Delete one, with its sent log |
 | `POST /api/notify/channels/{id}/test` | Send a test message now and wait for the answer (10 s at most): `ok`, `status` (`sent` or `dropped`), `code` and `error` when it failed, `ms`. Never retried; counts against the channel's messages a minute. 409 `notify_off` on a server started with [`FORGEYARD_NOTIFY=off`](#notifications): nothing is sent or recorded |
 | `GET /api/notify/deliveries` | The sent log, newest first: `channel_id`, `status` (`pending`, `failed`, `sent`, `dropped`), `before` (the last page's `next_before`), `limit` (at most 200). Also `counts` by status and `kept_days` (30); an alert's message has `alert_kind` and `alert_scope` |

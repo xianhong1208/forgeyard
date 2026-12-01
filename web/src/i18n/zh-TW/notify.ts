@@ -19,6 +19,7 @@ export default {
   "notify.off.help": "伺服器的複本",
   "notify.added": "已新增 {name}。送一則測試訊息，確認收得到。",
   "notify.saved": "已儲存 {name}。",
+  "notify.savedDropped": "已儲存 {name}。它的位址現在在另一台伺服器上，所以原本存的這些機密資料已移除：{fields}。新位址需要的話，請再輸入一次。",
   "notify.deleted": "已刪除 {name}，它的送出紀錄也一併刪除。",
   "notify.deleteConfirm": "要刪除通知管道 {name} 嗎？它的送出紀錄也會一起刪除。",
   "notify.deleteAria": "刪除 {name}",

@@ -63,6 +63,7 @@ export default {
   "server.code.bad_domain": "That is not a domain name: {message}",
   "server.code.name_taken": "That name is taken: {message}",
   "server.code.bad_setting": "This setting is not valid: {message}",
+  "server.code.secret_needed_for_new_address": "The address is on another server now: enter this secret again. A stored secret is never sent to a new address.",
   "server.code.bad_language": "Choose English or Traditional Chinese.",
   "server.code.served_name_taken": "Another deployment or route already serves that model name: {message}",
   "server.code.machine_offline": "That machine's agent is not connected. Try again once it is online: {message}",

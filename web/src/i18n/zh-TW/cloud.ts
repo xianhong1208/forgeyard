@@ -134,6 +134,7 @@ export default {
   "cloud.settings.keyRemoved": "金鑰已移除。",
   "cloud.settings.savedKey": "已儲存，並換上新的金鑰。",
   "cloud.settings.saved": "已儲存。",
+  "cloud.settings.keyDropped": "已儲存。Base URL 現在指向另一台伺服器，所以原本存的金鑰已移除：請輸入新位址的金鑰。",
 
   "cloud.models.title": "模型",
   "cloud.models.what": "路由可以送到 {name} 的模型",

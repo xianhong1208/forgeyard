@@ -219,7 +219,14 @@ function Channels({ adding, setAdding }: { adding: boolean; setAdding: (v: boole
               {data.channels.map((c) => editing === c.id ? (
                 <tr key={c.id}><td colSpan={5}>
                   <ChannelForm kinds={data.kinds} channel={c} onCancel={() => setEditing(null)}
-                    onSaved={(saved) => { setEditing(null); setMsg({ tone: "ok", text: t("notify.saved", { name: saved.name }) }); reload(); }} />
+                    onSaved={(saved, dropped) => {
+                      setEditing(null);
+                      // 1.6.5: an address on another server drops the stored secrets that were not entered again.
+                      setMsg({ tone: "ok", text: dropped.length
+                        ? t("notify.savedDropped", { name: saved.name, fields: dropped.map((f) => t.maybe(`notify.field.${saved.kind}.${f}`, t.maybe(`notify.field.${f}`, f))).join(", ") })
+                        : t("notify.saved", { name: saved.name }) });
+                      reload();
+                    }} />
                 </td></tr>
               ) : (
                 <tr key={c.id} className={c.enabled ? "" : "row-off"}>
@@ -379,7 +386,7 @@ function initial(f: FieldSpec, c: Channel | undefined, kind: KindInfo | undefine
 }
 
 function ChannelForm({ kinds, channel, onCancel, onSaved }: { kinds: KindInfo[]; channel?: Channel; onCancel: () => void;
-  onSaved: (c: Channel) => void }) {
+  onSaved: (c: Channel, dropped: string[]) => void }) {
   const t = useT();
   const lang = useLang();
   const [kind, setKind] = useState<ChannelKind>(channel?.kind ?? "discord");
@@ -421,9 +428,9 @@ function ChannelForm({ kinds, channel, onCancel, onSaved }: { kinds: KindInfo[];
       const quiet = quietOn ? { start: quietStart, end: quietEnd, tz: quietTz } : null;
       const body = { name: name.trim() || kindLabel(t, kind, info?.label ?? kind), language, inside_network: inside, enabled, config, secret, quiet };
       const r = channel
-        ? await api<{ channel: Channel }>(`/notify/channels/${channel.id}`, { method: "PATCH", body })
-        : await api<{ channel: Channel }>("/notify/channels", { method: "POST", body: { ...body, kind } });
-      onSaved(r.channel);
+        ? await api<{ channel: Channel; dropped_secrets?: string[] }>(`/notify/channels/${channel.id}`, { method: "PATCH", body })
+        : await api<{ channel: Channel; dropped_secrets?: string[] }>("/notify/channels", { method: "POST", body: { ...body, kind } });
+      onSaved(r.channel, r.dropped_secrets ?? []);
     } catch (err) {
       const field = err instanceof ApiError ? (err.detail.field as string | undefined) : undefined;
       setError({ text: errorText(err), field });
