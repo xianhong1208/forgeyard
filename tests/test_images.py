@@ -160,7 +160,8 @@ def test_fy_img_003_the_server_image_is_pinned_non_root_and_keeps_its_data_in_a_
     assert external and all(re.fullmatch(r"[\w./:-]+@sha256:[0-9a-f]{64}", i) for i in external), external
     assert froms[0].startswith("--platform=$BUILDPLATFORM node:"), froms[0]
     assert "npm ci" in text and "npm run build" in text
-    assert "uv sync --locked --no-dev --extra postgres --extra server" in text and "uv==" in text  # 1.5.2: sigstore
+    assert "uv sync --locked --no-dev --extra postgres --extra server" in text  # 1.5.2: sigstore
+    assert "--require-hashes -r /tmp/uv-requirements.txt" in text  # 1.6.5: uv itself checked against its hashes
     final = text[text.rindex("\nFROM "):]
     users = [v for k, v in _instructions("Dockerfile.server") if k == "USER"]
     assert users == ["forgeyard"] and "useradd --system --uid 10001" in final
@@ -201,7 +202,8 @@ def test_fy_img_005_the_agent_image_builds_for_arm64_without_rocm_and_has_labels
     """FY-IMG-005: the agent image's ROCm helpers (libdrm-amdgpu, the libdrm_amdgpu.so link) are
     installed only on amd64 (ROCm is x86_64 only); tini, libgomp1 (1.5.5: the built-in process engines link it) and
     the workload account on every platform;
-    NVML comes from the wheel's [nvidia] extra on both; OCI labels like the server's."""
+    NVML comes from the hash-pinned NVIDIA requirements (the wheel's [nvidia] extra) on both; OCI labels like the
+    server's."""
     text = (ROOT / "Dockerfile.agent").read_text()
     run = text[text.index('arch="${TARGETARCH'):text.index("COPY --from=dockercli")]
     branch = run[run.index('if [ "$arch" = "amd64" ]'):run.index("fi;")]
@@ -209,7 +211,7 @@ def test_fy_img_005_the_agent_image_builds_for_arm64_without_rocm_and_has_labels
     outside = run.replace(branch, "")
     assert "libdrm" not in outside and "tini" in outside and "useradd --system --uid 990" in outside
     assert "libgomp1" in outside
-    assert "ARG TARGETARCH" in text and "[nvidia]" in text
+    assert "ARG TARGETARCH" in text and "agent-requirements-nvidia.txt" in text
     for label in ('org.opencontainers.image.source="https://github.com/xianhong1208/forgeyard"',
                   'org.opencontainers.image.licenses="Apache-2.0"', 'org.opencontainers.image.revision="${REVISION}"'):
         assert label in text, label
