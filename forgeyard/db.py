@@ -25,6 +25,7 @@ from sqlalchemy import (
     UniqueConstraint,
     create_engine,
     event,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
@@ -826,13 +827,89 @@ class RequestLog(Base):
     bytes_out: Mapped[int] = mapped_column(BigInteger, default=0)
     cost_micros: Mapped[int] = mapped_column(BigInteger, default=0)                  # 0 for local targets
     ip: Mapped[Optional[str]] = mapped_column(String(45), nullable=True)             # only while an admin turned it on
+    batch_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)          # 1.6.5 (#192): a batch line's batch
 
     __table_args__ = (
         Index("ix_request_log_at", "at"),
         Index("ix_request_log_key_at", "key_id", "at"),
         Index("ix_request_log_team_at", "team_id", "at"),
+        # Only the rows of batch lines: built on a large log without holding its writes (migration 0027).
+        Index("ix_request_log_batch", "batch_id", sqlite_where=text("batch_id IS NOT NULL"),
+              postgresql_where=text("batch_id IS NOT NULL")),
         STABLE_IDS,
     )
+
+
+class BatchFile(Base):
+    """A file of the Batch API (1.6.5, #192; forgeyard/gateway/batchfiles.py): uploaded to /v1/files with purpose
+    `batch`, or written by a batch (`batch_output`: its output and error files). The content is on disk under the data
+    directory (`path`, relative to it; mode 0600), never in the database: batch files are prompt and answer content.
+
+    Who may see it: the API key that made it (`owner_key_id`); another key's id answers 404. `user_id` is the key's
+    person (NULL for a team key), `team_id` a team key's team. `expires_at` is fixed when it is made (the server's
+    retention, or the client's `expires_after` within it). `deleted_at`: deleted by its owner or expired, its content
+    gone from disk; the row stays while a batch names it, then is pruned."""
+
+    __tablename__ = "batch_files"
+    __table_args__ = (Index("ix_batch_files_owner", "owner_key_id", "created_at"), STABLE_IDS)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    public_id: Mapped[str] = mapped_column(String(40), unique=True)       # file-<24 letters and digits>, random
+    owner_key_id: Mapped[int] = mapped_column(Integer)
+    user_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    team_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    purpose: Mapped[str] = mapped_column(String(16))                      # batch | batch_output
+    filename: Mapped[str] = mapped_column(String(255))
+    bytes: Mapped[int] = mapped_column(BigInteger)
+    lines: Mapped[int] = mapped_column(Integer)                           # request lines (blank lines not counted)
+    sha256: Mapped[str] = mapped_column(String(64))
+    path: Mapped[str] = mapped_column(String(255))                        # batches/<public id>.jsonl
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Batch(Base):
+    """A batch of requests (1.6.5, #192; /v1/batches): one endpoint and one model, its lines in an input file, its
+    results in an output file and an error file, run by the gateway on spare slots of local deployments. No per-line
+    rows: a line's state is its line in the output or error file. Who may see it: its API key (`key_id`)."""
+
+    __tablename__ = "batches"
+    __table_args__ = (Index("ix_batches_key", "key_id", "created_at"), Index("ix_batches_status", "status"), STABLE_IDS)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    public_id: Mapped[str] = mapped_column(String(40), unique=True)       # batch_<32 hex>, random
+    key_id: Mapped[int] = mapped_column(Integer)
+    user_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    team_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    endpoint: Mapped[str] = mapped_column(String(32))                     # /v1/chat/completions, …
+    model: Mapped[str] = mapped_column(String(128))
+    input_file_id: Mapped[int] = mapped_column(ForeignKey("batch_files.id"))
+    output_file_id: Mapped[Optional[int]] = mapped_column(ForeignKey("batch_files.id"), nullable=True)
+    error_file_id: Mapped[Optional[int]] = mapped_column(ForeignKey("batch_files.id"), nullable=True)
+    completion_window: Mapped[str] = mapped_column(String(16))           # 24h, 48h, 7d, …
+    # validating | in_progress | finalizing | completed | failed | expired | cancelling | cancelled
+    status: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    in_progress_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    finalizing_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    failed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    expired_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancelling_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancelled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # the end of its completion window
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    completed: Mapped[int] = mapped_column(Integer, default=0)
+    failed: Mapped[int] = mapped_column(Integer, default=0)
+    prompt_tokens: Mapped[int] = mapped_column(BigInteger, default=0)
+    completion_tokens: Mapped[int] = mapped_column(BigInteger, default=0)
+    cached_tokens: Mapped[int] = mapped_column(BigInteger, default=0)
+    reasoning_tokens: Mapped[int] = mapped_column(BigInteger, default=0)
+    errors: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)  # at most 100 {code, message, param, line}
+    # The client's labels (at most 16 pairs). `metadata` is SQLAlchemy's own attribute on a model, hence `meta`.
+    meta: Mapped[Optional[dict]] = mapped_column("metadata", JSON, nullable=True)
+    woken: Mapped[bool] = mapped_column(Boolean, default=False)          # it woke its deployment (once)
 
 
 class ServerSetting(Base):

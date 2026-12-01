@@ -1395,6 +1395,28 @@ ORDER = {s: i for i, s in enumerate(SEVERITIES)}
 
 
 @check
+def batch_storage(ctx: Context) -> Iterator[Finding]:
+    """1.6.5 (#192): batch files take 80 % of the storage the server keeps for them (warning), or all of it (error:
+    uploads are refused with 413 storage_full)."""
+    from forgeyard.gateway import batchfiles
+
+    cap = batchfiles.load_settings(ctx.db).storage_bytes
+    used = batchfiles.used_bytes(ctx.db)
+    if used >= cap:
+        yield Finding("batch-storage-full", "error", "Storage for batch files is full",
+                      f"Batch files take {_size(used)} of the {_size(cap)} the server keeps for them: new uploads to "
+                      "/v1/files are refused (413 storage_full). Their owners can delete files they no longer need; "
+                      "files expire after the retention days. Or raise the storage for batch files.",
+                      "/guide/en/reference#batch-files", "Open the reference", scope="batch-storage")
+    elif used >= cap * batchfiles.WARN_SHARE:
+        yield Finding("batch-storage-high", "warning", "Storage for batch files is nearly full",
+                      f"Batch files take {_size(used)} of the {_size(cap)} the server keeps for them. At the limit, new "
+                      "uploads to /v1/files are refused. Files expire after the retention days; raise the storage "
+                      "for batch files if the disk has room.",
+                      "/guide/en/reference#batch-files", "Open the reference", scope="batch-storage")
+
+
+@check
 def notify_channel_failing(ctx: Context) -> Iterator[Finding]:
     """1.6.4 (#191): a notification channel whose alert messages have failed for an hour or more (a revoked webhook, a
     changed password, a full LINE quota). It is also sent to the other channels (notify.channel_failing)."""

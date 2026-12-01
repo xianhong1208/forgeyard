@@ -92,6 +92,8 @@ export default {
   "advisor.finding.model-cache-full": "有機器的模型快取快滿了",
   "advisor.finding.request-log-dropped": "請求紀錄漏記了一些請求",
   "advisor.finding.request-log-large": "請求紀錄在 SQLite 上已經很大",
+  "advisor.finding.batch-storage-high": "批次檔案的儲存空間快滿了",
+  "advisor.finding.batch-storage-full": "批次檔案的儲存空間已滿",
   "advisor.finding.notify-channel-failing": "有通知管道的警示一直送不出去",
   "advisor.finding.notify-off": "這台伺服器不傳送通知（FORGEYARD_NOTIFY=off）",
   "advisor.finding.prices-stale": "模型價格已經很久沒更新",
