@@ -167,13 +167,16 @@ def _stored_sql() -> dict:
 
 
 @sqlite_only
-def test_fy_sid_005_the_migration_changes_only_how_ids_are_given(team):  # noqa: F811
+def test_fy_sid_005_the_migration_changes_only_how_ids_are_given(team, monkeypatch):  # noqa: F811
     """FY-SID-005: going down and up keeps every table's columns, foreign keys (with their ON DELETE), indexes and rows
     exactly; after it, foreign keys are still enforced (deleting the deployment deletes its gateway route), the
     tables listed are AUTOINCREMENT on SQLite and no other is, the table text differs only in where the primary key is
     written, and every key keeps answering."""
     personal = new_key(team.mia, "mine")["key"]
     recorder.flush()
+    # The app's usage writer (every 5 s) would add GPU and RAM time to gpu_usage_daily between the two snapshots when the
+    # migration takes longer than that (seen once in a full run on a loaded machine): the rows are compared as written.
+    monkeypatch.setattr(recorder, "flush", lambda *a, **k: None)
     migrate("0024_stable_ids")   # the tables this migration is about (0025 adds request_log, a table of its own)
     up_sql = _stored_sql()
     assert {t for t, s in up_sql.items() if "AUTOINCREMENT" in (s or "")} == STABLE
