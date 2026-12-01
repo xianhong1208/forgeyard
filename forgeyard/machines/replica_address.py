@@ -1,7 +1,7 @@
-"""Where the gateway may send a replica's traffic (1.6.5, security).
+"""Where the gateway may send a replica's traffic (1.4.6, security).
 
 An agent reports, for each replica, the address and host port its key guard listens on (`ReplicaStatusIn.ports`),
-and the gateway, the deployments' Try it and video downloads dial exactly that. Until 1.6.5 the server stored the
+and the gateway, the deployments' Try it and video downloads dial exactly that. Until 1.4.6 the server stored the
 report as it came, so a machine decided where the server's requests went. Now the server decides. A reported port
 is kept for dialling only when:
 

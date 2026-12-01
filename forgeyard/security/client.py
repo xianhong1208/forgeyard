@@ -8,7 +8,7 @@ from forgeyard.config import get_settings
 
 
 def client_ip(request: HTTPConnection) -> str:
-    """A request's or a WebSocket's client (1.6.5: agents' connections too, so a machine behind the documented
+    """A request's or a WebSocket's client (1.4.6: agents' connections too, so a machine behind the documented
     reverse proxy is known by its own address, not the proxy's)."""
     peer = request.client.host if request.client else "unknown"
     if peer in get_settings().trusted_proxy_list:

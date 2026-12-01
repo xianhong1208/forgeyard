@@ -288,7 +288,7 @@ def test_fy_pf_015_placement_prefers_the_machine_that_downloaded_it(owner):
 def test_fy_pf_016_a_url_models_first_sha256_is_recorded(owner):
     """FY-PF-016 (D8): the first SHA-256 reported for a URL model by a machine the server asked to download it
     goes into the catalog entry, with the machine and when; every later model block carries it; a different one
-    reported later never replaces it. Audited. 1.6.5: a report from a machine nobody asked (no replica of the
+    reported later never replaces it. Audited. 1.4.6: a report from a machine nobody asked (no replica of the
     model there, no Download to… row) records nothing, so it cannot choose the value every copy is checked by."""
     url = "https://files.example.org/tiny.gguf"
     mid = add_catalog("tiny-url", {"kind": "url", "url": url, "format": "gguf",
@@ -343,7 +343,7 @@ def test_fy_pf_016_a_url_models_first_sha256_is_recorded(owner):
 
 
 def test_fy_pf_023_a_replica_placed_on_the_machine_counts_as_asked(owner):
-    """FY-PF-023 (1.6.5): a URL model's SHA-256 is recorded from the machine a replica of that model is placed on
+    """FY-PF-023 (1.4.6): a URL model's SHA-256 is recorded from the machine a replica of that model is placed on
     (the download the replica made), and the machine's later reconnect does not change it; the same report from
     a machine with no such replica is not recorded."""
     url = "https://files.example.org/placed.gguf"

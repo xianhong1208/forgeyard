@@ -13,7 +13,7 @@ chosen machines' model caches before anything is deployed there, with progress.
   machine where a download finished (#71) because the agent then lists the model as cached.
 - **URL models (D8)** have no published checksum: the agent computes the SHA-256 of the file after its
   first complete download and reports it with its cache listing; the first one reported by a machine the
-  server asked to fetch that model (a replica of it placed there, or a Download to… row; 1.6.5: never a report
+  server asked to fetch that model (a replica of it placed there, or a Download to… row; 1.4.6: never a report
   nobody asked for) is recorded in the catalog entry, `models.meta.files[0].sha256` (with `sha256_from`, the
   machine, and `sha256_at`), which is where Hugging Face models keep theirs. From then on it is sent with every download of that model, direct
   or relayed, and a file that does not match is refused.
@@ -370,7 +370,7 @@ def record_url_hashes(db: DbSession, node: Node, model_cache: dict) -> list[str]
     download must match it. A different one reported later is logged and never replaces it. Returns the
     names of the models recorded.
 
-    1.6.5: only from a machine the server asked to fetch that model (`asked_url_keys`). A report nobody asked
+    1.4.6: only from a machine the server asked to fetch that model (`asked_url_keys`). A report nobody asked
     for (any machine can list anything in its cache) is not a download the server started, so it never sets
     the value every other machine's copy, direct or through the relay, is checked against."""
     found = {e["key"]: e["sha256"] for e in model_cache.get("models") or []

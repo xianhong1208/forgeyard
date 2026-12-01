@@ -150,7 +150,7 @@ def not_ready_reason(w: Workload) -> str:
         if r.node is not None and offline.skipped(r.node) and not r.final:
             state = f"the machine is {r.node.status}" + (f"; {r.reason}" if r.reason else "")  # 1.4.5 (#164)
         elif r.state in ("healthy", "running") and replica_address.refused(r.ports):
-            state = "the server does not dial the address its machine reported (see Setup health)"  # 1.6.5
+            state = "the server does not dial the address its machine reported (see Setup health)"  # 1.4.6
         parts.append(f"replica {r.ordinal}{where}: {state}")
     return ("No replica is ready yet: " + "; ".join(parts))[:400] if parts else "The deployment has no replicas."
 

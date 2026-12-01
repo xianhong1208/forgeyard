@@ -1,4 +1,4 @@
-"""Where the gateway may send a replica's traffic (1.6.5, security; FY-RAD-*): the server dials a replica only on
+"""Where the gateway may send a replica's traffic (1.4.6, security; FY-RAD-*): the server dials a replica only on
 an IP address that is its machine's own connection address (or inside REPLICA_NETWORKS), on a port inside the
 range the agent announced, and builds the URL from those parts. A refused report keeps no address, is logged and
 shown in Setup health, and is decided again at the machine's next hello. Honest agents (any version since 1.4.0)

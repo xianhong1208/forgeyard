@@ -75,7 +75,7 @@ class Settings(BaseSettings):
     allowed_hosts: str = ""
     # Proxies whose X-Forwarded-For (and X-Forwarded-Proto) is believed, comma-separated IPs. Empty: none.
     trusted_proxies: str = ""
-    # Networks where machines may publish replicas on another address than the one they connect from (1.6.5),
+    # Networks where machines may publish replicas on another address than the one they connect from (1.4.6),
     # comma-separated CIDRs or addresses. Empty: a replica's address must be its machine's connection address.
     replica_networks: str = ""
     # GET /metrics (Prometheus, 1.4.5, #165). Empty: only a direct request from this host (loopback, no proxy in

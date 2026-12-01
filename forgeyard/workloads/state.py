@@ -193,7 +193,7 @@ def apply_status(db: DbSession, node: Node, msg: StatusIn) -> bool:
         r.restarts = st.restarts
         r.pid = st.pid
         r.container = st.container
-        # 1.6.5: the server decides which reported addresses the gateway dials (machines/replica_address.py).
+        # 1.4.6: the server decides which reported addresses the gateway dials (machines/replica_address.py).
         r.ports = replica_address.decide(node, [p.model_dump() for p in st.ports], r.ports)
         r.started_at = _ts(st.started_at) or r.started_at
         r.finished_at = _ts(st.finished_at) if state in ENDED_STATES or state == "backoff" else None

@@ -643,7 +643,7 @@ def machine_loopback_address(ctx: Context) -> Iterator[Finding]:
 
 @check
 def replica_address_refused(ctx: Context) -> Iterator[Finding]:
-    """1.6.5: the server refused the address a machine's agent reported for a replica (machines/replica_address.py),
+    """1.4.6: the server refused the address a machine's agent reported for a replica (machines/replica_address.py),
     so the gateway does not send it requests. Honest agents report the address they connect from; one that
     publishes on another address needs that address in REPLICA_NETWORKS."""
     from forgeyard.machines import replica_address
