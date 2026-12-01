@@ -6,6 +6,86 @@ version until 1.0.
 
 ## [Unreleased]
 
+Security fixes for the 1.4 long-term support line, backported from 1.6.5. No database change; agents need no update.
+
+### Security
+
+- **The sign-in back-off now holds for requests sent at the same moment.** A try used to be counted only after its
+  password or token had been checked, so requests that arrived together could get more checks than the limit
+  allows: 40 parallel wrong passwords were all checked where 5 were allowed. Now every try counts from the moment it
+  starts, and is handed back only when it was not a failure (a right password, a refusal for another reason). This
+  covers password sign-in, the password asked before the secret-key backup, and the setup token, an agent's join
+  token, a set-password link and self-registration. Limits are unchanged: 5 free failures per account
+  (`LOGIN_FREE_FAILURES`), 30 per address in 15 minutes (`LOGIN_IP_FAILURES`). Requests over the limit get 429 as
+  before. The secret-key backup now answers a passphrase problem (422) before it looks at the back-off.
+- **Only the owner can get a set-password link for the owner.** Every other change to the owner (role, status,
+  deletion) was already refused to other admins; the password link was not, and using it sets the password and ends
+  the owner's sessions. `POST /api/users/{id}/password-link` for the owner, by anyone but the owner, now answers 409
+  `owner_protected`, and **Users** no longer offers that button on the owner's row to other admins. An owner who
+  lost the password gets a link on the server host with the new command `forgeyard users password-link NAME` (any
+  account; audited as `user.password_link_issued` by `cli`).
+- **The server decides where the gateway sends a replica's requests.** Until now the gateway dialled whatever
+  address and port a machine's agent reported for a replica, so a machine whose agent was changed could make the
+  server send requests to other hosts, including the server's own loopback ports, and pass the answers back through
+  `/v1`. The server now dials a replica only on an IP address that is the address its machine connects from (as
+  the server sees it, through `TRUSTED_PROXIES`) or inside the new setting `REPLICA_NETWORKS`, and only on a port
+  inside the range the agent announced. The URL is built from the address and the port, so nothing in a report can
+  become a path, a query or user info. A refused report keeps no address: the server logs it once, the deployment
+  says so, and **Setup health** shows the error `replica-address-refused` with what to do. Stored ports are checked
+  again at each agent's next connection.
+- **A URL model's SHA-256 is recorded only from a download the server asked for.** The first SHA-256 any machine
+  listed in its cache report used to become the value every later copy of a URL model is checked against,
+  including copies other machines get from a machine's cache through the server. Now only a machine the server
+  asked to download that model (a replica of it placed there, or a **Download to…**) sets it. Hugging Face models
+  are not affected: their checksums come from Hugging Face.
+- **A provider's API key no longer follows a change of address.** The key was kept when an admin changed only the
+  provider's base URL. Now a base URL on another origin (scheme, host or port) drops the stored key unless the same
+  change sends a key again. A new path on the same origin keeps it. The answer lists what was dropped, and the
+  console says so.
+- **The data folder and the SQLite database are private to the server's account.** Outside Docker a new data folder
+  was 0755 and `forgeyard.db` 0644, so other local accounts could read the database. The server now makes the folder
+  0700 and the database 0600, and on every start tightens a folder or database another account could read, with one
+  log line saying what changed. The server image's `/data` was already 0700.
+- **No third-party script on the console's origin.** The Swagger UI page at `/api/docs` loaded its script from a CDN,
+  unpinned. The page is gone (nothing linked to it); the schema stays at `/api/openapi.json`. Every answer except the
+  gateway's carries a Content-Security-Policy that lets the console run only its own code (scripts, styles and
+  requests from its own origin; images, media and fonts also from `data:` and `blob:` URLs it makes itself).
+- **Supply chain.** The agent image installs its Python packages from the hash-pinned files `install.sh` uses
+  (`--require-hashes`, wheels only) and its own wheel without dependencies; before, each release took the newest
+  versions PyPI had that day. CI checks the built image's packages against those files. uv is installed from
+  `scripts/uv-requirements.txt` (one version, a SHA-256 per file) in CI, the release workflow and the server image.
+  Every GitHub action is pinned by commit, `ci.yml` runs with a read-only token, and the release jobs log out of
+  Docker Hub right after pushing, before anything else runs.
+
+### Upgrade notes
+
+- **No database change, no new required setting.** Agents need no update; every agent since 1.4.0 publishes its
+  replicas on its own end of its connection to the server, which passes the new check on the LAN, on the server's
+  own host, and behind an SSH tunnel that ends on the server's host (as in the guide). Two set-ups need a setting on
+  the server, or their replicas get no requests after the upgrade: an agent started with `FORGEYARD_BIND_ADDRESS`
+  set to another address than the one it connects from, and an agent behind NAT. Add that address or its network to
+  `REPLICA_NETWORKS`. A server behind a reverse proxy needs `TRUSTED_PROXIES` set to the proxy's address, as the guide
+  already says; without it every machine seems to connect from the proxy. **Setup health** names any machine affected.
+- The agent address on a machine's page is now the machine's own when it connects through a trusted proxy, not the
+  proxy's.
+- A URL model whose SHA-256 is already recorded keeps it. To record it again from a machine you trust, remove the
+  model from the catalog and add it again, then download it to that machine.
+- **Permissions.** The first start of this version may tighten the data folder to 0700 and `forgeyard.db` (with its
+  `-wal` and `-shm`) to 0600, and says so once in the log. A backup job or another tool that read them as another
+  account needs to run as the server's account (or as root).
+- A script that asked for the owner's set-password link as another admin now gets 409 `owner_protected`.
+
+### API changes
+
+- `PATCH /api/providers/{id}` answers a new field, `dropped_secrets`: `["api_key"]` when this change removed the
+  stored key because the base URL moved to another origin, `[]` otherwise.
+- `GET /api/docs` is gone (404).
+
+### Fixed
+
+- Saving a provider's **Settings** on its page answered "No such API route": the form sent the change to a
+  wrong address since 1.4.0. It saves again.
+
 ## [1.4.5] — 2026-11-22
 
 Fixes from an outside review. Structured output is never silently lost on a cloud spill (#162). The gateway
