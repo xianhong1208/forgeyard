@@ -1396,7 +1396,7 @@ ORDER = {s: i for i, s in enumerate(SEVERITIES)}
 
 @check
 def batch_storage(ctx: Context) -> Iterator[Finding]:
-    """1.6.5 (#192): batch files take 80 % of the storage the server keeps for them (warning), or all of it (error:
+    """1.6.6 (#192): batch files take 80 % of the storage the server keeps for them (warning), or all of it (error:
     uploads are refused with 413 storage_full)."""
     from forgeyard.gateway import batchfiles
 

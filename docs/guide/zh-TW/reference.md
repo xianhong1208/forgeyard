@@ -264,7 +264,7 @@ local_dirs = ["/data/models"]
 | `POST /v1/vision/classify` | 圖片分類（1.4.4）：送一張圖片，傳回最符合的類別和分數；零樣本分類器（CLIP、SigLIP）由 `labels` 給它可選的標籤 | 否 |
 | `POST /v1/vision/depth` | 深度估計（1.4）：送一張圖片，傳回 16 位元深度圖 | 否 |
 | `POST /v1/classify` | 文字分類（1.4.4）：送文字，傳回每段的標籤和機率；1.5.4 起零樣本模型由請求告訴它 `labels`。見[文字分類](#text-classification) | 否 |
-| `POST /v1/files` | 1.6.5：上傳 Batch API 的輸入檔案（`purpose=batch`，JSONL），以 `multipart/form-data` 送出（OpenAI SDK 送的格式）。見[批次檔案](#batch-files) | — |
+| `POST /v1/files` | 1.6.6：上傳 Batch API 的輸入檔案（`purpose=batch`，JSONL），以 `multipart/form-data` 送出（OpenAI SDK 送的格式）。見[批次檔案](#batch-files) | — |
 | `GET /v1/files` | 這把金鑰自己的檔案，最新的在前：`purpose`、`limit`（1 到 10,000，預設 10,000）、`after`（看過的最後一個 id）、`order`（`desc` 或 `asc`） | — |
 | `GET /v1/files/{id}` | 單一檔案：OpenAI 的檔案物件，`status` 一律是 `processed` | — |
 | `GET /v1/files/{id}/content` | 檔案內容，和上傳時一模一樣 | — |
@@ -604,7 +604,7 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 
 ### 批次檔案
 
-1.6.5（#192）：`/v1/files` 接收 OpenAI Batch API 的輸入檔案，做法和 OpenAI 相同：每一行是一個 JSON 請求，以 `purpose=batch` 上傳。執行這些請求的批次（`/v1/batches`）在 1.6.5 的下一部分加入。
+1.6.6（#192）：`/v1/files` 接收 OpenAI Batch API 的輸入檔案，做法和 OpenAI 相同：每一行是一個 JSON 請求，以 `purpose=batch` 上傳。執行這些請求的批次（`/v1/batches`）在 1.6.6 的下一部分加入。
 
 ```python
 from openai import OpenAI
@@ -716,16 +716,16 @@ curl -X PUT https://<伺服器>:7860/api/batches/settings -b cookies.txt -H 'Con
 | 4xx/5xx | `engine_error` | 圖片與影片：推論引擎拒絕了請求或處理失敗；會轉送它的狀態碼和訊息 | 看訊息；記憶體不足的錯誤代表要用小一點的尺寸或少幾張圖片 |
 | 400 | `structured_output_not_supported` | 請求要求結構化輸出（JSON 的 `response_format`、`structured_outputs`、`guided_*`、`grammar`、`json_schema`、strict 工具），但提供這個模型的每個供應商都會拿掉或忽略它。訊息會列出它們和參數 | 拿掉這個參數，或改用接受它的目標（OpenAI 相容伺服器、本機部署） |
 | 400 | `cloud_only_model` | 只有雲端供應商提供這個模型，但請求帶了 `X-Forgeyard-Local-Only`，或路由設為 **僅本機** | 拿掉標頭，或改用本機模型 |
-| 400 | `unsupported_purpose` | 檔案（1.6.5）：`purpose` 不是 `batch` | 上傳 Batch API 的輸入檔案時用 `purpose=batch` |
-| 400 | `invalid_json_line` | 檔案（1.6.5）：某一行不是 JSON，或不是物件；`error.line` 寫出是哪一行 | 每行寫一個 JSON 物件 |
-| 400 | `invalid_custom_id` | 檔案（1.6.5）：某一行沒有 `custom_id`，或它不是 1 到 512 個字元的字串 | 每一行都給它自己的 `custom_id` |
-| 400 | `duplicate_custom_id` | 檔案（1.6.5）：這個 `custom_id` 在前面的行已經用過 | 讓檔案裡的每個 `custom_id` 都不重複 |
-| 400 | `invalid_method` | 檔案（1.6.5）：某一行的 `method` 不是 `POST` | 送 `"method": "POST"` |
-| 400 | `invalid_url` | 檔案（1.6.5）：某一行的 `url` 不是 `/v1/chat/completions`、`/v1/completions` 或 `/v1/embeddings` | 改用其中一個 |
-| 400 | `invalid_body` | 檔案（1.6.5）：某一行的 `body` 不是物件 | 把請求放在 `body` 裡 |
-| 400 | `line_too_large` | 檔案（1.6.5）：某一行超過 `GATEWAY_MAX_BODY_MB` | 縮短那個請求 |
-| 400 | `empty_file` | 檔案（1.6.5）：檔案裡沒有任何請求（空的，或只有空白行） | 放入請求 |
-| 400 | `invalid_expires_after` | 檔案（1.6.5）：`expires_after[anchor]` 不是 `created_at`，或 `expires_after[seconds]` 不在 3,600 到 2,592,000 之間 | 修正，或不要送 |
+| 400 | `unsupported_purpose` | 檔案（1.6.6）：`purpose` 不是 `batch` | 上傳 Batch API 的輸入檔案時用 `purpose=batch` |
+| 400 | `invalid_json_line` | 檔案（1.6.6）：某一行不是 JSON，或不是物件；`error.line` 寫出是哪一行 | 每行寫一個 JSON 物件 |
+| 400 | `invalid_custom_id` | 檔案（1.6.6）：某一行沒有 `custom_id`，或它不是 1 到 512 個字元的字串 | 每一行都給它自己的 `custom_id` |
+| 400 | `duplicate_custom_id` | 檔案（1.6.6）：這個 `custom_id` 在前面的行已經用過 | 讓檔案裡的每個 `custom_id` 都不重複 |
+| 400 | `invalid_method` | 檔案（1.6.6）：某一行的 `method` 不是 `POST` | 送 `"method": "POST"` |
+| 400 | `invalid_url` | 檔案（1.6.6）：某一行的 `url` 不是 `/v1/chat/completions`、`/v1/completions` 或 `/v1/embeddings` | 改用其中一個 |
+| 400 | `invalid_body` | 檔案（1.6.6）：某一行的 `body` 不是物件 | 把請求放在 `body` 裡 |
+| 400 | `line_too_large` | 檔案（1.6.6）：某一行超過 `GATEWAY_MAX_BODY_MB` | 縮短那個請求 |
+| 400 | `empty_file` | 檔案（1.6.6）：檔案裡沒有任何請求（空的，或只有空白行） | 放入請求 |
+| 400 | `invalid_expires_after` | 檔案（1.6.6）：`expires_after[anchor]` 不是 `created_at`，或 `expires_after[seconds]` 不在 3,600 到 2,592,000 之間 | 修正，或不要送 |
 | 401 | `missing_api_key` | 沒有 `Authorization: Bearer` 標頭 | 送出金鑰 |
 | 401 | `invalid_api_key` | 不是 Forgeyard 金鑰，或沒有這把金鑰 | 檢查金鑰 |
 | 401 | `revoked_api_key` | 金鑰已被撤銷 | 建立新金鑰 |
@@ -738,22 +738,22 @@ curl -X PUT https://<伺服器>:7860/api/batches/settings -b cookies.txt -H 'Con
 | 404 | `unknown_endpoint` | 閘道沒有這個路徑 | 使用上面列出的端點 |
 | 404 | `endpoint_not_supported` | `/v1/images/variations`、`/v1/videos/sync` 或 `/v1/videos/{id}/remix`：不提供 | 改用 `/v1/images/edits`（附上 `n` 和提示），或 `/v1/videos` 的工作 |
 | 404 | `video_not_found` | 影片：這把金鑰沒有這段影片（別的金鑰的 id 也一樣回應） | 查看 `GET /v1/videos` |
-| 404 | `file_not_found` | 檔案（1.6.5）：這把金鑰沒有這個檔案：屬於別的金鑰、已刪除或已到期（回應都一樣） | 查看 `GET /v1/files` |
+| 404 | `file_not_found` | 檔案（1.6.6）：這把金鑰沒有這個檔案：屬於別的金鑰、已刪除或已到期（回應都一樣） | 查看 `GET /v1/files` |
 | 409 | `video_not_ready` | 影片：取還在 `queued` 或 `in_progress` 的工作的內容 | 輪詢到 `completed` |
 | 409 | `video_failed` | 影片：取失敗工作的內容 | 看工作的 `error`，重新要求 |
 | 410 | `video_expired` | 影片：結果超過部署的 *Keep results*，已被刪除 | 重新要求 |
 | 410 | `video_lost` | 影片：製作它的副本重新啟動或被停止，它的檔案也跟著不見了 | 重新要求 |
 | 413 | `request_too_large` | 請求內容（媒體網址下載並內嵌後）大於模型的 *Largest request* 或 `GATEWAY_MAX_BODY_MB` | 送少一點或縮小圖片，或調高參數或設定 |
 | 413 | `media_too_large` | 媒體網址的檔案大於 `MEDIA_FETCH_MAX_MB` | 送小一點的檔案，或調高設定 |
-| 413 | `file_too_large` | 檔案（1.6.5）：檔案超過 200 MiB，或請求內容超過這個大小加上 multipart 的框架 | 把檔案拆小 |
-| 413 | `too_many_lines` | 檔案（1.6.5）：請求超過 50,000 行 | 把檔案拆小 |
-| 413 | `storage_full` | 檔案（1.6.5）：伺服器的批次檔案已經用滿為它們保留的儲存空間（`storage_gb`） | 刪掉不再需要的檔案，或請管理員調高 |
+| 413 | `file_too_large` | 檔案（1.6.6）：檔案超過 200 MiB，或請求內容超過這個大小加上 multipart 的框架 | 把檔案拆小 |
+| 413 | `too_many_lines` | 檔案（1.6.6）：請求超過 50,000 行 | 把檔案拆小 |
+| 413 | `storage_full` | 檔案（1.6.6）：伺服器的批次檔案已經用滿為它們保留的儲存空間（`storage_gb`） | 刪掉不再需要的檔案，或請管理員調高 |
 | 421 | `host_not_allowed` | 伺服器不回應網址裡的主機名稱 | 使用它的位址，或把名稱加進 `ALLOWED_HOSTS` |
 | 429 | `rate_limit_exceeded` | 超過金鑰每分鐘的請求數或 token 數 | 等待 `Retry-After` 秒 |
 | 429 | `provider_rate_limited` | 每個能提供服務的雲端目標都達到速率限制 | 有 `Retry-After` 就等待那麼多秒 |
 | 429 | `queue_full` | 圖片：每個副本都在忙，部署的佇列也滿了。影片：部署已經有 *Jobs at once* 個工作 | 等待 `Retry-After` 秒 |
 | 429 | `too_many_jobs` | 影片：這把金鑰（或這個人）在部署上已經有 *Jobs per key* 段影片在等待或製作中 | 等待 `Retry-After` 秒，或刪掉一段 |
-| 500 | `file_content_missing` | 檔案（1.6.5）：檔案的紀錄還在，但內容不在磁碟上（有人手動改過資料目錄）；伺服器會記下這件事 | 請管理員檢查 `data/batches/` |
+| 500 | `file_content_missing` | 檔案（1.6.6）：檔案的紀錄還在，但內容不在磁碟上（有人手動改過資料目錄）；伺服器會記下這件事 | 請管理員檢查 `data/batches/` |
 | 502 | `upstream_unreachable` | 連不上任何副本，或每個副本的推論引擎都沒有在執行 | 通常是 agent 或推論引擎重新啟動了，會自己恢復。檢查部署 |
 | 502 | `upstream_error` | 請求送出之後，或回應傳送到一半時，和副本的連線斷了。不會送到另一個副本，以免跑兩次 | 安全的話再重試 |
 | 502 | `replica_refused_key` | 副本拒絕了閘道的內部金鑰 | 停止再啟動部署 |
@@ -1480,8 +1480,8 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 | `keys-idle-never-expire` | 提示 | 永不過期的金鑰已經 90 天沒有使用 |
 | `request-log-dropped` | 警告 | 1.6.3：伺服器啟動以來，[請求紀錄](#the-request-log)在記憶體裡的佇列滿過而捨棄了一些列（這些請求都有回應，也都計入用量）：資料庫跟不上，或無法寫入 |
 | `request-log-large` | 提示 | 1.6.3：在 SQLite 上，請求紀錄大約有 5 GiB 以上（依列數估計）：請改用 PostgreSQL，或縮短保留天數 |
-| `batch-storage-high` | 警告 | 1.6.5：批次檔案用掉為它們保留的儲存空間（`storage_gb`，見[批次檔案](#batch-files)）的 80 % 以上 |
-| `batch-storage-full` | 錯誤 | 1.6.5：批次檔案用滿了這個儲存空間：在刪除檔案、檔案到期或調高空間之前，上傳到 `/v1/files` 都會回應 413 `storage_full` |
+| `batch-storage-high` | 警告 | 1.6.6：批次檔案用掉為它們保留的儲存空間（`storage_gb`，見[批次檔案](#batch-files)）的 80 % 以上 |
+| `batch-storage-full` | 錯誤 | 1.6.6：批次檔案用滿了這個儲存空間：在刪除檔案、檔案到期或調高空間之前，上傳到 `/v1/files` 都會回應 413 `storage_full` |
 | `notify-channel-failing` | 警告 | 1.6.4：某個通知管道的警示訊息已經失敗一小時以上，之後也沒有成功送出過（webhook 被撤銷、密碼改了、LINE 的月額度用完）；這則警示也會送到其他通知管道。請到[通知](notifications.md)修正設定，再傳一則測試訊息 |
 | `notify-off` | 資訊 | 1.6.4：伺服器以 `FORGEYARD_NOTIFY=off` 啟動，不會送出任何警示、測試訊息或心跳偵測。伺服器資料的複本這樣設定沒錯；在大家實際使用的伺服器上，請拿掉這項設定再重新啟動（見[伺服器的複本](notifications.md#copies-of-a-server)） |
 
@@ -1742,7 +1742,7 @@ Variant 的欄位：`name`、`when`（`vendor`：`nvidia`、`amd` 或 `cpu`；`a
 | `data/tls/ca.crt`, `ca.key` | Forgeyard 的憑證授權單位（金鑰為 0600） |
 | `data/tls/server.crt`, `server.key` | 伺服器憑證，會自動更新 |
 | `data/secrets.json` | 一次性的設定權杖，設定完成前會一直存在 |
-| `data/batches/` | 1.6.5：Batch API 的檔案（資料夾 0700，每個檔案 0600）：提示和回答的內容，沒有加密，到期就刪除（見[批次檔案](#batch-files)） |
+| `data/batches/` | 1.6.6：Batch API 的檔案（資料夾 0700，每個檔案 0600）：提示和回答的內容，沒有加密，到期就刪除（見[批次檔案](#batch-files)） |
 
 在用單行安裝裝好的機器上：
 

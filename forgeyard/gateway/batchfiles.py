@@ -1,10 +1,10 @@
-"""Batch files (1.6.5, #192): OpenAI's Files API at /v1/files, for the Batch API's input files (purpose `batch`).
+"""Batch files (1.6.6, #192): OpenAI's Files API at /v1/files, for the Batch API's input files (purpose `batch`).
 
 **What it serves.** `POST /v1/files` (multipart: `file`, `purpose=batch`, optional `expires_after[anchor]=created_at`
 and `expires_after[seconds]`), `GET /v1/files` (`purpose`, `limit` 1 to 10,000, `order`, `after`), `GET
 /v1/files/{id}`, `GET /v1/files/{id}/content` and `DELETE /v1/files/{id}`, in OpenAI's shapes: a file object answers
 `status: "processed"` (OpenAI's SDK waits for it). Other purposes answer 400 `unsupported_purpose`. A batch's output
-and error files (purpose `batch_output`) are written by the batch (forgeyard/gateway/batches.py, 1.6.5 PR 2) into the
+and error files (purpose `batch_output`) are written by the batch (forgeyard/gateway/batches.py, 1.6.6 PR 2) into the
 same table and folder; they are listed, read and deleted the same way.
 
 **Who sees a file.** The API key that made it, as video jobs: another key's id, or an id that never existed, was

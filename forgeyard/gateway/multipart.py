@@ -78,7 +78,7 @@ def build(boundary: bytes, parts: list[Part], replace: Optional[dict[str, str]] 
     return b"".join(out)
 
 
-# ------------------------------------------------------------------ streaming (1.6.5, #192)
+# ------------------------------------------------------------------ streaming (1.6.6, #192)
 _FILENAME_VALUE_RE = re.compile(rb'\bfilename="([^"]*)"', re.I)
 HEAD_MAX = 8192             # bytes of one part's header lines
 PARTS_MAX = 16

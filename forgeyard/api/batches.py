@@ -1,4 +1,4 @@
-"""Batches through the console's API (1.6.5, #192; forgeyard/gateway/batchfiles.py).
+"""Batches through the console's API (1.6.6, #192; forgeyard/gateway/batchfiles.py).
 
 `GET /api/batches/settings` (admins): how many days batch files are kept (1 to 30, 7 by default), how much the server
 keeps for them (`storage_gb`, 20 by default), and how much they take now (`used_bytes`). `PUT` changes them (a field

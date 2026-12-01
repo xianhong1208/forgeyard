@@ -117,7 +117,7 @@ async def lifespan(_app: FastAPI):
     scaler = asyncio.create_task(autoscale.run_forever())  # 1.5.0: automatic replicas follow the gateway's load
     trial_runs = asyncio.create_task(trials.run_forever())  # 1.5.2 (#95): engine trials move on
     request_prune = asyncio.create_task(requestlog.prune_forever())  # 1.6.3 (#40): rows past the retention go hourly
-    batch_prune = asyncio.create_task(batchfiles.prune_forever())  # 1.6.5 (#192): expired batch files go hourly
+    batch_prune = asyncio.create_task(batchfiles.prune_forever())  # 1.6.6 (#192): expired batch files go hourly
     # 1.6.4 (#191): notifications that are due go out; the sent log keeps 30 days. Nothing is due without a channel.
     notify_sender = asyncio.create_task(notify_outbox.run_forever())
     notify_prune = asyncio.create_task(notify_outbox.prune_forever())

@@ -15,7 +15,7 @@ Videos (1.3, /v1/videos) are jobs (forgeyard/gateway/videojobs.py): POST answers
 GET …/content fetches the MP4, DELETE cancels or deletes. The Playground's `/api/playground/videos…`
 are the same, for the signed-in person's own jobs.
 
-Files (1.6.5, #192, /v1/files) are the Batch API's input files (forgeyard/gateway/batchfiles.py): uploaded, listed,
+Files (1.6.6, #192, /v1/files) are the Batch API's input files (forgeyard/gateway/batchfiles.py): uploaded, listed,
 read and deleted by the API key that made them. API keys only: the Playground has no files.
 """
 
@@ -302,7 +302,7 @@ async def videos_other(request: Request, video_id: str = ""):
                                                        "then poll GET /v1/videos/{id}. Remixing is not offered.").response()
 
 
-# ------------------------------------------------------------------ files (1.6.5, #192)
+# ------------------------------------------------------------------ files (1.6.6, #192)
 @router.post("/files")
 async def files_upload(request: Request):
     """A batch input file (OpenAI's Files API): multipart with `file` and `purpose=batch`."""

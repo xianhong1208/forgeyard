@@ -1,4 +1,4 @@
-"""Batches (1.6.5, issue #192): OpenAI's Files and Batch APIs, run by the gateway on spare slots.
+"""Batches (1.6.6, issue #192): OpenAI's Files and Batch APIs, run by the gateway on spare slots.
 
 - batch_files: a file uploaded to /v1/files (purpose `batch`) or written by a batch (`batch_output`: its output and
   error files). Who it belongs to (the API key, its person or its team), its name, size, lines and SHA-256, where it

@@ -350,7 +350,7 @@ def test_fy_sid_008_new_installs_make_the_tables_with_autoincrement():
 
     made = {t.name for t in Base.metadata.sorted_tables
             if "AUTOINCREMENT" in str(CreateTable(t).compile(dialect=sqlite.dialect()))}
-    # 1.6.3: the request log's ids are never given out twice either; 1.6.4: nor the notification tables'; 1.6.5: nor the
+    # 1.6.3: the request log's ids are never given out twice either; 1.6.4: nor the notification tables'; 1.6.6: nor the
     # batch tables' (a request-log row names its batch by id).
     assert made == STABLE | {"request_log", "notify_channels", "notify_alerts", "notify_deliveries", "batch_files",
                              "batches"}

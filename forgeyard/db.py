@@ -827,7 +827,7 @@ class RequestLog(Base):
     bytes_out: Mapped[int] = mapped_column(BigInteger, default=0)
     cost_micros: Mapped[int] = mapped_column(BigInteger, default=0)                  # 0 for local targets
     ip: Mapped[Optional[str]] = mapped_column(String(45), nullable=True)             # only while an admin turned it on
-    batch_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)          # 1.6.5 (#192): a batch line's batch
+    batch_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)          # 1.6.6 (#192): a batch line's batch
 
     __table_args__ = (
         Index("ix_request_log_at", "at"),
@@ -841,7 +841,7 @@ class RequestLog(Base):
 
 
 class BatchFile(Base):
-    """A file of the Batch API (1.6.5, #192; forgeyard/gateway/batchfiles.py): uploaded to /v1/files with purpose
+    """A file of the Batch API (1.6.6, #192; forgeyard/gateway/batchfiles.py): uploaded to /v1/files with purpose
     `batch`, or written by a batch (`batch_output`: its output and error files). The content is on disk under the data
     directory (`path`, relative to it; mode 0600), never in the database: batch files are prompt and answer content.
 
@@ -870,7 +870,7 @@ class BatchFile(Base):
 
 
 class Batch(Base):
-    """A batch of requests (1.6.5, #192; /v1/batches): one endpoint and one model, its lines in an input file, its
+    """A batch of requests (1.6.6, #192; /v1/batches): one endpoint and one model, its lines in an input file, its
     results in an output file and an error file, run by the gateway on spare slots of local deployments. No per-line
     rows: a line's state is its line in the output or error file. Who may see it: its API key (`key_id`)."""
 

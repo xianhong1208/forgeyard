@@ -8,7 +8,7 @@ version until 1.0.
 
 ### Added
 
-- **Batch files** (#192, community edition; the first part of the Batch API, 1.6.5). `/v1/files` takes the input files
+- **Batch files** (#192, community edition; the first part of the Batch API, 1.6.6). `/v1/files` takes the input files
   of OpenAI's Batch API the way OpenAI does: `POST /v1/files` (multipart, `purpose=batch`, optional `expires_after`),
   `GET /v1/files` (`purpose`, `limit`, `after`, `order`), `GET /v1/files/{id}`, `GET /v1/files/{id}/content` and
   `DELETE /v1/files/{id}`, in OpenAI's shapes (`status: "processed"`), so the official SDKs work unchanged. An upload is

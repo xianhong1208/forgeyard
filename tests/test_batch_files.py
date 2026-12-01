@@ -1,4 +1,4 @@
-"""Batch files (1.6.5, #192): OpenAI's Files API at /v1/files for the Batch API's input files (FY-BFILE-*).
+"""Batch files (1.6.6, #192): OpenAI's Files API at /v1/files for the Batch API's input files (FY-BFILE-*).
 
 Uploads are checked line by line as they arrive, kept under data_dir/batches with mode 0600, seen only by the key that
 made them, counted against the server's storage for batch files, and deleted when they expire."""
