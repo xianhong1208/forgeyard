@@ -9,7 +9,8 @@ sent again; an empty value removes an optional one.
     POST   /api/notify/channels               add one
     PATCH  /api/notify/channels/{id}          change one
     DELETE /api/notify/channels/{id}          delete one (and its sent log)
-    POST   /api/notify/channels/{id}/test     send a test message now and wait for the answer (10 s at most)
+    POST   /api/notify/channels/{id}/test     send a test message now and wait for the answer (10 s at most); 409
+                                              notify_off with FORGEYARD_NOTIFY=off
     GET    /api/notify/deliveries             what was sent, newest first (30 days)
     GET    /api/notify/kinds                  the event kinds: on or off, threshold, the channels that take each
     PATCH  /api/notify/kinds/{kind}           turn a kind on or off, change its threshold or its channels
@@ -38,7 +39,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 
-from forgeyard import audit
+from forgeyard import audit, notify
 from forgeyard.api.deps import Caller, fail, require_admin
 from forgeyard.db import NotifyAlert, NotifyChannel, NotifyDelivery, get_db, new_session, utcnow
 from forgeyard.notify import channels, events, heartbeat, kinds as kinds_mod, outbox
@@ -262,7 +263,10 @@ def _audit_test(caller: Caller, channel_id: int, result: dict) -> None:
 
 @router.post("/channels/{channel_id}/test")
 async def test_channel(channel_id: int, caller: Caller = Depends(require_admin)):
-    """Send a test message now (even to a channel that is turned off, to check it first) and answer how it went."""
+    """Send a test message now (even to a channel that is turned off, to check it first) and answer how it went.
+    409 notify_off on a server started with FORGEYARD_NOTIFY=off: nothing is sent or recorded."""
+    if not notify.sending():
+        raise fail(409, notify.OFF_CODE, notify.OFF_REASON + " Start it without FORGEYARD_NOTIFY=off to send.")
     result = await outbox.send_test(channel_id, caller.user.username)
     if result is None:
         raise fail(404, "not_found", "No such channel.")

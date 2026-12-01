@@ -130,6 +130,7 @@ export function findingDetail(f: Pick<Finding, "id" | "detail" | "facts">, lang:
   const ext = extText("detail", f.id, lang, f.facts);
   if (ext !== null) return { detail: ext, translated: lang !== "en" };
   const facts = f.facts ?? {};
+  if (lang !== "en" && f.id === "notify-off") return { detail: lookup(lang, "advisor.detail.notifyOff"), translated: true };
   if (lang !== "en" && f.id === "admins-without-mfa") {
     const admins = strings(facts.admins);
     if (admins?.length) {

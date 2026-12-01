@@ -1224,6 +1224,8 @@ sudo docker run --rm --user 0 -v forgeyard-data:/data -v "$PWD":/backup \
   docker.io/tonyhuang1101/forgeyard:1.6.3 tar xzf /backup/forgeyard-data.tar.gz -C /data
 ```
 
+在原本的伺服器旁邊執行的還原複本，請加上 `-e FORGEYARD_NOTIFY=off`，否則它會送出原本伺服器的警示和心跳偵測（[原因](notifications.md#copies-of-a-server)）。
+
 和所有備份一樣，`secret.key` 要和資料庫分開保存（[原因](#back-up-and-restore)）。
 
 **升級**靠 tag。先備份，再拉取新版本，用它執行同一個指令；volume 會保留所有資料，資料庫的變更會在啟動時執行：
@@ -1522,6 +1524,8 @@ PostgreSQL：照常使用 `pg_dump`。
 **每台機器上**（選擇性）：`/var/lib/forgeyard-agent`（憑據；少了它，機器就得用新的權杖重新加入）和 `/etc/forgeyard/agent.toml`。模型快取隨時可以重新下載。
 
 **還原**：停止伺服器，把檔案放回 `data/`（以及 `.env`），再啟動它。如果 `secret.key` 錯了或不見了，伺服器會拒絕啟動並說明原因，而不是把機密資料弄丟。
+
+**複本不是原本的伺服器。** 在原本的伺服器還在執行時另外還原一份（測試、預備用的伺服器、確認備份能打開的檢查），這份複本會有原本伺服器的通知管道和心跳偵測網址。請用 `FORGEYARD_NOTIFY=off` 啟動它，否則它會把警示送到真正的管道，也會呼叫真正的監控服務（見[伺服器的複本](notifications.md#copies-of-a-server)）。`secrets restore` 完成時也會提醒你。
 
 如果用的是從主控台下載的金鑰備份，先把資料庫放回去，然後在伺服器停止的狀態下執行：
 

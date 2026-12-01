@@ -25,6 +25,9 @@ metadata addresses refused; private addresses and plain http only for a URL mark
 minute: the outside service's grace period covers one miss. The last success and the last error are kept in memory
 (this server's own view; empty again after a restart until the first ping).
 
+With FORGEYARD_NOTIFY=off (a copy of a server's data, forgeyard/notify/__init__.py) no ping goes out at all: the
+copy would otherwise tell the real server's monitor that all is well while the real server may be down.
+
 Stored in one `server_settings` row, `notify.heartbeat` (reserved by migration 0026):
 
     {"url": "fy1:<key id>:…", "hint": "https://hc-ping.com/…abcd", "inside": false}
@@ -43,6 +46,7 @@ from urllib.parse import urlsplit
 from sqlalchemy.orm import Session as DbSession
 
 from forgeyard.db import ServerSetting, as_utc, new_session, utcnow
+from forgeyard import notify
 from forgeyard.notify import channels, senders
 from forgeyard.security import crypto
 
@@ -138,7 +142,14 @@ def info(db: DbSession, now: Optional[datetime] = None) -> dict:
             "updated_by": row.updated_by if is_set else None, "updated_at": row.updated_at if is_set else None,
             "every_seconds": EVERY_SECONDS, "last_ok_at": state.last_ok_at, "last_ms": state.last_ms,
             "last_error_at": state.last_error_at, "last_error": state.last_error, "last_code": state.last_code,
-            "not_sending": stopped(now or utcnow()) if is_set else None}
+            "not_sending": _not_sending(now or utcnow()) if is_set else None}
+
+
+def _not_sending(now: datetime) -> Optional[str]:
+    """Why no ping goes out now, or None."""
+    if not notify.sending():
+        return "sending is off on this server (FORGEYARD_NOTIFY=off)"
+    return stopped(now)
 
 
 def put(db: DbSession, url: Optional[str], inside: bool, by: str) -> None:
@@ -187,11 +198,15 @@ def _failed(now: datetime, code: str, message: str) -> None:
 
 
 async def ping(now: Optional[datetime] = None) -> Optional[str]:
-    """One round: "sent", "failed", "not_sent" (a loop stopped), or None (no URL set: nothing went out)."""
+    """One round: "sent", "failed", "not_sent" (a loop stopped), "off" (FORGEYARD_NOTIFY=off: nothing went out), or
+    None (no URL set: nothing went out)."""
     setting = await asyncio.to_thread(_load)
     if setting is None:
         return None
     now = now or utcnow()
+    if not notify.sending():
+        _failed(now, notify.OFF_CODE, f"Not sent: {notify.OFF_REASON}")
+        return "off"
     reason = stopped(now)
     if reason:
         if state.logged != reason:

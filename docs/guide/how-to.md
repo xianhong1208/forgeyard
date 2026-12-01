@@ -1927,6 +1927,9 @@ sudo docker run --rm --user 0 -v forgeyard-data:/data -v "$PWD":/backup \
   docker.io/tonyhuang1101/forgeyard:1.6.3 tar xzf /backup/forgeyard-data.tar.gz -C /data
 ```
 
+A restored copy that runs next to the original takes `-e FORGEYARD_NOTIFY=off`, or it sends the
+original's alerts and heartbeat pings ([why](notifications.md#copies-of-a-server)).
+
 As with any backup, keep `secret.key` apart from the database ([why](#back-up-and-restore)).
 
 **Upgrade** by tag. Back up first, then pull the new version and start the same command with it; the
@@ -2395,6 +2398,12 @@ downloaded again.
 
 **Restore**: stop the server, put the files back in `data/` (and `.env`), start it. With a wrong or
 missing `secret.key` the server refuses to start and says so, instead of losing the secrets.
+
+**A copy is not the server.** Restored next to a server that still runs (a test, a staging server, a
+check that the backup opens), the copy has that server's notification channels and heartbeat URL.
+Start it with `FORGEYARD_NOTIFY=off`, or it posts alerts to the real channels and pings the real
+monitor ([Copies of a server](notifications.md#copies-of-a-server)). `secrets restore` reminds you
+when it is done.
 
 From a key backup downloaded from the console, put the database back first, then, with the server
 stopped:

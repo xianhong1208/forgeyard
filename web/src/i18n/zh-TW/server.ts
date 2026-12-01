@@ -9,6 +9,7 @@ export default {
   "server.code.network": "連不到 Forgeyard 伺服器。",
   "server.code.rate_limited": "請求太多次了，請稍等一下。",
   "server.code.forbidden": "你的角色不能做這件事。",
+  "server.code.notify_off": "這台伺服器不傳送通知（FORGEYARD_NOTIFY=off），所以沒有送出任何訊息。",
   "server.code.not_signed_in": "你還沒有登入。",
   "server.code.invalid_credentials": "使用者名稱或密碼錯誤。",
   "server.code.wrong_password": "密碼不正確。",

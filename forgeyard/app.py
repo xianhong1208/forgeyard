@@ -89,6 +89,12 @@ async def lifespan(_app: FastAPI):
     if not settings.tls_on:
         log.warning("TLS=off: Forgeyard speaks plain HTTP. Only run it like this behind a proxy that terminates "
                     "TLS (docs/https-and-trust.md); admins see a warning while requests arrive over plain HTTP.")
+    if not settings.notify_sending:
+        log.warning("FORGEYARD_NOTIFY=%s: this server sends no notification, test message or heartbeat ping. Alerts "
+                    "are still shown on Notifications.", settings.forgeyard_notify.strip())
+    elif settings.notify_value_unknown:
+        log.warning("FORGEYARD_NOTIFY=%s is neither on nor off: notifications are sent. To stop them (on a copy of a "
+                    "server's data), set FORGEYARD_NOTIFY=off.", settings.forgeyard_notify.strip())
     db = new_session()
     try:
         # Misspelled, ignored or risky settings: logged here, and shown to admins by the setup advisor.
@@ -187,7 +193,10 @@ def create_app() -> FastAPI:
                 "audit_actions": list(ext.audit_prefixes),
                 # 1.6.4 PR 3: the built console's id (forgeyard/webbuild.py); a console that loaded another one shows
                 # "Forgeyard was updated". None without a built console.
-                "build": webbuild.build_id(STATIC / "index.html")}
+                "build": webbuild.build_id(STATIC / "index.html"),
+                # 1.6.4 (#191): False with FORGEYARD_NOTIFY=off: no notification or heartbeat ping goes out (a copy of
+                # a server's data); the console says so on Notifications.
+                "notify_sending": get_settings().notify_sending}
 
     app.include_router(auth.router)
     app.include_router(mfa_api.router)

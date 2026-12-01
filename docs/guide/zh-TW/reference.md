@@ -125,6 +125,14 @@
 
 `EGRESS_PROXY` 在[常用設定](#common-settings)裡。`GATEWAY_DEFAULT_*`、`GATEWAY_MAX_*`、`GATEWAY_CLOUD_DEFAULT` 和 `GATEWAY_CLOUD_MAX` 也都只是初始值：管理員一旦在 **API 金鑰 → 金鑰的限制** 或 **雲端政策** 儲存過，就以資料庫為準；如果環境裡還留著另一個值，設定健康檢查會提醒。在管理員儲存之前，這些面板會把來自環境的值標示為 *from .env*。
 
+### 通知
+
+| 變數 | 預設值 | 用途 |
+|---|---|---|
+| `FORGEYARD_NOTIFY` | `on` | 1.6.4：伺服器資料的複本（例如從備份還原的伺服器、測試或預備用的伺服器）請設為 `off`（或 `false`、`no`、`0`）：不會送出任何警示、測試訊息（回應 409 `notify_off`）或心跳偵測，待送佇列裡還留著的訊息也會丟棄而不送出。警示仍會照常判斷並列出。其他值都會照常傳送；既不是 on 也不是 off 的值會在啟動時記錄一則警告。只在啟動時讀取。見[伺服器的複本](notifications.md#copies-of-a-server) |
+
+通知管道、事件種類和心跳偵測網址都在 **通知** 頁面設定，不在這裡。
+
 ### 已移除的設定
 
 **在 1.4 移除。** 這些設定在 1.3.1 標為淘汰，現在已經不再讀取。如果伺服器的環境或 `.env` 裡還設著其中一個，啟動時會記下一則警告，說明它被忽略、改用什麼，設定健康檢查也會列出（`setting-removed`），直到你把它移除。
@@ -1314,7 +1322,7 @@ agent 遇到 401、403 和 404 會停止（並顯示伺服器的說明），遇�
 | `POST /api/notify/channels` | 新增：`name`、`kind`、`language`、`inside_network`、`enabled`、`config`（非機密的設定）、`secret`，以及（1.6.4）`kinds`（它接收的事件種類；null 表示所有開啟的種類）和 `quiet`（`{"start": "22:00", "end": "07:00", "tz": "Asia/Taipei"}` 或 null）。成功回 201；名稱重複回 409 `name_taken`；設定錯誤回 422 `bad_kind`、`bad_language`、`bad_quiet`，或帶有 `field` 的 `bad_setting` |
 | `PATCH /api/notify/channels/{id}` | 變更。有給 `config` 就整份取代；`secret` 會合併：有值就取代，`""` 會移除選填的密鑰，沒送的密鑰保持不變 |
 | `DELETE /api/notify/channels/{id}` | 刪除，連同它的送出紀錄 |
-| `POST /api/notify/channels/{id}/test` | 立刻送出測試訊息並等待回應（最多 10 秒）：`ok`、`status`（`sent` 或 `dropped`）、失敗時的 `code` 與 `error`、`ms`。不會重試；會計入該通知管道的每分鐘則數 |
+| `POST /api/notify/channels/{id}/test` | 立刻送出測試訊息並等待回應（最多 10 秒）：`ok`、`status`（`sent` 或 `dropped`）、失敗時的 `code` 與 `error`、`ms`。不會重試；會計入該通知管道的每分鐘則數。伺服器以 [`FORGEYARD_NOTIFY=off`](#notifications) 啟動時回應 409 `notify_off`，不送出也不記錄 |
 | `GET /api/notify/deliveries` | 送出紀錄，最新的在前：`channel_id`、`status`（`pending`、`failed`、`sent`、`dropped`）、`before`（上一頁的 `next_before`）、`limit`（最多 200）。另有各狀態的 `counts` 與 `kept_days`（30）；警示的訊息另有 `alert_kind` 與 `alert_scope` |
 | `GET /api/notify/kinds` | 1.6.4：事件種類：`on`、有門檻的種類另有 `threshold`、`threshold_range` 與 `unit`，以及 `severity`、`wait_seconds`、`repeat_hours`、`resolve`、`channels`（接收這種事件的通知管道 ID），以及 `label` 與 `description`（擴充功能的事件種類依語言提供的名稱與說明，`{"en": …, "zh-TW": …}`；內建種類或沒有提供時為 `null`） |
 | `PATCH /api/notify/kinds/{kind}` | 變更一種事件：`on`、`threshold`、`channels`（接收它的通知管道 ID，整份取代）。404 `not_found`；422 `bad_threshold`、`bad_channel` |
@@ -1413,6 +1421,7 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 | `request-log-dropped` | 警告 | 1.6.3：伺服器啟動以來，[請求紀錄](#the-request-log)在記憶體裡的佇列滿過而捨棄了一些列（這些請求都有回應，也都計入用量）：資料庫跟不上，或無法寫入 |
 | `request-log-large` | 提示 | 1.6.3：在 SQLite 上，請求紀錄大約有 5 GiB 以上（依列數估計）：請改用 PostgreSQL，或縮短保留天數 |
 | `notify-channel-failing` | 警告 | 1.6.4：某個通知管道的警示訊息已經失敗一小時以上，之後也沒有成功送出過（webhook 被撤銷、密碼改了、LINE 的月額度用完）；這則警示也會送到其他通知管道。請到[通知](notifications.md)修正設定，再傳一則測試訊息 |
+| `notify-off` | 資訊 | 1.6.4：伺服器以 `FORGEYARD_NOTIFY=off` 啟動，不會送出任何警示、測試訊息或心跳偵測。伺服器資料的複本這樣設定沒錯；在大家實際使用的伺服器上，請拿掉這項設定再重新啟動（見[伺服器的複本](notifications.md#copies-of-a-server)） |
 
 ## 命令列
 
@@ -1422,7 +1431,7 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 |---|---|
 | `uv run python main.py` | 啟動伺服器（等同 `python -m forgeyard serve`，或單獨的 `python -m forgeyard`）。資料庫的變更會在啟動時執行 |
 | `python -m forgeyard secrets reset --yes` | 機密金鑰遺失時使用：產生一把新的，並捨棄舊金鑰加密的內容（請先停止伺服器）。沒有 `--yes` 時只說明會捨棄什麼 |
-| `python -m forgeyard secrets restore FILE` | 從主控台下載的金鑰備份放回機密金鑰和 CA（請先停止伺服器）。會詢問通關密語。`--data-dir DIR`：寫到另一個資料夾；`--force`：取代那裡已有的不同金鑰或 CA（舊檔案保留為 `<名稱>.replaced-<時間>`）；`--passphrase-file PATH`：從檔案的第一行讀取通關密語。通關密語錯誤、檔案損壞或那裡已有不同的金鑰時，結束代碼為 2，什麼都不寫入 |
+| `python -m forgeyard secrets restore FILE` | 從主控台下載的金鑰備份放回機密金鑰和 CA（請先停止伺服器）。會詢問通關密語。`--data-dir DIR`：寫到另一個資料夾；`--force`：取代那裡已有的不同金鑰或 CA（舊檔案保留為 `<名稱>.replaced-<時間>`）；`--passphrase-file PATH`：從檔案的第一行讀取通關密語。通關密語錯誤、檔案損壞或那裡已有不同的金鑰時，結束代碼為 2，什麼都不寫入。完成時會提醒：在執行中的伺服器旁邊的複本需要 [`FORGEYARD_NOTIFY=off`](#notifications) |
 | `python -m forgeyard users reset-mfa NAME` | 移除某個帳號的雙重驗證（驗證器和備用碼），並結束它的工作階段，給手機和備用碼都遺失的人用，擁有者也可以（[做法](how-to.md#if-you-lose-your-authenticator-and-recovery-codes)）。稽核紀錄會記下 `user.mfa_reset`，執行者是 `cli`。伺服器執行中也能用，不需要加密金鑰。以 2 結束：沒有這個帳號，或那裡沒有資料庫；以 0 結束：完成，或沒有東西要移除 |
 | `python -m forgeyard check-apps` | 列出升級到 1.5.3 會移除（或已移除）的東西（應用程式、API 金鑰的 `/x/` 存取權），不做任何變更（[升級之前](#before-you-upgrade)）。以 1 結束：有東西會被移除；以 0 結束：沒有，或資料庫已經升級。`--json`：機器可讀的輸出 |
 | `python -m forgeyard --version` | 顯示版本 |

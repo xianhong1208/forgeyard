@@ -12,6 +12,9 @@ from forgeyard.install.images import reference_error
 
 
 MIN_HEARTBEAT_SECONDS = 2
+# FORGEYARD_NOTIFY (1.6.4): the values that turn notifications off, and those that leave them on.
+NOTIFY_OFF = ("off", "false", "no", "0")
+NOTIFY_ON = ("on", "true", "yes", "1", "")
 
 # Deprecated in 1.3.1 and removed in 1.4: no longer read. The setting, the one that replaces it
 # (None: nothing does), and what happens instead. A server that still has one set says so at start
@@ -198,6 +201,12 @@ class Settings(BaseSettings):
     # `max_tokens` in the request, its answer is estimated at this many tokens.
     budget_default_max_tokens: int = Field(default=4096, ge=1, le=10_000_000)
 
+    # Notifications (1.6.4, #191). "off" on a copy of a server's data (a restored backup, a test or staging
+    # server): it sends no alert, no test message and no heartbeat ping, so the copy never posts to the real
+    # server's channels or pings its monitor. off, false, no or 0 turn sending off; anything else leaves it on.
+    # Read at start.
+    forgeyard_notify: str = "on"
+
     @field_validator("gateway_cloud_default", "gateway_cloud_max")
     @classmethod
     def _cloud(cls, v: str) -> str:
@@ -205,6 +214,16 @@ class Settings(BaseSettings):
         if v not in ("off", "fallback", "on"):
             raise ValueError("GATEWAY_CLOUD_DEFAULT and GATEWAY_CLOUD_MAX: off, fallback or on")
         return v
+
+    @property
+    def notify_sending(self) -> bool:
+        """False when FORGEYARD_NOTIFY turns notifications off (NOTIFY_OFF); every other value sends."""
+        return self.forgeyard_notify.strip().lower() not in NOTIFY_OFF
+
+    @property
+    def notify_value_unknown(self) -> bool:
+        """FORGEYARD_NOTIFY holds a value that is neither on nor off (it sends, and the start says so)."""
+        return self.forgeyard_notify.strip().lower() not in NOTIFY_OFF + NOTIFY_ON
 
     @property
     def egress_allowed_host_list(self) -> list[str]:

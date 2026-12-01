@@ -545,6 +545,10 @@ def _restore_cmd(args) -> int:
                     crypto.KEY_ENV, key_path)
     log.info("Restored key id %s (backup made %s). Start the server: it checks that this key belongs to the database.",
              contents.kid, header.get("created_at", "?"))
+    # 1.6.4 (#191): with the key, the data's notification channels and heartbeat URL work again on this server.
+    log.warning("The restored server sends this data's alerts to its notification channels and pings its heartbeat "
+                "URL. If it is a copy and the server it came from still runs (a test, a staging server, a check of "
+                "the backup), start it with FORGEYARD_NOTIFY=off: docs/guide/notifications.md#copies-of-a-server.")
     return 0
 
 

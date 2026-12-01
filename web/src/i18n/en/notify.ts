@@ -11,6 +11,10 @@ export default {
   "notify.help.channels": "How to set up each kind of channel",
   "notify.help.limits": "Limits and what each one costs",
   "notify.help.signing": "Check a webhook's signature",
+  // 1.6.4: a server started with FORGEYARD_NOTIFY=off (a copy of a server's data)
+  "notify.off.title": "Sending is off on this server (FORGEYARD_NOTIFY=off).",
+  "notify.off.body": "No alert, test message or heartbeat ping goes out. Alerts are still worked out and listed under Events. To send again, remove the setting and restart the server.",
+  "notify.off.help": "Copies of a server",
   "notify.added": "{name} was added. Send a test to check that it arrives.",
   "notify.saved": "{name} was saved.",
   "notify.deleted": "{name} was deleted, with its sent log.",
@@ -99,6 +103,7 @@ export default {
   "notify.result.refused": "{message}",
   "notify.result.unreachable": "{message}",
   "notify.result.timeout": "{message}",
+  "notify.result.notify_off": "Not sent: sending is off on this server (FORGEYARD_NOTIFY=off).",
   "notify.result.rate_limited": "{message}",
   "notify.result.redirect": "{message}",
   "notify.result.egress_refused": "{message}",

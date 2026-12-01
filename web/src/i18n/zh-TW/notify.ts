@@ -13,6 +13,10 @@ export default {
   "notify.help.channels": "各種通知管道怎麼設定",
   "notify.help.limits": "各管道的限制與費用",
   "notify.help.signing": "驗證 Webhook 的簽章",
+  // 1.6.4: a server started with FORGEYARD_NOTIFY=off (a copy of a server's data)
+  "notify.off.title": "這台伺服器不傳送通知（FORGEYARD_NOTIFY=off）。",
+  "notify.off.body": "不會送出任何警示、測試訊息或心跳偵測。警示仍會照常判斷，並列在「事件」分頁。要恢復傳送，請拿掉這項設定再重新啟動伺服器。",
+  "notify.off.help": "伺服器的複本",
   "notify.added": "已新增 {name}。送一則測試訊息，確認收得到。",
   "notify.saved": "已儲存 {name}。",
   "notify.deleted": "已刪除 {name}，它的送出紀錄也一併刪除。",
@@ -98,6 +102,7 @@ export default {
   "notify.result.refused": "對方拒收這則訊息，請檢查網址、權杖或金鑰：{message}",
   "notify.result.unreachable": "連不到對方：{message}",
   "notify.result.timeout": "對方沒有在時間內回應：{message}",
+  "notify.result.notify_off": "沒有送出：這台伺服器不傳送通知（FORGEYARD_NOTIFY=off）。",
   "notify.result.rate_limited": "傳送太頻繁，請稍後再試：{message}",
   "notify.result.redirect": "對方回應了轉址，Forgeyard 不會跟著轉，請檢查網址：{message}",
   "notify.result.egress_refused": "依對外連線規則，不能送到這個位址：{message}",

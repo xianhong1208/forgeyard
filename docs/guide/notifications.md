@@ -320,3 +320,26 @@ Run the outside service on another machine than Forgeyard: a check on the same h
 Any uptime monitor can poll `GET /api/health`. It needs no sign-in and answers `{"ok": true, "version": …}`
 while the server answers HTTP. It does not catch a server whose background loops stopped (the heartbeat
 does), so use it next to the heartbeat, or where the monitor cannot be reached from the server.
+
+## Copies of a server
+
+A copy of a server's data with its secret key (a restored backup, a test or staging server, a check
+that the backup opens) has the same channels and heartbeat URL as the server it came from. Started as it
+is, it posts that server's alerts and its own to the real channels, and pings the real monitor: the
+monitor then hears that all is well while the real server may be down.
+
+Start every such copy with `FORGEYARD_NOTIFY=off` (in `.env` or the environment; 1.6.4):
+
+- no alert, test message or heartbeat ping goes out. **Send a test** answers 409 `notify_off`;
+- alerts are still worked out and listed under **Events**, so the copy can be checked;
+- messages the original server had not sent yet are dropped from the outbox, with "Sending is off on
+  this server", instead of being sent;
+- **Notifications** shows a banner, and Setup health a note (`notify-off`).
+
+`off`, `false`, `no` and `0` turn sending off; anything else (or nothing) leaves it on, and a value
+that is neither on nor off is logged at start. Started again without it, the server sends the alerts
+still firing then, as after a mute; nothing held back while it was off goes out late.
+
+If the copy is to replace the original for good, start it normally once the original is stopped. To
+keep a copy that never sends, you can also delete its channels and clear its heartbeat URL, but with
+`FORGEYARD_NOTIFY=off` the copy sends nothing from its first second, before anyone can open the console.

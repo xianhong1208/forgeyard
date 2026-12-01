@@ -11,6 +11,7 @@ export default {
   "server.code.network": "Cannot reach the Forgeyard server.",
   "server.code.rate_limited": "Too many requests. Wait a moment.",
   "server.code.forbidden": "Your role cannot do this.",
+  "server.code.notify_off": "Sending is off on this server (FORGEYARD_NOTIFY=off): nothing was sent.",
   "server.code.not_signed_in": "You are not signed in.",
   "server.code.invalid_credentials": "Wrong username or password.",
   "server.code.wrong_password": "That is not the right password.",

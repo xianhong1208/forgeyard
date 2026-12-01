@@ -15,6 +15,9 @@ finds the bucket empty waits until a token is free, without counting an attempt.
 
 **The log** is the same table: rows older than 30 days are deleted every hour.
 
+**FORGEYARD_NOTIFY=off** (forgeyard/notify/__init__.py): a due row is dropped with "Sending is off on this server"
+instead of being sent (a copy of a server's data has the rows its server had not sent yet).
+
 Nothing here runs while no row is due, and nothing waits on it: the gateway never touches this table.
 """
 
@@ -32,7 +35,7 @@ from typing import Optional
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session as DbSession
 
-from forgeyard import exports
+from forgeyard import exports, notify
 from forgeyard.agent.backoff import Backoff
 from forgeyard.db import NotifyAlert, NotifyChannel, NotifyDelivery, as_utc, new_session, utcnow
 from forgeyard.notify import channels, heartbeat, messages, senders
@@ -281,6 +284,9 @@ def _due(now: datetime, mono: Optional[float] = None) -> list[Job]:
                 continue
             channel = db.get(NotifyChannel, row.channel_id)
             if channel is None:
+                continue
+            if not notify.sending():
+                _drop(db, row.id, notify.OFF_REASON)
                 continue
             if not channel.enabled:
                 _drop(db, row.id, "The channel is turned off.")
