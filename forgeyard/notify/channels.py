@@ -18,6 +18,7 @@ from typing import Any, Optional
 from urllib.parse import urlsplit
 
 from forgeyard.gateway import egress
+from forgeyard.security import destination
 
 LANGUAGES = ("en", "zh-TW")
 SECURITY = ("starttls", "tls", "none")
@@ -56,22 +57,27 @@ class Kind:
     url_secrets: tuple[str, ...] = ()          # secrets that are URLs: shown as scheme://host/…last4
     hidden_secrets: tuple[str, ...] = ()       # shown only as set: a password, a signing secret
     defaults: dict = field(default_factory=dict)
+    # 1.6.5: the settings (of `config`) that say where the secrets go. A change of origin there drops the stored
+    # secrets the same change does not send again (forgeyard/security/destination.py). Empty: the secret is the
+    # address itself (Discord, Slack, Teams).
+    destination: tuple[str, ...] = ()
 
 
 KINDS: dict[str, Kind] = {k.name: k for k in (
     Kind("discord", "Discord", 20, ("url",), ("url",), url_secrets=("url",)),
     Kind("slack", "Slack", 50, ("url",), ("url",), url_secrets=("url",)),
     Kind("telegram", "Telegram", 15, ("bot_token",), ("bot_token",),
-         defaults={"api_url": "https://api.telegram.org"}),
-    Kind("line", "LINE", 30, ("access_token",), ("access_token",), defaults={"api_url": "https://api.line.me"}),
+         defaults={"api_url": "https://api.telegram.org"}, destination=("api_url",)),
+    Kind("line", "LINE", 30, ("access_token",), ("access_token",), defaults={"api_url": "https://api.line.me"},
+         destination=("api_url",)),
     Kind("teams", "Microsoft Teams", 60, ("url",), ("url",), url_secrets=("url",)),
     Kind("email", "E-mail (SMTP)", 20, ("password",), (), hidden_secrets=("password",),
-         defaults={"security": "starttls", "port": 587}),
+         defaults={"security": "starttls", "port": 587}, destination=("host", "port", "security")),
     Kind("webhook", "Webhook", 120, ("signing_secret", "headers"), ("signing_secret",),
-         hidden_secrets=("signing_secret", "headers")),
-    Kind("ntfy", "ntfy", 10, ("token",), (), defaults={"server": "https://ntfy.sh"}),
+         hidden_secrets=("signing_secret", "headers"), destination=("url",)),
+    Kind("ntfy", "ntfy", 10, ("token",), (), defaults={"server": "https://ntfy.sh"}, destination=("server",)),
     Kind("pagerduty", "PagerDuty", 60, ("routing_key",), ("routing_key",),
-         defaults={"api_url": "https://events.pagerduty.com/v2/enqueue"}),
+         defaults={"api_url": "https://events.pagerduty.com/v2/enqueue"}, destination=("api_url",)),
 )}
 
 
@@ -244,6 +250,19 @@ def clean(kind: str, config: dict, secret: dict, *, inside: bool) -> tuple[dict,
         out["api_url"] = check_url(config.get("api_url") or k.defaults["api_url"], "api_url", inside=inside)
         _no_more(config, ("api_url",), k)
     return out, sec
+
+
+def moved(kind: str, before: dict, after: dict) -> bool:
+    """Whether a channel's secrets would now go somewhere else: an address setting on another origin (scheme, host,
+    port), or another mail server, port or encryption. `before` and `after` are cleaned configs (defaults filled)."""
+    for name in KINDS[kind].destination:
+        old, new = (before or {}).get(name), (after or {}).get(name)
+        if name in ("host", "port", "security"):
+            if old != new:
+                return True
+        elif destination.moved(old, new):
+            return True
+    return False
 
 
 def _no_more(config: dict, allowed: tuple[str, ...], k: Kind) -> None:

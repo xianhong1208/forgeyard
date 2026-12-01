@@ -880,3 +880,17 @@ def test_fy_sso_030_names_typed_at_the_password_sign_in_never_reach_the_finish_b
     state, code = idp.authorize(start(b), "sub-bea")
     assert finish(b, state, code).status_code == 200
     assert code_of(bogus(browser_at(owner, "192.0.2.30"))) == "sso_state_invalid"
+
+
+def test_fy_sso_031_a_provider_that_says_no_is_not_a_guess(owner, idp, two_addresses):
+    """FY-SSO-031 (1.6.5): every finish counts from the moment it starts, and is handed back when it was not a guess:
+    seven finishes where the identity provider said no (the person cancelled) from one address are each a plain
+    400 sso_denied, and a real sign-in from that address then goes through."""
+    configure(owner, new_accounts="automatic", allowed_domains=["example.com"])
+    a = browser_at(owner, A)
+    for _ in range(7):
+        state = parse_qs(urlsplit(start(a)).query)["state"][0]
+        r = a.post("/api/auth/sso/finish", json={"state": state, "error": "access_denied"})
+        assert r.status_code == 400 and code_of(r) == "sso_denied"
+    state, code = idp.authorize(start(a), "sub-a")
+    assert finish(a, state, code).status_code == 200

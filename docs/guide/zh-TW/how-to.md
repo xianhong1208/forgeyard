@@ -963,7 +963,7 @@ Forgeyard 會這樣告訴你（管理員可以在 **設定健康檢查** 看到�
 1. **新增使用者**：一個 **使用者名稱** 和 **角色**（`user`、`operator` 或 `admin`；請見[角色](concepts.md#roles)）。選 **建立並取得連結**。
 2. 把一次性連結傳給對方。它用來設定對方的密碼，只能用一次，72 小時後失效。你永遠看不到對方的密碼。
 
-之後在同一份清單上：**密碼連結** 會給忘記密碼的人一個新連結（24 小時）；**登出** 會結束對方所有的工作階段；**停用** 讓對方無法登入，他的 API 金鑰也會失效；**刪除** 會刪除對方。擁有者不能被停用、降級或刪除。
+之後在同一份清單上：**密碼連結** 會給忘記密碼的人一個新連結（24 小時）；**登出** 會結束對方所有的工作階段；**停用** 讓對方無法登入，他的 API 金鑰也會失效；**刪除** 會刪除對方。擁有者不能被停用、降級或刪除，擁有者的密碼連結也只有擁有者本人能取得（[擁有者忘記密碼時](#if-the-owner-loses-the-password)）。
 
 如果要讓別人自己申請帳號，請以 `REGISTRATION=approval` 啟動伺服器。登入頁就會提供申請帳號的連結，申請會在 **使用者** 等待，直到管理員選 **核准** 或 **拒絕**。
 
@@ -1055,6 +1055,17 @@ docker exec <server container> python -m forgeyard users reset-mfa <username>   
 ```
 
 它會移除這個帳號的驗證器和備用碼，並結束它的工作階段；**稽核紀錄** 會記下一筆 `user.mfa_reset`，執行者是 `cli`。伺服器執行中也能用，它和伺服器使用同一個 `DATA_DIR`（或 `DATABASE_URL`），不需要加密金鑰。任何能在伺服器主機上開 shell 的人都能這麼做，所以這台主機和它的資料目錄一樣，只能交給負責維運 Forgeyard 的人。
+
+### 擁有者忘記密碼時
+
+其他管理員不能替擁有者取得密碼連結，只有擁有者本人可以（1.6.5）。忘記密碼的擁有者可以在伺服器主機上取得連結：
+
+```bash
+uv run --no-sync python -m forgeyard users password-link <username>              # a server run from the source
+docker exec <server container> python -m forgeyard users password-link <username>   # the Docker image
+```
+
+它會印出一個只能用一次、24 小時內有效的連結，和 **使用者** 頁面給的一樣。用它設定密碼後，這個帳號的工作階段都會結束，**稽核紀錄** 會記下一筆 `user.password_link_issued`，執行者是 `cli`。任何帳號都能用，和 `reset-mfa` 一樣，它信任的是伺服器主機上的 shell。
 
 如果伺服器的加密金鑰永久遺失，[`secrets reset`](#back-up-and-restore) 會移除所有驗證器，因為它已經讀不到它們了。
 
@@ -1283,7 +1294,7 @@ sudo systemctl enable --now forgeyard
 
 ## 升級伺服器和 agent
 
-1. 先**備份**伺服器（[做法](#back-up-and-restore)）。
+1. 先**備份**伺服器（[做法](#back-up-and-restore)）。1.6.5 起，用 SQLite 的伺服器在啟動要變更資料庫之前，也會自己先複製一份資料庫（[回到前一個版本](#go-back-to-the-previous-version)）；用 PostgreSQL 的話，請現在先執行 `pg_dump`。
 2. **伺服器**：在它的資料夾裡執行：
 
    ```bash
@@ -1314,6 +1325,45 @@ sudo systemctl enable --now forgeyard
 **機器** 頁面會顯示每個 agent 的版本。伺服器升級後，請盡快升級 agent：太舊的 agent 可能缺少新版伺服器需要的功能。
 
 1.4.5 起，升級期間版本不同的伺服器和 agent 仍能一起運作，先升級哪一邊都可以：任一邊收到不認得的訊息都會略過（並在自己的紀錄留下警告）；伺服器遇到還不認得的卡片種類時，會略過那張卡，而不是拒絕這個 agent。機器頁面的 **偵測備註** 會把它列為 *unknown vendor*；升級伺服器後才能使用那張卡。
+
+## 回到前一個版本
+
+1.6.5 起，啟動時若要變更資料庫，伺服器會先用 SQLite 的線上備份把它複製到 `data/backups/forgeyard-before-<版本>-<時間>.db`（資料夾權限 700，檔案 600）。伺服器會保留最近 3 份，並在紀錄裡寫出檔名：
+
+```
+Backed up the database to data/backups/forgeyard-before-1.6.5-20261201T080000Z.db before migrating it (revision 0026_notifications to …)
+```
+
+不需要變更資料庫的啟動不會複製，全新的空資料庫也不會。如果複製不成（例如磁碟滿了），伺服器會在變更任何東西之前停下來：騰出空間後再啟動一次。
+
+要回到升級前用的版本：
+
+1. 停止伺服器。
+2. 先刪掉新版資料庫的預寫紀錄檔，再把複本放回原位：
+
+   ```bash
+   rm -f data/forgeyard.db-wal data/forgeyard.db-shm
+   cp data/backups/forgeyard-before-1.6.5-20261201T080000Z.db data/forgeyard.db
+   ```
+
+3. 安裝前一個版本（`git checkout v1.6.4`，再照 [升級伺服器和 agent](#upgrade-the-server-and-the-agents) 的建置步驟），然後啟動它。
+
+升級之後才有的變更（新的使用者、金鑰、用量）不在複本裡。升級不會更動 `secret.key` 和 `tls/`：照原樣留著。沒有放回複本就用舊版啟動升級過的資料庫，會停在 `Can't locate revision …`：請先放回複本。
+
+**用 Docker 的話**，複本在 `/data` volume 裡。停止容器，用新版的映像檔把複本放回去，再用同一個 volume 啟動前一個 tag：
+
+```bash
+docker stop forgeyard
+docker run --rm -v forgeyard-data:/data --entrypoint sh tonyhuang1101/forgeyard:1.6.5 -c \
+  'rm -f /data/forgeyard.db-wal /data/forgeyard.db-shm && cp /data/backups/forgeyard-before-1.6.5-20261201T080000Z.db /data/forgeyard.db'
+```
+
+**PostgreSQL** 不會由 Forgeyard 複製，紀錄裡只會寫出即將執行遷移。請在每次升級前先匯出（第一行）；要回到前一版時，在伺服器停止的狀態下還原（第二行）：
+
+```bash
+pg_dump -Fc -d forgeyard -f forgeyard-before-1.6.5.dump
+pg_restore --clean --if-exists -d forgeyard forgeyard-before-1.6.5.dump
+```
 
 ## 更新 agent
 
@@ -1502,6 +1552,8 @@ scrape_configs:
 | `data/tls/` | 每台裝置和每個 agent 信任的 CA。少了它，每台裝置和每個 agent 都得重新信任一個新的 CA |
 | `.env` | 你的設定 |
 
+資料夾只屬於伺服器：1.6.5 起，伺服器會把它設成 700、`forgeyard.db` 設成 600；啟動時若發現其他帳號讀得到，就會收緊權限（紀錄裡會寫一行）。請用伺服器的帳號或 root 來備份。伺服器在遷移前做的複本放在 `data/backups/`（[回到前一個版本](#go-back-to-the-previous-version)），它們不能取代定期備份。
+
 在伺服器執行中取得 SQLite 資料庫的一致副本：
 
 ```bash
@@ -1663,7 +1715,7 @@ Forgeyard 把每個內建推論引擎釘選在一個版本（vLLM 0.32.0、llama
 
 進度會顯示在目錄裡模型那一列的下方、模型的頁面上，以及每台機器的頁面上，文字和進度條與部署的下載相同。目錄只在下載進行中，或失敗後一天內列出它；模型的頁面會保留每台機器最近的一次下載。下載完成的那一行只寫模型什麼時候、怎麼來的（*9 天前下載完成，經由伺服器*）。推論引擎的映像檔在不在機器上，不寫在這一行：它之後可能被移除或換掉，所以推論引擎頁面和部署頁面會顯示它現在的狀態。**取消** 會立刻停止那台機器上的下載；已經在磁碟上的部分會保留，再按一次 **下載到…** 就從那裡繼續。如果機器下線，下載會等 agent 回來後繼續。下載完成後，機器的 **快取中的模型** 會列出這個模型，部署這個模型時排程也會優先選這台機器。
 
-每次要求和取消都會記入稽核紀錄（`model.download_requested`、`model.download_cancelled`）。從 URL 下載的單一 GGUF 檔沒有公布的 checksum：第一次完整下載後會記下它的 SHA-256，之後每次下載都必須相符（`model.checksum_recorded`）。API 見[參考資料](reference.md#download-a-model-ahead-through-the-api)。
+每次要求和取消都會記入稽核紀錄（`model.download_requested`、`model.download_cancelled`）。從 URL 下載的單一 GGUF 檔沒有公布的 checksum：由伺服器要求下載的機器（模型的副本放在那裡，或 **Download to…**）第一次完整下載後，會記下它的 SHA-256，之後每次下載都必須相符（`model.checksum_recorded`）。API 見[參考資料](reference.md#download-a-model-ahead-through-the-api)。
 
 自己連不到 Hugging Face 或 GitHub 的機器，會經由伺服器取得檔案：請看下一節，以及[讓沒有網路的機器執行模型](#run-a-machine-without-internet-access)。
 

@@ -73,8 +73,8 @@ them where they fit, and every program calls them at `/v1` with an API key.
   Authenticator, 1Password, Aegis and the like) in My account; signing in then asks for its 6-digit code too, with
   10 single-use recovery codes for a lost phone. Admins can require it of admins or of everyone, with a grace period
   after which people can only add it; API keys keep working. Admins see who has it, Setup health names admins
-  without it, an admin can reset it for someone who lost both, and `forgeyard users reset-mfa` on the server host is
-  the owner's way back in.
+  without it, an admin can reset it for someone who lost both, and `forgeyard users reset-mfa` (and, for a lost password,
+  `forgeyard users password-link`) on the server host is the owner's way back in.
 - **Single sign-on (1.6.0).** People sign in through your OpenID Connect identity provider (Keycloak, Authentik,
   Microsoft Entra ID, Google) next to their password. Accounts are found by the provider's issuer and subject, never
   by e-mail; someone new waits for an admin's approval, or gets an account at once from allowed e-mail domains; an
