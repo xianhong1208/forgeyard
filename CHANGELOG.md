@@ -23,96 +23,224 @@ version until 1.0.
   are prompt content kept on disk**, the first Forgeyard keeps: under `data/batches/`, mode 0600, not encrypted (the
   reference advises disk encryption). Migration `0027_batches` adds `batch_files`, `batches` and
   `request_log.batch_id` (a partial index) for the whole Batch API. Reference: [Batch files](docs/guide/reference.md#batch-files).
-- **Notification channels** (#191, community edition). Admins add, change, test and delete channels on the new
-  **Notifications** page (account menu, between Get started and Guide; also linked from Get started): Discord, Slack,
-  Microsoft Teams (Workflows), Telegram, LINE (Messaging API), e-mail over SMTP (STARTTLS or TLS, the certificate
-  checked against the server's name; no encryption only inside your network), a webhook signed with
-  `X-Forgeyard-Timestamp` / `X-Forgeyard-Signature`, ntfy and PagerDuty Events v2. Several channels of any kind; each
-  sends in English or Traditional Chinese. A channel's secrets (webhook URLs, tokens, the SMTP password, the signing
-  secret, header values) are stored encrypted, answered only as their last four characters or "set", and kept out of
-  every log line (also httpx's request lines), the audit log and the sent log. Everything goes through the egress
-  rules of cloud providers (https and public addresses unless **Inside your network**; no redirect followed). A
-  message that fails is retried after 10 s, doubling up to 15 minutes with jitter, or after the service's
-  Retry-After; a 4xx refusal is not retried; after 24 hours it is given up. Each channel sends at most its kind's
-  messages a minute. **Send a test** sends at once and shows the service's answer; **Sent** lists 30 days of messages
-  (pruned hourly). Audit: `notify.channel_created`, `_changed`, `_deleted`, `_tested`. `python -m forgeyard secrets
-  reset` drops channel secrets it cannot read and turns those channels off. Migration `0026_notifications` adds
-  `notify_channels`, `notify_alerts` and `notify_deliveries`. Guide: [Notifications](docs/guide/notifications.md).
-- **Alerts** (#191, community edition). Every 15 seconds the server works out what is wrong now and sends a message
-  when it starts and when it is over: a machine offline (2 minutes), GPUs that new processes cannot open, GPUs added
-  or removed, a GPU at 90 °C for 5 minutes, a deployment that keeps failing (3 restarts in 15 minutes) or cannot be
-  placed, a nearly full model cache, budgets at 80 % and 100 %, a provider's or the `/v1` gateway's error rate (from
-  request counts kept in memory for 5 minutes, only while a channel is on), any other Setup health error, and a
-  channel that has failed for an hour (to the other channels; also a Setup health warning,
-  `notify-channel-failing`). Off by default: outdated agents, slow wakes, Setup health warnings. Errors are sent again
-  every 24 hours while they last; warnings are not. Messages of one kind within 30 seconds are grouped into one
-  (PagerDuty and the webhook keep one per alert); an alert that changes state 4 times in an hour is held until it has
-  been stable for 15 minutes; no wait counts from before 3 minutes after the server started, so a restart sends
-  nothing when the agents reconnect. Admins mute one alert for 1, 8 or 24 hours, and give each channel a daily quiet
-  window that holds warnings and notes for one summary at its end (errors still go). Messages in English or
-  Traditional Chinese, per channel. The new **Events** tab lists the alerts now and each kind with its on/off,
-  threshold and channels. Setup health runs in the background every minute while a channel is on. State is kept in
-  `notify_alerts` (from `0026_notifications`; no new migration), so a restart neither repeats nor loses an alert.
-  Audit: `notify.kinds_changed`, `notify.alert_muted`. Extensions get `notify_defaults`, `notify_route` and
-  `notify_hold`, and `forgeyard.notify.enqueue`. With no channel turned on nothing is worked out.
-- **Heartbeat ping** (#191, community edition). Under **Notifications → Channels**, an admin pastes the ping URL of
-  an outside check (healthchecks.io or a self-hosted Healthchecks, an Uptime Kuma push monitor, Better Stack); the
-  server sends a `GET` to it every 60 seconds, and the outside service alerts when the pings stop, so a server that
-  is down is noticed too. A ping goes out only while every background loop of the server runs and the alert
-  evaluator and the notifications' sender have each finished a round, database included, in the last 2 minutes: a
-  server that still answers HTTP while its background work stopped or hangs stops pinging. The page shows the last
-  ping, and why pings are not going out. The URL is stored encrypted in the `notify.heartbeat` setting (reserved by
-  `0026_notifications`; no new migration), shown only as its host and last four characters, and goes through the
-  egress rules (https and public addresses unless **Inside your network**). No URL: nothing is sent. API
-  `GET`/`PUT`/`DELETE /api/notify/heartbeat` (admins); audit `notify.heartbeat_set`, `notify.heartbeat_cleared`. The
-  guide's [When the server itself is down](docs/guide/notifications.md#when-the-server-itself-is-down) explains the
-  heartbeat and outside checks of `/api/health`.
-- **`FORGEYARD_NOTIFY=off` for copies of a server** (#191, community edition). A copy of a server's data with its
-  secret key (a restored backup, a test or staging server) keeps the real channels and heartbeat URL, so it posted
-  alerts to them and pinged the real monitor, which then hid a real outage. Started with `FORGEYARD_NOTIFY=off` (also
-  `false`, `no`, `0`; anything else sends, and a value that is neither on nor off is logged at start), a server sends
-  no alert, no test message (409 `notify_off`) and no heartbeat ping. Alerts are still worked out and listed under
-  **Events**, but nothing is queued, so nothing goes out late: started again without it, the server sends the alerts
-  still firing then, as after a mute. Messages its outbox still holds (left by the server the data came from) are
-  dropped with "Sending is off on this server" instead of being sent. **Notifications** shows a banner,
-  `GET /api/info` answers `notify_sending`, Setup health has a note (`notify-off`), and `python -m forgeyard secrets
-  restore` reminds you when it is done. The backup and restore section (also for Docker) and the new guide section
-  [Copies of a server](docs/guide/notifications.md#copies-of-a-server) say when to use it. No migration.
-- **"Forgeyard was updated" banner.** `npm run build` writes a build id into the built `index.html` (12 hex
-  characters over the built files' names), and `GET /api/info` answers it as `build`, next to `version`. A signed-in
-  console asks every 5 minutes while its tab is visible, and when the tab becomes visible again; when the server runs
-  another build or version, a banner offers **Reload**. It never reloads by itself.
-- **Extension finding texts.** A sixth console slot, `findingTexts` in `web/src/ext/index.ts`: an extension writes
-  its own Setup health findings in the console's language, from the facts each finding sends; Setup health and the
-  alerts on the Events tab use it. The community edition fills none.
-- **Extension interface, what the enterprise package needed** (#191). An entry of `findingTexts` may also give
-  `fix(lang, facts)`, the words of the finding's fix button in Setup health. `refreshInfo()` (`web/src/lib/info.ts`)
-  asks `GET /api/info` again and gives every page on screen the answer, so an extension's page that changed what the
-  server lists (a licence installed) shows its new menu links and pages without a reload. `notify_defaults` takes a
-  per-language `label` and `description` for an extension's kind (`{"en": …, "zh-TW": …}`); `GET /api/notify/kinds`
-  answers them (`null` for built-in kinds and when none is given), and the Events tab and grouped messages name the
-  kind with them instead of its finding id. A seventh console slot, `notifyTabs`, adds tabs to the Notifications page
-  after Sent (`?tab=<id>`), shown while `GET /api/info` lists their feature. `repeat_hours` on a warning or note kind, which never took effect (only
-  errors are sent again), is now dropped when the extension registers, with one log line. The interface stays
-  internal and versioned with each release; no migration. Without an extension nothing changes.
-- **Repeats and mutes in days.** The Events tab says "Sent again every day" or "every 7 days" when the interval is
-  whole days, and hours otherwise; the mute buttons read 1 h, 8 h and 1 day, in English and Traditional Chinese.
-- **One webhook signature** (`forgeyard/security/signing.py`): the HMAC-SHA256 format the enterprise log export uses,
-  now in the community edition, with a test vector in the guide.
-- **`scripts/accept_all.py` group `notify`** (#191; `scripts/accept_notify.py`). It starts stand-ins on the script's
-  computer (`--notify-host`, default 127.0.0.1): one HTTP receiver that answers like Discord, Slack, Telegram, LINE,
-  Teams, ntfy, PagerDuty and a signed webhook, and an SMTP sink on asyncio streams (no new dependency). It makes ten
-  channels "inside your network" (one of each kind and a webhook with a quiet window around now; five in English,
-  five in Traditional Chinese) and checks: no answer or audit event shows a secret; a test message reaches each one
-  in its service's shape and its language, and the webhook signature verifies with the guide's recipe; with
-  `--cpu-machine`, a CPU deployment that crash-loops fires `deployment.failing`, which resolves once it is deleted;
-  with `--cloud-provider`, a key past 80 % of its budget fires `budget.80` and `budget.100` (one more short request to
-  the provider); with `--stoppable-agent` / `--agent-stop` / `--agent-start` (as for `scale`), `machine.offline` muted
-  while pending sends nothing, unmuted is sent, and resolves when the agent is back; errors go through quiet hours and
-  warnings wait as a digest; the sent log has a row for every message that arrived; the heartbeat ping arrives every
-  60 seconds (when the server has none set); the server's own channels are untouched. A kind the server has turned off
-  is not turned on: its part is skipped. Everything it made is removed at the end; leftover channels of a killed run
-  are listed at the start. The server's own channels get the group's alerts too (the how-to says so).
+
+## [1.6.4] — 2026-12-01
+
+Notifications and alerts (#191), in the community edition. Admins add channels on the new **Notifications** page:
+Discord, Slack, Microsoft Teams, Telegram, LINE, e-mail over SMTP, a signed webhook, ntfy and PagerDuty, each in
+English or Traditional Chinese. The server works out every 15 seconds what is wrong (machines offline, GPUs lost,
+changed or too hot, deployments failing or waiting for room, a full model cache, budgets at 80 % and 100 %, error
+rates, Setup health errors, a failing channel) and sends a message when an alert starts and when it is over. Messages
+are grouped, errors repeat daily, and admins mute an alert or give a channel quiet hours. A heartbeat ping to an
+outside check tells you when the server itself is down, and `FORGEYARD_NOTIFY=off` keeps a copy of a server's data
+from sending to the real channels. An open console now says when Forgeyard was updated and offers to reload. Nothing
+is sent until an admin adds a channel. Routing rules (sending an alert to channels by more than its kind), maintenance
+windows and escalation are not in the community edition: they are planned for the enterprise edition.
+
+### Upgrade notes
+
+- **One migration runs on start, `0026_notifications`.** It adds three tables: `notify_channels` (the channels, their
+  secrets encrypted with the server's secret key), `notify_alerts` (each alert's state, so a restart neither sends an
+  alert again nor loses one) and `notify_deliveries` (the outbox and the 30-day sent log), with indexes on
+  `(status, next_at)`, `(created_at)` and `(channel_id, id)`. Ids are never given out twice (AUTOINCREMENT on
+  SQLite). No existing table or row changes. The per-kind settings and the heartbeat URL are `server_settings` rows
+  (`notify.kinds`, `notify.heartbeat`), written only when an admin changes them; without them the built-in defaults
+  apply. Back up before upgrading as always ([how](docs/guide/how-to.md#back-up-and-restore)). **To go back to
+  1.6.3**, restore that backup. The migration also goes down: that drops the three tables (every channel with its
+  secrets, the alerts and the sent log) and the two settings rows.
+- **Nothing is sent until an admin adds a channel and turns it on.** With no channel turned on, no alert is worked
+  out, Setup health does not run in the background, and the gateway's error counters count nothing: a request pays a
+  median of 0.18 µs for the check (0.178–0.186 over 7 runs of 1,000,000 calls), against 0.15 µs for an empty function
+  call. With a channel on, it pays 0.96 µs (0.77–0.98) for the counters, far below a request's milliseconds. The
+  sender looks at the outbox every 2 seconds: one indexed query, a median of 1.10 ms on SQLite when it is empty (p90
+  1.29 ms, 300 runs). With a channel on, Setup health also runs every minute in the background: a median of 54 ms
+  (42–141 over 10 runs) on a copy of a lab server's data with 3 machines and 12 deployments, 76 ms (73–112) with 50
+  machines.
+- **Copies of a server: start them with `FORGEYARD_NOTIFY=off`.** A copy of a server's data with its secret key (a
+  restored backup, a test or staging server) has the real server's channels and heartbeat URL. Started as it is, it
+  posts alerts to the real channels and pings the real monitor, which then hears that all is well while the real
+  server may be down. `python -m forgeyard secrets restore` now ends with a reminder
+  ([Copies of a server](docs/guide/notifications.md#copies-of-a-server)).
+- **Messages leave through the egress rules of cloud providers**: https and public addresses only, unless a channel
+  (or the heartbeat) is marked **Inside your network**; no redirect is followed. A server that cannot reach the
+  internet can still send to a self-hosted ntfy, a webhook receiver or a mail relay on its network that way.
+- **A console opened before the upgrade does not show the update banner**: its page has no code for it. Reload it
+  once; from then on, an open console offers **Reload** when the server runs another build or version.
+- **No new dependency**: `pyproject.toml`, `uv.lock`, `web/package.json` and `web/package-lock.json` change only in
+  the version. The senders use httpx and `smtplib`, and the console's build id comes from a small plugin in
+  `web/vite.config.ts`.
+- **An extension built for 1.6.3 must be rebuilt for 1.6.4.** The extension interface is internal and versioned to the
+  exact release; 1.6.4 adds the notification hooks, `notify.enqueue`, the console slots `findingTexts` and `notifyTabs`
+  and `refreshInfo()` (see *Added*), and the server refuses to start with an extension built for another version,
+  with a message that names it. An install without an extension (every community install) is not affected.
+- **The agents need no update.** Nothing the agent runs changed since 1.6.3:
+  `git diff v1.6.3 v1.6.4 -- forgeyard/agent Dockerfile.agent images/` is empty. Of the 52 modules the agent's code
+  can import, none changed. A 1.6.3 agent works unchanged. The machine page still offers **Update the agent**,
+  because the agent's version differs from the server's. The vision image pin stays at `forgeyard-vision` 1.5.4rc1:
+  the vision image's source did not change. GPU ECC and Xid errors need an agent change and come in a later 1.6.x.
+
+### API changes
+
+Old clients see one change: `GET /api/info` answers two more fields, `build` and `notify_sending`. Every other answer
+stays the same; the rest are new endpoints and fields. The notification endpoints are for admins only (others get
+403 `forbidden`), and secrets are write-only: an answer has `secret_hints` (a URL as `scheme://host/…last4`, a token
+as `…last4`, a password, signing secret or header values as `set`), never the secret.
+
+- `GET /api/notify/channels`: the channels, the kinds with their messages a minute and defaults, and the languages.
+  `POST /api/notify/channels` adds one (`name`, `kind`, `language`, `inside_network`, `enabled`, `config`, `secret`,
+  `kinds`, `quiet`): 201; 409 `name_taken`; 422 `bad_kind`, `bad_language`, `bad_quiet`, or `bad_setting` with the
+  `field`. `PATCH /api/notify/channels/{id}` changes one (`config` replaces the settings; `secret` is merged: a value
+  replaces, `""` removes an optional one, a secret not sent is kept). `DELETE /api/notify/channels/{id}` deletes one
+  with its sent log.
+- `POST /api/notify/channels/{id}/test`: sends a test message now and waits at most 10 s for the answer (`ok`,
+  `status`, `code` and `error` when it failed, `ms`); never retried. 409 `notify_off` on a server started with
+  `FORGEYARD_NOTIFY=off`: nothing is sent, recorded or audited.
+- `GET /api/notify/deliveries`: the sent log, newest first, filtered by `channel_id` and `status` (`pending`,
+  `failed`, `sent`, `dropped`), paged with `before` / `next_before` and `limit` (at most 200); also `counts` by status
+  and `kept_days` (30). An alert's message has `alert_kind` and `alert_scope`.
+- `GET /api/notify/kinds`: the event kinds with `on`, `threshold` (with `threshold_range` and `unit`), `severity`,
+  `wait_seconds`, `repeat_hours`, `resolve`, `channels`, and `label` and `description` (an extension's kind: its words
+  per language; `null` for built-in kinds and when it gave none). `PATCH /api/notify/kinds/{kind}` changes `on`,
+  `threshold` and `channels`: 404 `not_found`; 422 `bad_threshold`, `bad_channel`.
+- `GET /api/notify/alerts`: the alerts now (`pending`, `firing`; `state=all` adds those resolved in the last 30 days),
+  with `evaluated_at`, `every_seconds` (15), `advisor_ms` and `channels_on`. `POST /api/notify/alerts/{id}/mute` with
+  `hours` 1, 8 or 24 (0 unmutes): 422 `bad_hours`.
+- `GET`, `PUT` (`{"url", "inside_network"}`; `url: null` keeps the stored one) and `DELETE /api/notify/heartbeat`.
+  With sending off it answers `last_code: notify_off` and `not_sending`.
+- `GET /api/info` answers `build` (the console build's id, 12 hex characters, or `null`) and `notify_sending`.
+- Webhook channels' requests carry `X-Forgeyard-Timestamp` and `X-Forgeyard-Signature`.
+- Audit actions: `notify.channel_created`, `notify.channel_changed`, `notify.channel_deleted`,
+  `notify.channel_tested`, `notify.kinds_changed`, `notify.alert_muted`, `notify.heartbeat_set`,
+  `notify.heartbeat_cleared`. Setup health findings: `notify-channel-failing` (warning) and `notify-off` (info).
+
+### Added
+
+- **Notification channels** (#191, #337, community edition). Admins add, change, test and delete channels on the new
+  **Notifications** page: in the account menu between Get started and Guide, in the phone menu beside Get started,
+  and linked from Get started.
+  - Kinds: Discord, Slack, Microsoft Teams (Workflows), Telegram, LINE (Messaging API), e-mail over SMTP (STARTTLS or
+    TLS, the certificate checked against the server's name; no encryption only inside your network), a webhook signed
+    with `X-Forgeyard-Timestamp` / `X-Forgeyard-Signature`, ntfy and PagerDuty Events v2. Several channels of any
+    kind; each sends in English or Traditional Chinese.
+  - A channel's secrets (webhook URLs, tokens, the SMTP password, the signing secret, header values) are stored
+    encrypted, answered only as their last four characters or "set", and kept out of every log line (httpx's request
+    lines too), the audit log and the sent log.
+  - Everything goes through the egress rules of cloud providers: https and public addresses unless **Inside your
+    network**; no redirect is followed.
+  - A message that fails is retried after 10 s, doubling up to 15 minutes with jitter, or after the service's
+    Retry-After. A 4xx refusal is not retried; after 24 hours a message is given up. Each channel sends at most its
+    kind's messages a minute.
+  - **Send a test** sends at once and shows the service's answer. **Sent** lists 30 days of messages, pruned hourly.
+  - Audit: `notify.channel_created`, `_changed`, `_deleted`, `_tested`. `python -m forgeyard secrets reset` drops
+    channel secrets it cannot read and turns those channels off.
+
+  Guide: [Notifications](docs/guide/notifications.md), with one section per channel kind.
+- **Alerts** (#191, #339, community edition). Every 15 seconds the server works out what is wrong now, and sends a
+  message when an alert starts and when it is over.
+  - On by default: a machine offline (2 minutes), GPUs that new processes cannot open, GPUs added or removed, a GPU at
+    90 °C for 5 minutes, a deployment that keeps failing (3 restarts in 15 minutes) or cannot be placed, a nearly
+    full model cache, budgets at 80 % and 100 %, a provider's or the `/v1` gateway's error rate, any other Setup
+    health error, and a channel that has failed for an hour (sent to the other channels; also the Setup health
+    warning `notify-channel-failing`).
+  - Off by default: outdated agents, slow wakes, Setup health warnings.
+  - The error rates come from request counts kept in memory for 5 minutes, only while a channel is on.
+  - Errors are sent again every 24 hours while they last; warnings are not.
+  - Messages of one kind within 30 seconds are grouped into one; PagerDuty and the webhook keep one per alert.
+  - An alert that changes state 4 times in an hour is held until it has been stable for 15 minutes.
+  - No wait counts from before 3 minutes after the server started, so a restart sends nothing when the agents
+    reconnect.
+  - Admins mute one alert for 1, 8 or 24 hours, and give each channel a daily quiet window that holds warnings and
+    notes for one summary at its end; errors still go.
+  - The new **Events** tab lists the alerts now and each kind with its on/off, threshold and channels.
+  - Setup health runs in the background every minute while a channel is on.
+  - State is kept in `notify_alerts`, so a restart neither repeats nor loses an alert. Audit: `notify.kinds_changed`,
+    `notify.alert_muted`. With no channel turned on, nothing is worked out.
+- **Heartbeat ping** (#191, #340, community edition). Under **Notifications → Channels**, an admin pastes the ping URL
+  of an outside check (healthchecks.io or a self-hosted Healthchecks, an Uptime Kuma push monitor, Better Stack). The
+  server sends a `GET` to it every 60 seconds, and the outside service alerts when the pings stop, so a server that is
+  down is noticed too.
+  - A ping goes out only while every background loop of the server runs and the alert evaluator and the
+    notifications' sender have each finished a round, database included, in the last 2 minutes. A server that still
+    answers HTTP while its background work stopped or hangs stops pinging.
+  - The page shows the last ping, and why pings are not going out.
+  - The URL is stored encrypted in the `notify.heartbeat` setting, shown only as its host and last four characters,
+    and goes through the egress rules (https and public addresses unless **Inside your network**). No URL: nothing is
+    sent.
+  - Audit: `notify.heartbeat_set`, `notify.heartbeat_cleared`. The guide's
+    [When the server itself is down](docs/guide/notifications.md#when-the-server-itself-is-down) explains the
+    heartbeat and outside checks of `/api/health`.
+- **`FORGEYARD_NOTIFY=off` for copies of a server** (#191, #344, community edition). Started with it (also `false`,
+  `no`, `0`, any case), a server sends no alert, no test message (409 `notify_off`) and no heartbeat ping. Anything
+  else sends, and a value that is neither on nor off is logged at start.
+  - Alerts are still worked out and listed under **Events**, but nothing is queued, so nothing goes out late. Started
+    again without it, the server sends the alerts still firing then, as after a mute.
+  - Messages its outbox still holds (left by the server the data came from) are dropped with "Sending is off on this
+    server" instead of being sent.
+  - **Notifications** shows a banner, `GET /api/info` answers `notify_sending`, Setup health has a note
+    (`notify-off`), and `python -m forgeyard secrets restore` reminds you when it is done.
+  - The backup and restore section (also for Docker) and the new guide section
+    [Copies of a server](docs/guide/notifications.md#copies-of-a-server) say when to use it.
+- **"Forgeyard was updated" banner** (#191, #340). `npm run build` writes a build id into the built `index.html` (12
+  hex characters over the built files' names), and `GET /api/info` answers it as `build`, next to `version`. A
+  signed-in console asks every 5 minutes while its tab is visible, and when the tab becomes visible again; when the
+  server runs another build or version, a banner offers **Reload**. It never reloads by itself.
+- **Extension interface: notifications** (#191, #339, #340, #343; for the enterprise edition, `forgeyard/extensions.py`
+  and `web/src/ext/index.ts`). Without an extension nothing changes.
+  - `notify_defaults` makes an extension's finding a kind with its own defaults and templates, with a per-language
+    `label` and `description` (`{"en": …, "zh-TW": …}`). `GET /api/notify/kinds` answers them, and the Events tab and
+    grouped messages name the kind with them instead of its finding id.
+  - `notify_route` and `notify_hold` hooks, and `forgeyard.notify.enqueue` for escalation. A hook that raises is logged
+    and ignored.
+  - A sixth console slot, `findingTexts`: an extension writes its own Setup health findings in the console's
+    language, from the facts each finding sends; Setup health and the alerts on the Events tab use it. An entry may
+    also give `fix(lang, facts)`, the words of the finding's fix button.
+  - A seventh console slot, `notifyTabs`, adds tabs to the Notifications page after Sent (`?tab=<id>`), shown while
+    `GET /api/info` lists their feature.
+  - `refreshInfo()` (`web/src/lib/info.ts`) asks `GET /api/info` again and gives every page on screen the answer, so
+    an extension's page that changed what the server lists (a licence installed) shows its new menu links and pages
+    without a reload.
+
+  The community edition fills none of the slots.
+- **One webhook signature** (#337, `forgeyard/security/signing.py`): `X-Forgeyard-Signature: sha256=` and the hex
+  HMAC-SHA256 of `<timestamp>.<body>`, the format the enterprise log export uses, now in the community edition, with a
+  test vector and a receiver that checks it in the guide.
+- **`scripts/accept_all.py` group `notify`** (#191, #341; `scripts/accept_notify.py`). It starts stand-ins on the
+  script's computer (`--notify-host`, default 127.0.0.1): one HTTP receiver that answers like Discord, Slack,
+  Telegram, LINE, Teams, ntfy, PagerDuty and a signed webhook, and an SMTP sink on asyncio streams (no new
+  dependency). It makes ten channels "inside your network" (one of each kind and a webhook with a quiet window around
+  now; five in English, five in Traditional Chinese) and checks:
+  - no answer or audit event shows a secret;
+  - a test message reaches each one in its service's shape and its language, and the webhook signature verifies with
+    the guide's recipe;
+  - with `--cpu-machine`, a CPU deployment that crash-loops fires `deployment.failing`, which resolves once it is
+    deleted;
+  - with `--cloud-provider`, a key past 80 % of its budget fires `budget.80` and `budget.100` (one more short request
+    to the provider);
+  - with `--stoppable-agent` / `--agent-stop` / `--agent-start` (as for `scale`), `machine.offline` muted while pending
+    sends nothing, unmuted is sent, and resolves when the agent is back;
+  - errors go through quiet hours and warnings wait as a digest;
+  - the sent log has a row for every message that arrived;
+  - the heartbeat ping arrives every 60 seconds (when the server has none set);
+  - the server's own channels are untouched.
+
+  A kind the server has turned off is not turned on: its part is skipped. Everything it made is removed at the end;
+  leftover channels of a killed run are listed at the start. The server's own channels get the group's alerts too (the
+  how-to says so).
+
+### Changed
+
+- **Repeats and mutes in days** (#343). The Events tab says "Sent again every day" or "every 7 days" when the interval
+  is whole days, and hours otherwise; the mute buttons read 1 h, 8 h and 1 day, in English and Traditional Chinese.
+- **`repeat_hours` on an extension's warning or note kind is dropped** (#343) when the extension registers, with one
+  log line. It never took effect: only errors are sent again.
+- **ROADMAP**: 1.6.6 directory sync (SCIM, identity-provider groups mapped to teams, sign-in through SSO only, several
+  identity providers), in the enterprise edition (#338).
+
+### Fixed
+
+- **FY-SID-005 no longer fails now and then** (#344). It compares every table before and after migration 0024 goes
+  down, and the app's 5-second usage writer could add GPU and RAM time to `gpu_usage_daily` between the two snapshots.
+  The test now holds the writer while it compares.
 
 ## [1.6.3] — 2026-11-30
 
