@@ -69,6 +69,29 @@ describe("Providers", () => {
     expect(document.body.textContent).not.toContain("sk-ant-secret");
   });
 
+  it("FY-WEB-1167 Settings saves to the provider's own route; a base URL on another server says the stored key was removed (1.4.6)", async () => {
+    const patched: { url: string; body: Record<string, unknown> }[] = [];
+    server((url, init) => {
+      if (url === "/api/providers/3" && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        patched.push({ url, body });
+        const moved = body.base_url !== PROVIDER.base_url && !body.api_key;
+        return { status: 200, body: { provider: { ...PROVIDER, base_url: body.base_url, has_key: !moved, key_hint: moved ? null : "…9f2c" },
+          dropped_secrets: moved ? ["api_key"] : [] } };
+      }
+      if (url === "/api/providers/3") return { status: 200, body: { provider: PROVIDER, kinds: KINDS, egress: EGRESS, is_admin: true } };
+    });
+    mount("/cloud/providers/3");
+    fireEvent.click(await screen.findByRole("button", { name: "Save settings" }));
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+    expect(patched[0].url).toBe("/api/providers/3");
+    expect(patched[0].body).not.toHaveProperty("api_key");
+    fireEvent.change(screen.getByLabelText("Base URL"), { target: { value: "https://gateway.example.net/v1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByText(/the stored key was removed: enter the key for the new address/)).toBeTruthy();
+    expect(patched[1].body).toMatchObject({ base_url: "https://gateway.example.net/v1" });
+  });
+
   it("is for admins only", async () => {
     server(() => undefined, USER);
     mount("/cloud");
