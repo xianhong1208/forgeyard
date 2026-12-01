@@ -70,21 +70,22 @@ def join(body: JoinIn, request: Request, db: DbSession = Depends(get_db)):
     """Trade a one-time join token for this machine's own credential (shown once, stored hashed)."""
     settings = get_settings()
     ip = client_ip(request)
-    wait = limiter.attempt_wait("join", ip, settings.login_free_failures, settings.login_ip_failures)
-    if wait:
-        raise fail(429, "rate_limited", "Too many tries. Wait a moment.", retry_after=retry_after(wait))
+    attempt = limiter.begin_attempt("join", ip, settings.login_free_failures, settings.login_ip_failures)
+    if attempt.wait:
+        raise fail(429, "rate_limited", "Too many tries. Wait a moment.", retry_after=retry_after(attempt.wait))
     if body.protocol != PROTOCOL_VERSION:
+        attempt.not_counted()
         # Checked before the token is spent, so an old agent does not burn it.
         raise fail(400, "protocol_unsupported",
                    f"This server speaks agent protocol {PROTOCOL_VERSION}; the agent speaks {body.protocol}. "
                    "Use the agent from the same Forgeyard version.", server_protocol=PROTOCOL_VERSION)
     token = store.redeem_join_token(db, body.join_token)
-    if token is None:
-        limiter.attempt_failed("join", ip)
+    if token is None:  # the try stays counted
         audit.record(db, "machine.join_refused", ip=ip, hostname=(body.hostname or "")[:64] or None)
         db.commit()
         raise fail(403, "join_token_invalid",
                    "That join token is unknown, used or expired. Create a new one on the Machines page.")
+    attempt.not_counted()  # a right token does not clear this address's earlier wrong ones
     credential, node = store.create_node(db, name=body.name, hostname=body.hostname,
                                          agent_version=body.agent_version, protocol=body.protocol, ip=ip)
     token.node_id = node.id

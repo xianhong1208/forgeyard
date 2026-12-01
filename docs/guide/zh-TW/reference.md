@@ -1435,6 +1435,7 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 | `python -m forgeyard secrets reset --yes` | 機密金鑰遺失時使用：產生一把新的，並捨棄舊金鑰加密的內容（請先停止伺服器）。沒有 `--yes` 時只說明會捨棄什麼 |
 | `python -m forgeyard secrets restore FILE` | 從主控台下載的金鑰備份放回機密金鑰和 CA（請先停止伺服器）。會詢問通關密語。`--data-dir DIR`：寫到另一個資料夾；`--force`：取代那裡已有的不同金鑰或 CA（舊檔案保留為 `<名稱>.replaced-<時間>`）；`--passphrase-file PATH`：從檔案的第一行讀取通關密語。通關密語錯誤、檔案損壞或那裡已有不同的金鑰時，結束代碼為 2，什麼都不寫入。完成時會提醒：在執行中的伺服器旁邊的複本需要 [`FORGEYARD_NOTIFY=off`](#notifications) |
 | `python -m forgeyard users reset-mfa NAME` | 移除某個帳號的雙重驗證（驗證器和備用碼），並結束它的工作階段，給手機和備用碼都遺失的人用，擁有者也可以（[做法](how-to.md#if-you-lose-your-authenticator-and-recovery-codes)）。稽核紀錄會記下 `user.mfa_reset`，執行者是 `cli`。伺服器執行中也能用，不需要加密金鑰。以 2 結束：沒有這個帳號，或那裡沒有資料庫；以 0 結束：完成，或沒有東西要移除 |
+| `python -m forgeyard users password-link NAME` | 為某個帳號印出一個只能用一次的設定密碼連結（24 小時），給忘記密碼的人用，擁有者也可以（[做法](how-to.md#if-the-owner-loses-the-password)）。用它設定密碼後，這個帳號的工作階段都會結束。連結使用 `PUBLIC_URL`，沒有設定時是 `https://localhost:<PORT>`（`TLS=off` 時是 `http://`）；如果你不是用這個位址連到 Forgeyard，請自行換掉位址。稽核紀錄會記下 `user.password_link_issued`，執行者是 `cli`。伺服器執行中也能用，不需要加密金鑰。以 2 結束：沒有這個帳號、帳號還在等待核准，或那裡沒有資料庫 |
 | `python -m forgeyard check-apps` | 列出升級到 1.5.3 會移除（或已移除）的東西（應用程式、API 金鑰的 `/x/` 存取權），不做任何變更（[升級之前](#before-you-upgrade)）。以 1 結束：有東西會被移除；以 0 結束：沒有，或資料庫已經升級。`--json`：機器可讀的輸出 |
 | `python -m forgeyard --version` | 顯示版本 |
 

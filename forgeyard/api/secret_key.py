@@ -27,7 +27,7 @@ from forgeyard.api.mfa import fresh_sso
 from forgeyard.config import get_settings
 from forgeyard.db import ServerSetting, get_db, utcnow
 from forgeyard.security import crypto, keybackup, mfa, passwords, sso, tls
-from forgeyard.security.ratelimit import limiter, retry_after
+from forgeyard.security.ratelimit import Try, limiter, retry_after
 
 router = APIRouter(prefix="/api/secret-key", tags=["secret key"])
 
@@ -68,17 +68,17 @@ class BackupIn(BaseModel):
     code: Optional[str] = Field(default=None, max_length=64)
 
 
-def _confirm_without_password(db: DbSession, caller: Caller, body: BackupIn, two_factor: bool) -> None:
+def _confirm_without_password(db: DbSession, caller: Caller, body: BackupIn, two_factor: bool, attempt: Try) -> None:
     user = caller.user
     if (body.code or "").strip():
         if two_factor and mfa.check_totp(db, user.id, body.code) is not None:
             return
-        limiter.login_failed(user.username, caller.ip)
         audit.record(db, "secret_key.backup_failed", actor=user, ip=caller.ip, reason="wrong_code")
         db.commit()
         raise fail(400, "mfa_code_invalid", "That code is not right.")
     if fresh_sso(caller):
         return
+    attempt.not_counted()
     raise fail(400, "fresh_sign_in_required", "Sign in again through your identity provider (or type a code from your "
                                               "authenticator app) to download the backup.")
 
@@ -87,12 +87,6 @@ def _confirm_without_password(db: DbSession, caller: Caller, body: BackupIn, two
 def download_backup(body: BackupIn, caller: Caller = Depends(require_admin), db: DbSession = Depends(get_db)):
     settings = get_settings()
     user = caller.user
-    # The password check is a sign-in: the same per-account and per-address back-off, so a stolen
-    # session cannot be used to guess the admin's password here either.
-    wait = limiter.login_wait(user.username, caller.ip, settings.login_free_failures, settings.login_ip_failures)
-    if wait:
-        raise fail(429, "rate_limited", "Too many wrong passwords. Wait before trying again.",
-                   retry_after=retry_after(wait))
     two_factor = mfa.has_factor(db, user.id)
     if user.password_hash is None and not (two_factor or sso.identities_of(db, user.id)):
         raise fail(409, "no_password", "Your account has no password to confirm this with. Set one first (an admin can "
@@ -105,24 +99,29 @@ def download_backup(body: BackupIn, caller: Caller = Depends(require_admin), db:
     if body.password and body.passphrase == body.password:
         raise fail(422, "passphrase_is_password", "Choose a passphrase that is not your password: the backup must stay "
                                                   "safe if your password is ever known.")
+    # The password check is a sign-in: the same per-account and per-address back-off, so a stolen
+    # session cannot be used to guess the admin's password here either. The try counts from here on.
+    attempt = limiter.begin_login(user.username, caller.ip, settings.login_free_failures, settings.login_ip_failures)
+    if attempt.wait:
+        raise fail(429, "rate_limited", "Too many wrong passwords. Wait before trying again.",
+                   retry_after=retry_after(attempt.wait))
     if user.password_hash is None:
         # Single sign-on only (1.6.0 PR 3): a current authenticator code, or a sign-in through the identity provider
         # that asked for the password again in the last 5 minutes.
-        _confirm_without_password(db, caller, body, two_factor)
+        _confirm_without_password(db, caller, body, two_factor, attempt)
     elif two_factor and not (body.code or "").strip():
+        attempt.not_counted()
         raise fail(400, "mfa_code_required", "Type the code your authenticator app shows now.")
     if user.password_hash is not None and not passwords.verify_password(user.password_hash, body.password or ""):
-        limiter.login_failed(user.username, caller.ip)
         audit.record(db, "secret_key.backup_failed", actor=user, ip=caller.ip, reason="wrong_password")
         db.commit()
         # 401 with its own code: the console tells it apart from an ended session.
         raise fail(401, "wrong_password", "That is not your password.")
     if user.password_hash is not None and two_factor and mfa.check_totp(db, user.id, body.code) is None:
-        limiter.login_failed(user.username, caller.ip)
         audit.record(db, "secret_key.backup_failed", actor=user, ip=caller.ip, reason="wrong_code")
         db.commit()
         raise fail(400, "mfa_code_invalid", "That code is not right.")
-    limiter.login_succeeded(user.username)
+    attempt.succeeded()
     try:
         contents = keybackup.current(settings)
     except crypto.SecretKeyError as e:

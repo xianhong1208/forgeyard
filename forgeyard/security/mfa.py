@@ -6,7 +6,7 @@
 - Recovery codes: 10 per set, 16 characters (about 79 random bits), shown once. Only their SHA-256 is stored, each works
   once (claimed the same way), and a new set voids the old one. They exist only while the account has a factor.
 - A sign-in with a factor is two steps: the password makes a login challenge (a random token for the browser, its
-  hash in the database, 5 minutes, 5 wrong codes), and the code turns the challenge into a session.
+  hash in the database, 5 minutes, 5 codes checked at most), and the code turns the challenge into a session.
 - Enrolling: the server makes the secret and hands the browser a sealed copy (encrypted and bound to the account,
   10 minutes) with it; the factor is saved only when the browser sends the sealed copy back with a correct code.
 """
@@ -192,13 +192,21 @@ def find_challenge(db: DbSession, token: Optional[str]) -> Optional[LoginChallen
     return row
 
 
-def wrong_code(db: DbSession, row: LoginChallenge) -> int:
-    """Count a wrong code against the challenge. Returns the tries left; at 0 the challenge is gone."""
-    db.execute(update(LoginChallenge).where(LoginChallenge.id == row.id)
-               .values(attempts=LoginChallenge.attempts + 1))
+def take_try(db: DbSession, row: LoginChallenge) -> bool:
+    """Count one code against the challenge before the code is checked (1.6.5). False when the challenge has no try
+    left or is gone: then the code must not be checked. The conditional UPDATE makes parallel requests take the tries
+    one at a time on SQLite and PostgreSQL, so no more than CHALLENGE_ATTEMPTS codes are ever checked."""
+    taken = db.execute(update(LoginChallenge).where(LoginChallenge.id == row.id,
+                                                    LoginChallenge.attempts < CHALLENGE_ATTEMPTS)
+                       .values(attempts=LoginChallenge.attempts + 1)).rowcount
     db.flush()
-    db.refresh(row)
-    left = max(0, CHALLENGE_ATTEMPTS - row.attempts)
+    return taken == 1
+
+
+def tries_left(db: DbSession, row: LoginChallenge) -> int:
+    """After a wrong code: the tries the challenge has left. At 0 it is removed (also when a parallel request did)."""
+    attempts = db.scalar(select(LoginChallenge.attempts).where(LoginChallenge.id == row.id))
+    left = 0 if attempts is None else max(0, CHALLENGE_ATTEMPTS - attempts)
     if left == 0:
         db.execute(delete(LoginChallenge).where(LoginChallenge.id == row.id))
         db.flush()

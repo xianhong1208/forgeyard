@@ -132,10 +132,10 @@ def _fresh_until(claims: dict) -> Optional[datetime]:
 def finish(body: FinishIn, request: Request, response: Response, db: DbSession = Depends(get_db)):
     settings = get_settings()
     ip = client_ip(request)
-    wait = limiter.attempt_wait(LIMIT_KIND, ip, settings.login_free_failures, settings.login_ip_failures)
-    if wait:
+    attempt = limiter.begin_attempt(LIMIT_KIND, ip, settings.login_free_failures, settings.login_ip_failures)
+    if attempt.wait:
         raise fail(429, "rate_limited", "Too many failed sign-ins. Wait before trying again.",
-                   retry_after=retry_after(wait))
+                   retry_after=retry_after(attempt.wait))
     response.delete_cookie(sso.BROWSER_COOKIE, path=sso.COOKIE_PATH, httponly=True, samesite="strict",
                            secure=cookie_secure(request))
     item = sso.pending.take(body.state)
@@ -155,6 +155,8 @@ def finish(body: FinishIn, request: Request, response: Response, db: DbSession =
         if p is None or p.id != item.provider_id or (p.issuer, p.client_id) != item.provider_key:
             raise _Refused(400, "sso_not_configured", "Single sign-on was turned off or changed. Start again.",
                            "provider_changed")
+        if not oidc.available():
+            attempt.not_counted()
         _need_library()
         try:
             meta = oidc.discover(p.issuer)
@@ -166,14 +168,14 @@ def finish(body: FinishIn, request: Request, response: Response, db: DbSession =
             raise _Refused(status, e.code, e.message, e.reason if e.code != "sso_token_invalid"
                            else f"token_invalid:{e.reason}", extra={"reason": e.reason}) from None
         # State, browser and ID token all held: the kinds of failure counted below are behind this address.
-        limiter.attempt_succeeded(LIMIT_KIND, ip)
+        attempt.succeeded()
         fresh = _fresh_until(claims)
         if item.purpose == "login":
             return _login(db, request, response, p, claims, fresh, item, ip)
         return _for_session(db, request, p, claims, fresh, item, ip)
     except _Refused as r:
-        if r.reason in ("state_invalid", "browser_mismatch") or r.reason.startswith("token_invalid"):
-            limiter.attempt_failed(LIMIT_KIND, ip)
+        if not (r.reason in ("state_invalid", "browser_mismatch") or r.reason.startswith("token_invalid")):
+            attempt.not_counted()  # only these count as failed tries
         db.rollback()
         audit.record(db, "auth.sso_login_failed", actor=r.user, ip=ip, reason=r.reason,
                      purpose=item.purpose if item else None)

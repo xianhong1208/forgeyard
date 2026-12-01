@@ -940,7 +940,9 @@ The gateway can also send requests to model APIs outside Forgeyard, local first.
   and sources, cloud providers, routes and prices, the cloud setting for keys, and people's and
   providers' budgets, and sees the audit log; `operator` runs workloads and deploys models; `user` can
   look, use deployed models through the playground and their own API keys, and see their own usage. The **owner** (the first account) is always an
-  admin and cannot be demoted, disabled or deleted, so nobody can lock administration out.
+  admin and cannot be demoted, disabled or deleted, and only the owner can get a set-password link for the owner or
+  change the owner's two-factor sign-in (1.6.5), so nobody can lock administration out. On the server host,
+  `forgeyard users password-link` and `users reset-mfa` are the owner's way back in.
 - **Passwords:** argon2id; at least 12 characters; common passwords (also with digits or
   symbols tacked on) and passwords containing the username are refused.
 - **New users** are created by an admin, who gets a **one-time link** (72 h) to send them; the

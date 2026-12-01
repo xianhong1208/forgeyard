@@ -9,6 +9,12 @@
   address. Never under one name for the whole server: then anyone's failures would make
   everybody wait.
 
+A try is counted as a failure the moment it starts (begin_login / begin_attempt), before the password, code or
+token is checked, and handed back when it turns out not to be one (Try.succeeded / Try.not_counted). So requests sent
+at the same moment cannot all pass the limit before any of them is counted (1.6.5): the check takes tens of
+milliseconds, and counting after it let 40 parallel guesses through where 5 were allowed. A try that is never settled
+(an error half-way) stays counted.
+
 A limited request gets 429 with Retry-After. It never ends the session: the UI treats 429
 as "wait", not as "signed out".
 """
@@ -67,11 +73,30 @@ class RateLimiter:
         return 0.0
 
     # ------------------------------------------------------------- sign-in
-    def login_wait(self, account: str, ip: str, free: int, ip_limit: int) -> float:
-        """Seconds the caller must wait before another sign-in try (0 = go ahead)."""
+    def begin_login(self, account: str, ip: str, free: int, ip_limit: int) -> "Try":
+        """Start a sign-in try for `account` (a password, a code, a password asked again). Try.wait > 0: refused,
+        nothing counted. Otherwise the try already counts as a failure of the account and of the address."""
+        return self._begin(self._accounts, account.lower(), ip, free, ip_limit)
+
+    # ------------------------------------------------------------- tries without an account
+    # `kind` names the door (sso, join, setup, link, register). The back-off is per (kind, client address), in its
+    # own table: a name typed at the password sign-in can never reach it. The per-address cap (ip_limit failures in
+    # 15 minutes, every door and password sign-in together) still holds, and a success does not clear that cap.
+    def begin_attempt(self, kind: str, ip: str, free: int, ip_limit: int) -> "Try":
+        return self._begin(self._attempts, (kind, ip), ip, free, ip_limit)
+
+    def _begin(self, table: dict, key, ip: str, free: int, ip_limit: int) -> "Try":
         now = self._clock()
         with self._lock:
-            return max(_backoff(self._accounts.get(account.lower()), free, now), self._ip_wait(ip, ip_limit, now))
+            wait = max(_backoff(table.get(key), free, now), self._ip_wait(ip, ip_limit, now))
+            if wait:
+                return Try(self, wait=wait)
+            rec = table.setdefault(key, _Failures())
+            before = rec.last
+            rec.count += 1
+            rec.last = now
+            self._ips.setdefault(ip, _Failures()).times.append(now)
+            return Try(self, table=table, key=key, rec=rec, ip=ip, at=now, before=before)
 
     def _ip_wait(self, ip: str, ip_limit: int, now: float) -> float:
         rec = self._ips.get(ip)
@@ -80,39 +105,46 @@ class RateLimiter:
         rec.times = [t for t in rec.times if now - t < IP_WINDOW]
         return max(0.0, rec.times[0] + IP_WINDOW - now) if len(rec.times) >= ip_limit else 0.0
 
-    def login_failed(self, account: str, ip: str) -> None:
-        now = self._clock()
+    def _settle(self, t: "Try", cleared: bool) -> None:
         with self._lock:
-            acc = self._accounts.setdefault(account.lower(), _Failures())
-            acc.count += 1
-            acc.last = now
-            self._ips.setdefault(ip, _Failures()).times.append(now)
+            times = self._ips.get(t.ip)
+            if times is not None and t.at in times.times:
+                times.times.remove(t.at)
+            if cleared:  # a right password, code or SSO finish: the earlier failures of the account / door go
+                if t.table.get(t.key) is t.rec:
+                    del t.table[t.key]
+                return
+            t.rec.count -= 1
+            if t.rec.last == t.at:
+                t.rec.last = t.before
+            if t.rec.count <= 0 and t.table.get(t.key) is t.rec:
+                del t.table[t.key]
 
-    def login_succeeded(self, account: str) -> None:
-        with self._lock:
-            self._accounts.pop(account.lower(), None)
 
-    # ------------------------------------------------------------- tries without an account
-    # `kind` names the door (sso, join, setup, link, register). The back-off is per (kind, client address), in its
-    # own table: a name typed at the password sign-in can never reach it. The per-address cap of login_wait
-    # (ip_limit failures in 15 minutes, every door and password sign-in together) still holds, and a success does
-    # not clear that cap.
-    def attempt_wait(self, kind: str, ip: str, free: int, ip_limit: int) -> float:
-        now = self._clock()
-        with self._lock:
-            return max(_backoff(self._attempts.get((kind, ip)), free, now), self._ip_wait(ip, ip_limit, now))
+class Try:
+    """One sign-in try, counted as a failure from begin_login / begin_attempt until settled otherwise. A wrong
+    password, code or token needs nothing more."""
 
-    def attempt_failed(self, kind: str, ip: str) -> None:
-        now = self._clock()
-        with self._lock:
-            rec = self._attempts.setdefault((kind, ip), _Failures())
-            rec.count += 1
-            rec.last = now
-            self._ips.setdefault(ip, _Failures()).times.append(now)
+    def __init__(self, limiter: RateLimiter, *, wait: float = 0.0, table=None, key=None, rec=None, ip: str = "",
+                 at: float = 0.0, before: float = 0.0):
+        self.wait = wait
+        self._limiter, self.table, self.key, self.rec, self.ip, self.at, self.before = \
+            limiter, table, key, rec, ip, at, before
+        self._open = wait == 0
 
-    def attempt_succeeded(self, kind: str, ip: str) -> None:
-        with self._lock:
-            self._attempts.pop((kind, ip), None)
+    def succeeded(self) -> None:
+        """It was right: this try is not a failure, and the earlier failures of the account (or of this door from
+        this address) are forgotten. The address's cap keeps its earlier failures."""
+        self._close(cleared=True)
+
+    def not_counted(self) -> None:
+        """It was neither right nor wrong (refused for another reason, or not checked): as if it never happened."""
+        self._close(cleared=False)
+
+    def _close(self, cleared: bool) -> None:
+        if self._open:
+            self._open = False
+            self._limiter._settle(self, cleared)
 
 
 def _backoff(rec: _Failures | None, free: int, now: float) -> float:
