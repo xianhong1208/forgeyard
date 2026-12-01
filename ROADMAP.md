@@ -355,6 +355,16 @@ accepted on are published in [docs/verified-hardware.md](docs/verified-hardware.
 became a long-term support line (#197, see [Support](#support)). Update the agents after the server: TLS, the
 guard's answer when its engine is not running, the NVIDIA device nodes and the replica address need a 1.4.5 agent.
 
+## Shipped: 1.4.6 (2026-12-02), security fixes from 1.6.5
+
+The first release of the 1.4 long-term support line: the fixes of 1.6.5 (#349, #350, #351) backported in #353.
+The server dials a replica only at its machine's connection address or inside `REPLICA_NETWORKS`; a URL model's
+SHA-256 comes only from a download the server asked for; sign-in limits hold for parallel requests; only the owner
+gets the owner's set-password link (and `forgeyard users password-link` on the server host); a stored provider key
+does not follow a new origin; the data folder is 0700 and the database 0600; no `/api/docs` and a
+Content-Security-Policy; hash-pinned agent packages and actions pinned by commit. A `v1.4.x` tag no longer moves
+Docker Hub's `latest`.
+
 ## Community and enterprise editions
 
 Forgeyard is open source under the Apache License 2.0, and this repository is its **community edition**.

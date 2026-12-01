@@ -6,7 +6,9 @@ version until 1.0.
 
 ## [Unreleased]
 
-Security fixes for the 1.4 long-term support line, backported from 1.6.5. No database change; agents need no update.
+## [1.4.6] — 2026-12-02
+
+Security fixes for the 1.4 long-term support line, backported from 1.6.5. No database change; agents need no update. A server whose agent publishes its replicas on an address other than the one it connects from (`FORGEYARD_BIND_ADDRESS`, NAT) needs `REPLICA_NETWORKS`: see the upgrade notes. This release does not move Docker Hub's `latest`, which stays on the newest release line.
 
 ### Security
 
