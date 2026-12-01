@@ -14,6 +14,8 @@
     python -m forgeyard check-apps [--json]        # what the 1.5.3 upgrade removes (apps, /x/ key access), read only
     python -m forgeyard users reset-mfa NAME       # lost authenticator and recovery codes: remove the account's
                                                    # two-factor sign-in and end its sessions (audited, actor cli)
+    python -m forgeyard users password-link NAME   # lost password (the owner too): print a one-time set-password
+                                                   # link (audited, actor cli)
     python -m forgeyard agent inventory [--json] [--raw]                           # what it detects
     python -m forgeyard agent runtimes [--workload-user nobody]                     # what it can run
 """
@@ -578,11 +580,18 @@ def _secrets_cmd(args) -> int:
 
 
 def _users_cmd(args) -> int:
-    """`users reset-mfa NAME`: the break-glass for someone (the owner too) who lost both the authenticator and the
+    """`users reset-mfa NAME` and `users password-link NAME`, from the server host.
+
+    `reset-mfa`: the break-glass for someone (the owner too) who lost both the authenticator and the
     recovery codes, when no other admin can reset it in the console. Removes the account's authenticators, recovery
     codes and half-done sign-ins, ends its sessions and records `user.mfa_reset` with the actor `cli`. Shell access to
     the server host is what it trusts. It works with the server running (the same DATA_DIR / DATABASE_URL), needs no
-    secret key, and touches nothing else: the person signs in with their password and adds an authenticator again."""
+    secret key, and touches nothing else: the person signs in with their password and adds an authenticator again.
+
+    `password-link` (1.6.5): the way back in for someone, the owner too, who lost the password, when no admin can
+    help in the console (nobody but the owner can get the owner's link there). Prints a one-time link like the
+    console's (24 hours; using it sets the password and ends every session of the account) and records
+    `user.password_link_issued` with the actor `cli`. The same trust and conditions as `reset-mfa`."""
     import sqlalchemy as sa
 
     from forgeyard import audit
@@ -591,14 +600,16 @@ def _users_cmd(args) -> int:
     from forgeyard.security import mfa, sessions
 
     log = logging.getLogger("forgeyard")
-    if args.users_command != "reset-mfa":
-        log.error("Usage: python -m forgeyard users reset-mfa USERNAME")
+    if args.users_command not in ("reset-mfa", "password-link"):
+        log.error("Usage: python -m forgeyard users {reset-mfa,password-link} USERNAME")
         return 2
     url = sa.engine.make_url(get_settings().db_url)
     if url.get_backend_name() == "sqlite" and not Path(url.database or "").is_file():
         log.error("There is no Forgeyard database at %s. Run this on the server host, with its DATA_DIR (or "
                   "DATABASE_URL).", url.database)
         return 2
+    if args.users_command == "password-link":
+        return _password_link(args.username.strip().lower())
     if not sa.inspect(get_engine()).has_table("mfa_factors"):
         log.error("This database has no two-factor sign-in yet (it was last used by a server older than 1.6.0).")
         return 2
@@ -621,6 +632,38 @@ def _users_cmd(args) -> int:
         db.close()
     log.info("Removed %d authenticator(s) and the recovery codes of %s, and ended %d session(s). They sign in with "
              "their password and can add an authenticator again in My account.", removed, name, ended)
+    return 0
+
+
+def _password_link(name: str) -> int:
+    import sqlalchemy as sa
+
+    from forgeyard import audit
+    from forgeyard.api import links
+    from forgeyard.config import get_settings
+    from forgeyard.db import User, new_session
+
+    log = logging.getLogger("forgeyard")
+    settings = get_settings()
+    db = new_session()
+    try:
+        user = db.scalar(sa.select(User).where(User.username == name))
+        if user is None:
+            log.error("No account named %r.", name)
+            return 2
+        if user.status == "pending":
+            log.error("%s is waiting for approval. Approve the account first.", user.username)
+            return 2
+        token = links.issue(db, user, links.RESET_TTL)
+        audit.record(db, "user.password_link_issued", actor_name="cli", target=user.username)
+        db.commit()
+    finally:
+        db.close()
+    base = settings.public_url.rstrip("/") or f"{'http' if settings.tls == 'off' else 'https'}://localhost:{settings.port}"
+    print(links.url(base, token))
+    log.info("A one-time link for %s, good for %d hours: open it in a browser that reaches Forgeyard (change the "
+             "address if this one is not how you reach it). Setting a password with it ends the account's sessions.",
+             name, int(links.RESET_TTL.total_seconds() // 3600))
     return 0
 
 
@@ -672,6 +715,9 @@ def build_parser() -> argparse.ArgumentParser:
     rmfa = usr_sub.add_parser("reset-mfa", help="remove an account's two-factor sign-in (authenticators and recovery "
                                                 "codes) and end its sessions, for someone who lost both; audited")
     rmfa.add_argument("username")
+    plink = usr_sub.add_parser("password-link", help="print a one-time set-password link for an account (the owner "
+                                                     "too), for someone who lost the password; audited")
+    plink.add_argument("username")
 
     sec = sub.add_parser("secrets", help="manage the key that encrypts stored secrets")
     sec_sub = sec.add_subparsers(dest="secrets_command")

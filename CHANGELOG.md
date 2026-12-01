@@ -6,6 +6,32 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Security
+
+- **The sign-in back-off and the two-factor try limit now hold for requests sent at the same moment.** A try used
+  to be counted only after its password, code or token had been checked, so requests that arrived together could
+  get more checks than the limit allows. Now every try counts from the moment it starts, and is
+  handed back only when it was not a failure (a right password, a refusal for another reason). This covers password
+  sign-in, the two-factor code step, the password or code asked again before a change in My account and before the
+  secret-key backup, and the doors without an account (the setup token, an agent's join token, a set-password link,
+  self-registration and the single sign-on finish), on SQLite and PostgreSQL alike. A two-factor sign-in now takes
+  one of its 5 tries before the code is checked, so parallel wrong codes no longer answer 500, and a sixth code is
+  never checked. Limits are unchanged: 5 free failures per account (`LOGIN_FREE_FAILURES`), 30 per address in 15
+  minutes (`LOGIN_IP_FAILURES`). Requests over the limit get 429 as before. The secret-key backup now answers a
+  passphrase problem (422) before it looks at the back-off.
+- **Only the owner can get a set-password link for the owner.** Every other change to the owner (role, status,
+  deletion, two-factor reset) was already refused to other admins; the password link was not, and using it sets
+  the password and ends the owner's sessions. `POST /api/users/{id}/password-link` for the owner, by anyone but the
+  owner, now answers 409 `owner_protected`, and **Users** no longer offers that button on the owner's row to other
+  admins. An owner who lost the password gets a link on the server host with the new command
+  `forgeyard users password-link NAME` (any account; audited as `user.password_link_issued` by `cli`), next to
+  `users reset-mfa`.
+
+### Upgrade notes
+
+- No migration and no new setting. Agents are not affected and need no update.
+- A script that asked for the owner's set-password link as another admin now gets 409 `owner_protected`.
+
 ## [1.6.4] — 2026-12-01
 
 Notifications and alerts (#191), in the community edition. Admins add channels on the new **Notifications** page:

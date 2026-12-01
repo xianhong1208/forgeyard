@@ -42,7 +42,9 @@ face the internet on its own; put it behind a VPN or a reverse proxy you trust (
   it up, keep it private, and never commit it.
 - **A shell on the server host is trusted like the data directory.** `forgeyard users reset-mfa NAME` run there
   removes any account's two-factor sign-in, the owner's included (audited as `user.mfa_reset` by `cli`): it is the
-  way back in for an owner who lost both the phone and the recovery codes.
+  way back in for an owner who lost both the phone and the recovery codes. `forgeyard users password-link NAME`
+  prints a set-password link for any account, the owner's included (audited as `user.password_link_issued` by
+  `cli`), for an owner who lost the password: in the console, only the owner gets the owner's link.
 
 ## What a report can expect us to treat as a vulnerability
 

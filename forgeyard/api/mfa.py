@@ -59,24 +59,24 @@ def reauth(db: DbSession, caller: Caller, body: ReauthIn) -> str:
     again through the identity provider just now; else an error (and the try counts like a sign-in)."""
     settings = get_settings()
     user = caller.user
-    wait = limiter.login_wait(user.username, caller.ip, settings.login_free_failures, settings.login_ip_failures)
-    if wait:
-        raise fail(429, "rate_limited", "Too many wrong tries. Wait before trying again.", retry_after=retry_after(wait))
+    attempt = limiter.begin_login(user.username, caller.ip, settings.login_free_failures, settings.login_ip_failures)
+    if attempt.wait:
+        raise fail(429, "rate_limited", "Too many wrong tries. Wait before trying again.",
+                   retry_after=retry_after(attempt.wait))
+    if not (body.code or body.password):  # nothing typed: nothing to count
+        attempt.not_counted()
+        if fresh_sso(caller):
+            return "sso"
+        raise fail(400, "reauth_required", "Type your password, or a current code from your authenticator app.")
     if body.code:
         if mfa.check_totp(db, user.id, body.code):
-            limiter.login_succeeded(user.username)
+            attempt.succeeded()
             return "code"
-        limiter.login_failed(user.username, caller.ip)
-        raise fail(400, "mfa_code_invalid", "That code is not right.")
-    if body.password:
-        if passwords.verify_password(user.password_hash, body.password):
-            limiter.login_succeeded(user.username)
-            return "password"
-        limiter.login_failed(user.username, caller.ip)
-        raise fail(400, "wrong_password", "The password is not right.")
-    if fresh_sso(caller):
-        return "sso"
-    raise fail(400, "reauth_required", "Type your password, or a current code from your authenticator app.")
+        raise fail(400, "mfa_code_invalid", "That code is not right.")  # the try stays counted
+    if passwords.verify_password(user.password_hash, body.password):
+        attempt.succeeded()
+        return "password"
+    raise fail(400, "wrong_password", "The password is not right.")  # the try stays counted
 
 
 def _status(db: DbSession, user_id: int) -> dict:

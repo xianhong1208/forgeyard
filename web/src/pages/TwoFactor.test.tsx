@@ -231,6 +231,25 @@ describe("admins", () => {
     expect(fetch.mock.calls.filter(([u, i]) => u === "/api/users/2/mfa-reset" && i?.method === "POST")).toHaveLength(1);
   });
 
+  it("FY-WEB-1167 Users offers the owner's password link only to the owner (1.6.5)", async () => {
+    server((url) => (url === "/api/users" ? { status: 200, body: { users: USERS } } : undefined),
+      { ...OWNER, id: 2, username: "erin", is_owner: false, has_mfa: true });
+    mount("/users");
+    const table = await screen.findByRole("table");
+    await within(table).findByText("dana");
+    const row = (name: string) => within(table).getByText(name, { selector: ".mono" }).closest("tr") as HTMLElement;
+    expect(within(row("owner")).queryByRole("button", { name: "Password link" })).toBeNull();
+    expect(within(row("erin")).getByRole("button", { name: "Password link" })).toBeTruthy();
+    expect(within(row("dana")).getByRole("button", { name: "Password link" })).toBeTruthy();
+    cleanup();
+    server((url) => (url === "/api/users" ? { status: 200, body: { users: USERS } } : undefined), { ...OWNER, has_mfa: true });
+    mount("/users");
+    const t2 = await screen.findByRole("table");
+    await within(t2).findByText("dana");
+    const row2 = (name: string) => within(t2).getByText(name, { selector: ".mono" }).closest("tr") as HTMLElement;
+    expect(within(row2("owner")).getByRole("button", { name: "Password link" })).toBeTruthy();
+  });
+
   it("FY-WEB-1007 the secret-key backup asks for a code when the admin has two-factor, and sends it", async () => {
     const fetch = server((url) => {
       if (url === "/api/secret-key") return { status: 200, body: { kid: "ab12cd34", source: "file", includes_ca: false, tls_mode: "off", has_password: true, has_mfa: true, passphrase_min: 12, backed_up: null } };
