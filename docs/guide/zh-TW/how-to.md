@@ -1663,7 +1663,7 @@ Forgeyard 把每個內建推論引擎釘選在一個版本（vLLM 0.32.0、llama
 
 進度會顯示在目錄裡模型那一列的下方、模型的頁面上，以及每台機器的頁面上，文字和進度條與部署的下載相同。目錄只在下載進行中，或失敗後一天內列出它；模型的頁面會保留每台機器最近的一次下載。下載完成的那一行只寫模型什麼時候、怎麼來的（*9 天前下載完成，經由伺服器*）。推論引擎的映像檔在不在機器上，不寫在這一行：它之後可能被移除或換掉，所以推論引擎頁面和部署頁面會顯示它現在的狀態。**取消** 會立刻停止那台機器上的下載；已經在磁碟上的部分會保留，再按一次 **下載到…** 就從那裡繼續。如果機器下線，下載會等 agent 回來後繼續。下載完成後，機器的 **快取中的模型** 會列出這個模型，部署這個模型時排程也會優先選這台機器。
 
-每次要求和取消都會記入稽核紀錄（`model.download_requested`、`model.download_cancelled`）。從 URL 下載的單一 GGUF 檔沒有公布的 checksum：第一次完整下載後會記下它的 SHA-256，之後每次下載都必須相符（`model.checksum_recorded`）。API 見[參考資料](reference.md#download-a-model-ahead-through-the-api)。
+每次要求和取消都會記入稽核紀錄（`model.download_requested`、`model.download_cancelled`）。從 URL 下載的單一 GGUF 檔沒有公布的 checksum：由伺服器要求下載的機器（模型的副本放在那裡，或 **Download to…**）第一次完整下載後，會記下它的 SHA-256，之後每次下載都必須相符（`model.checksum_recorded`）。API 見[參考資料](reference.md#download-a-model-ahead-through-the-api)。
 
 自己連不到 Hugging Face 或 GitHub 的機器，會經由伺服器取得檔案：請看下一節，以及[讓沒有網路的機器執行模型](#run-a-machine-without-internet-access)。
 

@@ -464,6 +464,30 @@ The warning does not appear when every port of a range of up to 64 ports is forw
 Then restart the agent. If the server does reach the machine at that address in a way Forgeyard cannot see (a
 proxy on the server's host, say), snooze the warning.
 
+## The server refuses the address a machine reported
+
+**You see:** *The gateway does not dial gpu-02's replicas* under **Get started → Setup health** and on the
+machine's page, and its deployments answer 503 with *the server does not dial the address its machine reported*.
+
+**Why:** from 1.6.5 the server decides where the gateway sends a replica's requests, instead of taking the address
+the agent reports as it comes. It dials a replica only on an IP address that is either the address the machine
+connects to the server from (as the server sees it, through `TRUSTED_PROXIES`) or inside `REPLICA_NETWORKS`, and
+only on a port inside the port range the agent announced. An agent publishes its replicas on its own end of the
+connection, so this holds without any setting for a machine on the LAN, for one on the server's own host, and for
+one behind the guide's [SSH tunnel](how-to.md#run-a-machine-without-internet-access) (it connects from the
+server's host's `127.0.0.1`, where its ports are forwarded). It does not hold for an agent with
+`FORGEYARD_BIND_ADDRESS` set to another address, or one behind NAT.
+
+**Do:**
+
+- If the address in the finding is right (the machine's LAN or VPN address that the server can reach), add it or its
+  network to `REPLICA_NETWORKS` in the server's `.env`, for example `REPLICA_NETWORKS=10.8.0.0/24`, and restart the
+  server. The agents reconnect, and their replicas are checked again.
+- If a reverse proxy in front of the server makes every machine connect from the proxy's address, set
+  `TRUSTED_PROXIES` to the proxy's address ([how](how-to.md#use-your-own-certificate-or-a-reverse-proxy)).
+- If you did not expect that address, check what runs on that machine before anything else: a changed agent can
+  report any address.
+
 ## New processes on a machine cannot open its GPUs
 
 **You see:** an error under **Get started → Setup health** and on the machine's page: *New processes on gpu-01 cannot

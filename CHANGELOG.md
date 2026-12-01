@@ -6,6 +6,36 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Security
+
+- **The server decides where the gateway sends a replica's requests.** Until now the gateway dialled whatever
+  address and port a machine's agent reported for a replica, so a machine whose agent was changed could make the
+  server send requests to other hosts, including the server's own loopback ports, and pass the answers back through
+  `/v1`. The server now dials a replica only on an IP address that is the address its machine connects from (as
+  the server sees it, through `TRUSTED_PROXIES`) or inside the new setting `REPLICA_NETWORKS`, and only on a port
+  inside the range the agent announced. The URL is built from the address and the port, so nothing in a report can
+  become a path, a query or user info. A refused report keeps no address: the server logs it once, the deployment
+  says so, and **Setup health** shows the error `replica-address-refused` with what to do. Stored ports are checked
+  again at each agent's next connection.
+- **A URL model's SHA-256 is recorded only from a download the server asked for.** The first SHA-256 any machine
+  listed in its cache report used to become the value every later copy of a URL model is checked against,
+  including copies other machines get from a machine's cache through the server. Now only a machine the server
+  asked to download that model (a replica of it placed there, or a **Download to…**) sets it. Hugging Face models
+  are not affected: their checksums come from Hugging Face.
+
+### Upgrade notes
+
+- **Agents need no update**: every agent since 1.4.0 publishes its replicas on its own end of its connection to the
+  server, which passes the new check on the LAN, on the server's own host, and behind an SSH tunnel that ends on
+  the server's host (as in the guide). Two set-ups need a setting on the server, or their replicas get no requests
+  after the upgrade: an agent started with `FORGEYARD_BIND_ADDRESS` set to another address than the one it
+  connects from, and an agent behind NAT. Add that address or its network to `REPLICA_NETWORKS`. A server behind a
+  reverse proxy needs `TRUSTED_PROXIES` set to the proxy's address, as the guide already says; without it every
+  machine seems to connect from the proxy. **Setup health** names any machine affected.
+- The agent address on a machine's page is now the machine's own when it connects through a trusted proxy, not the proxy's.
+- A URL model whose SHA-256 is already recorded keeps it. To record it again from a machine you trust, remove the
+  model from the catalog and add it again, then download it to that machine.
+
 ## [1.6.4] — 2026-12-01
 
 Notifications and alerts (#191), in the community edition. Admins add channels on the new **Notifications** page:
