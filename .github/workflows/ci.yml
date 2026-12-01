@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, lts-1.4]
   pull_request:
-    branches: [main, dev]
+    branches: [main, dev, lts-1.4]
 
 # Python comes from actions/setup-python and uv from PyPI: anonymous downloads of
 # python-build-standalone and of the uv binary from GitHub releases kept failing with 504.

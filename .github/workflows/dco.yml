@@ -5,7 +5,7 @@ name: DCO
 # Commits by bots (author name ending in "[bot]") are not checked.
 on:
   pull_request:
-    branches: [main, dev]
+    branches: [main, dev, lts-1.4]
 
 permissions:
   contents: read

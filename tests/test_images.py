@@ -247,8 +247,15 @@ def test_fy_pub_001_tags_and_when_to_push():
     only for its own tag with the secrets and the namespace set; otherwise it says why and builds
     without pushing. A tag that is not v<version> is an error."""
     plan = _plan_module()
-    assert plan.image_tags("1.2.0") == ["1.2.0", "1.2", "latest"]
+    # 1.4.6: this branch is the 1.4 long-term support line, whose releases never move `latest`.
+    assert plan.LTS is True
+    assert plan.image_tags("1.4.6") == ["1.4.6", "1.4"]
     assert plan.image_tags("1.3.0rc1") == ["1.3.0rc1"]
+    lts = plan.plan("1.4.6", "forgeyard", "tag", "v1.4.6", True)
+    assert not any(t.endswith((":latest", ":latest-cuda"))
+                   for k in ("agent_tags", "server_tags", "vision_tags", "vision_cuda_tags") for t in lts[k].split(","))
+    plan.LTS = False   # what the same script does on dev
+    assert plan.image_tags("1.2.0") == ["1.2.0", "1.2", "latest"]
     full = plan.plan("1.2.0", "forgeyard", "tag", "v1.2.0", True)
     assert full["push"] == "true" and full["reason"] == ""
     assert full["agent_tags"] == ("docker.io/forgeyard/forgeyard-agent:1.2.0,docker.io/forgeyard/forgeyard-agent:1.2,"

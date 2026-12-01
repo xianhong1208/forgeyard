@@ -1,7 +1,7 @@
 name: Publish images
 
 # The server (forgeyard) and agent (forgeyard-agent) images, for linux/amd64 and linux/arm64, pushed
-# to Docker Hub when a release tag vX.Y.Z is pushed, tagged X.Y.Z, X.Y and latest (a pre-release only
+# to Docker Hub when a release tag vX.Y.Z is pushed, tagged X.Y.Z, X.Y and latest (on the 1.4 LTS branch not latest: scripts/publish_plan.py; a pre-release only
 # X.Y.Z), with provenance and an SBOM. The amd64 images are then pulled back by digest and smoke-tested.
 #
 # Pushing needs the repository secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN and the namespace in

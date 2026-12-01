@@ -32,12 +32,18 @@ class PlanError(ValueError):
     pass
 
 
+# 1.4.6: this is the 1.4 long-term support branch. Its releases are never the newest Forgeyard, so they never move
+# `latest` (which would take a server that pulls `latest` back from a newer version to 1.4).
+LTS = True
+
+
 def image_tags(version: str) -> list[str]:
-    """X.Y.Z, X.Y and latest for a release; only the exact version for a pre-release (1.3.0rc1)."""
+    """X.Y.Z, X.Y and latest for a release (X.Y.Z and X.Y on a long-term support branch); only the exact version for
+    a pre-release (1.3.0rc1)."""
     m = _RELEASE.match(version)
     if not m:
         return [version]
-    return [version, f"{m.group(1)}.{m.group(2)}", "latest"]
+    return [version, f"{m.group(1)}.{m.group(2)}", *(() if LTS else ("latest",))]
 
 
 def plan(version: str, namespace: str, ref_type: str, ref_name: str, have_secrets: bool) -> dict[str, str]:
@@ -68,7 +74,7 @@ def plan(version: str, namespace: str, ref_type: str, ref_name: str, have_secret
         "agent_tags": ",".join(f"{agent}:{t}" for t in tags),
         "server_tags": ",".join(f"{server}:{t}" for t in tags),
         # The workload templates' vision server (1.3): the CPU build under the same tags, the CUDA build
-        # with -cuda after each (latest-cuda).
+        # with -cuda after each (latest-cuda, not on a long-term support branch).
         "vision_repository": vision,
         "vision_tags": ",".join(f"{vision}:{t}" for t in tags),
         "vision_cuda_tags": ",".join(f"{vision}:{t}-cuda" for t in tags),
