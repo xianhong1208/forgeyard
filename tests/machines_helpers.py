@@ -16,9 +16,14 @@ def new_token(admin) -> dict:
     return r.json()
 
 
+AGENT_PEER = ("127.0.0.1", 50000)
+
+
 def agent_client(app_client, host: str = "localhost") -> TestClient:
-    """A client like the agent: no cookies, no X-Forgeyard header."""
-    return TestClient(app_client.app, base_url=f"http://{host}")
+    """A client like the agent: no cookies, no X-Forgeyard header. It connects from 127.0.0.1 (an agent on the
+    server's own host), the address the tests' replicas are published on (1.4.6: the server dials a replica only
+    on its machine's own address, machines/replica_address.py)."""
+    return TestClient(app_client.app, base_url=f"http://{host}", client=AGENT_PEER)
 
 
 def join(app_client, token: str, name: str = "gpu-box", **extra):

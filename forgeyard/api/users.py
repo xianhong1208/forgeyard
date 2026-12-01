@@ -111,6 +111,10 @@ def delete_user(user_id: int, caller: Caller = Depends(require_admin), db: DbSes
 def reset_link(user_id: int, request: Request, caller: Caller = Depends(require_admin),
                db: DbSession = Depends(get_db)):
     user = _get(db, user_id)
+    if user.is_owner and user.id != caller.user.id:
+        # A link sets the password and ends every session: from another admin, that would take the owner's account,
+        # which no other change here allows (1.4.6). The owner's way back in is `forgeyard users password-link`.
+        raise fail(409, "owner_protected", "Only the owner can get a set-password link for the owner.")
     if user.status == "pending":
         raise fail(409, "pending", "Approve the account first.")
     token = links.issue(db, user, links.RESET_TTL)

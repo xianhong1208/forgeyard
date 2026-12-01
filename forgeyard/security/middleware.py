@@ -9,7 +9,7 @@
    the browser sends Origin or Referer, it must be our own origin.
 3. A per-IP request budget for /api (429, never a sign-out).
 4. Security headers on every answer; Strict-Transport-Security only with your own certificate
-   (see hsts()).
+   (see hsts()); a Content-Security-Policy on everything but the gateway (1.4.6, CSP below).
 
 The gateway (`/v1/*`, M4, and the passthrough `/x/*`, 1.3) gets only the host check: it takes API keys,
 never cookies, so a cross-site page cannot use a browser's credentials there.
@@ -33,6 +33,13 @@ from forgeyard.security.ratelimit import limiter, retry_after
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 HSTS_VALUE = b"max-age=31536000"
+# 1.4.6: the console runs only its own bundled code. Scripts, styles, fonts and requests: this origin only.
+# Images and media also from data: and blob: (the Playground shows the images and audio a person picks or a model
+# made, as data: and blob: URLs); never another site's (an image given by address is fetched by the gateway, not
+# shown). Fonts also from data: (the build inlines the small font files into its CSS). No plugins, no <base>, no
+# framing (as X-Frame-Options), forms post only here.
+CSP = ("default-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; "
+       "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'").encode()
 
 
 def hsts() -> bool:
@@ -138,6 +145,8 @@ class GuardMiddleware:
                  (b"x-frame-options", b"DENY")]
         if is_api or is_gateway(path):
             extra.append((b"cache-control", b"no-store"))
+        if not is_gateway(path):
+            extra.append((b"content-security-policy", CSP))
         if scope.get("scheme") == "https" and hsts():
             extra.append((b"strict-transport-security", HSTS_VALUE))
 

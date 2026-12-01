@@ -204,6 +204,9 @@ def apply_hello(db: DbSession, node: Node, hello: HelloIn, ip: Optional[str]) ->
     node.last_heartbeat_at = now
     node.status = "online"
     apply_inventory(db, node, hello.inventory)
+    from forgeyard.machines import replica_address
+
+    replica_address.recheck(db, node)  # 1.4.6: what the gateway may dial depends on this connection
 
 
 def apply_heartbeat(db: DbSession, node: Node, metrics: list[MetricIn], ip: Optional[str]) -> None:

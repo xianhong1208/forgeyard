@@ -642,6 +642,33 @@ def machine_loopback_address(ctx: Context) -> Iterator[Finding]:
 
 
 @check
+def replica_address_refused(ctx: Context) -> Iterator[Finding]:
+    """1.4.6: the server refused the address a machine's agent reported for a replica (machines/replica_address.py),
+    so the gateway does not send it requests. Honest agents report the address they connect from; one that
+    publishes on another address needs that address in REPLICA_NETWORKS."""
+    from forgeyard.machines import replica_address
+
+    found: dict[int, list] = {}
+    for r in ctx.db.scalars(select(Replica).where(Replica.node_id.is_not(None))).all():
+        port = replica_address.refused(r.ports)
+        if port is not None:
+            found.setdefault(r.node_id, []).append(port)
+    for n in ctx.nodes:
+        ports = found.get(n.id)
+        if not ports:
+            continue
+        p = ports[0]
+        yield Finding("replica-address-refused", "error", f"The gateway does not dial {n.name}'s replicas",
+                      f"{n.name}'s agent reported {_plural(len(ports), 'replica')} on {p['reported']} port "
+                      f"{p.get('host_port')}, and the server refused it: {p['refused']}. An agent publishes its "
+                      "replicas on the address it connects to the server from, unless FORGEYARD_BIND_ADDRESS names "
+                      "another. If that address is right, add it (or its network) to REPLICA_NETWORKS in the "
+                      "server's settings and restart the server. If it is not, check what runs on that machine.",
+                      "/guide/en/troubleshooting#the-server-refuses-the-address-a-machine-reported",
+                      "What to do", scope=f"machine:{n.id}", pages=("machines",))
+
+
+@check
 def offline_with_replicas(ctx: Context) -> Iterator[Finding]:
     """V25: a machine that has been offline for a while still holds replicas."""
     from forgeyard.workloads import placement

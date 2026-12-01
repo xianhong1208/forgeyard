@@ -106,18 +106,20 @@ def state(request: Request, db: DbSession = Depends(get_db)):
 @router.post("/setup")
 def setup(body: SetupIn, request: Request, response: Response, db: DbSession = Depends(get_db)):
     ip = client_ip(request)
-    wait = limiter.login_wait("__setup__", ip, get_settings().login_free_failures, get_settings().login_ip_failures)
-    if wait:
-        raise fail(429, "rate_limited", "Too many tries. Wait a moment.", retry_after=retry_after(wait))
+    # 1.4.6: each try is counted before the token is checked, and handed back when it was not a wrong token.
+    attempt = limiter.begin_login("__setup__", ip, get_settings().login_free_failures, get_settings().login_ip_failures)
+    if attempt.wait:
+        raise fail(429, "rate_limited", "Too many tries. Wait a moment.", retry_after=retry_after(attempt.wait))
     with _setup_lock:
         if has_users(db):
+            attempt.not_counted()
             raise fail(409, "already_set_up", "Forgeyard already has an owner. Sign in instead.")
         if not secrets_store.setup_token_matches(body.setup_token):
-            limiter.login_failed("__setup__", ip)
             audit.record(db, "setup.token_rejected", ip=ip)
             db.commit()
             raise fail(403, "bad_setup_token",
                        "That setup token is not right. It is printed in the server log at startup.")
+        attempt.not_counted()
         username = normalise_username(body.username)
         _check_password(body.password, username)
         owner = User(username=username, email=body.email or None, role="admin", status="active", is_owner=True,
@@ -136,21 +138,23 @@ def login(body: LoginIn, request: Request, response: Response, db: DbSession = D
     settings = get_settings()
     ip = client_ip(request)
     name = body.username.strip().lower()
-    wait = limiter.login_wait(name, ip, settings.login_free_failures, settings.login_ip_failures)
-    if wait:
+    # 1.4.6: each try is counted before the password is checked, and handed back when it was not a wrong password.
+    attempt = limiter.begin_login(name, ip, settings.login_free_failures, settings.login_ip_failures)
+    if attempt.wait:
         raise fail(429, "rate_limited", "Too many failed sign-ins. Wait before trying again.",
-                   retry_after=retry_after(wait))
+                   retry_after=retry_after(attempt.wait))
     user = db.scalar(select(User).where(User.username == name))
     if not passwords.verify_password(user.password_hash if user else None, body.password):
-        limiter.login_failed(name, ip)
         audit.record(db, "auth.login_failed", actor_name=name[:64], ip=ip)
         db.commit()
         raise fail(401, "invalid_credentials", "Wrong username or password.")
+    if user.status != "active":
+        attempt.not_counted()
     if user.status == "pending":
         raise fail(403, "pending_approval", "Your account is waiting for an admin to approve it.")
     if user.status != "active":
         raise fail(403, "account_disabled", "This account is disabled. Ask an admin.")
-    limiter.login_succeeded(name)
+    attempt.succeeded()
     if passwords.needs_rehash(user.password_hash):
         user.password_hash = passwords.hash_password(body.password)
     _start_session(request, response, db, user)
@@ -187,12 +191,12 @@ def register(body: RegisterIn, request: Request, db: DbSession = Depends(get_db)
     username = normalise_username(body.username)
     _check_password(body.password, username)
     ip = client_ip(request)
-    wait = limiter.login_wait("__register__", ip, get_settings().login_free_failures, get_settings().login_ip_failures)
-    if wait:
-        raise fail(429, "rate_limited", "Too many tries. Wait a moment.", retry_after=retry_after(wait))
+    attempt = limiter.begin_login("__register__", ip, get_settings().login_free_failures, get_settings().login_ip_failures)
+    if attempt.wait:
+        raise fail(429, "rate_limited", "Too many tries. Wait a moment.", retry_after=retry_after(attempt.wait))
     if db.scalar(select(User).where(User.username == username)):
-        limiter.login_failed("__register__", ip)
         raise fail(409, "username_taken", "That username is taken.")
+    attempt.not_counted()
     user = User(username=username, email=body.email or None, role="user", status="pending",
                 password_hash=passwords.hash_password(body.password))
     db.add(user)
@@ -263,13 +267,13 @@ def check_link(body: LinkCheckIn, db: DbSession = Depends(get_db)):
 @router.post("/password-link")
 def use_link(body: LinkUseIn, request: Request, db: DbSession = Depends(get_db)):
     ip = client_ip(request)
-    wait = limiter.login_wait("__link__", ip, get_settings().login_free_failures, get_settings().login_ip_failures)
-    if wait:
-        raise fail(429, "rate_limited", "Too many tries. Wait a moment.", retry_after=retry_after(wait))
+    attempt = limiter.begin_login("__link__", ip, get_settings().login_free_failures, get_settings().login_ip_failures)
+    if attempt.wait:
+        raise fail(429, "rate_limited", "Too many tries. Wait a moment.", retry_after=retry_after(attempt.wait))
     link = links.find(db, body.token)
     if link is None:
-        limiter.login_failed("__link__", ip)
         raise fail(404, "link_invalid", "This link has expired or was already used. Ask an admin for a new one.")
+    attempt.not_counted()
     user = db.get(User, link.user_id)
     _check_password(body.password, user.username)
     user.password_hash = passwords.hash_password(body.password)

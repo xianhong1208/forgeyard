@@ -150,7 +150,9 @@ be taken off the list (stop its workload first), and every change is audited wit
   ranges). CPU is then not capped, only counted for placement. Containers get `--cpus` and
   `--memory`.
 - **Ports.** Container ports are published on one address: the agent's own address towards the
-  server (`--bind-address` to change it).
+  server (`--bind-address` to change it). The server dials a replica only on its machine's own connection address
+  (or one inside `REPLICA_NETWORKS`) and on a port of the range the agent announced (1.4.6,
+  `forgeyard/machines/replica_address.py`): the agent reports the address, the server decides.
 - Anyone who can create a workload can run code on the machines. That is why only admins and
   operators can.
 

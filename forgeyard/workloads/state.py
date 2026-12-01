@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from forgeyard import __version__
 from forgeyard.db import Deployment, Node, Replica, Workload, WorkloadEvent, as_utc, utcnow
+from forgeyard.machines import replica_address
 from forgeyard.machines.messages import StatusIn
 from forgeyard.machines.protocol import (FEATURE_IMAGE_IDS, FEATURE_MODELS, FEATURE_PREFETCH, FEATURE_REPLICA_GUARD,
                                          FEATURE_REPLICA_KEYS, PROTOCOL_VERSION)
@@ -192,7 +193,8 @@ def apply_status(db: DbSession, node: Node, msg: StatusIn) -> bool:
         r.restarts = st.restarts
         r.pid = st.pid
         r.container = st.container
-        r.ports = [p.model_dump() for p in st.ports]
+        # 1.4.6: the server decides which reported addresses the gateway dials (machines/replica_address.py).
+        r.ports = replica_address.decide(node, [p.model_dump() for p in st.ports], r.ports)
         r.started_at = _ts(st.started_at) or r.started_at
         r.finished_at = _ts(st.finished_at) if state in ENDED_STATES or state == "backoff" else None
         if st.log_tail is not None:

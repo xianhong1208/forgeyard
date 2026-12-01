@@ -116,8 +116,10 @@ async def lifespan(_app: FastAPI):
 
 
 def create_app() -> FastAPI:
+    # 1.4.6: no Swagger UI page (/api/docs). It loaded its script from a CDN onto the console's origin, where it ran
+    # with the signed-in admin's session; nothing linked to it. The schema stays at /api/openapi.json.
     app = FastAPI(title="Forgeyard", version=__version__, lifespan=lifespan,
-                  docs_url="/api/docs", redoc_url=None, openapi_url="/api/openapi.json")
+                  docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
     app.add_middleware(GuardMiddleware)
     app.add_middleware(WebSocketHostGuard)
     # 1.4 (#88): the answers of the deprecated apps API, templates and /x/ say so (forgeyard/deprecation.py).

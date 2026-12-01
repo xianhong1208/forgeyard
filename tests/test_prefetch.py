@@ -286,9 +286,10 @@ def test_fy_pf_015_placement_prefers_the_machine_that_downloaded_it(owner):
 
 
 def test_fy_pf_016_a_url_models_first_sha256_is_recorded(owner):
-    """FY-PF-016 (D8): the first SHA-256 an agent reports for a URL model goes into the catalog entry, with
-    the machine and when; every later model block carries it; a different one reported later never replaces
-    it. Audited."""
+    """FY-PF-016 (D8): the first SHA-256 reported for a URL model by a machine the server asked to download it
+    goes into the catalog entry, with the machine and when; every later model block carries it; a different one
+    reported later never replaces it. Audited. 1.4.6: a report from a machine nobody asked (no replica of the
+    model there, no Download to… row) records nothing, so it cannot choose the value every copy is checked by."""
     url = "https://files.example.org/tiny.gguf"
     mid = add_catalog("tiny-url", {"kind": "url", "url": url, "format": "gguf",
                                    "files": [{"path": "tiny.gguf", "size": 100}]},
@@ -298,30 +299,89 @@ def test_fy_pf_016_a_url_models_first_sha256_is_recorded(owner):
     key = url_dir(url)
     sha = "ab" * 32
     a, b = joined(owner, "cpu-a"), joined(owner, "cpu-b")
+
+    def node_cache(node_id):
+        db = new_session()
+        try:
+            return db.get(Node, node_id).model_cache or {}
+        finally:
+            db.close()
+
+    def recorded():
+        db = new_session()
+        try:
+            return db.get(CatalogModel, mid).meta["files"][0]
+        finally:
+            db.close()
+
     with connect(owner, a["credential"]) as wa, connect(owner, b["credential"]) as wb:
         online(wa)
         online(wb)
         entry = {"key": key, "kind": "url", "file": "tiny.gguf", "bytes": 100, "files": 1, "sha256": sha}
+        # cpu-b was never asked for the model: its report is not a download the server started.
+        status(wb, model_cache=cache(cached=[key], models=[{**entry, "sha256": "cd" * 32}]))
+        wait_until(lambda: key in (node_cache(b["node_id"]).get("cached") or []), "cpu-b's cache report stored")
+        assert "sha256" not in recorded() and "model.checksum_recorded" not in actions()
+        r = owner.post("/api/downloads", json={"model_id": mid, "machine_ids": [a["node_id"]]})
+        assert r.status_code == 201, r.text
+        recv_type(wa, "desired")
         status(wa, model_cache=cache(cached=[key], models=[entry]))
+        m = wait_until(lambda: recorded().get("sha256"), "the recorded hash")
+        meta = recorded()
+        assert m == sha and meta["sha256_from"] == "cpu-a" and meta["sha256_at"]
         db = new_session()
         try:
-            m = wait_until(lambda: (db.expire_all(), db.get(CatalogModel, mid))[1].meta["files"][0].get("sha256"),
-                           "the recorded hash")
-            meta = db.get(CatalogModel, mid).meta["files"][0]
-            assert m == sha and meta["sha256_from"] == "cpu-a" and meta["sha256_at"]
             assert model_block(db.get(CatalogModel, mid))["files"] == [{"path": "tiny.gguf", "size": 100, "sha256": sha}]
         finally:
             db.close()
         status(wb, model_cache=cache(cached=[key], models=[{**entry, "sha256": "cd" * 32}]))
         owner.get("/api/machines")
-        db = new_session()
-        try:
-            assert db.get(CatalogModel, mid).meta["files"][0]["sha256"] == sha
-        finally:
-            db.close()
+        assert recorded()["sha256"] == sha
     assert actions().count("model.checksum_recorded") == 1
     bad = StatusIn.model_validate({"v": 1, "type": "status", "model_cache": cache(models=[{**entry, "sha256": "x"}])})
     assert "sha256" not in bad.model_cache["models"][0]
+
+
+def test_fy_pf_023_a_replica_placed_on_the_machine_counts_as_asked(owner):
+    """FY-PF-023 (1.4.6): a URL model's SHA-256 is recorded from the machine a replica of that model is placed on
+    (the download the replica made), and the machine's later reconnect does not change it; the same report from
+    a machine with no such replica is not recorded."""
+    url = "https://files.example.org/placed.gguf"
+    mid = add_catalog("placed-url", {"kind": "url", "url": url, "format": "gguf",
+                                     "files": [{"path": "placed.gguf", "size": 100}]},
+                      task="chat", fmt="gguf", source=url, kind="url")
+    from forgeyard.db import Replica, Workload
+    from forgeyard.models.sources import url_dir
+
+    key = url_dir(url)
+    a, b = joined(owner, "cpu-a"), joined(owner, "cpu-b")
+    db = new_session()
+    try:
+        block = model_block(db.get(CatalogModel, mid))
+        w = Workload(name="placed", kind="service", runtime="model", spec={"name": "placed"}, desired_state="running")
+        db.add(w)
+        db.flush()
+        db.add(Replica(workload_id=w.id, ordinal=0, generation=1, state="starting", gpus=[], ports=[],
+                       node_id=a["node_id"], model=block))
+        db.commit()
+    finally:
+        db.close()
+    entry = {"key": key, "kind": "url", "file": "placed.gguf", "bytes": 100, "files": 1}
+
+    def sha():
+        db = new_session()
+        try:
+            return db.get(CatalogModel, mid).meta["files"][0].get("sha256")
+        finally:
+            db.close()
+
+    with connect(owner, b["credential"]) as wb:
+        online(wb, model_cache=cache(cached=[key], models=[{**entry, "sha256": "cd" * 32}]))
+        assert sha() is None
+    with connect(owner, a["credential"]) as wa:
+        online(wa, model_cache=cache(cached=[key], models=[{**entry, "sha256": "ab" * 32}]))
+        assert sha() == "ab" * 32
+    assert actions().count("model.checksum_recorded") == 1
 
 
 def test_fy_pf_017_only_admins_set_how_a_machine_reaches_the_internet(owner):

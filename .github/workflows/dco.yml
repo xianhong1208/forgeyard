@@ -5,7 +5,7 @@ name: DCO
 # Commits by bots (author name ending in "[bot]") are not checked.
 on:
   pull_request:
-    branches: [main, dev]
+    branches: [main, dev, lts-1.4]
 
 permissions:
   contents: read
@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha }}

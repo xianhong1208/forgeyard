@@ -202,6 +202,29 @@ describe("the server's Hugging Face token (D2)", () => {
   });
 });
 
+describe("the owner's password link (1.4.6)", () => {
+  it("FY-WEB-1180 Users offers the owner's password link only to the owner", async () => {
+    const ERIN = { ...OWNER, id: 2, username: "erin", is_owner: false };
+    const DANA = { ...OWNER, id: 3, username: "dana", role: "user", is_owner: false };
+    const users = (url: string) => (url === "/api/users" ? { status: 200, body: { users: [OWNER, ERIN, DANA] } } : undefined);
+    const row = (table: HTMLElement, name: string) =>
+      within(table).getByText(name, { selector: ".mono" }).closest("tr") as HTMLElement;
+    server(users, { user: ERIN });
+    mount("/users");
+    let table = await screen.findByRole("table");
+    await within(table).findByText("dana");
+    expect(within(row(table, "owner")).queryByRole("button", { name: "Password link" })).toBeNull();
+    expect(within(row(table, "erin")).getByRole("button", { name: "Password link" })).toBeTruthy();
+    expect(within(row(table, "dana")).getByRole("button", { name: "Password link" })).toBeTruthy();
+    cleanup();
+    server(users);
+    mount("/users");
+    table = await screen.findByRole("table");
+    await within(table).findByText("dana");
+    expect(within(row(table, "owner")).getByRole("button", { name: "Password link" })).toBeTruthy();
+  });
+});
+
 describe("no email field (D11)", () => {
   it("FY-WEB-215 New user and Register ask for no email, and nothing sends one", async () => {
     const fetch = server((url, init) => {

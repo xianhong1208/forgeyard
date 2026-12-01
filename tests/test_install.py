@@ -497,7 +497,7 @@ def test_fy_img_001_the_dockerfile_builds_the_same_wheel_and_pins_its_bases():
     pinned = [f for f in froms if "@sha256:" in f]
     assert pinned and all(re.fullmatch(r"[\w./:-]+@sha256:[0-9a-f]{64}", f) for f in pinned)
     assert all("@sha256:" in f or f in ("base",) for f in froms), froms
-    assert "python -m forgeyard.install.wheel /dist" in text and "[nvidia]" in text
+    assert "python -m forgeyard.install.wheel /dist" in text and "agent-requirements-nvidia.txt" in text
     assert 'ENTRYPOINT ["tini", "--", "forgeyard", "agent"]' in text
     assert "FORGEYARD_LIMITS=rlimit" in text and "FORGEYARD_WORKLOAD_USER=forgeyard-run" in text
     assert "useradd --system --uid 990" in text and "VOLUME /var/lib/forgeyard-agent" in text

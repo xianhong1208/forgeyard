@@ -41,6 +41,22 @@ docker run --rm --entrypoint id "$IMAGE" forgeyard-run | grep -q "uid=990" || fa
 ok "forgeyard-run account"
 docker run --rm --entrypoint python "$IMAGE" -c "import pynvml" || fail "nvidia-ml-py"
 ok "nvidia-ml-py importable"
+# 1.4.6: the image's Python packages are exactly the hash-pinned ones (forgeyard/install/agent-requirements*.txt,
+# kept equal to uv.lock by a test) plus the agent itself: nothing newer from PyPI, nothing extra.
+docker run --rm --entrypoint /opt/forgeyard/venv/bin/pip "$IMAGE" freeze > "$WORK/freeze.txt" || fail "pip freeze"
+python3 - "$WORK/freeze.txt" forgeyard/install/agent-requirements.txt forgeyard/install/agent-requirements-nvidia.txt \
+    <<'PY' || fail "the image's packages are not the pinned ones"
+import re, sys
+norm = lambda n: re.sub(r"[-_.]+", "-", n).lower()
+pins = {norm(m[1]): m[2] for f in sys.argv[2:] for m in re.finditer(r"(?m)^([A-Za-z0-9_.-]+)==([^ ;\\]+)", open(f).read())}
+got = {norm(n): v for n, v in re.findall(r"(?m)^([A-Za-z0-9_.-]+)==(\S+)$", open(sys.argv[1]).read())}
+other = [line for line in open(sys.argv[1]).read().splitlines() if "==" not in line and not line.startswith("forgeyard @ ")]
+if got != pins or other:
+    print("not pinned:", sorted(set(got.items()) ^ set(pins.items())), other)
+    sys.exit(1)
+print(f"{len(got)} packages, each at its pinned version")
+PY
+ok "Python packages: exactly the hash-pinned versions"
 # What the host's libamd_smi.so dlopen()s (ROCm 7.0): without it amdsmi reads no ASIC information.
 docker run --rm --entrypoint sh "$IMAGE" -c 'ldconfig -p | grep -q "libdrm.so.2 " && ldconfig -p | grep -q "libdrm_amdgpu.so.1 "' \
     || fail "libdrm in ldconfig"

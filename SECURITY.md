@@ -37,7 +37,11 @@ face the internet on its own; put it behind a VPN or a reverse proxy you trust (
   [docs/design.md](docs/design.md).
 - **The server's data directory is the crown jewels.** It holds the database, the certificate
   authority's key (`data/tls/`) and the key that encrypts stored secrets (`data/secret.key`). Back
-  it up, keep it private, and never commit it.
+  it up, keep it private, and never commit it. The server makes it 700 and the SQLite database 600, and tightens
+  them on start (1.4.6).
+- **A shell on the server host is trusted like the data directory.** `forgeyard users password-link NAME` run there
+  prints a set-password link for any account, the owner's included (audited as `user.password_link_issued` by
+  `cli`), for an owner who lost the password: in the console, only the owner gets the owner's link (1.4.6).
 
 ## What a report can expect us to treat as a vulnerability
 

@@ -44,6 +44,7 @@ are fine for almost everyone.
 |---|---|---|
 | `ALLOWED_HOSTS` | — | More host names to answer to, comma-separated. `localhost` and IP addresses always work; any other name gets 421 |
 | `TRUSTED_PROXIES` | — | Proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed, comma-separated IPs |
+| `REPLICA_NETWORKS` | — | Networks where machines may publish replicas on another address than the one they connect from, comma-separated CIDRs or addresses (1.4.6). Empty: a replica's address must be the address its machine connects to the server from. See [The server refuses the address a machine reported](troubleshooting.md#the-server-refuses-the-address-a-machine-reported) |
 | `METRICS_TOKEN` | — | `GET /metrics` (Prometheus). Empty: only a direct request from the server's own host may read it (403 otherwise). Set: every scrape needs `Authorization: Bearer <token>`, from anywhere (401 otherwise). See [Metrics](#metrics) |
 
 ### HTTPS
@@ -1357,6 +1358,7 @@ to use it: [Check the setup health](how-to.md#check-the-setup-health).
 | `machine-simulated` | warning | A machine reports simulated hardware |
 | `machine-offline-with-replicas` | warning | A machine has been offline for over 5 minutes with replicas placed on it |
 | `machine-loopback-address` | warning | A machine that is not the server's host publishes its replicas on a loopback address (through a tunnel or a proxy), and its port range is not forwarded to the server's host ([what to do](troubleshooting.md#a-machine-publishes-its-replicas-on-a-loopback-address)) |
+| `replica-address-refused` | error | A machine's agent reported a replica address the server does not dial: not an IP address, neither the address the machine connects from nor in `REPLICA_NETWORKS`, or a port outside its range (1.4.6). Its replicas get no requests ([what to do](troubleshooting.md#the-server-refuses-the-address-a-machine-reported)) |
 | `machine-gpu-access-lost` | error | New processes on an online machine cannot open its GPUs (the agent checks every 5 minutes as its workload account; an agent container started with `--gpus` alone loses that access when the host runs `systemctl daemon-reload`). Process workloads are not placed on those GPUs meanwhile; the fix opens the machine's update command ([what to do](troubleshooting.md#new-processes-on-a-machine-cannot-open-its-gpus)) |
 | `replica-margin-low` | warning | A card with a running replica has less free than `VRAM_HEADROOM_MIB` (at least 256 MiB) |
 | `deployment-waiting` | warning | A replica has waited for a machine for over 15 minutes |
@@ -1388,6 +1390,7 @@ to use it: [Check the setup health](how-to.md#check-the-setup-health).
 | `uv run python main.py` | Start the server (same as `python -m forgeyard serve`, or `python -m forgeyard` alone). Database changes run on start |
 | `python -m forgeyard secrets reset --yes` | The secret key is lost: make a new one and drop what it encrypted (stop the server first). Without `--yes` it only says what it would drop |
 | `python -m forgeyard secrets restore FILE` | Put back the secret key and the CA from a key backup downloaded from the console (stop the server first). Asks for the passphrase. `--data-dir DIR`: another data folder; `--force`: replace a different key or CA already there (the old files are kept as `<name>.replaced-<time>`); `--passphrase-file PATH`: the passphrase from a file's first line. Exit 2, nothing written, on a wrong passphrase, a damaged file or a different key already there |
+| `python -m forgeyard users password-link NAME` | Print a one-time set-password link (24 hours) for an account, the owner included, for someone who lost the password ([how](how-to.md#if-the-owner-loses-the-password)). Setting a password with it ends the account's sessions. The link uses `PUBLIC_URL`, else `https://localhost:<PORT>` (`http://` with `TLS=off`): change the address if that is not how you reach Forgeyard. Audited as `user.password_link_issued` with the actor `cli`. Works with the server running; needs no secret key. Exit 2: no such account, an account waiting for approval, or no database there |
 | `python -m forgeyard --version` | The version |
 
 ### The key backup file

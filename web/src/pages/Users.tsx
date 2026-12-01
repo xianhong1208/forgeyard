@@ -175,7 +175,10 @@ export function UsersPage() {
                       </>
                     ) : (
                       <>
-                        <button type="button" className="btn btn-quiet btn-small" onClick={() => void resetLink(u)}>Password link</button>
+                        {(!u.is_owner || me?.is_owner) && (
+                          // The owner's password link is the owner's own (1.4.6); the server refuses it to other admins.
+                          <button type="button" className="btn btn-quiet btn-small" onClick={() => void resetLink(u)}>Password link</button>
+                        )}
                         <button type="button" className="btn btn-quiet btn-small"
                           onClick={() => void run(() => api(`/users/${u.id}/sign-out`, { method: "POST" }), `Signed ${u.username} out everywhere.`)}>
                           Sign out

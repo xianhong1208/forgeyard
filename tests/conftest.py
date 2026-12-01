@@ -98,7 +98,7 @@ def isolated(tmp_path, monkeypatch):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
     # The setup token, where the server keeps the one it generates.
-    (tmp_path / "data").mkdir(exist_ok=True)
+    (tmp_path / "data").mkdir(exist_ok=True, mode=0o700)   # as the server makes it (1.4.6)
     secrets_file = tmp_path / "data" / "secrets.json"
     secrets_file.write_text(json.dumps({"SETUP_TOKEN": SETUP_TOKEN}))
     secrets_file.chmod(0o600)

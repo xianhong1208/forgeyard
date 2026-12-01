@@ -290,6 +290,7 @@ def test_fy_dep_008_try_it_and_routes(owner):
         db = new_session()
         try:
             node = db.get(Node, a100)
+            node.ip = "127.0.0.1"   # 1.4.6: its replicas are dialled on the address it connects from (this host)
             for r in db.scalars(select(Replica)).all():
                 msg = StatusIn.model_validate({"v": 1, "type": "status", "replicas": [{
                     "id": r.uid, "generation": 1, "state": "healthy",

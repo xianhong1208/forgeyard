@@ -903,7 +903,8 @@ def test_fy_x_031_the_vision_image_is_built_in_ci_and_published_with_a_release()
     plan = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(plan)
     full = plan.plan("1.3.0", "forgeyard", "tag", "v1.3.0", True)
-    assert full["vision_tags"].split(",") == [f"docker.io/forgeyard/forgeyard-vision:{t}" for t in ("1.3.0", "1.3", "latest")]
+    # 1.4.6: on the 1.4 LTS branch, no latest (scripts/publish_plan.py, FY-PUB-001).
+    assert full["vision_tags"].split(",") == [f"docker.io/forgeyard/forgeyard-vision:{t}" for t in ("1.3.0", "1.3")]
     assert full["vision_cuda_tags"].split(",")[0] == "docker.io/forgeyard/forgeyard-vision:1.3.0-cuda"
     pub = yaml.safe_load((root / ".github" / "workflows" / "publish-images.yml").read_text())
     steps = {s.get("id"): s for s in pub["jobs"]["vision"]["steps"] if s.get("id")}

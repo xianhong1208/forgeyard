@@ -35,6 +35,7 @@
 |---|---|---|
 | `ALLOWED_HOSTS` | — | 其他要回應的主機名稱，以逗號分隔。`localhost` 和 IP 位址一律可用；其他名稱會得到 421 |
 | `TRUSTED_PROXIES` | — | 信任其 `X-Forwarded-For` 和 `X-Forwarded-Proto` 的代理，以逗號分隔的 IP |
+| `REPLICA_NETWORKS` | — | 機器可以在「不是它連線時所用的位址」上公開副本的網段，以逗號分隔的 CIDR 或位址（1.4.6）。留空：副本的位址必須是它的機器連到伺服器時所用的位址。請看[伺服器拒絕了機器回報的位址](troubleshooting.md#the-server-refuses-the-address-a-machine-reported) |
 | `METRICS_TOKEN` | — | `GET /metrics`（Prometheus）。留空：只有來自伺服器本機的直接請求可以讀取（其他得到 403）。有設定：每次收集都要 `Authorization: Bearer <token>`，不論從哪裡來（否則 401）。請看[指標](#metrics) |
 
 ### HTTPS
@@ -1011,6 +1012,7 @@ agent 遇到 401、403 和 404 會停止（並顯示伺服器的說明），遇�
 | `machine-simulated` | 警告 | 某台機器回報的是模擬的硬體 |
 | `machine-offline-with-replicas` | 警告 | 某台機器離線超過 5 分鐘，上面還有放置的副本 |
 | `machine-loopback-address` | 警告 | 不是伺服器主機的機器把副本公開在 loopback 位址上（透過 tunnel 或 proxy），而且它的連接埠範圍沒有轉送到伺服器的主機（[做法](troubleshooting.md#a-machine-publishes-its-replicas-on-a-loopback-address)） |
+| `replica-address-refused` | 錯誤 | 機器的 agent 回報了伺服器不會連過去的副本位址：不是 IP 位址、既不是機器連線時所用的位址也不在 `REPLICA_NETWORKS` 裡，或連接埠超出它的範圍（1.4.6）。它的副本收不到任何請求（[做法](troubleshooting.md#the-server-refuses-the-address-a-machine-reported)） |
 | `machine-gpu-access-lost` | 錯誤 | 線上機器的新程序打不開它的 GPU（agent 每 5 分鐘以工作負載帳號檢查一次；只用 `--gpus` 啟動的 agent 容器，在主機執行 `systemctl daemon-reload` 後會失去這份存取權）。這段期間不會把程序類工作負載放到那些 GPU 上；修正連結會開啟機器的更新指令（[做法](troubleshooting.md#new-processes-on-a-machine-cannot-open-its-gpus)） |
 | `replica-margin-low` | 警告 | 某張有副本在執行的顯示卡，剩餘空間少於 `VRAM_HEADROOM_MIB`（至少 256 MiB） |
 | `deployment-waiting` | 警告 | 某個副本等待機器已超過 15 分鐘 |
@@ -1042,6 +1044,7 @@ agent 遇到 401、403 和 404 會停止（並顯示伺服器的說明），遇�
 | `uv run python main.py` | 啟動伺服器（等同 `python -m forgeyard serve`，或單獨的 `python -m forgeyard`）。資料庫的變更會在啟動時執行 |
 | `python -m forgeyard secrets reset --yes` | 機密金鑰遺失時使用：產生一把新的，並捨棄舊金鑰加密的內容（請先停止伺服器）。沒有 `--yes` 時只說明會捨棄什麼 |
 | `python -m forgeyard secrets restore FILE` | 從主控台下載的金鑰備份放回機密金鑰和 CA（請先停止伺服器）。會詢問通關密語。`--data-dir DIR`：寫到另一個資料夾；`--force`：取代那裡已有的不同金鑰或 CA（舊檔案保留為 `<名稱>.replaced-<時間>`）；`--passphrase-file PATH`：從檔案的第一行讀取通關密語。通關密語錯誤、檔案損壞或那裡已有不同的金鑰時，結束代碼為 2，什麼都不寫入 |
+| `python -m forgeyard users password-link NAME` | 為某個帳號印出一個只能用一次的設定密碼連結（24 小時），給忘記密碼的人用，擁有者也可以（[做法](how-to.md#if-the-owner-loses-the-password)）。用它設定密碼後，這個帳號的工作階段都會結束。連結使用 `PUBLIC_URL`，沒有設定時是 `https://localhost:<PORT>`（`TLS=off` 時是 `http://`）；如果你不是用這個位址連到 Forgeyard，請自行換掉位址。稽核紀錄會記下 `user.password_link_issued`，執行者是 `cli`。伺服器執行中也能用，不需要加密金鑰。以 2 結束：沒有這個帳號、帳號還在等待核准，或那裡沒有資料庫 |
 | `python -m forgeyard --version` | 顯示版本 |
 
 ### 金鑰備份檔

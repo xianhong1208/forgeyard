@@ -8,7 +8,9 @@ local models come first. [繁體中文版](zh-TW/cloud-providers.md)
 ## How it works
 
 - A **provider** is one account at one of those APIs: its base URL and its API key. The key is
-  stored encrypted and is never shown again. Admins add providers on **Cloud → Providers**.
+  stored encrypted and is never shown again. Admins add providers on **Cloud → Providers**. A base URL changed to
+  another server (scheme, host or port) removes the stored key unless you enter it again in the same change (1.4.6):
+  the key only ever goes where it was entered for.
 - A provider's **models** are the names you may send it, such as `gpt-4o-mini` or, for Azure, your
   deployment's name.
 - A deployment answers at `/v1` under its model name. An admin can give it a **cloud fallback**: a

@@ -1,7 +1,7 @@
 name: Publish images
 
 # The server (forgeyard) and agent (forgeyard-agent) images, for linux/amd64 and linux/arm64, pushed
-# to Docker Hub when a release tag vX.Y.Z is pushed, tagged X.Y.Z, X.Y and latest (a pre-release only
+# to Docker Hub when a release tag vX.Y.Z is pushed, tagged X.Y.Z, X.Y and latest (on the 1.4 LTS branch not latest: scripts/publish_plan.py; a pre-release only
 # X.Y.Z), with provenance and an SBOM. The amd64 images are then pulled back by digest and smoke-tested.
 #
 # Pushing needs the repository secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN and the namespace in
@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: What to publish
         id: plan
@@ -110,6 +110,12 @@ jobs:
           cache-from: type=gha,scope=publish-server
           cache-to: type=gha,scope=publish-server,mode=max
 
+      # 1.4.6: the Docker Hub credential leaves the runner as soon as both images are pushed, before anything else
+      # (uv, the smoke tests, the vision build) runs in this job. The images are public: pulling them back needs none.
+      - name: Log out of Docker Hub
+        if: steps.plan.outputs.push == 'true'
+        run: docker logout
+
       # ---------------------------------------------------------------- what to smoke-test
       - name: The pushed amd64 images, by digest
         id: pushed
@@ -160,10 +166,10 @@ jobs:
           cache-from: type=gha,scope=publish-server
 
       # ---------------------------------------------------------------- smoke tests
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version-file: .python-version
-      - run: python -m pip install uv
+      - run: python -m pip install --disable-pip-version-check --require-hashes -r scripts/uv-requirements.txt
       - name: Smoke test the agent image
         env:
           IMAGE: ${{ steps.pushed.outputs.agent || 'forgeyard-agent:publish-check' }}
@@ -213,7 +219,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: What to publish
         id: plan
@@ -266,6 +272,10 @@ jobs:
             VERSION=${{ steps.plan.outputs.version }}
           provenance: mode=max
           sbom: true
+
+      - name: Log out of Docker Hub
+        if: steps.plan.outputs.push == 'true'
+        run: docker logout
 
       - name: Smoke test the CPU build (amd64)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0

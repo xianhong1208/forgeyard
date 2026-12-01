@@ -93,16 +93,24 @@ def speaks_tls(node) -> bool:
 
 def dial(replica, port: dict) -> Optional[tuple[str, Optional[str]]]:
     """(base URL, binding name or None for plain HTTP) to reach one published port of a replica; None when it
-    must not be dialled at all (a TLS agent's machine without a binding name)."""
-    host = port["address"]
-    host = f"[{host}]" if ":" in host else host
+    must not be dialled at all (a TLS agent's machine without a binding name). The address is one the server
+    accepted (machines/replica_address.py: an IP address); the URL is built from its parts, so nothing in it can
+    become a path, a query or user info."""
+    import ipaddress
+
+    try:
+        host = str(ipaddress.ip_address(port["address"]))
+        host_port = int(port["host_port"])
+    except (KeyError, TypeError, ValueError):
+        return None
     node = getattr(replica, "node", None)
+    name = None
     if speaks_tls(node):
         name = binding_name(node)
         if name is None:
             return None
-        return f"https://{host}:{port['host_port']}", name
-    return f"http://{host}:{port['host_port']}", None
+    url = httpx.URL(scheme="https" if name else "http", host=host, port=host_port)
+    return str(url).rstrip("/"), name
 
 
 def ext(name: Optional[str]) -> dict:

@@ -11,6 +11,8 @@
     python -m forgeyard secrets reset --yes        # the secret key is lost: start over (see docs)
     python -m forgeyard secrets restore FILE [--data-dir DIR] [--force]
                                                    # put back a key backup downloaded from the console
+    python -m forgeyard users password-link NAME   # lost password (the owner too): print a one-time set-password
+                                                   # link (audited, actor cli)
     python -m forgeyard agent inventory [--json] [--raw]                           # what it detects
     python -m forgeyard agent runtimes [--workload-user nobody]                     # what it can run
 """
@@ -604,6 +606,12 @@ def build_parser() -> argparse.ArgumentParser:
                                             "CA, keeping the credential (agents that joined over http)")
     _agent_args(tr, sub=True)
 
+    usr = sub.add_parser("users", help="accounts, from the server host")
+    usr_sub = usr.add_subparsers(dest="users_command")
+    plink = usr_sub.add_parser("password-link", help="print a one-time set-password link for an account (the owner "
+                                                     "too), for someone who lost the password; audited")
+    plink.add_argument("username")
+
     sec = sub.add_parser("secrets", help="manage the key that encrypts stored secrets")
     sec_sub = sec.add_subparsers(dest="secrets_command")
     reset = sec_sub.add_parser("reset", help="the key is lost: make a new one and drop what it encrypted")
@@ -618,6 +626,52 @@ def build_parser() -> argparse.ArgumentParser:
     restore.add_argument("--passphrase-file", metavar="PATH",
                          help="read the passphrase from this file's first line instead of asking (for scripts)")
     return parser
+
+
+def _users_cmd(args) -> int:
+    """`users password-link NAME`, from the server host (1.4.6): the way back in for someone, the owner too, who lost
+    the password, when no admin can help in the console (nobody but the owner can get the owner's link there). Prints
+    a one-time link like the console's (24 hours; using it sets the password and ends every session of the account)
+    and records `user.password_link_issued` with the actor `cli`. Shell access to the server host is what it trusts.
+    It works with the server running (the same DATA_DIR / DATABASE_URL) and needs no secret key."""
+    import sqlalchemy as sa
+
+    from forgeyard import audit
+    from forgeyard.api import links
+    from forgeyard.config import get_settings
+    from forgeyard.db import User, new_session
+
+    log = logging.getLogger("forgeyard")
+    if args.users_command != "password-link":
+        log.error("Usage: python -m forgeyard users password-link USERNAME")
+        return 2
+    settings = get_settings()
+    url = sa.engine.make_url(settings.db_url)
+    if url.get_backend_name() == "sqlite" and not Path(url.database or "").is_file():
+        log.error("There is no Forgeyard database at %s. Run this on the server host, with its DATA_DIR (or "
+                  "DATABASE_URL).", url.database)
+        return 2
+    name = args.username.strip().lower()
+    db = new_session()
+    try:
+        user = db.scalar(sa.select(User).where(User.username == name))
+        if user is None:
+            log.error("No account named %r.", name)
+            return 2
+        if user.status == "pending":
+            log.error("%s is waiting for approval. Approve the account first.", user.username)
+            return 2
+        token = links.issue(db, user, links.RESET_TTL)
+        audit.record(db, "user.password_link_issued", actor_name="cli", target=user.username)
+        db.commit()
+    finally:
+        db.close()
+    base = settings.public_url.rstrip("/") or f"{'http' if settings.tls == 'off' else 'https'}://localhost:{settings.port}"
+    print(links.url(base, token))
+    log.info("A one-time link for %s, good for %d hours: open it in a browser that reaches Forgeyard (change the "
+             "address if this one is not how you reach it). Setting a password with it ends the account's sessions.",
+             name, int(links.RESET_TTL.total_seconds() // 3600))
+    return 0
 
 
 def _agent_args(p: argparse.ArgumentParser, *, sub: bool = False) -> None:
@@ -688,6 +742,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         return commands.get(args.agent_command, _agent_cmd)(args)
     if args.command == "secrets":
         return _secrets_cmd(args)
+    if args.command == "users":
+        return _users_cmd(args)
     return _serve()
 
 

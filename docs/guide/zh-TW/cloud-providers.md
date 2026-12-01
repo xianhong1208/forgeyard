@@ -4,7 +4,7 @@ Forgeyard 可以把請求送到它以外的模型 API：OpenAI、Anthropic、Goo
 
 ## 運作方式
 
-- **供應商（provider）**是那些 API 之一的一個帳號：它的 base URL 和 API 金鑰。金鑰加密儲存，之後不會再顯示。管理員在 **Cloud → Providers** 新增供應商。
+- **供應商（provider）**是那些 API 之一的一個帳號：它的 base URL 和 API 金鑰。金鑰加密儲存，之後不會再顯示。管理員在 **Cloud → Providers** 新增供應商。把 base URL 改到另一台伺服器（scheme、主機或連接埠不同）時，除非同一次修改裡重新輸入金鑰，否則原本存的金鑰會被移除（1.4.6）：金鑰只會送到當初輸入時的位址。
 - 供應商的**模型**是你可以送給它的名稱，例如 `gpt-4o-mini`；Azure 則是你在 Azure 上的部署名稱。
 - 部署以它的模型名稱在 `/v1` 上回應。管理員可以替它設定**雲端備援（cloud fallback）**：後面一層放供應商的模型，本機副本忙碌或停擺時改用。它在部署的頁面上。
 - 管理員也可以建立**雲端模型（cloud model）**：用自己的名稱提供供應商的模型，在 **Cloud → Cloud models**。

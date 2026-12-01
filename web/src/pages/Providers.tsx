@@ -414,9 +414,11 @@ function Settings({ p, defaultTimeout, onSaved }: { p: Provider; defaultTimeout?
         headers: parseHeaders(headers), timeout_s: timeout ? Number(timeout) : null };
       if (clearKey) body.clear_api_key = true;
       else if (key.trim()) body.api_key = key.trim();
-      await api(`/cloud/providers/${p.id}`, { method: "PATCH", body });
+      const r = await api<{ dropped_secrets?: string[] }>(`/providers/${p.id}`, { method: "PATCH", body });
       setKey("");
-      onSaved(clearKey ? "Key removed." : key.trim() ? "Saved, with the new key." : "Saved.");
+      // 1.4.6: a base URL on another server drops the stored key unless a new one came with it.
+      onSaved(clearKey ? "Key removed." : key.trim() ? "Saved, with the new key."
+        : r.dropped_secrets?.includes("api_key") ? "Saved. The base URL is on another server now, so the stored key was removed: enter the key for the new address." : "Saved.");
     } catch (err) {
       setError(errorText(err));
     }

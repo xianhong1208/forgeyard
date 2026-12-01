@@ -481,6 +481,6 @@ password; self-registration is off unless `REGISTRATION=approval`.
   (`SESSION_IDLE_MINUTES`, `SESSION_MAX_DAYS`).
 - On **My account**, you change your password (your other sessions are signed out) and see every
   browser signed in as you, each of which you can sign out. An admin can sign someone out everywhere,
-  disable them, or give them a new set-password link on **Users**.
+  disable them, or give them a new set-password link on **Users** (the owner's only to the owner).
 - The **Audit log** (admins) records sign-ins, failed sign-ins, changes to accounts, machines, models,
   keys and providers, and budget alerts.

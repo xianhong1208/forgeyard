@@ -1093,11 +1093,26 @@ Admins, on **Users**:
 
 Later, from the same list: **Password link** gives a new link (24 hours) to someone who forgot their
 password; **Sign out** ends all their sessions; **Disable** stops them signing in and stops their API
-keys; **Delete** removes them. The owner cannot be disabled, demoted or deleted.
+keys; **Delete** removes them. The owner cannot be disabled, demoted or deleted, and only the owner gets a
+password link for the owner ([if the owner loses the password](#if-the-owner-loses-the-password)).
 
 To let people ask for an account themselves, start the server with `REGISTRATION=approval`. The
 sign-in page then offers to request an account, and requests wait on **Users** until an admin chooses
 **Approve** or **Reject**.
+
+### If the owner loses the password
+
+Another admin cannot give the owner a password link: only the owner can (1.4.6). An owner who lost the password
+gets a link on the server host:
+
+```bash
+uv run --no-sync python -m forgeyard users password-link <username>              # a server run from the source
+docker exec <server container> python -m forgeyard users password-link <username>   # the Docker image
+```
+
+It prints a one-time link, good for 24 hours, like the one **Users** gives. Setting a password with it ends that
+account's sessions, and the **Audit log** records `user.password_link_issued` with the actor `cli`. It works for any
+account and trusts a shell on the server host.
 
 ## Use your own certificate or a reverse proxy
 
@@ -1711,8 +1726,8 @@ lists the model, and placement prefers that machine for a deployment of it.
 
 Each request and each cancel is in the audit log (`model.download_requested`,
 `model.download_cancelled`). A single GGUF file from a URL has no published checksum: its SHA-256 is
-recorded after its first complete download, and every later download must match it
-(`model.checksum_recorded`). The API is in [the reference](reference.md#download-a-model-ahead-through-the-api).
+recorded after its first complete download by a machine the server asked to download it (a replica placed there,
+or a **Download to…**), and every later download must match it (`model.checksum_recorded`). The API is in [the reference](reference.md#download-a-model-ahead-through-the-api).
 
 A machine that cannot reach Hugging Face or GitHub itself gets the files through the server: see the
 next section, and [Run a machine without internet access](#run-a-machine-without-internet-access).

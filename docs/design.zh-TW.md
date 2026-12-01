@@ -111,7 +111,7 @@ replica 會停在 *pending* 並寫明原因，一有空間就自動放上去。w
 - **資源限制。** 行程在自己的 process group。systemd 主機上、agent 為 root 時，放進有 `MemoryMax` 與 `CPUQuota`
   的 transient scope；否則只有 rlimit：不產生 core dump，沒有 GPU 的 workload 用位址空間上限限制記憶體（GPU
   runtime 會保留很大的位址空間）。這時 CPU 不會被限制，只在放置時計算。容器用 `--cpus` 與 `--memory`。
-- **Port。** 容器的 port 只綁在一個位址：agent 連到 server 時用的本機位址（可用 `--bind-address` 改）。
+- **Port。** 容器的 port 只綁在一個位址：agent 連到 server 時用的本機位址（可用 `--bind-address` 改）。server 只會連到機器連線時所用的位址（或 `REPLICA_NETWORKS` 裡的位址），而且 port 必須在 agent 宣告的範圍內（1.4.6，`forgeyard/machines/replica_address.py`）：位址由 agent 回報，由 server 決定。
 - 能建立 workload 的人就能在機器上執行程式，所以只開放給 admin 與 operator。
 
 ### 期望狀態與 agent

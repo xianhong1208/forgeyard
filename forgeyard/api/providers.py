@@ -2,7 +2,9 @@
 
 Admins add, change, test, clone and delete providers and their models. A provider's API key is
 write-only: it is stored encrypted, never returned (only its last four characters are shown), never
-logged or audited, and never copied when a provider is cloned. Everyone signed in may list the
+logged or audited, and never copied when a provider is cloned. It belongs to the address it was entered for
+(1.4.6, forgeyard/security/destination.py): a base URL on another origin drops it unless the same change sends a key
+again, and the answer lists it under `dropped_secrets`. Everyone signed in may list the
 providers (without their keys), so the route pages can name them.
 
 A new provider's "outside your network" defaults to what its kind and its base URL's address say
@@ -30,6 +32,7 @@ from forgeyard.db import GatewayRoute, Provider, ProviderModel, RouteTarget, get
 from forgeyard.gateway import budgets as gbudgets, egress, quirks, where
 from forgeyard.gateway.balancer import PROVIDER_COOLDOWN, balancer
 from forgeyard.gateway.pricing import PRICE_FIELDS
+from forgeyard.security import destination
 
 router = APIRouter(prefix="/api", tags=["providers"])
 
@@ -60,7 +63,8 @@ class ProviderIn(BaseModel):
 class ProviderPatch(BaseModel):
     name: Optional[str] = Field(default=None, pattern=NAME_RE)
     base_url: Optional[str] = Field(default=None, max_length=512)
-    # Absent: keep the key. A string: replace it. clear_api_key: remove it.
+    # Absent: keep the key (not when base_url moves to another origin: then it is dropped). A string: replace it.
+    # clear_api_key: remove it.
     api_key: Optional[str] = Field(default=None, max_length=4096)
     clear_api_key: bool = False
     headers: Optional[dict[str, str]] = None
@@ -284,6 +288,8 @@ def change_provider(provider_id: int, body: ProviderPatch, caller: Caller = Depe
     if external and "allow_http" not in fields:
         allow_http = False      # outside your network: https only
     _check_destination(p.kind, base_url, external, allow_http)
+    # 1.4.6: the stored key belongs to the address it was entered for; another origin drops it unless sent again.
+    moving = destination.moved(p.base_url, base_url)
     for name, value in (("base_url", base_url), ("external", external), ("allow_http", allow_http)):
         if getattr(p, name) != value:
             changes[name] = {"before": getattr(p, name), "after": value}
@@ -305,12 +311,17 @@ def change_provider(provider_id: int, body: ProviderPatch, caller: Caller = Depe
         if key:
             p.api_key, p.key_last4 = key, key[-4:]
             changes["api_key"] = "replaced"     # never the key itself
+    dropped = []
+    if moving and p.api_key and changes.get("api_key") != "replaced":
+        p.api_key, p.key_last4 = None, None
+        changes["api_key"] = "removed: new address"
+        dropped.append("api_key")
     if changes:
         p.updated_at = utcnow()
         audit.record(db, "provider.changed", actor=caller.user, target=p.name, ip=caller.ip, provider_id=p.id,
                      changes=changes)
     db.commit()
-    return {"provider": provider_out(db, _get(db, p.id))}
+    return {"provider": provider_out(db, _get(db, p.id)), "dropped_secrets": dropped}
 
 
 @router.post("/providers/{provider_id}/clone", status_code=201)
