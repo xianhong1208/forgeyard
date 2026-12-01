@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 
 // GET /api/info (1.6.1, #190): the edition, and what extensions add. The community edition: no features.
-export type Info = { version: string; edition: string; features: string[]; audit_actions: string[] };
+// notify_sending (1.6.4): false on a server started with FORGEYARD_NOTIFY=off (absent from older servers: sending).
+export type Info = { version: string; edition: string; features: string[]; audit_actions: string[]; notify_sending?: boolean };
 
 // Every mounted useInfo, so refreshInfo() can hand them the server's new answer.
 const listeners = new Set<(info: Info) => void>();

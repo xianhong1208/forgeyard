@@ -51,6 +51,7 @@ from forgeyard.db import (
     ApiKey, BudgetAlert, Deployment, Node, NotifyAlert, NotifyChannel, NotifyDelivery, Provider, ProviderModel,
     Team, User, Workload, WorkloadEvent, as_utc, new_session, utcnow,
 )
+from forgeyard import notify
 from forgeyard.notify import heartbeat, kinds as kinds_mod
 from forgeyard.gateway.outcomes import counters
 
@@ -504,6 +505,10 @@ def queue(db: DbSession, alert: NotifyAlert, channel: NotifyChannel, event: str,
 
 
 def _send(db: DbSession, alert: NotifyAlert, event: str, channels: list[NotifyChannel], now: datetime) -> int:
+    """Queue a message about `alert` for the channels that take it; how many were queued. None with
+    FORGEYARD_NOTIFY=off: the alert is then not marked as heard, so one still firing when sending is on again goes out then."""
+    if not notify.sending():
+        return 0
     targets = [c for c in channels if takes(c, alert.kind)]
     if alert.kind == "notify.channel_failing":
         own = (alert.facts or {}).get("channel_id")

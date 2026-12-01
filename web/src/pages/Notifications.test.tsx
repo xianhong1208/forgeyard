@@ -449,4 +449,44 @@ describe("notifications", () => {
     expect(await within(zh).findByText("已暫停送出")).toBeTruthy();
     expect(within(zh).getByText("伺服器的背景工作沒有正常執行，所以沒有送出：Not sent: the alert evaluator has not finished a round for 130 s.")).toBeTruthy();
   });
+
+  it("FY-WEB-1165 a server started with FORGEYARD_NOTIFY=off: a banner on every tab, in both languages, and the heartbeat says it is not sending", async () => {
+    const off = { ...HB, set: true, hint: "https://hc-ping.com/…4a5b", last_error_at: "2026-11-30T02:05:00Z", last_code: "notify_off",
+      last_error: "Not sent: Sending is off on this server (FORGEYARD_NOTIFY=off).", not_sending: "sending is off on this server (FORGEYARD_NOTIFY=off)" };
+    const route = (sending: boolean | undefined) => (url: string): Reply | undefined =>
+      url === "/api/info" ? { status: 200, body: { version: "1.6.4", edition: "community", features: [], audit_actions: [],
+        ...(sending === undefined ? {} : { notify_sending: sending }) } }
+      : url === "/api/notify/heartbeat" ? { status: 200, body: { heartbeat: off } }
+      : url === "/api/notify/channels" ? channelsReply
+      : url.startsWith("/api/notify/deliveries") ? { status: 200, body: { deliveries: [], next_before: null, counts: {}, kept_days: 30 } }
+      : advisor(url);
+    server(OWNER, route(false));
+    mount("/notifications");
+    expect(await screen.findByText("Sending is off on this server (FORGEYARD_NOTIFY=off).")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Copies of a server" }).getAttribute("href")).toContain("notifications#copies-of-a-server");
+    const panel = await screen.findByRole("region", { name: "Heartbeat ping" });
+    expect(await within(panel).findByText("Not sending")).toBeTruthy();
+    cleanup();
+    server(OWNER, route(false));
+    mount("/notifications?tab=sent");
+    expect(await screen.findByText("Sending is off on this server (FORGEYARD_NOTIFY=off).")).toBeTruthy();
+    cleanup();
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    server(OWNER, route(false));
+    mount("/notifications");
+    expect(await screen.findByText("這台伺服器不傳送通知（FORGEYARD_NOTIFY=off）。")).toBeTruthy();
+    const zh = await screen.findByRole("region", { name: "心跳偵測" });
+    expect(await within(zh).findByText("沒有送出：這台伺服器不傳送通知（FORGEYARD_NOTIFY=off）。")).toBeTruthy();
+    cleanup();
+    localStorage.clear();
+    for (const sending of [true, undefined]) {      // sending, and an older server that does not say
+      const fetch = server(OWNER, route(sending));
+      mount("/notifications");
+      await screen.findByRole("region", { name: "Heartbeat ping" });
+      await waitFor(() => expect(fetch.mock.calls.some(([u]) => u === "/api/info")).toBe(true));
+      await act(async () => undefined);
+      expect(screen.queryByText("Sending is off on this server (FORGEYARD_NOTIFY=off).")).toBeNull();
+      cleanup();
+    }
+  });
 });

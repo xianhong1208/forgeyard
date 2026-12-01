@@ -98,7 +98,7 @@ def isolated(tmp_path, monkeypatch):
     """Each test gets its own data dir (SQLite + secrets file) and fresh settings."""
     for key in ("ADMIN_USERNAME", "ADMIN_PASSWORD", "FORGEYARD_SETUP_TOKEN", "DATABASE_URL", "PUBLIC_URL",
                 "ALLOWED_HOSTS", "TRUSTED_PROXIES", "REGISTRATION", "RATE_LIMIT_PER_MINUTE", "TLS", "TLS_CERT_FILE",
-                "TLS_KEY_FILE", "TLS_CA_FILE", "TLS_EXTRA_NAMES", "FORGEYARD_SECRET_KEY_FILE", "AGENT_OFFLINE_SECONDS",
+                "TLS_KEY_FILE", "TLS_CA_FILE", "TLS_EXTRA_NAMES", "FORGEYARD_SECRET_KEY_FILE", "AGENT_OFFLINE_SECONDS", "FORGEYARD_NOTIFY",
                 crypto.KEY_ENV, *REMOVED):
         # The settings removed in 1.4 too: set on this machine, they would be reported (and
         # SECRET_KEY_FILE could stop the start).

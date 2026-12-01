@@ -94,6 +94,7 @@ export default {
   "advisor.finding.request-log-dropped": "The request log missed requests",
   "advisor.finding.request-log-large": "The request log is large for SQLite",
   "advisor.finding.notify-channel-failing": "Alerts to a notification channel are not getting through",
+  "advisor.finding.notify-off": "Notifications are not sent (FORGEYARD_NOTIFY=off)",
   "advisor.finding.prices-stale": "Model prices are old",
   "advisor.finding.private-hosts-allowed": "Requests may reach private addresses",
   "advisor.finding.process-workloads-off": "Processes are off on a machine",
@@ -109,6 +110,8 @@ export default {
   "advisor.detail.registrationsPending.one": "{names} asked for an account. Approve or remove them on Users.",
   "advisor.detail.registrationsPending.other": "{names} asked for an account. Approve or remove them on Users.",
   "advisor.names.more": "{names} and {more} more",
+  "advisor.detail.notifyOff":
+    "This server sends no alert, no test message and no heartbeat ping: FORGEYARD_NOTIFY is off. That is right for a copy of a server's data (a restored backup, a test or staging server). On the server people rely on, remove the setting and restart it, or nobody hears of its alerts.",
   "advisor.detail.adminsWithoutMfa.one":
     "{names} signs in with a password alone. An admin account can change everything here: add an authenticator app in My account (each admin does it for their own account).",
   "advisor.detail.adminsWithoutMfa.other":

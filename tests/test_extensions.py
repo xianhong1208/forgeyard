@@ -86,6 +86,7 @@ def test_fy_ext_001_without_an_extension_the_community_edition(no_extension, own
     info = owner.get("/api/info").json()
     assert "build" in info      # the built console's id (1.6.4; FY-HB-009), or None without a built console
     info.pop("build")
+    assert info.pop("notify_sending") is True   # FORGEYARD_NOTIFY (1.6.4; FY-NOFF-003)
     assert info == {"version": __version__, "edition": "community", "features": [], "audit_actions": []}
     assert owner.get("/api/advisor").json()["extensions"] == []
     r = owner.get("/api/ext/sample/ping")
@@ -110,6 +111,7 @@ def test_fy_ext_002_loaded_from_its_entry_point(sample, caplog):
             assert c.get("/api/ext/sample/ping").json() == {"ok": True, "from": "sample"}
             info = c.get("/api/info").json()
             info.pop("build")
+            info.pop("notify_sending")
             assert info == {"version": __version__, "edition": "enterprise", "features": ["sample"],
                             "audit_actions": ["sample."]}
             report = c.get("/api/advisor").json()

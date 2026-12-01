@@ -106,7 +106,9 @@ them where they fit, and every program calls them at `/v1` with an API key.
   be muted and each channel given quiet hours (**Events** tab; [the kinds and their defaults](docs/guide/notifications.md#alerts)).
   A heartbeat ping to an outside check (healthchecks.io, Uptime Kuma) tells you when the server itself is down
   ([how](docs/guide/notifications.md#when-the-server-itself-is-down)), and an open console says when Forgeyard was
-  updated and offers to reload.
+  updated and offers to reload. A copy of a server's data (a restored backup, a test server) started with
+  `FORGEYARD_NOTIFY=off` sends nothing to the real channels or monitor
+  ([copies of a server](docs/guide/notifications.md#copies-of-a-server)).
 - **Machines without internet.** Engine images carried over as files run the built-in recipes as
   they are; the agent checks a loaded image against the pinned one before it runs it. Placement
   prefers machines that already have the model and engine, avoids one that could not reach Hugging

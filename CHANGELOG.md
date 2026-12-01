@@ -52,6 +52,17 @@ version until 1.0.
   `GET`/`PUT`/`DELETE /api/notify/heartbeat` (admins); audit `notify.heartbeat_set`, `notify.heartbeat_cleared`. The
   guide's [When the server itself is down](docs/guide/notifications.md#when-the-server-itself-is-down) explains the
   heartbeat and outside checks of `/api/health`.
+- **`FORGEYARD_NOTIFY=off` for copies of a server** (#191, community edition). A copy of a server's data with its
+  secret key (a restored backup, a test or staging server) keeps the real channels and heartbeat URL, so it posted
+  alerts to them and pinged the real monitor, which then hid a real outage. Started with `FORGEYARD_NOTIFY=off` (also
+  `false`, `no`, `0`; anything else sends, and a value that is neither on nor off is logged at start), a server sends
+  no alert, no test message (409 `notify_off`) and no heartbeat ping. Alerts are still worked out and listed under
+  **Events**, but nothing is queued, so nothing goes out late: started again without it, the server sends the alerts
+  still firing then, as after a mute. Messages its outbox still holds (left by the server the data came from) are
+  dropped with "Sending is off on this server" instead of being sent. **Notifications** shows a banner,
+  `GET /api/info` answers `notify_sending`, Setup health has a note (`notify-off`), and `python -m forgeyard secrets
+  restore` reminds you when it is done. The backup and restore section (also for Docker) and the new guide section
+  [Copies of a server](docs/guide/notifications.md#copies-of-a-server) say when to use it. No migration.
 - **"Forgeyard was updated" banner.** `npm run build` writes a build id into the built `index.html` (12 hex
   characters over the built files' names), and `GET /api/info` answers it as `build`, next to `version`. A signed-in
   console asks every 5 minutes while its tab is visible, and when the tab becomes visible again; when the server runs

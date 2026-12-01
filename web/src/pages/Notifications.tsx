@@ -118,7 +118,8 @@ export function NotificationsPage() {
   const asked = search.get("tab");
   // 1.6.4 (#191): an extension's tabs after Sent, once /api/info lists their features (none in the community edition).
   const { user } = useAuth();
-  const info = useInfo(extTabs.length > 0);
+  // Also whether this server sends at all (FORGEYARD_NOTIFY=off on a copy of a server's data): a banner says so.
+  const info = useInfo();
   const moreTabs = extTabs.filter((x) => shown(info, x, user?.role === "admin"));
   const more = moreTabs.find((x) => x.id === asked);
   // An extension's tab asked for by the address: nothing until /api/info answered, rather than Channels for a moment.
@@ -133,6 +134,12 @@ export function NotificationsPage() {
             <IconPlus size={16} aria-hidden="true" /> {t("notify.add")}
           </button>
         )} />
+      {info?.notify_sending === false && (
+        <Notice tone="warn">
+          <strong>{t("notify.off.title")}</strong> {t("notify.off.body")}{" "}
+          <HelpLink page="notifications" anchor="copies-of-a-server">{t("notify.off.help")}</HelpLink>
+        </Notice>
+      )}
       <HelpLinks>
         <HelpLink page="notifications">{t("notify.help.channels")}</HelpLink>
         <HelpLink page="notifications" anchor="limits-and-cost">{t("notify.help.limits")}</HelpLink>
@@ -308,7 +315,7 @@ function Heartbeat() {
             {hb.inside_network && <span className="chip">{t("notify.hb.inside")}</span>}
           </div>
           <div className="notify-state small">
-            {failing ? <span className="chip chip-tone-bad">{hb.last_code === "not_sent" ? t("notify.hb.stopped") : t("notify.state.failing")}</span>
+            {failing ? <span className="chip chip-tone-bad">{hb.last_code === "not_sent" || hb.last_code === "notify_off" ? t("notify.hb.stopped") : t("notify.state.failing")}</span>
               : hb.last_ok_at ? <span className="chip chip-tone-ok">{t("notify.state.ok")}</span>
               : <span className="chip">{t("notify.hb.waiting", { seconds: String(hb.every_seconds) })}</span>}
             {hb.last_ok_at && <div className="muted" title={exact(hb.last_ok_at)}>{t("notify.hb.lastOk", { when: when(hb.last_ok_at), ms: String(hb.last_ms ?? 0) })}</div>}
