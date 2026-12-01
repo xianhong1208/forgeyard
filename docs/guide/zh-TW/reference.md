@@ -604,8 +604,7 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 
 ### 批次檔案
 
-1.6.5（#192）：`/v1/files` 接收 OpenAI Batch API 的輸入檔案，做法和 OpenAI 相同：每一行是一個 JSON 請求，以
-`purpose=batch` 上傳。執行這些請求的批次（`/v1/batches`）在 1.6.5 的下一部分加入。
+1.6.5（#192）：`/v1/files` 接收 OpenAI Batch API 的輸入檔案，做法和 OpenAI 相同：每一行是一個 JSON 請求，以 `purpose=batch` 上傳。執行這些請求的批次（`/v1/batches`）在 1.6.5 的下一部分加入。
 
 ```python
 from openai import OpenAI
@@ -621,10 +620,7 @@ print(f.id, f.bytes, f.expires_at)
 {"custom_id": "q-1", "method": "POST", "url": "/v1/chat/completions", "body": {"model": "chat", "messages": [{"role": "user", "content": "Hello"}]}}
 ```
 
-**上傳時檢查什麼。** 每一行一送到就檢查：必須是 JSON 物件；`custom_id` 是 1 到 512 個字元的字串，在檔案裡只能用一次；
-`method` 是 `POST`；`url` 是 `/v1/chat/completions`、`/v1/completions` 或 `/v1/embeddings`；`body` 是物件。空白行會略過。
-遇到第一個問題就回應 400，附上錯誤代碼，並在 `error.line` 寫出行號（從 1 起算，空白行也算），而且什麼都不會留下。模型和
-請求內容的其他部分，要等用這個檔案建立批次時才檢查。
+**上傳時檢查什麼。** 每一行一送到就檢查：必須是 JSON 物件；`custom_id` 是 1 到 512 個字元的字串，在檔案裡只能用一次；`method` 是 `POST`；`url` 是 `/v1/chat/completions`、`/v1/completions` 或 `/v1/embeddings`；`body` 是物件。空白行會略過。遇到第一個問題就回應 400，附上錯誤代碼，並在 `error.line` 寫出行號（從 1 起算，空白行也算），而且什麼都不會留下。模型和請求內容的其他部分，要等用這個檔案建立批次時才檢查。
 
 | 限制 | 值 |
 |---|---|
@@ -633,24 +629,13 @@ print(f.id, f.bytes, f.expires_at)
 | 整台伺服器所有批次檔案加起來 | `storage_gb`，預設 20 GiB（413 `storage_full`）：計入尚未刪除的輸入、輸出和錯誤檔案 |
 | 檔案保留多久 | `retention_days`，預設 7 天（管理員可設 1 到 30 天）。用戶端的 `expires_after`（`{"anchor": "created_at", "seconds": 3600 到 2592000}`）比較短時，以它為準 |
 
-`expires_at` 在檔案建立時就決定了：之後改了保留天數，只會套用到新的檔案。到期的檔案立即回應 404，內容在一小時內刪除。用
-`DELETE /v1/files/{id}` 刪除的檔案，內容會立即刪除。
+`expires_at` 在檔案建立時就決定了：之後改了保留天數，只會套用到新的檔案。到期的檔案立即回應 404，內容在一小時內刪除。用 `DELETE /v1/files/{id}` 刪除的檔案，內容會立即刪除。
 
-**誰看得到檔案。** 只有上傳它的那把 API 金鑰：用別把金鑰查詢會回應 404 `file_not_found`，和從來不存在的 id 一樣。被撤銷的金鑰上傳的檔案會留到到期，期間沒有人讀得到。檔案物件是
-OpenAI 的格式（`id` 為 `file-…`、`object`、`bytes`、`created_at`、`expires_at`、`filename`、`purpose`、`status` 為
-`processed`），所以 OpenAI 的 SDK 不用改就能用，包括 `files.wait_for_processing()`。上傳、列出、讀取和刪除都不是對模型
-的請求：不會在[請求紀錄](#the-request-log)留下任何一列，只有被拒絕的會留下（那一列記下端點 `files` 和錯誤代碼，絕不記檔案
-內容）。
+**誰看得到檔案。** 只有上傳它的那把 API 金鑰：用別把金鑰查詢會回應 404 `file_not_found`，和從來不存在的 id 一樣。被撤銷的金鑰上傳的檔案會留到到期，期間沒有人讀得到。檔案物件是OpenAI 的格式（`id` 為 `file-…`、`object`、`bytes`、`created_at`、`expires_at`、`filename`、`purpose`、`status` 為 `processed`），所以 OpenAI 的 SDK 不用改就能用，包括 `files.wait_for_processing()`。上傳、列出、讀取和刪除都不是對模型的請求：不會在[請求紀錄](#the-request-log)留下任何一列，只有被拒絕的會留下（那一列記下端點 `files` 和錯誤代碼，絕不記檔案內容）。
 
-**存放方式。** 批次檔案就是提示和回答的內容，也是 Forgeyard 第一次把這類內容存在磁碟上：放在 `data/batches/`（伺服器映像檔
-裡是 `/data/batches/`），檔案權限 0600，資料夾權限 0700，只有執行伺服器的帳號讀得到。檔案**沒有加密**：如果提示內容存在
-磁碟上也必須受到保護，請把資料目錄放在加密的磁碟上（LUKS、雲端的加密磁碟區），也別忘了資料目錄的備份同樣包含這些檔案。
-這些內容從不寫進資料庫。
+**存放方式。** 批次檔案就是提示和回答的內容，也是 Forgeyard 第一次把這類內容存在磁碟上：放在 `data/batches/`（伺服器映像檔裡是 `/data/batches/`），檔案權限 0600，資料夾權限 0700，只有執行伺服器的帳號讀得到。檔案**沒有加密**：如果提示內容存在磁碟上也必須受到保護，請把資料目錄放在加密的磁碟上（LUKS、雲端的加密磁碟區），也別忘了資料目錄的備份同樣包含這些檔案。這些內容從不寫進資料庫。
 
-**設定**（管理員）：`GET /api/batches/settings` 回應 `retention_days`、`storage_gb` 和 `used_bytes`；用
-`PUT /api/batches/settings` 送其中任一個欄位就能變更（每次變更都會記錄在稽核紀錄裡，動作是 `batch.settings_changed`，
-附上變更前後的值）。批次檔案用到 `storage_gb` 的 80 % 時，設定健康檢查會提出警告（`batch-storage-high`），用滿 100 % 時
-回報錯誤（`batch-storage-full`）。
+**設定**（管理員）：`GET /api/batches/settings` 回應 `retention_days`、`storage_gb` 和 `used_bytes`；用 `PUT /api/batches/settings` 送其中任一個欄位就能變更（每次變更都會記錄在稽核紀錄裡，動作是 `batch.settings_changed`，附上變更前後的值）。批次檔案用到 `storage_gb` 的 80 % 時，設定健康檢查會提出警告（`batch-storage-high`），用滿 100 % 時回報錯誤（`batch-storage-full`）。
 
 ```bash
 curl -X PUT https://<伺服器>:7860/api/batches/settings -b cookies.txt -H 'Content-Type: application/json' \
