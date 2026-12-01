@@ -444,7 +444,7 @@ server's host's `127.0.0.1`, where its ports are forwarded). It does not hold fo
 **Do:**
 
 - If the address in the finding is right (the machine's LAN or VPN address that the server can reach), add it or its
-  network to `REPLICA_NETWORKS` in the server's `.env`, for example `REPLICA_NETWORKS=10.8.0.0/24`, and restart the
+  network to `REPLICA_NETWORKS` in the server's `.env`, for example `REPLICA_NETWORKS=198.51.100.0/24`, and restart the
   server. The agents reconnect, and their replicas are checked again.
 - If a reverse proxy in front of the server makes every machine connect from the proxy's address, set
   `TRUSTED_PROXIES` to the proxy's address ([how](how-to.md#use-your-own-certificate-or-a-reverse-proxy)).

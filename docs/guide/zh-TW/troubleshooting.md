@@ -258,7 +258,7 @@ sudo forgeyard agent runtimes   # the last line shows the range the agent uses
 
 **做法：**
 
-- 如果警告中的位址是對的（伺服器連得到的機器 LAN 或 VPN 位址），就把它或它所在的網段加進伺服器 `.env` 的 `REPLICA_NETWORKS`，例如 `REPLICA_NETWORKS=10.8.0.0/24`，然後重新啟動伺服器。agent 會重新連線，副本也會重新檢查。
+- 如果警告中的位址是對的（伺服器連得到的機器 LAN 或 VPN 位址），就把它或它所在的網段加進伺服器 `.env` 的 `REPLICA_NETWORKS`，例如 `REPLICA_NETWORKS=198.51.100.0/24`，然後重新啟動伺服器。agent 會重新連線，副本也會重新檢查。
 - 如果伺服器前面的反向代理讓每台機器看起來都從代理的位址連進來，就把 `TRUSTED_PROXIES` 設成代理的位址（[做法](how-to.md#use-your-own-certificate-or-a-reverse-proxy)）。
 - 如果那個位址出乎你的預期，先檢查那台機器上執行的東西：被改過的 agent 可以回報任何位址。
 
