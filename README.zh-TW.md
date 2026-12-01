@@ -47,6 +47,8 @@
 
 1.6.3 在社群版加入**請求紀錄**：每個閘道請求記一列中繼資料（誰送的、哪個模型、由哪裡回答、狀態碼、token 數和時間；絕不記錄提示或輸出），保留 7 天。`/v1` 的每個回應都帶有 `X-Request-Id`，**請求紀錄** 頁面可以找出那個請求、篩選各列，並下載成 CSV 或 JSON Lines（[作法](docs/guide/zh-TW/how-to.md#find-a-request)）。啟動時會執行一個資料庫遷移；管理員可以關閉這份紀錄，agent 也不必更新（[版本說明](CHANGELOG.md#163--2026-11-30)（英文））。
 
+1.6.4 在社群版加入**通知**。管理員在 **通知** 頁面新增通知管道：Discord、Slack、Microsoft Teams、Telegram、LINE、電子郵件、有簽章的 Webhook、ntfy 和 PagerDuty。機器離線、GPU、一直失敗的部署、預算、錯誤率和設定健康檢查錯誤的警示，會在發生和解除時各送一則訊息；30 秒內的訊息會合併成一則，每則警示可以靜音，每個通知管道也可以設定勿擾時段（[作法](docs/guide/zh-TW/notifications.md)）。心跳偵測會定期呼叫外部監控服務，伺服器本身停擺時也能通知你。管理員新增通知管道之前什麼都不會送出；用伺服器資料的複本啟動時，請加上 `FORGEYARD_NOTIFY=off`。啟動時會執行一個資料庫遷移，agent 也不必更新（[版本說明](CHANGELOG.md#164--2026-12-01)（英文））。
+
 ## 1.5 的新功能
 
 1.5.0 只在需要時使用 GPU。部署可以**閒置時休眠**，把記憶體還回來；下一個請求會喚醒它，不論同時來了多少個請求都只喚醒一次，
@@ -91,7 +93,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.3
+  docker.io/tonyhuang1101/forgeyard:1.6.4
 sudo docker logs forgeyard
 ```
 
@@ -134,7 +136,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.3
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.4
 ```
 
 加入權杖只能用一次，而且 15 分鐘內有效。AMD、純 CPU 與 Windows 機器：
