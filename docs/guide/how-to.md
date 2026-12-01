@@ -2741,8 +2741,8 @@ lists the model, and placement prefers that machine for a deployment of it.
 
 Each request and each cancel is in the audit log (`model.download_requested`,
 `model.download_cancelled`). A single GGUF file from a URL has no published checksum: its SHA-256 is
-recorded after its first complete download, and every later download must match it
-(`model.checksum_recorded`). The API is in [the reference](reference.md#download-a-model-ahead-through-the-api).
+recorded after its first complete download by a machine the server asked to download it (a replica placed there,
+or a **Download to…**), and every later download must match it (`model.checksum_recorded`). The API is in [the reference](reference.md#download-a-model-ahead-through-the-api).
 
 A machine that cannot reach Hugging Face or GitHub itself gets the files through the server: see the
 next section, and [Run a machine without internet access](#run-a-machine-without-internet-access).

@@ -310,7 +310,7 @@ async def stream(ws: WebSocket):
         await deny(ws, 401, "credential_refused",
                    "This machine credential is unknown or was revoked. Join again with a new token.")
         return
-    ip = ws.client.host if ws.client else "unknown"
+    ip = client_ip(ws)   # 1.6.5: through TRUSTED_PROXIES, as for join (the replica address check compares with it)
     await ws.accept()
 
     try:
