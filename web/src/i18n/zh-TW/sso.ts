@@ -75,6 +75,7 @@ export default {
   "sso.admin.save": "儲存",
   "sso.admin.saving": "儲存中…",
   "sso.admin.saved": "單一登入已儲存。",
+  "sso.admin.savedSecretDropped": "單一登入已儲存。簽發者現在在另一台伺服器上，所以原本存的用戶端密鑰已移除：提供者需要的話，請輸入新的。",
   "sso.admin.delete": "移除",
   "sso.admin.deleteConfirm.one": "要移除 {name} 嗎？有 {count} 個已連結的帳號會失去這個登入方式；沒有密碼的帳號需要設定密碼的連結。",
   "sso.admin.deleteConfirm.other": "要移除 {name} 嗎？有 {count} 個已連結的帳號會失去這個登入方式；沒有密碼的帳號需要設定密碼的連結。",

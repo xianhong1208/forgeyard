@@ -1283,7 +1283,7 @@ sudo systemctl enable --now forgeyard
 
 ## 升級伺服器和 agent
 
-1. 先**備份**伺服器（[做法](#back-up-and-restore)）。
+1. 先**備份**伺服器（[做法](#back-up-and-restore)）。1.6.5 起，用 SQLite 的伺服器在啟動要變更資料庫之前，也會自己先複製一份資料庫（[回到前一個版本](#go-back-to-the-previous-version)）；用 PostgreSQL 的話，請現在先執行 `pg_dump`。
 2. **伺服器**：在它的資料夾裡執行：
 
    ```bash
@@ -1314,6 +1314,45 @@ sudo systemctl enable --now forgeyard
 **機器** 頁面會顯示每個 agent 的版本。伺服器升級後，請盡快升級 agent：太舊的 agent 可能缺少新版伺服器需要的功能。
 
 1.4.5 起，升級期間版本不同的伺服器和 agent 仍能一起運作，先升級哪一邊都可以：任一邊收到不認得的訊息都會略過（並在自己的紀錄留下警告）；伺服器遇到還不認得的卡片種類時，會略過那張卡，而不是拒絕這個 agent。機器頁面的 **偵測備註** 會把它列為 *unknown vendor*；升級伺服器後才能使用那張卡。
+
+## 回到前一個版本
+
+1.6.5 起，啟動時若要變更資料庫，伺服器會先用 SQLite 的線上備份把它複製到 `data/backups/forgeyard-before-<版本>-<時間>.db`（資料夾權限 700，檔案 600）。伺服器會保留最近 3 份，並在紀錄裡寫出檔名：
+
+```
+Backed up the database to data/backups/forgeyard-before-1.6.5-20261201T080000Z.db before migrating it (revision 0026_notifications to …)
+```
+
+不需要變更資料庫的啟動不會複製，全新的空資料庫也不會。如果複製不成（例如磁碟滿了），伺服器會在變更任何東西之前停下來：騰出空間後再啟動一次。
+
+要回到升級前用的版本：
+
+1. 停止伺服器。
+2. 先刪掉新版資料庫的預寫紀錄檔，再把複本放回原位：
+
+   ```bash
+   rm -f data/forgeyard.db-wal data/forgeyard.db-shm
+   cp data/backups/forgeyard-before-1.6.5-20261201T080000Z.db data/forgeyard.db
+   ```
+
+3. 安裝前一個版本（`git checkout v1.6.4`，再照 [升級伺服器和 agent](#upgrade-the-server-and-the-agents) 的建置步驟），然後啟動它。
+
+升級之後才有的變更（新的使用者、金鑰、用量）不在複本裡。升級不會更動 `secret.key` 和 `tls/`：照原樣留著。沒有放回複本就用舊版啟動升級過的資料庫，會停在 `Can't locate revision …`：請先放回複本。
+
+**用 Docker 的話**，複本在 `/data` volume 裡。停止容器，用新版的映像檔把複本放回去，再用同一個 volume 啟動前一個 tag：
+
+```bash
+docker stop forgeyard
+docker run --rm -v forgeyard-data:/data --entrypoint sh tonyhuang1101/forgeyard:1.6.5 -c \
+  'rm -f /data/forgeyard.db-wal /data/forgeyard.db-shm && cp /data/backups/forgeyard-before-1.6.5-20261201T080000Z.db /data/forgeyard.db'
+```
+
+**PostgreSQL** 不會由 Forgeyard 複製，紀錄裡只會寫出即將執行遷移。請在每次升級前先匯出（第一行）；要回到前一版時，在伺服器停止的狀態下還原（第二行）：
+
+```bash
+pg_dump -Fc -d forgeyard -f forgeyard-before-1.6.5.dump
+pg_restore --clean --if-exists -d forgeyard forgeyard-before-1.6.5.dump
+```
 
 ## 更新 agent
 
@@ -1501,6 +1540,8 @@ scrape_configs:
 | `data/secret.key` | 它負責加密儲存的機密資料（Hugging Face 權杖、副本的金鑰、供應商金鑰）。請和資料庫備份**分開**存放 |
 | `data/tls/` | 每台裝置和每個 agent 信任的 CA。少了它，每台裝置和每個 agent 都得重新信任一個新的 CA |
 | `.env` | 你的設定 |
+
+資料夾只屬於伺服器：1.6.5 起，伺服器會把它設成 700、`forgeyard.db` 設成 600；啟動時若發現其他帳號讀得到，就會收緊權限（紀錄裡會寫一行）。請用伺服器的帳號或 root 來備份。伺服器在遷移前做的複本放在 `data/backups/`（[回到前一個版本](#go-back-to-the-previous-version)），它們不能取代定期備份。
 
 在伺服器執行中取得 SQLite 資料庫的一致副本：
 
