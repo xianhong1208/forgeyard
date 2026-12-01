@@ -6,6 +6,18 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Changed
+
+- **The backend tests run in 4 shards per database, and each test run migrates the database once.** Development and
+  CI only; nothing changes for a server. CI runs the suite as `backend tests (SQLite 1/4)` … `(PostgreSQL 4/4)`, split
+  by pytest-split (MIT, a new development dependency) from the per-test times in `tests/durations.json`; the required
+  checks keep their names, `backend` and `backend-postgres`, and now pass only when every shard succeeded and
+  `scripts/check_shards.py` finds that the shards together ran every collected test exactly once, with no failure. An
+  app start on an empty test database copies a database migrated once per run (`tests/dbtemplate.py`, a new secret
+  key for each copy) instead of running all 26 migrations; tests about migrations still run them. <<NUMBERS>>
+  Running the suite on PostgreSQL now needs a role that may create databases. See
+  [development](docs/development.md#build-and-test).
+
 ## [1.6.4] — 2026-12-01
 
 Notifications and alerts (#191), in the community edition. Admins add channels on the new **Notifications** page:

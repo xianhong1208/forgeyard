@@ -51,6 +51,7 @@ dev = [
     "ruff>=0.12",
     # The official OpenAI SDK, to test the gateway the way its users call it (M4).
     "openai>=2.0",
+    "pytest-split>=0.10",
 ]
 
 [tool.uv]

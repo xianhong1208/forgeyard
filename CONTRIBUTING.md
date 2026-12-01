@@ -55,7 +55,10 @@ images) and a map of the code are in [docs/development.md](docs/development.md).
    and builds them for linux/arm64 (`images-arm64`).
 
    `TEST_DATABASE_URL=postgresql+psycopg://…` runs the backend suite on PostgreSQL too. It
-   **wipes that database**: use a throwaway one.
+   **wipes that database**: use a throwaway one, with a role that may create databases (the run
+   copies a migrated template database, see [development](docs/development.md)). CI runs the suite
+   in 4 shards per database; the required `backend` and `backend-postgres` checks pass only when
+   the shards together ran every test once and none failed.
 
 ### New settings
 
