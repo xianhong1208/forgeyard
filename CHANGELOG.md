@@ -96,6 +96,18 @@ version until 1.0.
   again. Nothing is changed then.
 - `GET /api/docs` is gone (404).
 
+### Changed
+
+- **The backend tests run in 4 shards per database, and each test run migrates the database once.** Development and
+  CI only; nothing changes for a server. CI runs the suite as `backend tests (SQLite 1/4)` … `(PostgreSQL 4/4)`, split
+  by pytest-split (MIT, a new development dependency) from the per-test times in `tests/durations.json`; the required
+  checks keep their names, `backend` and `backend-postgres`, and now pass only when every shard succeeded and
+  `scripts/check_shards.py` finds that the shards together ran every collected test exactly once, with no failure. An
+  app start on an empty test database copies a database migrated once per run (`tests/dbtemplate.py`, a new secret
+  key for each copy) instead of running all 26 migrations; tests about migrations still run them. On one 48-core machine the whole suite took 43 minutes in one process (3 runs, within 30 s of each other) and 10 minutes as 4 parallel shards (1 run); the shards' own times add up to 35 minutes, so copying the template saves about a fifth.
+  Running the suite on PostgreSQL now needs a role that may create databases. See
+  [development](docs/development.md#build-and-test).
+
 ### Fixed
 
 - Saving a provider's **Settings** on its page answered "No such API route": the form sent the change to a

@@ -21,9 +21,18 @@ env:
 # no longer covers) prints every thread's stack into the log, and the step fails. A job cancelled at its
 # limit keeps no log (#286). pytest-timeout still ends a single test that hangs after 5 minutes.
 jobs:
-  backend:
+  # The backend suite runs as 4 shards per database (pytest-split, balanced by the per-test durations in
+  # tests/durations.json; a test missing there counts as the average). `backend` and `backend-postgres` are the
+  # checks the ruleset requires: each fails unless every shard succeeded and scripts/check_shards.py finds that
+  # the shards together ran every collected test exactly once, with no failure (one result for the whole suite).
+  backend-tests:
+    name: backend tests (SQLite ${{ matrix.group }}/4)
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
@@ -32,11 +41,44 @@ jobs:
       - run: python -m pip install --disable-pip-version-check --require-hashes -r scripts/uv-requirements.txt
       - run: uv sync --locked --extra server
       - run: uv run --no-sync ruff check .
-      - run: uv run --no-sync timeout --signal=ABRT --kill-after=60s 40m python -X faulthandler -m pytest -q
+        if: matrix.group == 1
+      - run: uv run --no-sync timeout --signal=ABRT --kill-after=60s 40m python -X faulthandler -m pytest -q --splits 4 --group ${{ matrix.group }} --durations-path tests/durations.json
+        env:
+          FORGEYARD_SHARD_REPORT: shard-${{ matrix.group }}.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: backend-sqlite-shard-${{ matrix.group }}
+          path: shard-${{ matrix.group }}.json
+          if-no-files-found: ignore
+          retention-days: 7
 
-  backend-postgres:
+  backend:
+    needs: backend-tests
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: backend-sqlite-shard-*
+          merge-multiple: true
+          path: shards
+      - run: python3 scripts/check_shards.py --splits 4 shards/shard-*.json
+      - name: Every shard succeeded
+        run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.backend-tests.result }}
+
+  backend-postgres-tests:
+    name: backend tests (PostgreSQL ${{ matrix.group }}/4)
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3, 4]
     services:
       postgres:
         image: postgres:17
@@ -56,7 +98,34 @@ jobs:
           python-version-file: .python-version
       - run: python -m pip install --disable-pip-version-check --require-hashes -r scripts/uv-requirements.txt
       - run: uv sync --locked --extra postgres --extra server
-      - run: uv run --no-sync timeout --signal=ABRT --kill-after=60s 40m python -X faulthandler -m pytest -q
+      - run: uv run --no-sync timeout --signal=ABRT --kill-after=60s 40m python -X faulthandler -m pytest -q --splits 4 --group ${{ matrix.group }} --durations-path tests/durations.json
+        env:
+          FORGEYARD_SHARD_REPORT: shard-${{ matrix.group }}.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: backend-postgres-shard-${{ matrix.group }}
+          path: shard-${{ matrix.group }}.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  backend-postgres:
+    needs: backend-postgres-tests
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: backend-postgres-shard-*
+          merge-multiple: true
+          path: shards
+      - run: python3 scripts/check_shards.py --splits 4 shards/shard-*.json
+      - name: Every shard succeeded
+        run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.backend-postgres-tests.result }}
 
   frontend:
     runs-on: ubuntu-latest
