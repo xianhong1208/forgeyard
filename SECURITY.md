@@ -39,7 +39,8 @@ face the internet on its own; put it behind a VPN or a reverse proxy you trust (
   [docs/design.md](docs/design.md).
 - **The server's data directory is the crown jewels.** It holds the database, the certificate
   authority's key (`data/tls/`) and the key that encrypts stored secrets (`data/secret.key`). Back
-  it up, keep it private, and never commit it.
+  it up, keep it private, and never commit it. The server makes it 700 and the SQLite database 600, and tightens
+  them on start (1.6.5).
 - **A shell on the server host is trusted like the data directory.** `forgeyard users reset-mfa NAME` run there
   removes any account's two-factor sign-in, the owner's included (audited as `user.mfa_reset` by `cli`): it is the
   way back in for an owner who lost both the phone and the recovery codes. `forgeyard users password-link NAME`

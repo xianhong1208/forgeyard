@@ -44,6 +44,7 @@ are fine for almost everyone.
 |---|---|---|
 | `ALLOWED_HOSTS` | — | More host names to answer to, comma-separated. `localhost` and IP addresses always work; any other name gets 421 |
 | `TRUSTED_PROXIES` | — | Proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed, comma-separated IPs |
+| `REPLICA_NETWORKS` | — | Networks where machines may publish replicas on another address than the one they connect from, comma-separated CIDRs or addresses (1.6.5). Empty: a replica's address must be the address its machine connects to the server from. See [The server refuses the address a machine reported](troubleshooting.md#the-server-refuses-the-address-a-machine-reported) |
 | `METRICS_TOKEN` | — | `GET /metrics` (Prometheus). Empty: only a direct request from the server's own host may read it (403 otherwise). Set: every scrape needs `Authorization: Bearer <token>`, from anywhere (401 otherwise). See [Metrics](#metrics) |
 
 ### HTTPS
@@ -88,7 +89,8 @@ Required two-factor sign-in (1.6.0) is not an environment setting: admins set it
 Single sign-on (1.6.0) is not an environment setting either, apart from `SSO_CA_FILE`: admins set the one identity
 provider on **Users** (`GET` / `PUT` / `DELETE /api/identity-provider`, and `POST /api/identity-provider/check` with
 `{"issuer"}` to read its discovery document). `client_secret` is write-only: left out of a `PUT` it is kept, `""`
-removes it, and answers only say `has_client_secret`. `new_accounts` is `approve` (default) or `automatic`, which
+removes it, and answers only say `has_client_secret`. Left out of a `PUT` that moves the issuer to another origin
+(scheme, host or port), it is removed instead (1.6.5): the answer's `dropped_secrets` is then `["client_secret"]`. `new_accounts` is `approve` (default) or `automatic`, which
 needs `allowed_domains`; `role_claim` with `role_mapping` (`{"<claim value>": "admin" | "operator" | "user"}`) sets
 roles at each sign-in. The sign-in itself is `POST /api/auth/sso/start` (`purpose`: `login`, `link` or `reauth`)
 and `POST /api/auth/sso/finish` from the web UI's `/sso/callback` page; `GET /api/auth/sso/identities` and `POST
@@ -1835,7 +1837,7 @@ How to set up each kind: [Notifications](notifications.md).
 |---|---|
 | `GET /api/notify/channels` | The channels, the kinds (`discord`, `slack`, `telegram`, `line`, `teams`, `email`, `webhook`, `ntfy`, `pagerduty`) with their messages a minute and defaults, and the languages (`en`, `zh-TW`) |
 | `POST /api/notify/channels` | Add one: `name`, `kind`, `language`, `inside_network`, `enabled`, `config` (what is not secret), `secret`, and (1.6.4) `kinds` (the event kinds it takes; null: every kind that is on) and `quiet` (`{"start": "22:00", "end": "07:00", "tz": "Asia/Taipei"}` or null). 201; 409 `name_taken`; 422 `bad_kind`, `bad_language`, `bad_quiet`, or `bad_setting` with the `field` |
-| `PATCH /api/notify/channels/{id}` | Change one. `config`, when given, replaces the settings; `secret` is merged: a value replaces, `""` removes an optional one, a secret not sent is kept |
+| `PATCH /api/notify/channels/{id}` | Change one. `config`, when given, replaces the settings; `secret` is merged: a value replaces, `""` removes an optional one, a secret not sent is kept. Except (1.6.5) when the address moves to another origin (scheme, host or port; for `email` another host, port or security): then only the secrets sent with the change are kept, the answer's `dropped_secrets` names the others, and a required one not sent again is 422 `secret_needed_for_new_address` with the `field` |
 | `DELETE /api/notify/channels/{id}` | Delete one, with its sent log |
 | `POST /api/notify/channels/{id}/test` | Send a test message now and wait for the answer (10 s at most): `ok`, `status` (`sent` or `dropped`), `code` and `error` when it failed, `ms`. Never retried; counts against the channel's messages a minute. 409 `notify_off` on a server started with [`FORGEYARD_NOTIFY=off`](#notifications): nothing is sent or recorded |
 | `GET /api/notify/deliveries` | The sent log, newest first: `channel_id`, `status` (`pending`, `failed`, `sent`, `dropped`), `before` (the last page's `next_before`), `limit` (at most 200). Also `counts` by status and `kept_days` (30); an alert's message has `alert_kind` and `alert_scope` |
@@ -1912,6 +1914,7 @@ to use it: [Check the setup health](how-to.md#check-the-setup-health).
 | `machine-simulated` | warning | A machine reports simulated hardware |
 | `machine-offline-with-replicas` | warning | A machine has been offline for over 5 minutes with replicas placed on it |
 | `machine-loopback-address` | warning | A machine that is not the server's host publishes its replicas on a loopback address (through a tunnel or a proxy), and its port range is not forwarded to the server's host ([what to do](troubleshooting.md#a-machine-publishes-its-replicas-on-a-loopback-address)) |
+| `replica-address-refused` | error | A machine's agent reported a replica address the server does not dial: not an IP address, neither the address the machine connects from nor in `REPLICA_NETWORKS`, or a port outside its range (1.6.5). Its replicas get no requests ([what to do](troubleshooting.md#the-server-refuses-the-address-a-machine-reported)) |
 | `machine-gpu-access-lost` | error | New processes on an online machine cannot open its GPUs (the agent checks every 5 minutes as its workload account; an agent container started with `--gpus` alone loses that access when the host runs `systemctl daemon-reload`). Process workloads are not placed on those GPUs meanwhile; the fix opens the machine's update command ([what to do](troubleshooting.md#new-processes-on-a-machine-cannot-open-its-gpus)) |
 | `machine-gpus-hidden` | warning | An online machine's host has more GPUs of a vendor on its PCI bus than its agent sees (agents from 1.5.4 count them), the agent sees some of them, and nothing limits it to those, with the PCI address of each one it does not see: usually a GPU installed after the agent container was created. An agent that sees none of them (a CPU-only agent on a GPU host) or was limited to some on purpose is not warned; the machine's page says so. The fix opens the machine's update command ([what to do](how-to.md#add-or-remove-a-gpu-on-a-machine)) |
 | `machine-gpu-not-allowed` | warning | In the last 7 days a GPU appeared on a machine that has a GPU access list, and it is not on the list: Forgeyard does not use it until an admin allows it |

@@ -12,9 +12,10 @@ chosen machines' model caches before anything is deployed there, with progress.
   (`nodes.model_cache`), so a model seeded or deleted by hand shows the truth, and placement prefers a
   machine where a download finished (#71) because the agent then lists the model as cached.
 - **URL models (D8)** have no published checksum: the agent computes the SHA-256 of the file after its
-  first complete download and reports it with its cache listing; the first one reported is recorded in the
-  catalog entry, `models.meta.files[0].sha256` (with `sha256_from`, the machine, and `sha256_at`), which is
-  where Hugging Face models keep theirs. From then on it is sent with every download of that model, direct
+  first complete download and reports it with its cache listing; the first one reported by a machine the
+  server asked to fetch that model (a replica of it placed there, or a Download to… row; 1.6.5: never a report
+  nobody asked for) is recorded in the catalog entry, `models.meta.files[0].sha256` (with `sha256_from`, the
+  machine, and `sha256_at`), which is where Hugging Face models keep theirs. From then on it is sent with every download of that model, direct
   or relayed, and a file that does not match is refused.
 - **Through the server** (1.4, "relay", forgeyard/machines/relay.py): on a machine whose `fetch_via` allows it,
   the model and engine blocks carry `relay`; the row's `via` says how the bytes came last ("server" once the
@@ -36,7 +37,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session as DbSession
 
 from forgeyard import audit
-from forgeyard.db import CatalogModel, ModelDownload, Node, utcnow
+from forgeyard.db import CatalogModel, ModelDownload, Node, Replica, utcnow
 from forgeyard.machines import peers
 from forgeyard.machines.protocol import FEATURE_IMAGE_IDS, FEATURE_MODELS, FEATURE_PREFETCH
 from forgeyard.models import reach, render, sources
@@ -465,12 +466,38 @@ def store_cache(db: DbSession, node: Node, model_cache: Optional[dict]) -> None:
         record_url_hashes(db, node, model_cache)
 
 
+def asked_url_keys(db: DbSession, node: Node) -> set[str]:
+    """The cache keys of the URL models the server asked this machine to fetch: the model of a replica placed on
+    it, or of a Download to… row for it that was not cancelled or failed."""
+    keys = set()
+    for block in db.scalars(select(Replica.model).where(Replica.node_id == node.id)).all():
+        if isinstance(block, dict) and block.get("kind") == "url" and block.get("url"):
+            keys.add(sources.url_dir(str(block["url"])))
+    rows = db.scalars(select(CatalogModel).join(ModelDownload, ModelDownload.model_id == CatalogModel.id)
+                      .where(ModelDownload.node_id == node.id, CatalogModel.kind == "url",
+                             ModelDownload.state.in_(ACTIVE + ("done",)))).all()
+    for m in rows:
+        try:
+            keys.add(sources.cache_key(_block(m)))
+        except (sources.SourceError, KeyError, TypeError):
+            continue
+    return keys
+
+
 def record_url_hashes(db: DbSession, node: Node, model_cache: dict) -> list[str]:
     """D8: the first SHA-256 an agent reports for a URL model is kept in the catalog entry; every later
     download must match it. A different one reported later is logged and never replaces it. Returns the
-    names of the models recorded."""
+    names of the models recorded.
+
+    1.6.5: only from a machine the server asked to fetch that model (`asked_url_keys`). A report nobody asked
+    for (any machine can list anything in its cache) is not a download the server started, so it never sets
+    the value every other machine's copy, direct or through the relay, is checked against."""
     found = {e["key"]: e["sha256"] for e in model_cache.get("models") or []
              if isinstance(e, dict) and e.get("kind") == "url" and e.get("sha256")}
+    if not found:
+        return []
+    asked = asked_url_keys(db, node)
+    found = {k: v for k, v in found.items() if k in asked}
     if not found:
         return []
     recorded = []
