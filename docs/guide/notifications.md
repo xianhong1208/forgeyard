@@ -10,7 +10,9 @@ channel, a Telegram chat, LINE, e-mail, a webhook of your own, ntfy or PagerDuty
   addresses. Add as many as you need, of any kind; each one sends in English or Traditional Chinese.
 - What a channel needs to send (a webhook URL, a bot token, a password, a signing secret) is stored
   encrypted with the server's secret key and never shown again: the console shows only its last four
-  characters, or only that it is set. It is never written to a log, the audit log or the sent log.
+  characters, or only that it is set. It is never written to a log, the audit log or the sent log. It goes only
+  to the address it was entered for (1.6.5): change a channel's address to another server and enter it again in the
+  same change, or it is removed.
 - **Send a test** on a channel sends a test message right away and shows what the service answered.
   It works on a channel that is turned off too, so you can check it before turning it on.
 - **Sent** lists every message for 30 days: when, to which channel, whether it went, and the

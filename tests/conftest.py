@@ -30,7 +30,8 @@ from forgeyard.workloads import pins
 from forgeyard.workloads.autoscale import autoscaler
 from forgeyard.workloads.sleep import idle
 from forgeyard.gateway import waking
-from tests import leaks
+from tests import dbtemplate, leaks
+from tests.shard_report import pytest_collection_modifyitems, pytest_runtest_logreport, pytest_sessionfinish  # noqa: F401
 
 OWNER = ("owner", "harbour-lantern-71")
 SETUP_TOKEN = "test-setup-token-0123456789"
@@ -38,6 +39,29 @@ SETUP_TOKEN = "test-setup-token-0123456789"
 
 # TEST_DATABASE_URL=postgresql+psycopg://… runs the suite on PostgreSQL. It WIPES that database.
 PG_URL = os.environ.get("TEST_DATABASE_URL", "")
+
+
+# This machine's settings, never seen by a test. The settings removed in 1.4 too: set on this machine, they would be
+# reported (and SECRET_KEY_FILE could stop the start).
+CLEARED_ENV = ["ADMIN_USERNAME", "ADMIN_PASSWORD", "FORGEYARD_SETUP_TOKEN", "DATABASE_URL", "PUBLIC_URL",
+               "ALLOWED_HOSTS", "TRUSTED_PROXIES", "REGISTRATION", "RATE_LIMIT_PER_MINUTE", "TLS", "TLS_CERT_FILE",
+               "TLS_KEY_FILE", "TLS_CA_FILE", "TLS_EXTRA_NAMES", "FORGEYARD_SECRET_KEY_FILE", "AGENT_OFFLINE_SECONDS",
+               "FORGEYARD_NOTIFY", crypto.KEY_ENV, *REMOVED]
+
+
+@pytest.fixture(scope="session", autouse=True)
+def database_template(tmp_path_factory):
+    """The migrated database each app start on an empty database copies (tests/dbtemplate.py)."""
+    dbtemplate.make(tmp_path_factory.mktemp("db-template"), PG_URL, CLEARED_ENV)
+    yield
+    dbtemplate.drop(PG_URL)
+
+
+def pytest_terminal_summary(terminalreporter):
+    s = dbtemplate.stats
+    if s["template"] or s["migrations"]:
+        terminalreporter.write_line(f"database template: {s['template']} app starts copied it, {s['migrations']} ran "
+                                    "the migrations (a database the test prepared, or a given key)")
 
 
 def _wipe(url: str) -> None:
@@ -96,16 +120,11 @@ def fast_heartbeat(monkeypatch) -> None:
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
     """Each test gets its own data dir (SQLite + secrets file) and fresh settings."""
-    for key in ("ADMIN_USERNAME", "ADMIN_PASSWORD", "FORGEYARD_SETUP_TOKEN", "DATABASE_URL", "PUBLIC_URL",
-                "ALLOWED_HOSTS", "TRUSTED_PROXIES", "REGISTRATION", "RATE_LIMIT_PER_MINUTE", "TLS", "TLS_CERT_FILE",
-                "TLS_KEY_FILE", "TLS_CA_FILE", "TLS_EXTRA_NAMES", "FORGEYARD_SECRET_KEY_FILE", "AGENT_OFFLINE_SECONDS", "FORGEYARD_NOTIFY",
-                crypto.KEY_ENV, *REMOVED):
-        # The settings removed in 1.4 too: set on this machine, they would be reported (and
-        # SECRET_KEY_FILE could stop the start).
+    for key in CLEARED_ENV:
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
     # The setup token, where the server keeps the one it generates.
-    (tmp_path / "data").mkdir(exist_ok=True)
+    (tmp_path / "data").mkdir(exist_ok=True, mode=0o700)   # as the server makes it (1.6.5)
     secrets_file = tmp_path / "data" / "secrets.json"
     secrets_file.write_text(json.dumps({"SETUP_TOKEN": SETUP_TOKEN}))
     secrets_file.chmod(0o600)
@@ -118,6 +137,10 @@ def isolated(tmp_path, monkeypatch):
     # Nor this machine's defaults (/srv/forgeyard-models, a forgeyard-run account): tests that are
     # about them put them back (test_agent_defaults.py).
     monkeypatch.setattr(agent_config, "MACHINE_DEFAULTS", {})
+    # The app's start copies the session's migrated template onto an empty database instead of migrating it.
+    from forgeyard import app as app_module
+
+    monkeypatch.setattr(app_module, "upgrade", dbtemplate.upgrade)
     if PG_URL:
         _wipe(PG_URL)
         monkeypatch.setenv("DATABASE_URL", PG_URL)

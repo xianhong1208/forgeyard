@@ -15,7 +15,8 @@ uv run --no-sync python -m pytest -q          # 後端測試（SQLite）；卡�
                                                # 並印出每個執行緒的 stack（pytest-timeout）
 uv run --no-sync ruff check .
 TEST_DATABASE_URL=postgresql+psycopg://user:pw@host/db uv run --no-sync python -m pytest -q
-                                               # 同一套測試跑在 PostgreSQL 上——會清空該資料庫
+                                               # 同一套測試跑在 PostgreSQL 上——會清空該資料庫（該角色需要
+                                               # CREATEDB 權限，見下方「分片執行測試」）
 cd web
 npm run dev                                   # UI 在 :5173，API 轉到 https://127.0.0.1:7860
 npm run lint && npm run typecheck && npm test && npm run build
@@ -157,6 +158,26 @@ hook 和直譯器結束；留下來的非 daemon 執行緒會讓 Python 停在�
 （#286）。一定要加 `-X faulthandler`：pytest 在直譯器結束前就會關掉自己的 handler。在 job 的 log 裡搜尋
 `Fatal Python error: Aborted`，下面列出的執行緒就是卡住的位置。FY-CIHANG-001 會檢查 workflow 裡每個 pytest 步驟都保有這層包裝。
 想在本機試，把同一行的上限改短（`timeout --signal=ABRT 10s …`）即可。
+
+**分片執行測試。** CI 把後端測試在每種資料庫上各分成 4 片（job 名稱從 `backend tests (SQLite 1/4)` 到
+`backend tests (PostgreSQL 4/4)`），由 [pytest-split](https://github.com/jerry-git/pytest-split) 依照
+`tests/durations.json` 記錄的每個測試耗時來分配，讓每片花的時間差不多（檔案裡沒有的測試以平均值計算）。設定
+`FORGEYARD_SHARD_REPORT=<檔案>` 時，每片會寫下收集到的所有測試，以及它跑的每個測試的結果（`tests/shard_report.py`）。
+儲存庫規定必須通過的檢查 `backend` 與 `backend-postgres` 在各片跑完後執行：只要有一片沒成功，或
+`scripts/check_shards.py` 發現有測試沒跑到、跑了兩次或失敗，就判定失敗。分片不會漏掉任何測試，耗時檔案只影響各片是否
+平均。新增了很多測試或測試變慢之後，用一次完整執行更新它：
+`uv run --no-sync python -m pytest -q --store-durations --durations-path tests/durations.json`。在本機只跑其中一片：
+`uv run --no-sync python -m pytest -q --splits 4 --group 2 --durations-path tests/durations.json`。
+
+**每次測試執行只跑一次 migration。** 每個啟動 app 的測試都有自己的新資料目錄，以前每次啟動都要在空資料庫上跑完所有
+migration（SQLite 每次 0.3 秒，PostgreSQL 0.7 秒）。現在整個測試 session 先建好一份範本（`tests/dbtemplate.py`：
+SQLite 是一個檔案；PostgreSQL 是另一個資料庫 `<名稱>_template`，用 `CREATE DATABASE … TEMPLATE` 複製，所以該角色需要
+CREATEDB 權限）。app 在空資料庫上啟動時會複製這份範本，像 migration 0008 在新伺服器上那樣產生新的密鑰並記下它的 id，
+再執行真正的 upgrade（此時已沒有要做的事）。和 migration 有關的測試照舊真的跑 migration：自己呼叫
+`forgeyard.migrate.upgrade` 或 alembic 的測試，以及資料庫由測試事先準備好（較舊的版本）、
+或密鑰來自 `FORGEYARD_SECRET_KEY` 或既有密鑰檔的啟動；擴充功能的 migration 則接在複製來的資料庫上執行，和伺服器後來才加裝擴充功能時一樣。每次執行結束時會印出兩種方式各用了幾次
+（`database template: N app starts copied it, M ran the migrations`）；FY-DBT-001 檢查複製出來的 schema 和
+migration 建出來的完全相同。
 
 ## 程式碼結構
 

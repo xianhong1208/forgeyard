@@ -12,6 +12,7 @@ import stat
 import struct
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from forgeyard import cli
@@ -20,6 +21,7 @@ from forgeyard.db import AuditEvent, ServerSetting, User, new_session, reset_eng
 from forgeyard.security import crypto, keybackup, sessions, tls
 from forgeyard.security.ratelimit import limiter
 from tests.conftest import OWNER, add_user, make_client, sign_in
+from tests.parallel import burst
 
 PASS = "copper-kettle-moon-river"
 URL = "/api/secret-key/backup"
@@ -193,7 +195,9 @@ def test_fy_kbk_006_passphrase_problems_are_refused_and_not_counted_as_wrong_pas
                     (body(passphrase=OWNER[1]), "passphrase_is_password")):
         r = owner.post(URL, json=b)
         assert r.status_code == 422 and r.json()["detail"]["code"] == code, r.text
-    assert limiter.login_wait(OWNER[0], "testclient", 1, 1) == 0
+    t = limiter.begin_login(OWNER[0], "testclient", 1, 1)  # one free failure, one per address: none was counted
+    assert t.wait == 0
+    t.not_counted()
     assert audit("secret_key.backup_downloaded") == [] and audit("secret_key.backup_failed") == []
     assert any(f["id"] == "secret-key-backup" for f in owner.get("/api/advisor").json()["findings"])
 
@@ -373,3 +377,15 @@ def test_fy_kbk_013_contents_that_do_not_belong_together_are_refused(tmp_path, o
     r = owner.get("/api/secret-key")
     assert r.status_code == 409 and r.json()["detail"]["code"] == "no_key"
     assert owner.post(URL, json=body()).status_code == 409
+
+
+def test_fy_kbk_014_parallel_wrong_passwords_get_only_the_free_tries(owner, monkeypatch):
+    """FY-KBK-014 (1.6.5): 20 downloads at the same moment with a wrong password: 5 are checked (401 wrong_password),
+    15 wait (429); nothing is downloaded."""
+    monkeypatch.setattr(limiter, "_clock", lambda: 1000.0)  # the back-off's 2 s do not run out during the burst
+    make_ca()
+    c = TestClient(owner.app, base_url="http://localhost", raise_server_exceptions=False, cookies=dict(owner.cookies))
+    c.headers["X-Forgeyard"] = "1"
+    got = burst(lambda i: (c, URL, body(password=f"wrong-password-{i:03d}")), 20)
+    assert got == {(401, "wrong_password"): 5, (429, "rate_limited"): 15}, got
+    assert audit("secret_key.backup_downloaded") == []

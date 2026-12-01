@@ -76,6 +76,7 @@ export default {
   "sso.admin.save": "Save",
   "sso.admin.saving": "Saving…",
   "sso.admin.saved": "Single sign-on is saved.",
+  "sso.admin.savedSecretDropped": "Single sign-on is saved. The issuer is on another server now, so the stored client secret was removed: enter the new one if the provider needs it.",
   "sso.admin.delete": "Remove",
   "sso.admin.deleteConfirm.one": "Remove {name}? {count} linked account loses this way to sign in; without a password it needs a set-password link.",
   "sso.admin.deleteConfirm.other": "Remove {name}? {count} linked accounts lose this way to sign in; those without a password need a set-password link.",

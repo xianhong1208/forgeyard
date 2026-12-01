@@ -49,7 +49,7 @@ def test_fy_cihang_001_every_ci_pytest_run_dumps_its_stacks_before_the_job_limit
     `uv run`), so the signal does not depend on uv forwarding it."""
     commands = _pytest_commands()
     jobs = {(wf, job) for wf, job, _, _ in commands}
-    assert {("ci.yml", "backend"), ("ci.yml", "backend-postgres"), ("ci.yml", "vision-image")} <= jobs
+    assert {("ci.yml", "backend-tests"), ("ci.yml", "backend-postgres-tests"), ("ci.yml", "vision-image")} <= jobs
     for wf, job, job_limit, tokens in commands:
         where = f"{wf} {job}: {' '.join(tokens)}"
         assert "timeout" in tokens, where
@@ -72,7 +72,7 @@ def test_fy_cihang_002_a_single_hung_test_still_fails_on_its_own_first():
     test; the step's limit catches what pytest-timeout does not cover (collection, session hooks, interpreter exit)."""
     ini = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["pytest"]["ini_options"]
     assert ini["timeout_method"] == "thread"
-    backend = [c for c in _pytest_commands() if c[:2] in {("ci.yml", "backend"), ("ci.yml", "backend-postgres")}]
+    backend = [c for c in _pytest_commands() if c[:2] in {("ci.yml", "backend-tests"), ("ci.yml", "backend-postgres-tests")}]
     assert len(backend) == 2
     for _, _, _, tokens in backend:
         rest = [x for x in tokens[tokens.index("timeout") + 1:] if not x.startswith("--")]

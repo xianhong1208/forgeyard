@@ -86,6 +86,7 @@ export default {
   "advisor.finding.machine-gpu-added": "有機器上的新 GPU 已經開始使用",
   "advisor.finding.machine-gpu-removed": "有機器不再回報某張 GPU",
   "advisor.finding.machine-loopback-address": "有機器用迴路位址公開它的副本",
+  "advisor.finding.replica-address-refused": "閘道不會連到某台機器的副本",
   "advisor.finding.machine-no-models": "有機器沒有提供任何模型",
   "advisor.finding.machine-offline-with-replicas": "有機器離線，但上面還有副本",
   "advisor.finding.machine-simulated": "有機器回報的是模擬的硬體",

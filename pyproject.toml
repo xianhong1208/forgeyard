@@ -1,6 +1,6 @@
 [project]
 name = "forgeyard"
-version = "1.6.4"
+version = "1.6.5"
 description = "Forgeyard: one control plane for the GPUs (and CPUs) you own: run any workload, deploy models, serve them behind one API."
 readme = "README.md"
 license = "Apache-2.0"
@@ -51,6 +51,7 @@ dev = [
     "ruff>=0.12",
     # The official OpenAI SDK, to test the gateway the way its users call it (M4).
     "openai>=2.0",
+    "pytest-split>=0.10",
 ]
 
 [tool.uv]

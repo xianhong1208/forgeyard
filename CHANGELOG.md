@@ -6,6 +6,122 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.6.5] — 2026-12-02
+
+A security release, from a review of the whole server in December 2026. The server decides where the gateway sends a
+replica's requests, a URL model's SHA-256 is recorded only from a download the server asked for, sign-in
+limits hold for requests sent at the same moment, and only the owner gets the owner's password link; a
+stored secret no longer follows a change of address, the data folder is private, the console's origin runs no
+third-party script, and what the images and CI install is pinned. No migration; the agents need no update. The same
+fixes are in 1.4.6 for the 1.4 long-term support line.
+
+### Security
+
+- **The sign-in back-off and the two-factor try limit now hold for requests sent at the same moment.** A try used
+  to be counted only after its password, code or token had been checked, so requests that arrived together could
+  get more checks than the limit allows. Now every try counts from the moment it starts, and is
+  handed back only when it was not a failure (a right password, a refusal for another reason). This covers password
+  sign-in, the two-factor code step, the password or code asked again before a change in My account and before the
+  secret-key backup, and the doors without an account (the setup token, an agent's join token, a set-password link,
+  self-registration and the single sign-on finish), on SQLite and PostgreSQL alike. A two-factor sign-in now takes
+  one of its 5 tries before the code is checked, so parallel wrong codes no longer answer 500, and a sixth code is
+  never checked. Limits are unchanged: 5 free failures per account (`LOGIN_FREE_FAILURES`), 30 per address in 15
+  minutes (`LOGIN_IP_FAILURES`). Requests over the limit get 429 as before. The secret-key backup now answers a
+  passphrase problem (422) before it looks at the back-off.
+- **Only the owner can get a set-password link for the owner.** Every other change to the owner (role, status,
+  deletion, two-factor reset) was already refused to other admins; the password link was not, and using it sets
+  the password and ends the owner's sessions. `POST /api/users/{id}/password-link` for the owner, by anyone but the
+  owner, now answers 409 `owner_protected`, and **Users** no longer offers that button on the owner's row to other
+  admins. An owner who lost the password gets a link on the server host with the new command
+  `forgeyard users password-link NAME` (any account; audited as `user.password_link_issued` by `cli`), next to
+  `users reset-mfa`.
+- **The server decides where the gateway sends a replica's requests.** Until now the gateway dialled whatever
+  address and port a machine's agent reported for a replica, so a machine whose agent was changed could make the
+  server send requests to other hosts, including the server's own loopback ports, and pass the answers back through
+  `/v1`. The server now dials a replica only on an IP address that is the address its machine connects from (as
+  the server sees it, through `TRUSTED_PROXIES`) or inside the new setting `REPLICA_NETWORKS`, and only on a port
+  inside the range the agent announced. The URL is built from the address and the port, so nothing in a report can
+  become a path, a query or user info. A refused report keeps no address: the server logs it once, the deployment
+  says so, and **Setup health** shows the error `replica-address-refused` with what to do. Stored ports are checked
+  again at each agent's next connection.
+- **A URL model's SHA-256 is recorded only from a download the server asked for.** The first SHA-256 any machine
+  listed in its cache report used to become the value every later copy of a URL model is checked against,
+  including copies other machines get from a machine's cache through the server. Now only a machine the server
+  asked to download that model (a replica of it placed there, or a **Download to…**) sets it. Hugging Face models
+  are not affected: their checksums come from Hugging Face.
+
+- **A stored secret no longer follows a change of address.** A provider's API key, a notification channel's secrets
+  (bot and access tokens, the SMTP password, a webhook's signing secret and header values, the ntfy token, the
+  PagerDuty routing key) and the identity provider's client secret were kept when an admin changed only the address
+  they are sent to. Now a change to another origin (scheme, host or port; for e-mail another mail server, port or
+  encryption) drops every stored secret the same change does not send again. A new path on the same origin keeps
+  them. The answer lists what was dropped, and the console says so.
+- **The data folder and the SQLite database are private to the server's account.** Outside Docker a new data folder
+  was 0755 and `forgeyard.db` 0644, so other local accounts could read the database. The server now makes the folder
+  0700 and the database 0600, and on every start tightens a folder or database another account could read, with one
+  log line saying what changed. The server image's `/data` was already 0700.
+- **No third-party script on the console's origin.** The Swagger UI page at `/api/docs` loaded its script from a CDN,
+  unpinned. The page is gone (nothing linked to it); the schema stays at `/api/openapi.json`. Every answer except the
+  gateway's carries a Content-Security-Policy that lets the console run only its own code (scripts, styles and
+  requests from its own origin; images, media and fonts also from `data:` and `blob:` URLs it makes itself).
+- **Supply chain.** The agent image installs its Python packages from the hash-pinned files `install.sh` uses
+  (`--require-hashes`, wheels only) and its own wheel without dependencies; before, each release took the newest
+  versions PyPI had that day. CI checks the built image's packages against those files. uv is installed from
+  `scripts/uv-requirements.txt` (one version, a SHA-256 per file) in CI, the release workflow and the server image.
+  Every GitHub action is pinned by commit, `ci.yml` runs with a read-only token, and the release jobs log out of
+  Docker Hub right after pushing, before anything else runs.
+
+### Upgrade notes
+
+- The sign-in and owner changes need no migration and no setting.
+- A script that asked for the owner's set-password link as another admin now gets 409 `owner_protected`.
+- **Agents need no update**: every agent since 1.4.0 publishes its replicas on its own end of its connection to the
+  server, which passes the new check on the LAN, on the server's own host, and behind an SSH tunnel that ends on
+  the server's host (as in the guide). Two set-ups need a setting on the server, or their replicas get no requests
+  after the upgrade: an agent started with `FORGEYARD_BIND_ADDRESS` set to another address than the one it
+  connects from, and an agent behind NAT. Add that address or its network to `REPLICA_NETWORKS`. A server behind a
+  reverse proxy needs `TRUSTED_PROXIES` set to the proxy's address, as the guide already says; without it every
+  machine seems to connect from the proxy. **Setup health** names any machine affected.
+- The agent address on a machine's page is now the machine's own when it connects through a trusted proxy, not the proxy's.
+- A URL model whose SHA-256 is already recorded keeps it. To record it again from a machine you trust, remove the
+  model from the catalog and add it again, then download it to that machine.
+- **A backup before every migration (SQLite).** When a start would change the database, the server first copies it
+  to `data/backups/forgeyard-before-<version>-<time>.db` (SQLite's online backup; folder 0700, file 0600), keeps the
+  last 3, and logs where. If the copy cannot be made, the start stops before anything changes. PostgreSQL is not
+  copied: the log says a migration runs and points at `pg_dump`. The guide has a new section,
+  [Go back to the previous version](docs/guide/how-to.md#go-back-to-the-previous-version).
+- **Permissions.** The first start of this version may tighten the data folder to 0700 and `forgeyard.db` (with its
+  `-wal` and `-shm`) to 0600, and says so once in the log. A backup job or another tool that read them as another
+  account needs to run as the server's account (or as root).
+- **No database change.** Agents need no update; any agent version keeps working with this server.
+
+### API changes
+
+- `PATCH /api/providers/{id}`, `PATCH /api/notify/channels/{id}` and `PUT /api/identity-provider` answer a new field,
+  `dropped_secrets`: the names of the stored secrets this change removed because their address moved to another
+  origin (empty otherwise).
+- `PATCH /api/notify/channels/{id}` answers 422 `secret_needed_for_new_address` (with `field`) when the address moves
+  and a secret the kind requires (a webhook's signing secret, the SMTP password with a username, a token) was not sent
+  again. Nothing is changed then.
+- `GET /api/docs` is gone (404).
+
+### Changed
+
+- **The backend tests run in 4 shards per database, and each test run migrates the database once.** Development and
+  CI only; nothing changes for a server. CI runs the suite as `backend tests (SQLite 1/4)` … `(PostgreSQL 4/4)`, split
+  by pytest-split (MIT, a new development dependency) from the per-test times in `tests/durations.json`; the required
+  checks keep their names, `backend` and `backend-postgres`, and now pass only when every shard succeeded and
+  `scripts/check_shards.py` finds that the shards together ran every collected test exactly once, with no failure. An
+  app start on an empty test database copies a database migrated once per run (`tests/dbtemplate.py`, a new secret
+  key for each copy) instead of running all 26 migrations; tests about migrations still run them. On one 48-core machine the whole suite took 43 minutes in one process (3 runs, within 30 s of each other) and 10 minutes as 4 parallel shards (1 run); the shards' own times add up to 35 minutes, so copying the template saves about a fifth.
+  Running the suite on PostgreSQL now needs a role that may create databases. See
+  [development](docs/development.md#build-and-test).
+
+### Fixed
+
+- Saving a provider's **Settings** on its page answered "No such API route": the form sent the change to a
+  wrong address since 1.4.0. It saves again.
+
 ## [1.6.4] — 2026-12-01
 
 Notifications and alerts (#191), in the community edition. Admins add channels on the new **Notifications** page:

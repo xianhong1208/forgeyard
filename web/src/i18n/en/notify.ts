@@ -17,6 +17,7 @@ export default {
   "notify.off.help": "Copies of a server",
   "notify.added": "{name} was added. Send a test to check that it arrives.",
   "notify.saved": "{name} was saved.",
+  "notify.savedDropped": "{name} was saved. Its address is on another server now, so these stored secrets were removed: {fields}. Enter them again if the new address needs them.",
   "notify.deleted": "{name} was deleted, with its sent log.",
   "notify.deleteConfirm": "Delete the channel {name}? Its sent log goes with it.",
   "notify.deleteAria": "Delete {name}",

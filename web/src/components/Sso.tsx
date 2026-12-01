@@ -253,8 +253,9 @@ function ProviderForm({ answer, onSaved, onError }: { answer: ProviderAnswer; on
     e.preventDefault();
     setBusy(true);
     try {
-      await api("/identity-provider", { method: "PUT", body: providerBody(f, stored) });
-      onSaved(t("sso.admin.saved"));
+      const r = await api<{ dropped_secrets?: string[] }>("/identity-provider", { method: "PUT", body: providerBody(f, stored) });
+      // 1.6.5: an issuer on another server drops the stored client secret unless a new one came with it.
+      onSaved(r.dropped_secrets?.includes("client_secret") ? t("sso.admin.savedSecretDropped") : t("sso.admin.saved"));
     } catch (err) {
       onError(errorText(err));
     } finally {

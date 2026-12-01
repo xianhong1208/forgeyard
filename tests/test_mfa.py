@@ -15,7 +15,9 @@ from forgeyard import advisor
 from forgeyard.config import get_settings
 from forgeyard.db import (AuditEvent, LoginChallenge, MfaFactor, RecoveryCode, Session, User, new_session, utcnow)
 from forgeyard.security import mfa, totp
+from forgeyard.security.ratelimit import limiter
 from tests.conftest import OWNER, add_user, sign_in
+from tests.parallel import burst
 
 T0 = 1_900_000_020.0  # the start of a 30 s step
 
@@ -608,3 +610,65 @@ def test_fy_mfa_023_my_sessions_and_challenges_never_hold_a_token_or_code_in_cle
     finally:
         db.close()
     assert token not in dump and not any(c in dump or c.replace("-", "") in dump for c in codes)
+
+
+# ------------------------------------------------------------------ 1.6.5: the try limits hold under parallel requests
+def _parallel_client(app_client) -> TestClient:
+    c = TestClient(app_client.app, base_url="http://localhost", raise_server_exceptions=False,
+                   cookies=dict(app_client.cookies))
+    c.headers["X-Forgeyard"] = "1"
+    return c
+
+
+def _wrong_codes(key, n):
+    good = code(key, T0)
+    return [f"{(int(good) + i) % 1_000_000:06d}" for i in range(1, n + 1)]
+
+
+def test_fy_mfa_035_parallel_wrong_codes_use_only_the_challenges_tries(owner, clock, monkeypatch):
+    """FY-MFA-035: 40 wrong codes sent at the same moment on one challenge, with the sign-in back-off out of the way:
+    5 are checked (mfa_code_invalid, 5 failures recorded), 35 find the challenge used up, none is a 500, and the right
+    code on that challenge is refused afterwards."""
+    monkeypatch.setenv("LOGIN_FREE_FAILURES", "1000")
+    monkeypatch.setenv("LOGIN_IP_FAILURES", "1000")
+    get_settings.cache_clear()
+    key, _ = enrol(owner, clock)
+    clock[0] += 30
+    _, r = password_step(owner)
+    challenge = r.json()["challenge"]
+    c = _parallel_client(owner)
+    got = burst(lambda i, w=_wrong_codes(key, 40): (c, "/api/auth/mfa", {"challenge": challenge, "code": w[i]}), 40)
+    assert got == {(400, "mfa_code_invalid"): 5, (400, "mfa_challenge_expired"): 35}, got
+    assert len([d for _, _, d in audit("auth.login_failed") if d.get("reason") == "mfa_code"]) == 5
+    assert code_step(c, challenge, code(key, clock[0])).json()["detail"]["code"] == "mfa_challenge_expired"
+
+
+def test_fy_mfa_036_parallel_wrong_codes_also_meet_the_sign_in_back_off(owner, clock, monkeypatch):
+    """FY-MFA-036: the account's back-off holds across sign-ins: 40 wrong codes sent at the same moment, each on its
+    own challenge (40 right passwords first, none counted as a failure): 5 codes are checked and the other 35 wait
+    (429), as wrong passwords do."""
+    monkeypatch.setattr(limiter, "_clock", lambda: 1000.0)  # the back-off's 2 s do not run out during the burst
+    key, _ = enrol(owner, clock)
+    clock[0] += 30
+    challenges = []
+    for _ in range(40):
+        _, r = password_step(owner)
+        assert r.status_code == 200, r.text
+        challenges.append(r.json()["challenge"])
+    c = _parallel_client(owner)
+    got = burst(lambda i, w=_wrong_codes(key, 40): (c, "/api/auth/mfa", {"challenge": challenges[i], "code": w[i]}),
+                40)
+    assert got == {(400, "mfa_code_invalid"): 5, (429, "rate_limited"): 35}, got
+
+
+def test_fy_mfa_037_parallel_wrong_passwords_when_confirming_a_change_get_only_the_free_tries(owner, clock,
+                                                                                               monkeypatch):
+    """FY-MFA-037: a signed-in session confirming a change (removing an authenticator) with 20 wrong passwords at the
+    same moment: 5 are checked, 15 wait (429), and the authenticator stays."""
+    monkeypatch.setattr(limiter, "_clock", lambda: 1000.0)
+    enrol(owner, clock)
+    fid = owner.get("/api/auth/mfa/factors").json()["factors"][0]["id"]
+    c = _parallel_client(owner)
+    got = burst(lambda i: (c, f"/api/auth/mfa/factors/{fid}/remove", {"password": f"wrong-password-{i:03d}"}), 20)
+    assert got == {(400, "wrong_password"): 5, (429, "rate_limited"): 15}, got
+    assert rows(MfaFactor) == 1
