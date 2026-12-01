@@ -6,6 +6,15 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.6.5] — 2026-12-02
+
+A security release, from a review of the whole server in December 2026. The server decides where the gateway sends a
+replica's requests, a URL model's SHA-256 is recorded only from a download the server asked for, sign-in
+limits hold for requests sent at the same moment, and only the owner gets the owner's password link; a
+stored secret no longer follows a change of address, the data folder is private, the console's origin runs no
+third-party script, and what the images and CI install is pinned. No migration; the agents need no update. The same
+fixes are in 1.4.6 for the 1.4 long-term support line.
+
 ### Security
 
 - **The sign-in back-off and the two-factor try limit now hold for requests sent at the same moment.** A try used
