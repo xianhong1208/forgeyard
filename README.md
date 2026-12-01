@@ -143,6 +143,14 @@ the model, where it was served, the status, tokens and timings; never the prompt
 them as CSV or JSON lines ([how](docs/guide/how-to.md#find-a-request)). One migration runs on start; admins can turn
 the log off, and the agents need no update ([release notes](CHANGELOG.md#163--2026-11-30)).
 
+1.6.4 adds **notifications** in the community edition. Admins add channels on **Notifications**: Discord, Slack,
+Microsoft Teams, Telegram, LINE, e-mail, a signed webhook, ntfy and PagerDuty. Alerts for machines offline, GPUs,
+failing deployments, budgets, error rates and Setup health errors are sent when they start and when they are over,
+grouped, with mutes and quiet hours ([how](docs/guide/notifications.md)). A heartbeat ping to an outside check tells
+you when the server itself is down. Nothing is sent until an admin adds a channel; start a copy of a server's data
+with `FORGEYARD_NOTIFY=off`. One migration runs on start, and the agents need no update
+([release notes](CHANGELOG.md#164--2026-12-01)).
+
 ## What's new in 1.5
 
 1.5.0 uses GPUs only while they are needed. A deployment can **sleep when idle** and give its memory back; the
@@ -228,7 +236,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.3
+  docker.io/tonyhuang1101/forgeyard:1.6.4
 sudo docker logs forgeyard
 ```
 
@@ -274,7 +282,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.3
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.4
 ```
 
 The join token works once, within 15 minutes. AMD, CPU-only and Windows machines:
