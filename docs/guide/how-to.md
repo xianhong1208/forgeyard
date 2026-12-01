@@ -1093,11 +1093,26 @@ Admins, on **Users**:
 
 Later, from the same list: **Password link** gives a new link (24 hours) to someone who forgot their
 password; **Sign out** ends all their sessions; **Disable** stops them signing in and stops their API
-keys; **Delete** removes them. The owner cannot be disabled, demoted or deleted.
+keys; **Delete** removes them. The owner cannot be disabled, demoted or deleted, and only the owner gets a
+password link for the owner ([if the owner loses the password](#if-the-owner-loses-the-password)).
 
 To let people ask for an account themselves, start the server with `REGISTRATION=approval`. The
 sign-in page then offers to request an account, and requests wait on **Users** until an admin chooses
 **Approve** or **Reject**.
+
+### If the owner loses the password
+
+Another admin cannot give the owner a password link: only the owner can (1.4.6). An owner who lost the password
+gets a link on the server host:
+
+```bash
+uv run --no-sync python -m forgeyard users password-link <username>              # a server run from the source
+docker exec <server container> python -m forgeyard users password-link <username>   # the Docker image
+```
+
+It prints a one-time link, good for 24 hours, like the one **Users** gives. Setting a password with it ends that
+account's sessions, and the **Audit log** records `user.password_link_issued` with the actor `cli`. It works for any
+account and trusts a shell on the server host.
 
 ## Use your own certificate or a reverse proxy
 

@@ -714,9 +714,20 @@ curl --cacert forgeyard-ca.pem https://192.168.1.20:7860/v1/chat/completions \
 1. **Add user**：一個 **Username** 和 **Role**（`user`、`operator` 或 `admin`；請見[角色](concepts.md#roles)）。選 **Create and get link**。
 2. 把一次性連結傳給對方。它用來設定對方的密碼，只能用一次，72 小時後失效。你永遠看不到對方的密碼。
 
-之後在同一份清單上：**Password link** 會給忘記密碼的人一個新連結（24 小時）；**Sign out** 會結束對方所有的工作階段；**Disable** 讓對方無法登入，他的 API 金鑰也會失效；**Delete** 會刪除對方。擁有者不能被停用、降級或刪除。
+之後在同一份清單上：**Password link** 會給忘記密碼的人一個新連結（24 小時）；**Sign out** 會結束對方所有的工作階段；**Disable** 讓對方無法登入，他的 API 金鑰也會失效；**Delete** 會刪除對方。擁有者不能被停用、降級或刪除，擁有者的密碼連結也只有擁有者本人能取得（[擁有者忘記密碼時](how-to.md#if-the-owner-loses-the-password)）。
 
 如果要讓別人自己申請帳號，請以 `REGISTRATION=approval` 啟動伺服器。登入頁就會提供申請帳號的連結，申請會在 **Users** 等待，直到管理員選 **Approve** 或 **Reject**。
+
+### 擁有者忘記密碼時
+
+其他管理員不能替擁有者取得密碼連結，只有擁有者本人可以（1.4.6）。忘記密碼的擁有者可以在伺服器主機上取得連結：
+
+```bash
+uv run --no-sync python -m forgeyard users password-link <username>              # a server run from the source
+docker exec <server container> python -m forgeyard users password-link <username>   # the Docker image
+```
+
+它會印出一個只能用一次、24 小時內有效的連結，和 **Users** 頁面給的一樣。用它設定密碼後，這個帳號的工作階段都會結束，**Audit log** 會記下一筆 `user.password_link_issued`，執行者是 `cli`。任何帳號都可以這樣做，它信任的是伺服器主機上的 shell。
 
 ## 使用自己的憑證或反向代理
 
