@@ -231,7 +231,7 @@ describe("admins", () => {
     expect(fetch.mock.calls.filter(([u, i]) => u === "/api/users/2/mfa-reset" && i?.method === "POST")).toHaveLength(1);
   });
 
-  it("FY-WEB-1167 Users offers the owner's password link only to the owner (1.6.5)", async () => {
+  it("FY-WEB-1180 Users offers the owner's password link only to the owner (1.6.5)", async () => {
     server((url) => (url === "/api/users" ? { status: 200, body: { users: USERS } } : undefined),
       { ...OWNER, id: 2, username: "erin", is_owner: false, has_mfa: true });
     mount("/users");
