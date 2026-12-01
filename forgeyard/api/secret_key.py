@@ -60,12 +60,6 @@ class BackupIn(BaseModel):
 def download_backup(body: BackupIn, caller: Caller = Depends(require_admin), db: DbSession = Depends(get_db)):
     settings = get_settings()
     user = caller.user
-    # The password check is a sign-in: the same per-account and per-address back-off, so a stolen
-    # session cannot be used to guess the admin's password here either.
-    wait = limiter.login_wait(user.username, caller.ip, settings.login_free_failures, settings.login_ip_failures)
-    if wait:
-        raise fail(429, "rate_limited", "Too many wrong passwords. Wait before trying again.",
-                   retry_after=retry_after(wait))
     if user.password_hash is None:
         raise fail(409, "no_password", "Your account has no password to confirm this with. Set one first (an admin can "
                                        "send you a link), then download the backup.")
@@ -77,13 +71,19 @@ def download_backup(body: BackupIn, caller: Caller = Depends(require_admin), db:
     if body.passphrase == body.password:
         raise fail(422, "passphrase_is_password", "Choose a passphrase that is not your password: the backup must stay "
                                                   "safe if your password is ever known.")
+    # The password check is a sign-in: the same per-account and per-address back-off, so a stolen
+    # session cannot be used to guess the admin's password here either. 1.4.6: counted before the password is
+    # checked (after the passphrase checks, which need no password).
+    attempt = limiter.begin_login(user.username, caller.ip, settings.login_free_failures, settings.login_ip_failures)
+    if attempt.wait:
+        raise fail(429, "rate_limited", "Too many wrong passwords. Wait before trying again.",
+                   retry_after=retry_after(attempt.wait))
     if not passwords.verify_password(user.password_hash, body.password):
-        limiter.login_failed(user.username, caller.ip)
         audit.record(db, "secret_key.backup_failed", actor=user, ip=caller.ip, reason="wrong_password")
         db.commit()
         # 401 with its own code: the console tells it apart from an ended session.
         raise fail(401, "wrong_password", "That is not your password.")
-    limiter.login_succeeded(user.username)
+    attempt.succeeded()
     try:
         contents = keybackup.current(settings)
     except crypto.SecretKeyError as e:
