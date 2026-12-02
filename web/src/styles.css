@@ -202,7 +202,9 @@ select:disabled { color: var(--muted); background-color: var(--surface-2); }
 .sessions .btn { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
 
 /* ---------------------------------------------------------------- tables */
-.table-wrap { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+/* A table wider than its card scrolls inside the card: "hidden" cut off its last columns (the keys table's Revoke at
+   900 px with a long team name), and the header's absolutely placed sr-only text still widened the page. */
+.table-wrap { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow-x: auto; }
 .table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .table th { text-align: left; font-size: 11px; font-family: var(--mono); font-weight: 500; text-transform: uppercase; letter-spacing: 0.06em;
   color: var(--muted); padding: 11px 14px; background: var(--surface-2); border-bottom: 1px solid var(--line); }
