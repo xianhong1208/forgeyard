@@ -39,8 +39,10 @@ at once.
 (not encrypted), readable only by the server's account; the docs advise disk encryption.
 
 **Settings** (`server_settings` rows, {"value": …}): `batch.retention_days`, `batch.storage_gb`, and (1.6.6 PR 2) the
-longest completion window a batch may ask for, `batch.max_window_days` (1 to 30, 7 by default); read from the
-database when a file or a batch is made or pruned (rare), never on a live request.
+longest completion window a batch may ask for, `batch.max_window_days` (1 to 30, 7 by default), and (1.6.6 PR 3) the
+server-wide run window, `batch.run_window` (`{"start": "HH:MM", "end": "HH:MM", "tz": "<time zone>"}`, or null: batch
+lines start at any time); read from the database when a file or a batch is made or pruned (rare) and by the batch
+dispatcher every few seconds, never on a live request.
 """
 
 from __future__ import annotations
@@ -50,6 +52,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import string
 import threading
@@ -58,6 +61,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session as DbSession
@@ -90,6 +94,7 @@ DEFAULT_WINDOW_DAYS, MAX_WINDOW_DAYS = 7, 30   # the longest completion_window a
 RETENTION_KEY = "batch.retention_days"
 STORAGE_KEY = "batch.storage_gb"
 WINDOW_KEY = "batch.max_window_days"
+RUN_WINDOW_KEY = "batch.run_window"             # 1.6.6 PR 3: batches run only between these times (None: always)
 EXPIRES_MIN, EXPIRES_MAX = 3600, 30 * 86400     # a client's expires_after, as OpenAI
 LIST_MAX = 10_000                 # GET /v1/files: limit 1 to 10,000, default 10,000 (OpenAI's)
 PRUNE_SECONDS = 3600.0
@@ -128,6 +133,7 @@ class FileSettings:
     retention_days: int = DEFAULT_RETENTION_DAYS
     storage_gb: int = DEFAULT_STORAGE_GB
     max_window_days: int = DEFAULT_WINDOW_DAYS     # a batch's completion_window: "24h" up to this
+    run_window: Optional[dict] = None              # {"start": "HH:MM", "end": "HH:MM", "tz": "UTC"}; None: always
 
     @property
     def storage_bytes(self) -> int:
@@ -135,7 +141,7 @@ class FileSettings:
 
     def out(self) -> dict:
         return {"retention_days": self.retention_days, "storage_gb": self.storage_gb,
-                "max_window_days": self.max_window_days}
+                "max_window_days": self.max_window_days, "run_window": self.run_window}
 
 
 def _value(db: DbSession, key: str):
@@ -149,16 +155,53 @@ def _int_in(value, lo: int, hi: int) -> bool:
 
 def load_settings(db: DbSession) -> FileSettings:
     days, gb, window = _value(db, RETENTION_KEY), _value(db, STORAGE_KEY), _value(db, WINDOW_KEY)
+    run = _value(db, RUN_WINDOW_KEY)
     return FileSettings(retention_days=days if _int_in(days, MIN_RETENTION_DAYS, MAX_RETENTION_DAYS)
                         else DEFAULT_RETENTION_DAYS,
                         storage_gb=gb if _int_in(gb, 1, MAX_STORAGE_GB) else DEFAULT_STORAGE_GB,
-                        max_window_days=window if _int_in(window, 1, MAX_WINDOW_DAYS) else DEFAULT_WINDOW_DAYS)
+                        max_window_days=window if _int_in(window, 1, MAX_WINDOW_DAYS) else DEFAULT_WINDOW_DAYS,
+                        run_window=run if check_run_window(run) is None else None)
+
+
+_HHMM = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
+
+
+def check_run_window(value) -> Optional[str]:
+    """Why `value` is not a run window ({"start": "HH:MM", "end": "HH:MM", "tz": a time zone name}, start and end
+    different), or None. None itself (always) is fine."""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) != {"start", "end", "tz"}:
+        return "run_window: {\"start\": \"HH:MM\", \"end\": \"HH:MM\", \"tz\": \"UTC\"}, or null for always"
+    start, end, tz = value["start"], value["end"], value["tz"]
+    if not all(isinstance(x, str) and _HHMM.fullmatch(x) for x in (start, end)):
+        return "run_window: start and end as HH:MM, e.g. 20:00 and 08:00"
+    if start == end:
+        return "run_window: the start and the end must differ"
+    try:
+        if not isinstance(tz, str) or not tz or len(tz) > 64:
+            raise ValueError
+        ZoneInfo(tz)
+    except (ValueError, ZoneInfoNotFoundError):
+        return "run_window: tz must be a time zone name, e.g. Asia/Taipei or UTC"
+    return None
+
+
+def window_open(window: Optional[dict], now: datetime) -> bool:
+    """Whether batch lines may start at `now` (aware): always without a window; else from its start (included) to its
+    end (left out), on the window's own clock, over midnight when the end is before the start."""
+    if window is None:
+        return True
+    local = now.astimezone(ZoneInfo(window["tz"]))
+    cur = local.hour * 60 + local.minute
+    start, end = (int(window[k][:2]) * 60 + int(window[k][3:]) for k in ("start", "end"))
+    return start <= cur < end if start < end else (cur >= start or cur < end)
 
 
 def save_settings(db: DbSession, new: FileSettings, by: str) -> None:
-    """Store both settings (the caller commits and audits)."""
+    """Store the settings (the caller commits and audits)."""
     for key, value in ((RETENTION_KEY, new.retention_days), (STORAGE_KEY, new.storage_gb),
-                       (WINDOW_KEY, new.max_window_days)):
+                       (WINDOW_KEY, new.max_window_days), (RUN_WINDOW_KEY, new.run_window)):
         row = db.get(ServerSetting, key)
         if row is None:
             row = ServerSetting(key=key)

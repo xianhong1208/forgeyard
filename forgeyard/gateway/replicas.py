@@ -230,6 +230,8 @@ class ReplicaSending:
                                                    retry_after=LOCAL_BUSY_RETRY_AFTER))
             remaining.remove(pick)
             g = group_of[pick.uid]
+            if not image and g.concurrency and balancer.snapshot(pick.uid)["in_flight"] > g.concurrency:
+                waiting.line(self.queue_key).queued()   # 1.6.6 (#192): it waits in the engine's queue; batches back off
             self.target, self.deployment_id, self.sent_to = "local", g.deployment_id, None
             self.busy_usage = g.busy_usage     # 1.5.4: the transformers server's busy time counts
             self.dropped = []

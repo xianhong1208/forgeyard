@@ -863,8 +863,9 @@ volume) if prompts must be protected at rest, and remember that backups of the d
 They are never in the database.
 
 **Settings** (admins): `GET /api/batches/settings` answers `retention_days`, `storage_gb`, `max_window_days` (the
-longest completion window a batch may ask for, see [Batches](#batches)) and `used_bytes`; `PUT /api/batches/settings`
-with any of the three fields changes it (each change is in the audit log as
+longest completion window a batch may ask for, see [Batches](#batches)), `run_window` (when batch lines may start,
+see [Batches](#batches)) and `used_bytes`; `PUT /api/batches/settings` with any of the four fields changes it (each
+change is in the audit log as
 `batch.settings_changed`, with the values before and after). Setup health warns when batch files take 80 % of
 `storage_gb` (`batch-storage-high`) and reports an error at 100 % (`batch-storage-full`).
 
@@ -941,9 +942,45 @@ batch requests in flight there are fewer than `concurrency` less that reserve.
 
 A batch line also starts only while no live request waits for a slot on that tier (or for the model to wake). Batch
 lines never go to a cloud provider, or to a server of yours registered as a provider: only to the route's
-deployments, in any tier. A deployment that is stopped or asleep holds its batches until it runs again or the window
-ends (a batch does not wake it). Batch lines do not count as autoscaling load; they do count as use, so a deployment
-does not fall asleep under a batch. Batches compete for spare slots oldest first.
+deployments, in any tier. Batch lines do not count as autoscaling load; they do count as use, so a deployment does
+not fall asleep under a batch.
+
+**Backing off.** When a live request has to wait on a tier (in the gateway's line for a free slot, or sent to a
+replica whose slots are all taken, so it waits in the engine's own queue), the **batch share** of the tier's
+deployments halves: a deployment with 3 batch slots runs at most 1 batch line. While live requests keep waiting it
+halves again at most every 10 seconds; each 10 seconds without a live wait gives one slot back, until the share is
+whole. Lines in flight are never stopped: the share only holds back new ones.
+
+**`batch_max_inflight`** (a deployment parameter, 0 to 1,024; changing it restarts nothing) caps the batch lines in
+flight on the whole deployment below what the reserve leaves; 0 runs no batch line there. Left out: the reserve's
+share. Set it with the deployment's other parameters, for example
+`PATCH /api/deployments/{id}` with `{"params": {"batch_max_inflight": 2}}`; `null` removes it.
+
+**Fair turns.** API keys take the spare slots in turn, one line each, so one key's 50,000 lines do not hold back
+another key's 100. A key's own batches go oldest first (an extension's `batch_order` may change that order).
+
+**Asleep deployments.** A batch with a line to start whose model has no running replica wakes its asleep deployment,
+as a live request does (the deployment's event says "Woken by batch batch_…"). It does so **once** in the batch's life:
+afterwards the deployment follows its normal sleep rules, and if it falls asleep again (say, outside the run window)
+the batch waits for something else to wake it or for its window to end. A stopped deployment is never started by a
+batch.
+
+**Run window.** An admin may let batch lines start only between two times of day, server-wide:
+
+```bash
+curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Content-Type: application/json' \
+  -H 'X-Forgeyard: 1' -d '{"run_window": {"start": "20:00", "end": "08:00", "tz": "Asia/Taipei"}}'
+```
+
+`start` is in the window and `end` is not; an `end` before the `start` runs over midnight. The times are read on the
+clock of `tz`, an IANA time zone name (UTC when left out), not on the server's own time zone setting, so the window
+does not move when the server's container runs in UTC. `{"run_window": null}` removes it (batch lines start at any
+time, the default). Outside the window no new line starts; lines in flight finish. A batch's `completion_window` still
+counts outside the run window: a batch that does not fit expires as usual, with what it finished.
+
+**Progress.** The server keeps each running batch's rate (lines finished per minute over the last 5 minutes) and the
+end that rate gives for the lines left, for the console's Batches page. OpenAI's batch object has no field for it, so
+`/v1/batches` does not show it: the object stays exactly OpenAI's.
 
 **Usage and limits.** Each line that ran is a request in Usage and in the [request log](#the-request-log) with
 source `batch` (its key, its key's team, `batch_id`; the row's `request_id` is the output line's

@@ -41,13 +41,24 @@ version until 1.0.
   flight run again (at least once). New extension hooks `batch_admit`, `batch_order` and `batch_hold` (no-ops without
   an extension). New metrics `forgeyard_batch_lines_total`, `forgeyard_batches` and
   `forgeyard_batch_slots_in_flight`. Reference: [Batches](docs/guide/reference.md#batches).
+- **Batch scheduling** (#192, community edition; the third part of the Batch API, 1.6.6). A live request that has to
+  wait on a tier (in the gateway's line, or in the engine's queue behind full slots) halves the batch share of that
+  tier's deployments; each 10 seconds without a live wait gives one slot back. API keys take the spare slots in turn,
+  one line each, so a large batch does not hold back another key's small one. A batch wakes its asleep deployment once,
+  at its first line (the `woken` column); the deployment then follows its normal sleep rules. A new deployment
+  parameter `batch_max_inflight` (0 to 1,024, restarts nothing) caps a deployment's batch lines. An admin may set one
+  server-wide run window (`run_window`: `start`, `end`, `tz`); outside it no batch line starts, and batches still expire
+  at their own time. The server keeps each running batch's rate and estimated end for the console (not in OpenAI's batch
+  object). Reference: [Batches](docs/guide/reference.md#batches).
 
 ### API changes
 
 - `POST /v1/batches`, `GET /v1/batches`, `GET /v1/batches/{id}` and `POST /v1/batches/{id}/cancel` are new (they
   answered 404 `unknown_endpoint` before).
 - `GET`/`PUT /api/batches/settings` take and answer `max_window_days` (1 to 30, 7 by default) next to `retention_days`
-  and `storage_gb`.
+  and `storage_gb`, and `run_window` (`{"start": "HH:MM", "end": "HH:MM", "tz": "<time zone>"}` or `null`, the
+  default; a bad one answers 422 `bad_run_window`).
+- Deployments take the parameter `batch_max_inflight` (0 to 1,024).
 - Usage, the request log and `/metrics` have a new source `batch` (`forgeyard_gateway_requests_total{source="batch"}`);
   a batch line's request-log row carries `batch_id` in JSON downloads and exports (other rows keep exactly the fields
   they had, so checkpoints of rows written before the upgrade still verify).
