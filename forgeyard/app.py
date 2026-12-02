@@ -49,8 +49,8 @@ from forgeyard.api.deps import Caller, current
 from forgeyard.bootstrap import bootstrap
 from forgeyard.config import get_settings
 from forgeyard.db import get_engine, new_session
-from forgeyard.gateway import (batchfiles, budgets as gateway_budgets, egress as gateway_egress, proxy as gateway_proxy,
-                               requestlog, videojobs)
+from forgeyard.gateway import (batches as gateway_batches, batchfiles, budgets as gateway_budgets,
+                               egress as gateway_egress, proxy as gateway_proxy, requestlog, videojobs)
 from forgeyard.gateway.usage import FLUSH_SECONDS as USAGE_FLUSH_SECONDS, recorder as usage_recorder
 from forgeyard.machines import agent_api, imagecopy, liveness, peers, relay, upload
 from forgeyard.machines.hub import hub
@@ -118,6 +118,8 @@ async def lifespan(_app: FastAPI):
     trial_runs = asyncio.create_task(trials.run_forever())  # 1.5.2 (#95): engine trials move on
     request_prune = asyncio.create_task(requestlog.prune_forever())  # 1.6.3 (#40): rows past the retention go hourly
     batch_prune = asyncio.create_task(batchfiles.prune_forever())  # 1.6.6 (#192): expired batch files go hourly
+    # 1.6.6 (#192): batches run on spare local slots; those in progress when the server stopped go on
+    batch_runs = asyncio.create_task(gateway_batches.run_forever())
     # 1.6.4 (#191): notifications that are due go out; the sent log keeps 30 days. Nothing is due without a channel.
     notify_sender = asyncio.create_task(notify_outbox.run_forever())
     notify_prune = asyncio.create_task(notify_outbox.prune_forever())
@@ -132,7 +134,7 @@ async def lifespan(_app: FastAPI):
     # the alert evaluator and the sender keep finishing rounds (forgeyard/notify/heartbeat.py). No URL: nothing sent.
     loops = {"liveness": sweeper, "usage": usage_writer, "tls": renewer, "budget alerts": alerts, "videos": videos,
              "sleep": sleeper, "autoscale": scaler, "trials": trial_runs, "request log": request_prune,
-             "batch files": batch_prune,
+             "batch files": batch_prune, "batches": batch_runs,
              "notifications sender": notify_sender, "notifications prune": notify_prune, "alerts": notify_evaluator,
              **{f"extension job {i + 1}": job for i, job in enumerate(jobs)}}
     notify_heartbeat.watch(loops)
@@ -142,7 +144,7 @@ async def lifespan(_app: FastAPI):
     finally:
         hub.close_all(CLOSE_RESTART, "server restarting")  # agents reconnect on their own
         for task in (sweeper, usage_writer, renewer, alerts, videos, sleeper, scaler, trial_runs, request_prune, batch_prune,
-                     notify_sender, notify_prune, notify_evaluator, pinger, *jobs):
+                     batch_runs, notify_sender, notify_prune, notify_evaluator, pinger, *jobs):
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task

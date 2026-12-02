@@ -76,6 +76,12 @@ class Line:
                 return not self.waiting
             return bool(self.waiting) and self.waiting[0] is w
 
+    def if_empty(self, take) -> bool:
+        """1.6.6 (#192): `take()` (a batch line taking a slot) only while nobody waits in this line, under its lock, so a
+        live request that joins the line is never passed by a batch line that looked first. Its answer, or False."""
+        with self._lock:
+            return False if self.waiting else bool(take())
+
     def leave(self, w: Optional[Waiter]) -> None:
         """Out of the line (served, given up, or gone); the next one is woken if it is now first."""
         if w is None:

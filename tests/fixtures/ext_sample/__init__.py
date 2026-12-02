@@ -16,7 +16,11 @@ Notifications (1.6.4): notify_defaults makes its findings kinds of their own: "s
 LICENCE_ENDS["date"] is set) with a label, a description and templates in both languages, and a repeat_hours that is
 dropped (only errors repeat); "sample-licence-ended" (an error, found while LICENCE_ENDS["ended"] is set), sent again
 weekly, named in English only; notify_route sends every alert to the channel named in
-ROUTE_TO instead (when set); notify_hold holds every alert while HOLD_UNTIL is in the future (a maintenance window)."""
+ROUTE_TO instead (when set); notify_hold holds every alert while HOLD_UNTIL is in the future (a maintenance window).
+
+Batches (1.6.6): batch_admit refuses a batch of a key named in BATCH_REFUSE (402 `sample_batch_quota`), batch_order
+serves the newest batch first while BATCH_ORDER holds "newest", and batch_hold holds every batch off the deployments
+named in BATCH_HOLD. BATCH_SEEN records what each hook was given."""
 
 from __future__ import annotations
 
@@ -47,6 +51,10 @@ FLOOR: dict[str, int] = {}         # the retention floor per stream (none when a
 LICENCE_ENDS: dict[str, str] = {}  # "date" / "ended": the sample-licence / sample-licence-ended finding (1.6.4)
 ROUTE_TO: dict[str, str] = {}      # "channel": every alert goes to the channel of that name (1.6.4)
 HOLD_UNTIL: dict = {}              # "until": every alert is held until then (1.6.4)
+BATCH_REFUSE: set[str] = set()     # key names whose new batches batch_admit refuses (1.6.6)
+BATCH_ORDER: set[str] = set()      # "newest": batch_order serves the newest batch first
+BATCH_HOLD: set[str] = set()       # deployment names batch_hold holds every batch off
+BATCH_SEEN: list[dict] = []        # what the batch hooks were given
 NOTIFY_DEFAULTS = {
     # repeat_hours on a warning: dropped at registration with a log line (only errors are sent again).
     "sample-licence": {
@@ -132,6 +140,23 @@ def notify_hold(db, alert, now):
     return "sample maintenance window" if until is not None and now < until else None
 
 
+def batch_admit(db, caller, batch):
+    BATCH_SEEN.append({"hook": "admit", "key": caller.key_name, "model": batch.model, "total": batch.total})
+    if caller.key_name in BATCH_REFUSE:
+        return 402, "sample_batch_quota", f"The sample extension allows no more batches for {caller.key_name}."
+    return None
+
+
+def batch_order(candidates):
+    BATCH_SEEN.append({"hook": "order", "ids": [c.public_id for c in candidates]})
+    return sorted(candidates, key=lambda c: c.created_at, reverse=True) if "newest" in BATCH_ORDER else candidates
+
+
+def batch_hold(db, batch, deployment, now):
+    BATCH_SEEN.append({"hook": "hold", "batch": batch.public_id, "deployment": deployment.name})
+    return "sample batch window" if deployment.name in BATCH_HOLD else None
+
+
 def switch_policy(db, deployment, recipe):
     if deployment.served_name in REFUSE_PLACEMENT:
         return "not_tried", f"{recipe.name} has not passed a trial."
@@ -181,6 +206,9 @@ class SampleExtension:
         reg.notify_defaults(NOTIFY_DEFAULTS)
         reg.notify_route(notify_route)
         reg.notify_hold(notify_hold)
+        reg.batch_admit(batch_admit)
+        reg.batch_order(batch_order)
+        reg.batch_hold(batch_hold)
 
 
 def extension() -> SampleExtension:
@@ -189,7 +217,9 @@ def extension() -> SampleExtension:
 
 
 def reset() -> None:
-    for s in (REFUSE_PLACEMENT, REFUSE_ADDING, HIDDEN, REFUSE_KEYS, RAISE, EXPORTING):
+    for s in (REFUSE_PLACEMENT, REFUSE_ADDING, HIDDEN, REFUSE_KEYS, RAISE, EXPORTING, BATCH_REFUSE, BATCH_ORDER,
+              BATCH_HOLD):
         s.clear()
-    for x in (OBSERVED, ASKED, FILTERED, EXTRA_FIELDS, EXPORTED, CURSORS, RUNS, FLOOR, LICENCE_ENDS, ROUTE_TO, HOLD_UNTIL):
+    for x in (OBSERVED, ASKED, FILTERED, EXTRA_FIELDS, EXPORTED, CURSORS, RUNS, FLOOR, LICENCE_ENDS, ROUTE_TO, HOLD_UNTIL,
+              BATCH_SEEN):
         x.clear()

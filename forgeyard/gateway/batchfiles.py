@@ -4,8 +4,9 @@
 and `expires_after[seconds]`), `GET /v1/files` (`purpose`, `limit` 1 to 10,000, `order`, `after`), `GET
 /v1/files/{id}`, `GET /v1/files/{id}/content` and `DELETE /v1/files/{id}`, in OpenAI's shapes: a file object answers
 `status: "processed"` (OpenAI's SDK waits for it). Other purposes answer 400 `unsupported_purpose`. A batch's output
-and error files (purpose `batch_output`) are written by the batch (forgeyard/gateway/batches.py, 1.6.6 PR 2) into the
-same table and folder; they are listed, read and deleted the same way.
+and error files (purpose `batch_output`) are written by the batch (forgeyard/gateway/batches.py) into the same table and
+folder, owned by the batch's key and kept the same retention from the batch's end; they are listed, read and deleted
+the same way.
 
 **Who sees a file.** The API key that made it, as video jobs: another key's id, or an id that never existed, was
 deleted or expired, answers 404 `file_not_found` the same way. Only API keys use /v1 (the Playground has no files).
@@ -37,8 +38,9 @@ at once.
 **At rest.** These files are prompt and answer content: the first that Forgeyard keeps on disk. They are plain files
 (not encrypted), readable only by the server's account; the docs advise disk encryption.
 
-**Settings** (`server_settings` rows, {"value": …}): `batch.retention_days`, `batch.storage_gb`; read from the
-database when a file is made or pruned (rare), never on a live request.
+**Settings** (`server_settings` rows, {"value": …}): `batch.retention_days`, `batch.storage_gb`, and (1.6.6 PR 2) the
+longest completion window a batch may ask for, `batch.max_window_days` (1 to 30, 7 by default); read from the
+database when a file or a batch is made or pruned (rare), never on a live request.
 """
 
 from __future__ import annotations
@@ -84,8 +86,10 @@ DIR = "batches"
 FILENAME_MAX = 255
 DEFAULT_RETENTION_DAYS, MIN_RETENTION_DAYS, MAX_RETENTION_DAYS = 7, 1, 30
 DEFAULT_STORAGE_GB, MAX_STORAGE_GB = 20, 100_000
+DEFAULT_WINDOW_DAYS, MAX_WINDOW_DAYS = 7, 30   # the longest completion_window a batch may ask for (1.6.6 PR 2)
 RETENTION_KEY = "batch.retention_days"
 STORAGE_KEY = "batch.storage_gb"
+WINDOW_KEY = "batch.max_window_days"
 EXPIRES_MIN, EXPIRES_MAX = 3600, 30 * 86400     # a client's expires_after, as OpenAI
 LIST_MAX = 10_000                 # GET /v1/files: limit 1 to 10,000, default 10,000 (OpenAI's)
 PRUNE_SECONDS = 3600.0
@@ -123,13 +127,15 @@ def line_limit() -> int:
 class FileSettings:
     retention_days: int = DEFAULT_RETENTION_DAYS
     storage_gb: int = DEFAULT_STORAGE_GB
+    max_window_days: int = DEFAULT_WINDOW_DAYS     # a batch's completion_window: "24h" up to this
 
     @property
     def storage_bytes(self) -> int:
         return self.storage_gb * GIB
 
     def out(self) -> dict:
-        return {"retention_days": self.retention_days, "storage_gb": self.storage_gb}
+        return {"retention_days": self.retention_days, "storage_gb": self.storage_gb,
+                "max_window_days": self.max_window_days}
 
 
 def _value(db: DbSession, key: str):
@@ -142,15 +148,17 @@ def _int_in(value, lo: int, hi: int) -> bool:
 
 
 def load_settings(db: DbSession) -> FileSettings:
-    days, gb = _value(db, RETENTION_KEY), _value(db, STORAGE_KEY)
+    days, gb, window = _value(db, RETENTION_KEY), _value(db, STORAGE_KEY), _value(db, WINDOW_KEY)
     return FileSettings(retention_days=days if _int_in(days, MIN_RETENTION_DAYS, MAX_RETENTION_DAYS)
                         else DEFAULT_RETENTION_DAYS,
-                        storage_gb=gb if _int_in(gb, 1, MAX_STORAGE_GB) else DEFAULT_STORAGE_GB)
+                        storage_gb=gb if _int_in(gb, 1, MAX_STORAGE_GB) else DEFAULT_STORAGE_GB,
+                        max_window_days=window if _int_in(window, 1, MAX_WINDOW_DAYS) else DEFAULT_WINDOW_DAYS)
 
 
 def save_settings(db: DbSession, new: FileSettings, by: str) -> None:
     """Store both settings (the caller commits and audits)."""
-    for key, value in ((RETENTION_KEY, new.retention_days), (STORAGE_KEY, new.storage_gb)):
+    for key, value in ((RETENTION_KEY, new.retention_days), (STORAGE_KEY, new.storage_gb),
+                       (WINDOW_KEY, new.max_window_days)):
         row = db.get(ServerSetting, key)
         if row is None:
             row = ServerSetting(key=key)

@@ -28,6 +28,18 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `notify_defaults(dict)` (1.6.4) | the notification kinds (forgeyard/notify/kinds.py): {finding id: {"on", "severity", "repeat_hours", "resolve", "templates", "label", "description"}} makes each of the extension's Setup health findings a kind of its own | its findings follow `setup.error` / `setup.warning` |
 | `notify_route(fn(db, alert, channels) -> channels)` (1.6.4) | the alert evaluator, before a message is queued: the channels (NotifyChannel rows) this alert goes to | the channels that take its kind |
 | `notify_hold(fn(db, alert, now) -> None or reason)` (1.6.4) | the alert evaluator: an alert held (a maintenance window) sends nothing until no hook holds it; one still firing then is sent | never held |
+| `batch_admit(fn(db, caller, batch) -> None or (status, code, text))` (1.6.6) | POST /v1/batches, before the batch is stored: a refusal answers that status and code (team batch quotas) | admitted |
+| `batch_order(fn(candidates) -> candidates)` (1.6.6) | the batch dispatcher, each round: the order in which batches with lines waiting take spare slots (priority classes) | oldest first |
+| `batch_hold(fn(db, batch, deployment, now) -> None or reason)` (1.6.6) | the batch dispatcher, every few seconds: a batch held off a deployment (a window) starts no line there until no hook holds it | never held |
+
+**Batches** (1.6.6, #192; forgeyard/gateway/batches.py). `batch_admit` gets the caller (a KeyCaller) and the Batch
+row about to be stored (its key, team, endpoint, model, `total` lines, completion window); it runs in a worker thread
+and may read the database. `batch_order` runs on the event loop, from memory, and must not block: `candidates` are
+`batches.Candidate` objects (`id`, `public_id`, `key_id`, `user_id`, `team_id`, `model`, `created_at`, `pending`: lines
+not started yet), oldest first; the answer is the order to serve them in. A candidate the answer leaves out is served
+after the ones it names, so a hook cannot make a batch disappear. `batch_hold` gets the Batch and Deployment rows in a
+worker thread; a held batch keeps its lines waiting (its window still counts). A hook that raises is logged and
+ignored: admitted, oldest first, not held.
 
 **Notifications** (1.6.4, #191). A route or hold hook that raises is logged and ignored: the alert goes to the
 channels that take its kind, unheld (an extension's bug must not stop alerts). A route hook answers channel rows; it
@@ -152,6 +164,9 @@ class Registry:
     notify_default_specs: dict = field(default_factory=dict)
     notify_routes: list[Callable] = field(default_factory=list)
     notify_holds: list[Callable] = field(default_factory=list)
+    batch_admits: list[Callable] = field(default_factory=list)
+    batch_orders: list[Callable] = field(default_factory=list)
+    batch_holds: list[Callable] = field(default_factory=list)
 
     def reset(self) -> None:
         self.__init__()
@@ -211,6 +226,15 @@ class Registry:
 
     def notify_hold(self, fn: Callable) -> None:
         self.notify_holds.append(fn)
+
+    def batch_admit(self, fn: Callable) -> None:
+        self.batch_admits.append(fn)
+
+    def batch_order(self, fn: Callable) -> None:
+        self.batch_orders.append(fn)
+
+    def batch_hold(self, fn: Callable) -> None:
+        self.batch_holds.append(fn)
 
     # ---------------------------------------------------------------- what community code asks
     def allowed_nodes(self, db, ctx, nodes: list) -> list:
@@ -286,6 +310,38 @@ class Registry:
                 why = fn(db, alert, now)
             except Exception:
                 log.exception("Extension notification hold %s failed; the alert is not held", _name(fn))
+                continue
+            if why:
+                return str(why)
+        return None
+
+    def batch_refused(self, db, caller, batch) -> Optional[tuple[int, str, str]]:
+        """(status, code, text) when a hook refuses a new batch (1.6.6), else None."""
+        why = self._first(self.batch_admits, "batch admission", db, caller, batch)
+        return (int(why[0]), str(why[1]), str(why[2])) if why else None
+
+    def batch_ordered(self, candidates: list) -> list:
+        """The batches with lines waiting, in the order to serve them (1.6.6): each hook reorders; what a hook leaves
+        out keeps its place after the ones it names."""
+        for fn in self.batch_orders:
+            try:
+                answer = list(fn(list(candidates)))
+            except Exception:
+                log.exception("Extension batch order %s failed; oldest first", _name(fn))
+                continue
+            known = {id(c) for c in candidates}
+            named = list({id(c): c for c in answer if id(c) in known}.values())
+            seen = {id(c) for c in named}
+            candidates = named + [c for c in candidates if id(c) not in seen]
+        return candidates
+
+    def batch_held(self, db, batch, deployment, now) -> Optional[str]:
+        """Why a batch may start no line on a deployment now (1.6.6), or None."""
+        for fn in self.batch_holds:
+            try:
+                why = fn(db, batch, deployment, now)
+            except Exception:
+                log.exception("Extension batch hold %s failed; the batch is not held", _name(fn))
                 continue
             if why:
                 return str(why)
