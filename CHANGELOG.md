@@ -94,6 +94,14 @@ version until 1.0.
   its maker and stops when revoked; a team with a working key or a deployment is not deleted (409). The run lists
   teams left by a killed run, and `teams` runs before the other GPU groups, after `requests`.
 
+### Fixed
+
+- **A ROCm engine in a container saw no AMD card.** The agent gave every container without NVIDIA cards
+  `CUDA_VISIBLE_DEVICES=""`, and HIP reads that variable when `HIP_VISIBLE_DEVICES` is not set, so a container with an
+  AMD card (vLLM's ROCm image, llama.cpp's ROCm build) started with 0 devices and failed ("out of bounds for 0
+  devices"). A container with AMD cards no longer gets it. Engines in containers using Vulkan and processes were not
+  affected. **Agents need an update** for this fix.
+
 ## [1.6.5] — 2026-12-02
 
 A security release, from a review of the whole server in December 2026. The server decides where the gateway sends a
