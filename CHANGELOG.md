@@ -6,6 +6,11 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.4.7] — 2026-12-02
+
+A fix for AMD cards in the 1.4 long-term support line, the same as in 1.6.6. No database change. **Update the agents**
+of machines with AMD cards: the fix is in the agent.
+
 ### Fixed
 
 - **A ROCm engine in a container saw no AMD card.** The agent gave every container without NVIDIA cards
