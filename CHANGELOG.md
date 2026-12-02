@@ -112,7 +112,9 @@ version until 1.0.
   `CUDA_VISIBLE_DEVICES=""`, and HIP reads that variable when `HIP_VISIBLE_DEVICES` is not set, so a container with an
   AMD card (vLLM's ROCm image, llama.cpp's ROCm build) started with 0 devices and failed ("out of bounds for 0
   devices"). A container with AMD cards no longer gets it. Engines in containers using Vulkan and processes were not
-  affected. **Agents need an update** for this fix.
+  affected. **Agents need an update** for this fix. Checked on a Ryzen AI MAX+ 395 (Radeon 8060S, gfx1151) with vLLM
+  0.32's ROCm image: Qwen3-VL-8B started and answered an image in chat 3 times out of 3; the docs no longer list
+  that image as not checked on real hardware.
 
 ## [1.6.5] — 2026-12-02
 

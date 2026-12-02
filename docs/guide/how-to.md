@@ -95,9 +95,10 @@ image is the loaded tag without the digest; Docker then finds it locally and doe
 > AMD support has been checked on a real Strix Halo (Radeon 8060S, gfx1151) with ROCm 7.0.2: the
 > inventory (through the `amdsmi` library, `amd-smi` and `rocm-smi`), joining, the GPU allowlist,
 > and models served through `/v1` with llama.cpp's Vulkan build, first as a custom recipe (build
-> b11977), then with the built-in Vulkan variant (build b12242) from an image loaded from a file. Not
-> checked on real hardware yet: the built-in Vulkan variant on llama.cpp 1.0.0, the ROCm images of the
-> `vllm` and `llama-cpp` recipes, and discrete AMD cards (recorded data only). Report anything that
+> b11977), then with the built-in Vulkan variant (build b12242) from an image loaded from a file; and the
+> `vllm` recipe's ROCm image (vLLM 0.32, Qwen3-VL-8B with an image in chat, 1.6.6). Not checked on real
+> hardware yet: the built-in Vulkan variant on llama.cpp 1.0.0, the ROCm image of the `llama-cpp` recipe,
+> and discrete AMD cards (recorded data only). Report anything that
 > looks wrong with the output of `forgeyard agent inventory --json --raw`.
 
 ## Add a CPU-only machine
