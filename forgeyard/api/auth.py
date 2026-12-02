@@ -122,18 +122,19 @@ def state(request: Request, db: DbSession = Depends(get_db)):
 @router.post("/setup")
 def setup(body: SetupIn, request: Request, response: Response, db: DbSession = Depends(get_db)):
     ip = client_ip(request)
-    wait = limiter.attempt_wait("setup", ip, get_settings().login_free_failures, get_settings().login_ip_failures)
-    if wait:
-        raise fail(429, "rate_limited", "Too many tries. Wait a moment.", retry_after=retry_after(wait))
+    attempt = limiter.begin_attempt("setup", ip, get_settings().login_free_failures, get_settings().login_ip_failures)
+    if attempt.wait:
+        raise fail(429, "rate_limited", "Too many tries. Wait a moment.", retry_after=retry_after(attempt.wait))
     with _setup_lock:
         if has_users(db):
+            attempt.not_counted()
             raise fail(409, "already_set_up", "Forgeyard already has an owner. Sign in instead.")
-        if not secrets_store.setup_token_matches(body.setup_token):
-            limiter.attempt_failed("setup", ip)
+        if not secrets_store.setup_token_matches(body.setup_token):  # a wrong token: the try stays counted
             audit.record(db, "setup.token_rejected", ip=ip)
             db.commit()
             raise fail(403, "bad_setup_token",
                        "That setup token is not right. It is printed in the server log at startup.")
+        attempt.not_counted()  # the token was right
         username = normalise_username(body.username)
         _check_password(body.password, username)
         owner = User(username=username, email=body.email or None, role="admin", status="active", is_owner=True,
@@ -152,31 +153,34 @@ def login(body: LoginIn, request: Request, response: Response, db: DbSession = D
     settings = get_settings()
     ip = client_ip(request)
     name = body.username.strip().lower()
-    wait = limiter.login_wait(name, ip, settings.login_free_failures, settings.login_ip_failures)
-    if wait:
+    attempt = limiter.begin_login(name, ip, settings.login_free_failures, settings.login_ip_failures)
+    if attempt.wait:
         raise fail(429, "rate_limited", "Too many failed sign-ins. Wait before trying again.",
-                   retry_after=retry_after(wait))
+                   retry_after=retry_after(attempt.wait))
     user = db.scalar(select(User).where(User.username == name))
-    if not passwords.verify_password(user.password_hash if user else None, body.password):
-        limiter.login_failed(name, ip)
+    if not passwords.verify_password(user.password_hash if user else None, body.password):  # stays counted
         audit.record(db, "auth.login_failed", actor_name=name[:64], ip=ip)
         db.commit()
         raise fail(401, "invalid_credentials", "Wrong username or password.")
+    two_factor = mfa.has_factor(db, user.id)
+    if user.status != "active" or two_factor:
+        # The password was right, so this try is no failure; but the account's earlier failures stay. With two-factor
+        # they stay until the code is right (1.6.0, #39): wrong codes add to the same back-off as wrong passwords.
+        attempt.not_counted()
     if user.status == "pending":
         raise fail(403, "pending_approval", "Your account is waiting for an admin to approve it.")
     if user.status != "active":
         raise fail(403, "account_disabled", "This account is disabled. Ask an admin.")
     if passwords.needs_rehash(user.password_hash):
         user.password_hash = passwords.hash_password(body.password)
-    if mfa.has_factor(db, user.id):
+    if two_factor:
         # 1.6.0 (#39): the password was right; a code from the account's authenticator (or a recovery code) is
-        # still to come, at POST /api/auth/mfa. No session yet, and the failure count stays until the code is
-        # right, so wrong codes add to the same back-off as wrong passwords.
+        # still to come, at POST /api/auth/mfa. No session yet.
         challenge = mfa.new_challenge(db, user)
         db.commit()
         return {"mfa_required": True, "challenge": challenge,
                 "expires_in": int(mfa.CHALLENGE_TTL.total_seconds())}
-    limiter.login_succeeded(name)
+    attempt.succeeded()
     start_session(request, response, db, user)
     audit.record(db, "auth.login", actor=user, ip=ip)
     db.commit()
@@ -193,26 +197,34 @@ def login_code(body: LoginCodeIn, request: Request, response: Response, db: DbSe
         raise fail(400, "mfa_challenge_expired", "This sign-in took too long or had too many wrong codes. "
                                                  "Sign in again.")
     user = db.get(User, row.user_id)
-    wait = limiter.login_wait(user.username, ip, settings.login_free_failures, settings.login_ip_failures)
-    if wait:
+    attempt = limiter.begin_login(user.username, ip, settings.login_free_failures, settings.login_ip_failures)
+    if attempt.wait:
         raise fail(429, "rate_limited", "Too many failed sign-ins. Wait before trying again.",
-                   retry_after=retry_after(wait))
+                   retry_after=retry_after(attempt.wait))
     if user.status != "active":
+        attempt.not_counted()
         mfa.finish_challenge(db, row)
         db.commit()
         raise fail(403, "account_disabled", "This account is disabled. Ask an admin.")
+    # Take one of the challenge's tries before the code is checked, and keep it taken whatever the check does.
+    if not mfa.take_try(db, row):
+        attempt.not_counted()
+        db.rollback()
+        raise fail(400, "mfa_challenge_expired", "This sign-in took too long or had too many wrong codes. "
+                                                 "Sign in again.")
+    db.commit()
     how = mfa.check_code(db, user.id, body.code)
-    if how is None:
-        left = mfa.wrong_code(db, row)
-        limiter.login_failed(user.username, ip)
+    if how is None:  # the try stays counted, here and in the back-off
+        left = mfa.tries_left(db, row)
         audit.record(db, "auth.login_failed", actor=user, ip=ip, reason="mfa_code")
         db.commit()
         raise fail(400, "mfa_code_invalid", "That code is not right.", attempts_left=left)
     if not mfa.finish_challenge(db, row):  # another request with this challenge won
         db.rollback()
+        attempt.not_counted()
         raise fail(400, "mfa_challenge_expired", "This sign-in took too long or had too many wrong codes. "
                                                  "Sign in again.")
-    limiter.login_succeeded(user.username)
+    attempt.succeeded()
     start_session(request, response, db, user, mfa_at=utcnow())
     audit.record(db, "auth.login", actor=user, ip=ip, mfa=how)
     left = None
@@ -253,12 +265,13 @@ def register(body: RegisterIn, request: Request, db: DbSession = Depends(get_db)
     username = normalise_username(body.username)
     _check_password(body.password, username)
     ip = client_ip(request)
-    wait = limiter.attempt_wait("register", ip, get_settings().login_free_failures, get_settings().login_ip_failures)
-    if wait:
-        raise fail(429, "rate_limited", "Too many tries. Wait a moment.", retry_after=retry_after(wait))
-    if db.scalar(select(User).where(User.username == username)):
-        limiter.attempt_failed("register", ip)
+    attempt = limiter.begin_attempt("register", ip, get_settings().login_free_failures,
+                                    get_settings().login_ip_failures)
+    if attempt.wait:
+        raise fail(429, "rate_limited", "Too many tries. Wait a moment.", retry_after=retry_after(attempt.wait))
+    if db.scalar(select(User).where(User.username == username)):  # stays counted
         raise fail(409, "username_taken", "That username is taken.")
+    attempt.not_counted()
     user = User(username=username, email=body.email or None, role="user", status="pending",
                 password_hash=passwords.hash_password(body.password))
     db.add(user)
@@ -330,13 +343,13 @@ def check_link(body: LinkCheckIn, db: DbSession = Depends(get_db)):
 @router.post("/password-link")
 def use_link(body: LinkUseIn, request: Request, db: DbSession = Depends(get_db)):
     ip = client_ip(request)
-    wait = limiter.attempt_wait("link", ip, get_settings().login_free_failures, get_settings().login_ip_failures)
-    if wait:
-        raise fail(429, "rate_limited", "Too many tries. Wait a moment.", retry_after=retry_after(wait))
+    attempt = limiter.begin_attempt("link", ip, get_settings().login_free_failures, get_settings().login_ip_failures)
+    if attempt.wait:
+        raise fail(429, "rate_limited", "Too many tries. Wait a moment.", retry_after=retry_after(attempt.wait))
     link = links.find(db, body.token)
-    if link is None:
-        limiter.attempt_failed("link", ip)
+    if link is None:  # stays counted
         raise fail(404, "link_invalid", "This link has expired or was already used. Ask an admin for a new one.")
+    attempt.not_counted()  # a right link does not clear this address's earlier wrong ones
     user = db.get(User, link.user_id)
     _check_password(body.password, user.username)
     user.password_hash = passwords.hash_password(body.password)

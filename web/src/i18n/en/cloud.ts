@@ -137,6 +137,7 @@ export default {
   "cloud.settings.keyRemoved": "Key removed.",
   "cloud.settings.savedKey": "Saved, with the new key.",
   "cloud.settings.saved": "Saved.",
+  "cloud.settings.keyDropped": "Saved. The base URL is on another server now, so the stored key was removed: enter the key for the new address.",
 
   "cloud.models.title": "Models",
   "cloud.models.what": "what routes may send to {name}",

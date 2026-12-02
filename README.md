@@ -73,8 +73,8 @@ them where they fit, and every program calls them at `/v1` with an API key.
   Authenticator, 1Password, Aegis and the like) in My account; signing in then asks for its 6-digit code too, with
   10 single-use recovery codes for a lost phone. Admins can require it of admins or of everyone, with a grace period
   after which people can only add it; API keys keep working. Admins see who has it, Setup health names admins
-  without it, an admin can reset it for someone who lost both, and `forgeyard users reset-mfa` on the server host is
-  the owner's way back in.
+  without it, an admin can reset it for someone who lost both, and `forgeyard users reset-mfa` (and, for a lost password,
+  `forgeyard users password-link`) on the server host is the owner's way back in.
 - **Single sign-on (1.6.0).** People sign in through your OpenID Connect identity provider (Keycloak, Authentik,
   Microsoft Entra ID, Google) next to their password. Accounts are found by the provider's issuer and subject, never
   by e-mail; someone new waits for an admin's approval, or gets an account at once from allowed e-mail domains; an
@@ -150,6 +150,13 @@ grouped, with mutes and quiet hours ([how](docs/guide/notifications.md)). A hear
 you when the server itself is down. Nothing is sent until an admin adds a channel; start a copy of a server's data
 with `FORGEYARD_NOTIFY=off`. One migration runs on start, and the agents need no update
 ([release notes](CHANGELOG.md#164--2026-12-01)).
+
+1.6.5 is a **security release**. The server now decides where the gateway sends a replica's requests, sign-in limits
+hold for requests sent at the same moment, only the owner gets the owner's password link, a stored secret no longer
+follows a change of address, the data folder is private to the server's account, and the console's origin runs no
+third-party script. A SQLite database is copied before every migration. No migration runs, and the agents need no
+update; an agent that publishes on another address than it connects from needs `REPLICA_NETWORKS`
+([release notes](CHANGELOG.md#165--2026-12-02)). The same fixes are in 1.4.6 for the 1.4 long-term support line.
 
 ## What's new in 1.5
 
@@ -236,7 +243,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.4
+  docker.io/tonyhuang1101/forgeyard:1.6.5
 sudo docker logs forgeyard
 ```
 
@@ -282,7 +289,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.4
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.5
 ```
 
 The join token works once, within 15 minutes. AMD, CPU-only and Windows machines:

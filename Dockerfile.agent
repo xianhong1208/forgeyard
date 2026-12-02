@@ -20,10 +20,17 @@ WORKDIR /src
 COPY forgeyard ./forgeyard
 RUN python -m forgeyard.install.wheel /dist
 
+# The agent's dependencies exactly as uv.lock resolved them, each file checked against its SHA-256
+# (forgeyard/install/agent-requirements*.txt, the files install.sh uses; a test keeps them equal to uv.lock), then
+# the wheel without dependencies: nothing newer that PyPI happens to offer at build time gets in.
 FROM base AS venv
 COPY --from=wheel /dist /dist
+COPY forgeyard/install/agent-requirements.txt forgeyard/install/agent-requirements-nvidia.txt /reqs/
 RUN python -m venv /opt/forgeyard/venv \
- && /opt/forgeyard/venv/bin/pip install --no-cache-dir --disable-pip-version-check "$(ls /dist/forgeyard-*.whl)[nvidia]"
+ && /opt/forgeyard/venv/bin/pip install --no-cache-dir --disable-pip-version-check --require-hashes --only-binary=:all: \
+      -r /reqs/agent-requirements.txt -r /reqs/agent-requirements-nvidia.txt \
+ && /opt/forgeyard/venv/bin/pip install --no-cache-dir --disable-pip-version-check --no-deps /dist/forgeyard-*.whl \
+ && /opt/forgeyard/venv/bin/pip check
 
 # The docker CLI only (no daemon): the agent drives the host's Docker through its socket. 28.x
 # still talks to daemons as old as API 1.24; 29 needs 1.44 (Docker 25) or newer.

@@ -608,6 +608,20 @@ One migration (`0026_notifications`) adds three tables; no existing row changes.
 channel. The agents need no update: no agent code changed. Routing rules, maintenance windows and escalation are in
 the enterprise edition.
 
+## Shipped: 1.6.5 (2026-12-02), security fixes
+
+1. ✅ **The server decides where the gateway sends a replica's requests** (#350): only to the address a machine
+   connects from or one in `REPLICA_NETWORKS`, and only on a port in the agent's range. A URL model's SHA-256 is
+   recorded only from a download the server asked for.
+2. ✅ **Sign-in limits hold for requests sent at the same moment**, and only the owner gets a password link for the
+   owner; `forgeyard users password-link` on the server host is the owner's way back in (#351).
+3. ✅ **Hardening** (#349): a stored secret no longer follows a change of address, the data folder and the SQLite
+   database are private to the server's account, no `/api/docs` page and a Content-Security-Policy, hash-pinned
+   packages in the agent image and CI, and a copy of the SQLite database before every migration.
+4. ✅ **Faster tests** (#352): 4 CI shards per database and one migrated database per test run.
+
+The same security fixes are in **1.4.6** for the 1.4 long-term support line. No migration; the agents need no update.
+
 ## Community and enterprise editions
 
 Forgeyard is open source under the Apache License 2.0, and this repository is its **community edition**.
@@ -640,8 +654,9 @@ the rest one release at a time.
 
 | Version | What you get |
 |---|---|
-| **1.6.5: Batch API** | An **OpenAI-compatible Batch API:** large jobs run at quiet times (#192). |
-| **1.6.6: directory sync** *(enterprise edition)* | **SCIM provisioning**: the identity provider creates, updates and deactivates accounts, and a deactivated account's personal API keys stop working. Identity-provider **groups map to teams**. Sign-in through SSO only, and more than one identity provider. SAML when a customer needs it (#336). |
+| **1.6.6: Batch API** | An **OpenAI-compatible Batch API:** large jobs run at quiet times (#192). |
+| **1.6.7: an agent-ready gateway** | Tool calling and reasoning on the recommended models, `/v1/responses` and `/v1/messages`, a page that shows how to connect common tools, and a single-host install in about five minutes. |
+| **1.6.8: directory sync** *(enterprise edition)* | **SCIM provisioning**: the identity provider creates, updates and deactivates accounts, and a deactivated account's personal API keys stop working. Identity-provider **groups map to teams**. Sign-in through SSO only, and more than one identity provider. SAML when a customer needs it (#336). |
 | **1.7.0: PII masking** *(enterprise edition)* | Personal data is masked in requests that go to a cloud tier, by a built-in filter or your own DLP hook. An optional, encrypted audit of request content (#193). |
 | **1.7.1: machines behind NAT** *(enterprise edition)* | A machine with no inbound ports serves through a **reverse tunnel**: requests travel over the agent's own outbound connection, so machines at other sites can join. Machines on the server's network keep being reached directly, as today, in the community edition (#194). |
 | **1.7.2: backups and safe upgrades** | Scheduled backup and restore of the server's data, and a check before an upgrade that says what it will change (migrations, agents to update; #195). |

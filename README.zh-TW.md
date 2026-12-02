@@ -29,7 +29,7 @@
 - **視覺模型（1.4）。** 物件偵測（1.4.4 起也有找你說的東西的偵測模型）、影像分割、深度估計與（1.4.4）圖片分類在 `/v1/vision/…`，像其他模型一樣部署。
 - **用文字搜尋圖片、不用訓練就能分類（1.5.4）。** Forgeyard 自己的 transformers 推論引擎在任何 CPU 上都能執行：在 `/v1/embeddings` 用 CLIP、SigLIP 2 或 DINOv2 產生圖片嵌入（圖片和文字一起送，文字能找到圖片；圖片絕不送往雲端供應商），文字分類則有固定標籤的模型，也有從每個請求指定的標籤中挑選的零樣本模型，中文也行。試用區會顯示相似度表格，標籤以標籤塊呈現；每個模型的頁面都會列出它能讀的語言。
 - **開箱即用的 HTTPS。** 伺服器自己建立憑證授權單位（CA），agent 加入時釘選它的指紋，儲存的機密都經過加密。管理員可以從主控台把金鑰和 CA 下載成一個用通關密語加密的備份檔（1.4.2）。1.4.5 起，閘道也以 TLS 連每個副本，憑證由這個 CA 替那台機器簽發（金鑰絕不離開那台機器）。
-- **雙重驗證（1.6.0）。** 每個人都可以在「我的帳號」加入驗證器 App（Google Authenticator、Microsoft Authenticator、1Password、Aegis 等），之後登入時還要輸入它顯示的 6 位數驗證碼；手機遺失時可以用 10 組只能用一次的備用碼。管理員可以要求管理員或所有人都必須開啟，並給一段寬限期，過了之後就只能先加入驗證器；API 金鑰照常運作。管理員看得到誰開啟了，設定健康檢查會列出還沒開啟的管理員，對方的手機和備用碼都不見時，管理員也可以替他重設；擁有者則可以在伺服器主機上用 `forgeyard users reset-mfa` 找回登入的路。
+- **雙重驗證（1.6.0）。** 每個人都可以在「我的帳號」加入驗證器 App（Google Authenticator、Microsoft Authenticator、1Password、Aegis 等），之後登入時還要輸入它顯示的 6 位數驗證碼；手機遺失時可以用 10 組只能用一次的備用碼。管理員可以要求管理員或所有人都必須開啟，並給一段寬限期，過了之後就只能先加入驗證器；API 金鑰照常運作。管理員看得到誰開啟了，設定健康檢查會列出還沒開啟的管理員，對方的手機和備用碼都不見時，管理員也可以替他重設；擁有者則可以在伺服器主機上用 `forgeyard users reset-mfa`（忘記密碼時用 `forgeyard users password-link`）找回登入的路。
 - **單一登入（1.6.0）。** 除了密碼之外，大家也可以透過你的 OpenID Connect 身分提供者（Keycloak、Authentik、Microsoft Entra ID、Google）登入。帳號是依身分提供者的簽發者和主體找到的，絕不依電子郵件；新的人會等管理員核准，或來自允許網域時直接拿到帳號；現有的帳號由本人連結；可以用一個宣告決定角色。雙重驗證由身分提供者負責。API 金鑰會一直有效，直到管理員停用該帳號。
 - **團隊（1.6.1）。** 團隊共用 API 金鑰、部署和每月的雲端預算。團隊金鑰屬於團隊：它的請求算在團隊上，建立它的人離開後仍然可以使用。團隊的管理者不必是操作員，也可以加入成員、建立團隊的金鑰、查看團隊的用量，並停止、啟動和變更團隊的部署。沒有團隊時，金鑰和部署都和以前一樣運作（[做法](docs/guide/zh-TW/how-to.md#share-models-with-a-team)）。
 - **GPU 時數（1.6.1）。** 每個部署、團隊、機器和 GPU 型號占用了多少 GPU 時間，從推論引擎啟動起算，到釋出顯示卡為止（下載和休眠期間不計算），旁邊附上忙碌比例。共用的顯示卡依保留量占該卡的比例計算。可以在 **用量** → **GPU 時數**、部署的頁面和 `/metrics` 查看（[做法](docs/guide/zh-TW/how-to.md#see-who-holds-the-gpus)）。
@@ -48,6 +48,8 @@
 1.6.3 在社群版加入**請求紀錄**：每個閘道請求記一列中繼資料（誰送的、哪個模型、由哪裡回答、狀態碼、token 數和時間；絕不記錄提示或輸出），保留 7 天。`/v1` 的每個回應都帶有 `X-Request-Id`，**請求紀錄** 頁面可以找出那個請求、篩選各列，並下載成 CSV 或 JSON Lines（[作法](docs/guide/zh-TW/how-to.md#find-a-request)）。啟動時會執行一個資料庫遷移；管理員可以關閉這份紀錄，agent 也不必更新（[版本說明](CHANGELOG.md#163--2026-11-30)（英文））。
 
 1.6.4 在社群版加入**通知**。管理員在 **通知** 頁面新增通知管道：Discord、Slack、Microsoft Teams、Telegram、LINE、電子郵件、有簽章的 Webhook、ntfy 和 PagerDuty。機器離線、GPU、一直失敗的部署、預算、錯誤率和設定健康檢查錯誤的警示，會在發生和解除時各送一則訊息；30 秒內的訊息會合併成一則，每則警示可以靜音，每個通知管道也可以設定勿擾時段（[作法](docs/guide/zh-TW/notifications.md)）。心跳偵測會定期呼叫外部監控服務，伺服器本身停擺時也能通知你。管理員新增通知管道之前什麼都不會送出；用伺服器資料的複本啟動時，請加上 `FORGEYARD_NOTIFY=off`。啟動時會執行一個資料庫遷移，agent 也不必更新（[版本說明](CHANGELOG.md#164--2026-12-01)（英文））。
+
+1.6.5 是**安全性修正版本**。閘道要把副本的請求送到哪裡，現在由伺服器決定；同一時間送出的請求也受登入限制；擁有者的密碼連結只有擁有者本人能取得；位址換到別的伺服器時，原本存的密鑰不會跟過去；資料夾只有伺服器的帳號能讀；主控台的網域不再執行第三方的 script。每次 migration 前會先複製 SQLite 資料庫。這個版本沒有 migration，agent 也不需要更新；agent 公開副本的位址和它連線時的位址不同時，請設定 `REPLICA_NETWORKS`（[版本說明](CHANGELOG.md#165--2026-12-02)）。1.4 長期支援版本的 1.4.6 也有同樣的修正。
 
 ## 1.5 的新功能
 
@@ -93,7 +95,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.4
+  docker.io/tonyhuang1101/forgeyard:1.6.5
 sudo docker logs forgeyard
 ```
 
@@ -136,7 +138,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.4
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.5
 ```
 
 加入權杖只能用一次，而且 15 分鐘內有效。AMD、純 CPU 與 Windows 機器：

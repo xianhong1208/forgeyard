@@ -153,7 +153,7 @@ command here runs in that distribution's shell (type `wsl` in PowerShell to open
      -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
      -e FORGEYARD_JOIN_TOKEN=fyj_… \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.4
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.5
    ```
 
    It is the NVIDIA command without the `$(for d in /dev/nvidia…)` line: WSL2 passes the GPU through
@@ -228,7 +228,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.4
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.5
 ```
 
 The `$(for d in …)` line passes each NVIDIA device node of the host (`/dev/nvidiactl`, `/dev/nvidia-uvm`,
@@ -270,7 +270,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.4
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.5
 ```
 
 The host's ROCm is mounted read-only so the agent can use `amdsmi`, `amd-smi` and `rocm-smi` to
@@ -285,7 +285,7 @@ To check what the agent sees before it joins, run its `inventory` command with t
 sudo docker run --rm --device /dev/kfd --device /dev/dri \
   --group-add "$(getent group video | cut -d: -f3)" --group-add "$(getent group render | cut -d: -f3)" \
   -v /opt/rocm:/opt/rocm:ro \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.4 inventory
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.5 inventory
 ```
 
 ### CPU only
@@ -299,7 +299,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.4
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.5
 ```
 
 ### Why these options
@@ -332,8 +332,8 @@ internet access, or a DNS filter) gets the image as a file. On a machine that ca
 it:
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.4 && \
-  sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.4 | gzip > forgeyard-agent.tar.gz
+sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.5 && \
+  sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.5 | gzip > forgeyard-agent.tar.gz
 ```
 
 Copy `forgeyard-agent.tar.gz` to the new machine (`scp`, a USB disk) and load it there:
@@ -352,18 +352,18 @@ Or build the image on that machine, in a Forgeyard checkout of the server's vers
 name:
 
 ```bash
-sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent:1.6.4 .
+sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent:1.6.5 .
 ```
 
 A server that names no published image ([Container images](reference.md#container-images)) puts a
-local build, `forgeyard-agent:1.6.4`, in the command, and the page shows that `docker build` as its
+local build, `forgeyard-agent:1.6.5`, in the command, and the page shows that `docker build` as its
 first step.
 
 ### Move an installed agent into Docker
 
 A machine that already joined keeps its identity if the container gets its state directory:
 
-1. Pull the image: `sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.4` (or bring it
+1. Pull the image: `sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.5` (or bring it
    over, as above).
 2. Stop the old agent: `sudo systemctl disable --now forgeyard-agent` (installed), or stop the
    process you started. Its models in containers keep running.
@@ -377,7 +377,7 @@ A machine that already joined keeps its identity if the container gets its state
      -v /var/lib/forgeyard-agent:/var/lib/forgeyard-agent \
      -v /srv/forgeyard-models:/srv/forgeyard-models \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.4
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.5
    ```
 
 4. `sudo docker logs -f forgeyard-agent` shows `Adopted replica …` for every running model: the new
@@ -504,8 +504,8 @@ carries the agent image instead of pulling it. Run its first step on a machine t
 (replace `USER`, and the host name if you reach the machine by another):
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.4 && \
-sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.4 | gzip | ssh USER@amd-01 'gunzip -c | sudo docker load'
+sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.5 && \
+sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.5 | gzip | ssh USER@amd-01 'gunzip -c | sudo docker load'
 ```
 
 Then run its second step on `amd-01`: the `docker rm -f` and the same `docker run` on the loaded image.
@@ -1519,7 +1519,8 @@ Admins, on **Users**:
 
 Later, from the same list: **Password link** gives a new link (24 hours) to someone who forgot their
 password; **Sign out** ends all their sessions; **Disable** stops them signing in and stops their API
-keys; **Delete** removes them. The owner cannot be disabled, demoted or deleted.
+keys; **Delete** removes them. The owner cannot be disabled, demoted or deleted, and only the owner gets a
+password link for the owner ([if the owner loses the password](#if-the-owner-loses-the-password)).
 
 To let people ask for an account themselves, start the server with `REGISTRATION=approval`. The
 sign-in page then offers to request an account, and requests wait on **Users** until an admin chooses
@@ -1671,6 +1672,20 @@ It removes that account's authenticators and recovery codes and ends its session
 `user.mfa_reset` with the actor `cli`. It runs with the server running, uses the same `DATA_DIR` (or
 `DATABASE_URL`) as the server and needs no secret key. Anyone with a shell on the server host can do this, which is
 why that host, like its data directory, must be kept to the people who run Forgeyard.
+
+### If the owner loses the password
+
+Another admin cannot give the owner a password link: only the owner can (1.6.5). An owner who lost the password
+gets a link on the server host:
+
+```bash
+uv run --no-sync python -m forgeyard users password-link <username>              # a server run from the source
+docker exec <server container> python -m forgeyard users password-link <username>   # the Docker image
+```
+
+It prints a one-time link, good for 24 hours, like the one **Users** gives. Setting a password with it ends that
+account's sessions, and the **Audit log** records `user.password_link_issued` with the actor `cli`. It works for any
+account, and like `reset-mfa` it trusts a shell on the server host.
 
 If the server's secret key is lost for good, [`secrets reset`](#back-up-and-restore) removes every authenticator,
 because it can no longer read them.
@@ -1881,7 +1896,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.4
+  docker.io/tonyhuang1101/forgeyard:1.6.5
 sudo docker logs forgeyard
 ```
 
@@ -1915,7 +1930,7 @@ To read the token again later: `sudo docker logs forgeyard 2>&1 | grep -A 2 "set
 ```bash
 sudo docker stop forgeyard
 sudo docker run --rm --user 0 -v forgeyard-data:/data:ro -v "$PWD":/backup \
-  docker.io/tonyhuang1101/forgeyard:1.6.4 tar czf /backup/forgeyard-data.tar.gz -C /data .
+  docker.io/tonyhuang1101/forgeyard:1.6.5 tar czf /backup/forgeyard-data.tar.gz -C /data .
 sudo docker start forgeyard
 ```
 
@@ -1924,7 +1939,7 @@ owner, the server's account):
 
 ```bash
 sudo docker run --rm --user 0 -v forgeyard-data:/data -v "$PWD":/backup \
-  docker.io/tonyhuang1101/forgeyard:1.6.4 tar xzf /backup/forgeyard-data.tar.gz -C /data
+  docker.io/tonyhuang1101/forgeyard:1.6.5 tar xzf /backup/forgeyard-data.tar.gz -C /data
 ```
 
 A restored copy that runs next to the original takes `-e FORGEYARD_NOTIFY=off`, or it sends the
@@ -1936,23 +1951,23 @@ As with any backup, keep `secret.key` apart from the database ([why](#back-up-an
 volume keeps everything, and database changes run on start:
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard:1.6.4
+sudo docker pull docker.io/tonyhuang1101/forgeyard:1.6.5
 sudo docker rm -f forgeyard
 sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.4
+  docker.io/tonyhuang1101/forgeyard:1.6.5
 ```
 
-`1.6.4` is exactly that release, `1.6` follows its newest patch release and `latest` the newest
+`1.6.5` is exactly that release, `1.6` follows its newest patch release and `latest` the newest
 release. Prefer an exact version: the agents' commands use the server's version, so upgrade them
 right after it ([how](#upgrade-the-server-and-the-agents)).
 
 **Pin a digest** when a tag must never change under you. Look it up:
 
 ```bash
-sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.6.4
+sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.6.5
 ```
 
 It prints, among other lines, `Digest: sha256:…`: run `docker.io/tonyhuang1101/forgeyard@sha256:…` instead of the tag. For
@@ -1960,7 +1975,7 @@ the agents, set `AGENT_IMAGE=docker.io/tonyhuang1101/forgeyard-agent@sha256:…`
 digest in every agent's command. Each image also carries its build provenance and an SBOM
 (`docker buildx imagetools inspect --format '{{ json .SBOM }}' …`).
 
-**Build it yourself**, from a checkout: `sudo docker build -f Dockerfile.server -t forgeyard:1.6.4 .`
+**Build it yourself**, from a checkout: `sudo docker build -f Dockerfile.server -t forgeyard:1.6.5 .`
 
 ## Run the server as a service
 
@@ -1995,7 +2010,9 @@ the journal: `journalctl -u forgeyard -f`.
 
 ## Upgrade the server and the agents
 
-1. **Back up** the server first ([how](#back-up-and-restore)).
+1. **Back up** the server first ([how](#back-up-and-restore)). From 1.6.5 on, a server on SQLite also copies its
+   database by itself before a start changes it ([Go back to the previous version](#go-back-to-the-previous-version));
+   on PostgreSQL take a `pg_dump` now.
 2. **The server**, in its folder:
 
    ```bash
@@ -2041,6 +2058,53 @@ order: each side ignores a message it does not know (with a warning in its log),
 of a kind it does not know yet instead of refusing the agent. The machine's page then lists it under
 **Detection notes** as *unknown vendor*; update the server to use that card.
 
+## Go back to the previous version
+
+From 1.6.5 on, a start that changes the database copies it first (SQLite): to
+`data/backups/forgeyard-before-<version>-<time>.db`, with SQLite's online backup (the folder 700, the file 600). The
+server keeps the last 3 copies and names the file in its log:
+
+```
+Backed up the database to data/backups/forgeyard-before-1.6.5-20261201T080000Z.db before migrating it (revision 0026_notifications to …)
+```
+
+A start that changes nothing makes no copy, and neither does a new, empty database. If the copy cannot be made (a
+full disk, for example), the server stops before it changes anything: make room and start it again.
+
+To go back to the version you ran before the upgrade:
+
+1. Stop the server.
+2. Remove the newer database's write-ahead files, then put the copy in its place:
+
+   ```bash
+   rm -f data/forgeyard.db-wal data/forgeyard.db-shm
+   cp data/backups/forgeyard-before-1.6.5-20261201T080000Z.db data/forgeyard.db
+   ```
+
+3. Install the previous version (`git checkout v1.6.4`, then the build steps under
+   [Upgrade the server and the agents](#upgrade-the-server-and-the-agents)) and start it.
+
+What changed after the upgrade (new users, keys, usage) is not in the copy. `secret.key` and `tls/` do not change in an
+upgrade: keep them as they are. An older version started on the upgraded database without the copy stops with
+`Can't locate revision …`: put the copy back first.
+
+**In Docker** the copies are in the `/data` volume. Stop the container, put the copy back with the new image, then
+start the previous tag with the same volume:
+
+```bash
+docker stop forgeyard
+docker run --rm -v forgeyard-data:/data --entrypoint sh tonyhuang1101/forgeyard:1.6.5 -c \
+  'rm -f /data/forgeyard.db-wal /data/forgeyard.db-shm && cp /data/backups/forgeyard-before-1.6.5-20261201T080000Z.db /data/forgeyard.db'
+```
+
+**PostgreSQL** is not copied by Forgeyard; the log only says that a migration runs. Take a dump before each upgrade
+(the first line), and to go back restore it with the server stopped (the second):
+
+```bash
+pg_dump -Fc -d forgeyard -f forgeyard-before-1.6.5.dump
+pg_restore --clean --if-exists -d forgeyard forgeyard-before-1.6.5.dump
+```
+
 ## Update an agent
 
 Every machine's page has an **Update the agent** section. For admins it shows the complete command that brings
@@ -2053,7 +2117,7 @@ that machine's agent to the server's version, made from what the agent reported 
   of the server's version, removes the old container and starts the same one on the new image:
 
    ```bash
-   sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.4 && \
+   sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.5 && \
    sudo docker rm -f forgeyard-agent && \
    sudo docker run -d \
      --name forgeyard-agent \
@@ -2068,7 +2132,7 @@ that machine's agent to the server's version, made from what the agent reported 
      -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
      -e HF_TOKEN="$HF_TOKEN" \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.4
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.5
    ```
 
    On an NVIDIA machine the command also passes the GPU device nodes with `--device` next to `--gpus all`, so the
@@ -2359,6 +2423,11 @@ machines, memory, spend) is read from the database at each scrape: scrape every 
 | `data/secret.key` | it encrypts stored secrets (Hugging Face tokens, replicas' keys, provider keys). Keep it **apart** from the database backup |
 | `data/tls/` | the CA every device and agent trusts. Without it, every device and agent has to trust a new one |
 | `.env` | your settings |
+
+The data folder is the server's alone: from 1.6.5 on the server makes it 700 and `forgeyard.db` 600, and tightens them
+on start if another account could read them (one log line says so). Back them up as the server's account or as root.
+The copies the server makes before a migration are in `data/backups/` ([Go back to the previous
+version](#go-back-to-the-previous-version)); they are not a backup schedule.
 
 A consistent copy of the SQLite database while the server runs:
 
@@ -2687,8 +2756,8 @@ lists the model, and placement prefers that machine for a deployment of it.
 
 Each request and each cancel is in the audit log (`model.download_requested`,
 `model.download_cancelled`). A single GGUF file from a URL has no published checksum: its SHA-256 is
-recorded after its first complete download, and every later download must match it
-(`model.checksum_recorded`). The API is in [the reference](reference.md#download-a-model-ahead-through-the-api).
+recorded after its first complete download by a machine the server asked to download it (a replica placed there,
+or a **Download to…**), and every later download must match it (`model.checksum_recorded`). The API is in [the reference](reference.md#download-a-model-ahead-through-the-api).
 
 A machine that cannot reach Hugging Face or GitHub itself gets the files through the server: see the
 next section, and [Run a machine without internet access](#run-a-machine-without-internet-access).

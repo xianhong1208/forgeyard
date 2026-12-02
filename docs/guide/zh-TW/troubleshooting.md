@@ -275,6 +275,18 @@ sudo forgeyard agent runtimes   # the last line shows the range the agent uses
 
 然後重新啟動 agent。如果伺服器其實能以 Forgeyard 看不到的方式連到那個位址（例如伺服器主機上的 proxy），就對這個警告按 **隱藏 30 天**。
 
+## 伺服器拒絕了機器回報的位址
+
+**你會看到：** **開始使用 → 設定健康檢查** 和機器的頁面出現 *The gateway does not dial gpu-02's replicas*，那台機器上的部署回應 503，並說明 *the server does not dial the address its machine reported*。
+
+**原因：** 從 1.6.5 起，閘道要把副本的請求送到哪裡，由伺服器決定，不再直接採用 agent 回報的位址。伺服器只會連到符合以下條件的 IP 位址：是那台機器連到伺服器時所用的位址（伺服器看到的位址，會考慮 `TRUSTED_PROXIES`），或落在 `REPLICA_NETWORKS` 裡；連接埠也必須在 agent 宣告的連接埠範圍內。agent 會把副本公開在它這一端的連線位址上，所以 LAN 上的機器、伺服器本機上的機器，以及透過指南中 [SSH tunnel](how-to.md#run-a-machine-without-internet-access) 連線的機器（它從伺服器主機的 `127.0.0.1` 連進來，它的連接埠也轉送到那裡），都不需要任何設定。設定了 `FORGEYARD_BIND_ADDRESS` 指向其他位址的 agent，或在 NAT 後面的 agent，則不符合。
+
+**做法：**
+
+- 如果警告中的位址是對的（伺服器連得到的機器 LAN 或 VPN 位址），就把它或它所在的網段加進伺服器 `.env` 的 `REPLICA_NETWORKS`，例如 `REPLICA_NETWORKS=198.51.100.0/24`，然後重新啟動伺服器。agent 會重新連線，副本也會重新檢查。
+- 如果伺服器前面的反向代理讓每台機器看起來都從代理的位址連進來，就把 `TRUSTED_PROXIES` 設成代理的位址（[做法](how-to.md#use-your-own-certificate-or-a-reverse-proxy)）。
+- 如果那個位址出乎你的預期，先檢查那台機器上執行的東西：被改過的 agent 可以回報任何位址。
+
 ## 機器上的新行程打不開它的 GPU
 
 **你會看到：** **開始使用 → 設定健康檢查** 和機器的頁面出現錯誤 *New processes on gpu-01 cannot open its GPUs

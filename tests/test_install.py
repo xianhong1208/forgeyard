@@ -497,7 +497,7 @@ def test_fy_img_001_the_dockerfile_builds_the_same_wheel_and_pins_its_bases():
     pinned = [f for f in froms if "@sha256:" in f]
     assert pinned and all(re.fullmatch(r"[\w./:-]+@sha256:[0-9a-f]{64}", f) for f in pinned)
     assert all("@sha256:" in f or f in ("base",) for f in froms), froms
-    assert "python -m forgeyard.install.wheel /dist" in text and "[nvidia]" in text
+    assert "python -m forgeyard.install.wheel /dist" in text and "agent-requirements-nvidia.txt" in text
     assert 'ENTRYPOINT ["tini", "--", "forgeyard", "agent"]' in text
     assert "FORGEYARD_LIMITS=rlimit" in text and "FORGEYARD_WORKLOAD_USER=forgeyard-run" in text
     assert "useradd --system --uid 990" in text and "VOLUME /var/lib/forgeyard-agent" in text
@@ -660,5 +660,8 @@ def test_fy_inst_023_sigstore_is_the_servers_alone():
     reach = _agent_reachable()
     assert "forgeyard.models.signatures" not in reach and "forgeyard.models.enginetry" not in reach
     assert "--extra server" in (ROOT / "Dockerfile.server").read_text()
-    assert "server" not in (ROOT / "Dockerfile.agent").read_text().split("[nvidia]")[0].split("pip install")[-1]
-    assert "[nvidia]" in (ROOT / "Dockerfile.agent").read_text() and "sigstore" not in (ROOT / "Dockerfile.agent").read_text()
+    agent = (ROOT / "Dockerfile.agent").read_text()
+    assert "[server]" not in agent and "--extra server" not in agent and "sigstore" not in agent
+    assert "agent-requirements-nvidia.txt" in agent   # 1.6.5: the hash-pinned files, not the wheel's extras
+    for name in ("agent-requirements.txt", "agent-requirements-nvidia.txt"):
+        assert "sigstore" not in (ROOT / "forgeyard" / "install" / name).read_text()

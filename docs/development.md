@@ -17,7 +17,8 @@ uv run --no-sync python -m pytest -q          # backend tests (SQLite); a test t
                                                # with every thread's stack (pytest-timeout)
 uv run --no-sync ruff check .
 TEST_DATABASE_URL=postgresql+psycopg://user:pw@host/db uv run --no-sync python -m pytest -q
-                                               # same suite on PostgreSQL — WIPES that database
+                                               # same suite on PostgreSQL — WIPES that database (the role
+                                               # needs CREATEDB: see "The suite in shards" below)
 cd web
 npm run dev                                   # UI on :5173, API proxied to https://127.0.0.1:7860
 npm run lint && npm run typecheck && npm test && npm run build
@@ -211,6 +212,29 @@ before the job's 45-minute limit cancels it and its log is lost (#286). `-X faul
 turns its own handler off before interpreter exit. Search the job log for `Fatal Python error: Aborted`; the
 threads listed under it show where the run stopped. FY-CIHANG-001 checks that every pytest step in the workflows
 keeps this wrapper. To try it locally, run the same command with a short limit (`timeout --signal=ABRT 10s …`).
+
+**The suite in shards.** CI runs the backend suite as 4 shards per database (the jobs `backend tests (SQLite 1/4)` to
+`backend tests (PostgreSQL 4/4)`), split by [pytest-split](https://github.com/jerry-git/pytest-split) so that each
+shard takes about as long as the others, from the per-test times in `tests/durations.json` (a test that is not in it
+counts as the average). With `FORGEYARD_SHARD_REPORT=<file>` each shard writes every test it collected and the outcome
+of each one it ran (`tests/shard_report.py`). The checks the repository requires, `backend` and `backend-postgres`,
+run after the shards and fail unless every shard succeeded and `scripts/check_shards.py` finds that the shards together
+ran every collected test exactly once, with no failure. Splitting never drops a test; only the balance between shards
+depends on the durations file. Refresh it after many tests were added or became slower, with one full run:
+`uv run --no-sync python -m pytest -q --store-durations --durations-path tests/durations.json`. One shard locally:
+`uv run --no-sync python -m pytest -q --splits 4 --group 2 --durations-path tests/durations.json`.
+
+**One migrated database per test run.** Every test that starts the app gets a new data directory, and the start used
+to run all migrations on its empty database (0.3 s on SQLite, 0.7 s on PostgreSQL, each time). The test session now
+migrates one template first (`tests/dbtemplate.py`: a SQLite file; on PostgreSQL a second database,
+`<name>_template`, copied with `CREATE DATABASE … TEMPLATE`, so the role needs CREATEDB), and an app start on an
+empty database copies it, makes a new secret key and records its id as migration 0008 does on a new server, then runs
+the real upgrade, which finds nothing left to do. The migrations still run as before wherever a test is about them:
+tests that call `forgeyard.migrate.upgrade` or alembic themselves, and app starts on a database the test prepared (an
+older revision), or with a key from `FORGEYARD_SECRET_KEY` or an existing key file; an extension's migrations run on
+top of the copy, as on a server that adds an extension.
+The end of each run prints how many starts took each path (`database template: N app starts copied it, M ran the
+migrations`); FY-DBT-001 checks that the copy has exactly the schema the migrations make.
 
 ## Layout
 

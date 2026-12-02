@@ -169,8 +169,10 @@ async def lifespan(_app: FastAPI):
 def create_app() -> FastAPI:
     # 1.6.1 (#190): installed extensions (forgeyard/extensions.py); one built for another version stops the start here.
     ext = extensions.load()
+    # 1.6.5: no Swagger UI page (/api/docs). It loaded its script from a CDN onto the console's origin, where it ran
+    # with the signed-in admin's session; nothing linked to it. The schema stays at /api/openapi.json.
     app = FastAPI(title="Forgeyard", version=__version__, lifespan=lifespan,
-                  docs_url="/api/docs", redoc_url=None, openapi_url="/api/openapi.json")
+                  docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
     app.add_middleware(GuardMiddleware)
     app.add_middleware(WebSocketHostGuard)
     # 1.6.3 (#40): outermost, so every /v1 answer carries X-Request-Id (the guards' 421 and 429 too).

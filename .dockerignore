@@ -1,5 +1,5 @@
 # Only what the images use goes into the build context: Dockerfile.agent copies forgeyard/;
-# Dockerfile.server also needs the web UI's sources, the lock file and the user guide.
+# Dockerfile.server also needs the web UI's sources, the lock file, the user guide and uv's pinned hashes.
 *
 !forgeyard
 !web
@@ -8,6 +8,7 @@
 !uv.lock
 !main.py
 !LICENSE
+!scripts/uv-requirements.txt
 # Built inside the server image (and never part of the agent's): a local build would be stale.
 forgeyard/static
 web/node_modules
