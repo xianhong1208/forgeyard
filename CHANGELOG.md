@@ -6,6 +6,14 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A ROCm engine in a container saw no AMD card.** The agent gave every container without NVIDIA cards
+  `CUDA_VISIBLE_DEVICES=""`, and HIP reads that variable when `HIP_VISIBLE_DEVICES` is not set, so a container with an
+  AMD card (vLLM's ROCm image, llama.cpp's ROCm build) started with 0 devices and failed ("out of bounds for 0
+  devices"). A container with AMD cards no longer gets it. Engines in containers using Vulkan and processes were not
+  affected. **Agents need an update** for this fix.
+
 ## [1.4.6] — 2026-12-02
 
 Security fixes for the 1.4 long-term support line, backported from 1.6.5. No database change; agents need no update. A server whose agent publishes its replicas on an address other than the one it connects from (`FORGEYARD_BIND_ADDRESS`, NAT) needs `REPLICA_NETWORKS`: see the upgrade notes. This release does not move Docker Hub's `latest`, which stays on the newest release line.

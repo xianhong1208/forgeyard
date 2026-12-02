@@ -55,6 +55,20 @@ def test_fy_art_003_amd_uses_rocr_uuids_and_renumbers_hip():
     assert plan.gpu_env([amd_card(2, rocr=None)], "process")["ROCR_VISIBLE_DEVICES"] == "2"
 
 
+def test_fy_art_029_a_container_with_amd_cards_sees_them():
+    """FY-ART-029: HIP (ROCm) reads CUDA_VISIBLE_DEVICES as well as HIP_VISIBLE_DEVICES; set to "" it hides every AMD
+    card, and a ROCm engine starts with 0 devices (vLLM ROCm on a real Radeon 8060S, 2026-12-02). A container given
+    AMD cards gets no CUDA_ or ROCR_/HIP_ list that would hide them; NVIDIA cards stay hidden by the runtime. (A process
+    keeps CUDA_VISIBLE_DEVICES="" next to HIP_VISIBLE_DEVICES, which HIP prefers: 1 device on the same card.)"""
+    for gpus in ([APU[0]], [amd_card(1), amd_card(3, minor=131)]):
+        env = plan.gpu_env(gpus, "container")
+        assert env == {"NVIDIA_VISIBLE_DEVICES": "void"}
+    # Without GPUs everything is still hidden; NVIDIA cards are still given by UUID.
+    assert plan.gpu_env([], "container")["CUDA_VISIBLE_DEVICES"] == ""
+    assert plan.gpu_env([A100[4]], "container") == {"NVIDIA_VISIBLE_DEVICES": A100[4]["uuid"],
+                                                    "ROCR_VISIBLE_DEVICES": "", "HIP_VISIBLE_DEVICES": ""}
+
+
 def test_fy_art_004_process_env_starts_empty():
     """FY-ART-004: only the basics, the declared variables, GPUs, ports and identity."""
     env = plan.process_env({"GREETING": "hi", "PATH": "/opt/x:/usr/bin"}, [A100[4]],
