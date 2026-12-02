@@ -13,7 +13,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "accept_all.py"
-ORDER = ["server", "machines", "models", "gateway", "cloud", "requests", "tts", "img", "video", "vision", "transformers", "relay", "images",
+ORDER = ["server", "machines", "models", "gateway", "cloud", "requests", "teams", "tts", "img", "video", "vision", "transformers", "relay", "images",
          "notify", "scale", "console"]
 
 
@@ -28,13 +28,14 @@ def acc():
 
 
 def test_fy_acc_001_groups_in_order_and_their_needs(acc):
-    """FY-ACC-001: the sixteen groups run in this order (1.3 adds tts, img and video, 1.4 vision, relay and images,
-    1.5 scale, 1.5.4 transformers, 1.6.3 requests, 1.6.4 notify; the workloads and passthrough groups went with apps in 1.5.3, #89);
+    """FY-ACC-001: the seventeen groups run in this order (1.3 adds tts, img and video, 1.4 vision, relay and images,
+    1.5 scale, 1.5.4 transformers, 1.6.3 requests, 1.6.4 notify, teams for 1.6.1's teams; the workloads and passthrough
+    groups went with apps in 1.5.3, #89);
     gateway, cloud and requests need the models group, the others make their own."""
     assert list(acc.GROUPS) == ORDER
     assert acc.GROUPS["gateway"].needs == ("models",) and acc.GROUPS["cloud"].needs == ("models",)
     assert acc.GROUPS["requests"].needs == ("models",)
-    assert all(not acc.GROUPS[g].needs for g in ("server", "machines", "models", "tts", "img", "video", "vision", "transformers",
+    assert all(not acc.GROUPS[g].needs for g in ("server", "machines", "models", "teams", "tts", "img", "video", "vision", "transformers",
                                                   "relay", "images", "notify", "scale", "console"))
 
 
@@ -71,7 +72,7 @@ def test_fy_acc_003_plan_keeps_what_a_chosen_group_needs(acc):
     needs = {"gateway": ("models",), "cloud": ("models",)}
     plan = acc.plan_groups([], ["models", "console"], ORDER, needs)
     assert plan == [("server", ""), ("machines", ""), ("models", "needed by gateway"),
-                    ("gateway", ""), ("cloud", ""), ("requests", ""), ("tts", ""), ("img", ""), ("video", ""),
+                    ("gateway", ""), ("cloud", ""), ("requests", ""), ("teams", ""), ("tts", ""), ("img", ""), ("video", ""),
                     ("vision", ""), ("transformers", ""), ("relay", ""), ("images", ""), ("notify", ""), ("scale", "")]
     assert acc.plan_groups(["cloud", "gateway"], [], ORDER, needs) == [
         ("models", "needed by gateway"), ("gateway", ""), ("cloud", "")]
@@ -634,14 +635,14 @@ def acc_resp(status, data):
 
 
 def test_fy_acc_024_before_a_gpu_group_the_run_lets_go_of_its_own_gpu_work(acc, monkeypatch):
-    """FY-ACC-024: before each GPU group (tts, img, video, vision, transformers, scale) the run stops what earlier groups
+    """FY-ACC-024: before each GPU group (teams, tts, img, video, vision, transformers, scale) the run stops what earlier groups
     deployed on a GPU, waits until that is stopped, removes it (the models group's deployments are only stopped:
     the console shows one; they are removed at the end like everything else), and notes it; the models group's
     speech-to-text deployment stays while the tts group may use it (--tts-asr), CPU work and the group's own stay;
     run_groups does this before the GPU groups only, and every object is still removed by the cleanup."""
     ft = FakeTime()
     monkeypatch.setattr(acc, "time", ft)
-    assert acc.GPU_GROUPS == ("tts", "img", "video", "vision", "transformers", "scale")
+    assert acc.GPU_GROUPS == ("teams", "tts", "img", "video", "vision", "transformers", "scale")
     run = acc.Run(acc.parse_args([]), None)
     objs = {f"/api/deployments/{i}": {"kind": "deployment", "state": "healthy"} for i in (1, 2, 3, 4, 5, 6)}
     run.admin = admin = GpuAdmin(objs)
@@ -789,3 +790,57 @@ def test_fy_acc_029_a_streamed_answer_s_usage_and_request_ids(acc):
     assert all(acc.REQUEST_ID.match(requestlog.new_id()) for _ in range(200))
     for bad in ("", "8" + "0" * 25, "0" * 25, "0" * 25 + "I", "0" * 25 + "u", "0" * 27):
         assert not acc.REQUEST_ID.match(bad), bad
+
+
+def test_fy_acc_030_the_teams_group(acc):
+    """FY-ACC-030: the teams group (1.6.1) deploys for its team: the team goes into the estimate and the deploy; its GPU
+    model is the scale group's (one catalog entry, one copy in the machine's cache) on a share of a card, so GPU hours
+    are weighted by that share, and its CPU fallback is the models group's CPU model; its GPU-hours tolerance covers one
+    5 s usage write at each end of the window; without a machine it skips its deployment, saying why, and touches
+    nothing; a team named like the script's is listed as a leftover of an earlier run."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    try:
+        import accept_scale
+        import accept_teams
+    finally:
+        sys.path.remove(str(ROOT / "scripts"))
+    assert accept_teams.GPU_SPEC["model"] == accept_scale.GPU_SPEC["model"]
+    assert accept_teams.GPU_SPEC["source"] == accept_scale.GPU_SPEC["source"]
+    assert accept_teams.GPU_SPEC["params"]["share"] == "vram" and accept_teams.GPU_SPEC["device"] == "gpu"
+    assert accept_teams.CPU_SPEC["model"] == acc.MODELS[0]["model"] and accept_teams.CPU_SPEC["device"] == "cpu"
+    assert accept_teams.GPU_SLACK >= 2 * 5 and accept_teams.GPU_WINDOW >= 6 * accept_teams.GPU_SLACK
+    assert accept_teams.STOP_SETTLE > 5 and accept_teams.STOP_WATCH >= 2 * 5
+
+    run = acc.Run(acc.parse_args(["--only", "teams"]), None)
+    run.current = "teams"
+    sent = []
+
+    class Admin:
+        def ok(self, method, path, body=None, **kw):
+            sent.append((method, path, body))
+            if path == "/api/deployments/estimate":
+                return {"placement": {"fits": True, "placed": [{"machine": "gpu-01", "gpus": [4], "variant": "cuda"}]},
+                        "estimate": {"amount": 5 * 1024**3}}
+            if path in ("/api/deployments", "/api/routes", "/api/users", "/api/notify/channels", "/api/keys",
+                        "/api/models"):
+                return {}
+            if path == "/api/teams":
+                return {"teams": [{"name": f"accept-{run.tag}-team"}, {"name": "ml"}]}
+            raise AssertionError(path)
+
+        def request(self, method, path, body=None, **kw):
+            sent.append((method, path, body))
+            return acc_resp(201, {"deployment": {"id": 7, "name": body["name"], "team": {"name": body.get("team")}}})
+
+    run.admin = Admin()
+    m = {"id": 1, "name": "gpu-01", "accelerators": [{"index": 4, "vendor": "nvidia", "allowed": True}]}
+    assert acc.deploy(run, "team-gpu", accept_teams.GPU_SPEC, m, extra={"team": "ml"})["deployment"]["id"] == 7
+    assert [b.get("team") for _, p, b in sent if p in ("/api/deployments/estimate", "/api/deployments")] == ["ml", "ml"]
+
+    sent.clear()
+    t = accept_teams.Teams(run)
+    assert t.deploy() is False and not sent
+    assert [(c.name, c.status) for c in run.report.checks] == [
+        ("GPU hours of the team's deployment", "SKIP"), ("the team's deployment", "SKIP")]
+    acc.leftovers(run)
+    assert any(f"team accept-{run.tag}-team" in n and "team ml" not in n for n in run.report.notes)

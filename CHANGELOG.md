@@ -51,6 +51,19 @@ version until 1.0.
   a batch line's request-log row carries `batch_id` in JSON downloads and exports (other rows keep exactly the fields
   they had, so checkpoints of rows written before the upgrade still verify).
 
+### Changed
+
+- **`scripts/accept_all.py` group `teams`** (`scripts/accept_teams.py`; acceptance only, nothing changes for a
+  server). Teams (1.6.1) are now checked end to end on a real server in every release regression: who adds people and
+  who makes team keys; a team-owned deployment (Qwen3-0.6B on vLLM on a share of a card) answers the team key, and its
+  request log row and usage name the team; the team's GPU hours grow like a measured 90-second window times the card
+  share and stop when the deployment is stopped; the manager changes, stops and starts it, a member and another team's
+  manager get 403, engine arguments and the team stay with operators; with `--cloud-provider` one request reaches the
+  provider, counts to the team's budget, and a budget just above that spend refuses the next one (402,
+  `X-Forgeyard-Budget-Exhausted: team`) and alerts at 80 % and 100 %; the Teams pages in a browser; a team key outlives
+  its maker and stops when revoked; a team with a working key or a deployment is not deleted (409). The run lists
+  teams left by a killed run, and `teams` runs before the other GPU groups, after `requests`.
+
 ## [1.6.5] — 2026-12-02
 
 A security release, from a review of the whole server in December 2026. The server decides where the gateway sends a

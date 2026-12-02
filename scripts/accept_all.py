@@ -41,6 +41,15 @@ Groups, in the order they run (`--only` and `--skip` take comma-separated names)
              id); the CSV and JSON-lines downloads agree field for field and are audited with their row counts; the
              retention shown; the log turned off for about 10 seconds (everyone's requests in that time have no row)
              and on again; its settings put back
+  teams      teams (1.6.1, scripts/accept_teams.py's checks): two teams with a manager, a member and another team's
+             manager; who adds people and makes team keys; a team-owned deployment (Qwen3-0.6B on vLLM on the GPU
+             machine, else the CPU model on the CPU machine) answers the team key, whose request log row and usage name
+             the team; GPU hours grow like a measured window times the card share and stop when it is stopped; the
+             manager changes, stops and starts it, a member and another team's manager get 403, the engine arguments
+             and the team are operators' (403 operators_only); with --cloud-provider one request to the provider counts
+             to the team's budget, which is then used up (402, X-Forgeyard-Budget-Exhausted: team, its 80% and 100%
+             alerts, the Budgets API); the Teams pages in a browser; the key works after its maker leaves the team and
+             is deleted, and stops when revoked; a team with a working key or a deployment is not deleted (409)
   tts        text to speech (1.3, scripts/accept_tts.py's checks): Qwen3-TTS 0.6B on vLLM-Omni on the GPU
              machine and Chatterbox Turbo GGUF on llama.cpp on the CPU machine: the SDK's speech calls,
              every format, streaming, voices, voice cloning refused, the input cap, usage (characters and
@@ -115,14 +124,14 @@ chosen. A machine that is not given skips what would run on it, saying so.
 Waiting has two limits (1.4.5): --timeout (40 minutes) for a deployment or workload to download and start, and
 --place-timeout (5 minutes) for one the server cannot place at all (no machine has the room: "Cannot be placed:
 GPU #4 has 1.8 GiB available, needs 3 GiB"), after which its checks are a SKIP naming that shortage. Before each
-group that deploys on the GPU machine (tts, img, video, vision, transformers, scale: GPU_GROUPS) the run stops what earlier
+group that deploys on the GPU machine (teams, tts, img, video, vision, transformers, scale: GPU_GROUPS) the run stops what earlier
 groups left on a GPU and no later group needs, waits until it is stopped and the machine has reported its memory
 again, and removes it; the models group's deployments are only stopped (the console shows one, the cleanup removes
 them), and its speech-to-text one stays while the tts group may use it. So on a card shared with other people's
 work each group has the run's share of it.
 
 Everything the run creates is named accept-<run>-… (the run id is printed first) and removed at the
-end, also after a failure or Ctrl-C: deployments, routes, API keys, the throwaway user,
+end, also after a failure or Ctrl-C: deployments, routes, API keys, the throwaway users, the teams,
 the catalog entries it added (models it found in the catalog stay), the relay group's model in the
 machines' caches and their fetch_via, the images group's image (accept-<run>-image:1, a few KB) and its
 custom recipe, the notify group's channels and the heartbeat URL it set. When a machine's agent cannot remove images (older than 1.4.2), that tiny image stays
@@ -188,7 +197,7 @@ PLACE_TIMEOUT = 300
 # no group still to run needs is stopped, and then removed (the models group's deployments only stopped: the
 # console shows one), so that a card shared with other people's work has room for the next group's models. The
 # models group's speech-to-text deployment stays while the tts group (--tts-asr) may still use it.
-GPU_GROUPS = ("tts", "img", "video", "vision", "transformers", "scale")
+GPU_GROUPS = ("teams", "tts", "img", "video", "vision", "transformers", "scale")
 FREE_WAIT = 120
 SDK_SPEC = "openai>=2,<4"
 PLAYWRIGHT_SPEC = "playwright>=1.48,<2"
@@ -979,6 +988,7 @@ def leftovers(run: Run) -> None:
     for kind, path, key, field_ in (("deployment", "/api/deployments", "deployments", "name"),
                                     ("route", "/api/routes", "routes", "served_name"),
                                     ("user", "/api/users", "users", "username"),
+                                    ("team", "/api/teams", "teams", "name"),
                                     ("notification channel", "/api/notify/channels", "channels", "name")):
         for x in run.admin.ok("GET", path).get(key) or []:
             if pat.match(str(x.get(field_, ""))):
@@ -1197,13 +1207,13 @@ def _remove_model(c: Client, name: str) -> None:
             raise Fail(f"{r.status} {r.code()}")
 
 
-def deploy(run: Run, key: str, spec: dict, m: dict) -> Optional[dict]:
-    """Estimate, then deploy `spec` on machine `m` as accept-<run>-<key>; None (with a SKIP or FAIL) when
-    it does not fit or is refused."""
+def deploy(run: Run, key: str, spec: dict, m: dict, extra: Optional[dict] = None) -> Optional[dict]:
+    """Estimate, then deploy `spec` on machine `m` as accept-<run>-<key> (with `extra` fields, e.g. its team); None
+    (with a SKIP or FAIL) when it does not fit or is refused."""
     c = run.admin
     name = run.name(key)
     body = {"name": name, "model": spec["model"], "recipe": spec["recipe"], "params": spec["params"],
-            "served_name": name, "replicas": 1, "machine_id": m["id"]}
+            "served_name": name, "replicas": 1, "machine_id": m["id"], **(extra or {})}
     est = c.ok("POST", "/api/deployments/estimate", body)
     plan = est["placement"]
     amount = est["estimate"]["amount"]
@@ -2350,6 +2360,16 @@ def _settings_checks(run: Run, key: str, model: str, before: dict) -> None:
 
 
 # ------------------------------------------------------------------ group: console
+# ------------------------------------------------------------------ group: teams (1.6.1)
+@group("teams", "teams: people, team keys, a team-owned deployment, GPU hours, the team's cloud budget, the Teams pages")
+def group_teams(run: Run) -> None:
+    """scripts/accept_teams.py's checks (its docstring lists them)."""
+    sys.path.insert(0, str(HERE))
+    import accept_teams
+
+    accept_teams.exercise(run)
+
+
 # ------------------------------------------------------------------ group: tts (1.3)
 # Text to speech: one model per machine role, the ones scripts/accept_tts.py knows; that script's checks
 # run on each (the SDK's speech calls, every format, streaming, voices, refusals, usage, the key guard and,
@@ -3301,7 +3321,7 @@ def ensure_deps(args) -> None:
     want = {}
     if planned(args, "gateway") or planned(args, "cloud"):
         want["openai"] = SDK_SPEC
-    if args.install_playwright and planned(args, "console"):
+    if args.install_playwright and (planned(args, "console") or planned(args, "teams")):
         want["playwright"] = PLAYWRIGHT_SPEC
     missing = [m for m in want if importlib.util.find_spec(m) is None]
     if not missing:

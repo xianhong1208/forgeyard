@@ -2224,6 +2224,7 @@ saying so. The groups, in the order they run:
 | `gateway` | `/v1`: chat, streaming, embeddings, rerank, transcription; key allowlists, limits and revoking; the key guard on every replica port; balancing between the two CPU machines; the Playground; usage |
 | `cloud` | with `--cloud-provider`: spilling, keys set to **Never**, local only, the cloud maximum, cost, and budgets with their alerts |
 | `requests` | the [request log](concepts.md#the-request-log): the `X-Request-Id` of a chat, a streamed chat, an unknown model (404), a key over its limit (429), a key that does not exist (401), the Playground, a person's key, a team key and the `cloud` group's spill each leads to a row with what the client saw (status, error code, tokens, deployment, machine, target, tier, spill reason, stream, key, team, person); a random string sent in the prompts, the `user` field and a header appears in no row and neither download, nor in the files given with `--canary-files` (the SQLite database, its `-wal` file and the server's log, when you run the script on the server's computer); who sees which rows; the CSV and JSON-lines downloads agree field for field and are in the audit log; the log is turned off for about 10 seconds and on again (requests from anyone in those seconds have no row), and its settings are put back |
+| `teams` | [teams](concepts.md#teams) and [GPU hours](concepts.md#gpu-hours) (`scripts/accept_teams.py`): two teams, one with a manager and a member, the other with a manager of its own. Who adds people and who makes team keys (a member gets `403 not_team_manager`, another team's manager `404 team_not_found`); a deployment that belongs to the team (Qwen3-0.6B on vLLM, on a share of a card on the GPU machine; without one, the `models` group's CPU model on the CPU machine) answers the team key, and the request log row and the usage name the team; the team's GPU hours grow like a measured 90-second window times the replica's share of the card (within two 5-second usage writes) and stop growing when it is stopped, and only the team's manager sees them; the manager changes a setting, stops and starts it, but not its engine arguments or its team (`403 operators_only`), and a member or another team's manager gets `403 forbidden`; with `--cloud-provider`, one request to the provider counts to the team's budget and no person's, then a budget just above that spend refuses the next request (`402 budget_exhausted`, `X-Forgeyard-Budget-Exhausted: team`) and alerts at 80 % and 100 % once each; the **Teams** pages as an admin and as the manager at 1440, 1100, 900 and 390 px; the team key still works after its maker leaves the team and is deleted, and gets `401` once revoked; a team is not deleted while a key or a deployment is its (`409`) |
 | `tts`, `img`, `video` | speech, image and video generation on the GPU machine (and the CPU machine where a CPU engine exists): the SDK's calls, formats, caps, the queue, usage and the key guard |
 | `vision` | detection, segmentation and depth models with the vision recipe: the results, refusals, keys and usage |
 | `relay` | models through the server: with the CPU machine's **Internet access for downloads** set to **Always through the server**, **Download to…** of a small GGUF (26 MB) arrives through the server; then a second machine (`--relay-second-machine`, default the second CPU machine, else the GPU machine) gets it from the first machine's cache. Both machines' setting goes back, and the model leaves their caches |
@@ -2239,7 +2240,7 @@ failed, 2 when the run could not start.
 What to know before you run it:
 
 - **It cleans up after itself.** Everything it creates is named `accept-<run>-…`: deployments,
-  routes, API keys, a throwaway user, catalog entries it had to add, and notification channels. It removes them
+  routes, API keys, throwaway users and teams, catalog entries it had to add, and notification channels. It removes them
   at the end, also after a failure or **Ctrl-C**, with the relay group's model in the machines'
   caches, their fetch setting, and the images group's image and recipe. Usage rows and audit events
   of the run stay; so do the alerts the `notify` group caused, which end on their own. Only on an agent older than 1.4.2, which cannot remove images, the tiny image
@@ -2248,17 +2249,18 @@ What to know before you run it:
   card has the memory free, is skipped after `--place-timeout` seconds (5 minutes) with the server's
   reason (`Cannot be placed: GPU #4 has 1.8 GiB available, needs 3 GiB`), instead of waiting for
   `--timeout` (40 minutes, which stays the limit for downloads and starts). Before each group that
-  deploys on the GPU machine (`tts`, `img`, `video`, `passthrough`, `vision`, `scale`), the run stops what its
+  deploys on the GPU machine (`teams`, `tts`, `img`, `video`, `vision`, `transformers`, `scale`), the run stops what its
   earlier groups left on a GPU and no later group needs, and removes it (the `models` group's
   deployments are only stopped: the console group shows one; the speech-to-text model stays while
   `tts` may use it), so each group has the run's share of the card to itself. The report's notes list
   what was freed.
-- **Two requests reach the cloud provider** (one from `cloud`, one from `notify`), each a fixed short prompt, so
-  they cost a fraction of a cent. The provider's monthly budget is changed for a few seconds and put back; the other budget
+- **Three requests reach the cloud provider** (one each from `cloud`, `teams` and `notify`), each a fixed short prompt,
+  so they cost a fraction of a cent. The provider's monthly budget is changed for a few seconds and put back; the other budget
   checks use the run's own keys and user.
 - **The `notify` group's alerts reach the server's own channels too.** It makes its own channels, but the machine
   that goes offline, the deployment that keeps failing and the key over its budget are real alerts: a Discord or
-  e-mail channel an admin set up for that kind gets them as well, so tell its readers before you run it. The group
+  e-mail channel an admin set up for that kind gets them as well, so tell its readers before you run it. The same goes
+  for the `teams` group's two budget alerts (its team's budget used up). The group
   never changes, turns off or deletes a channel it did not make, and does not turn on a kind the server has turned
   off (the parts that need it are skipped). Its stand-ins listen on 127.0.0.1 unless `--notify-host` names an address
   of your computer that the server reaches, so run it on the server's computer or give one. It takes about 10
