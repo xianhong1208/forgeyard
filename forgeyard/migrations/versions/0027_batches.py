@@ -87,6 +87,7 @@ def upgrade() -> None:
         sa.Column('errors', sa.JSON(), nullable=True),
         sa.Column('metadata', sa.JSON(), nullable=True),
         sa.Column('woken', sa.Boolean(), nullable=False),
+        sa.Column('output_expires_seconds', sa.Integer(), nullable=True),
         sa.ForeignKeyConstraint(['input_file_id'], ['batch_files.id']),
         sa.ForeignKeyConstraint(['output_file_id'], ['batch_files.id']),
         sa.ForeignKeyConstraint(['error_file_id'], ['batch_files.id']),

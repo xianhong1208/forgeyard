@@ -215,15 +215,17 @@ def check_metadata(value) -> Optional[dict]:
     return dict(value)
 
 
-def check_output_expires(value) -> None:
-    """OpenAI's output_expires_after: checked. The output files keep the server's retention (see the guide)."""
+def check_output_expires(value) -> Optional[int]:
+    """OpenAI's output_expires_after: the seconds after which the batch's output and error files expire (the server's
+    retention still caps it, as for an uploaded file's expires_after). None when not given."""
     if value is None:
-        return
+        return None
     seconds = value.get("seconds") if isinstance(value, dict) else None
     if not isinstance(value, dict) or value.get("anchor") != "created_at" or not isinstance(seconds, int) \
             or isinstance(seconds, bool) or not batchfiles.EXPIRES_MIN <= seconds <= batchfiles.EXPIRES_MAX:
         raise _bad("invalid_expires_after", "output_expires_after: {\"anchor\": \"created_at\", \"seconds\": 3600 to "
                                             "2592000}.", "output_expires_after")
+    return seconds
 
 
 def _first_model(path: Path) -> str:
@@ -249,7 +251,7 @@ def _create(caller: KeyCaller, ask: dict) -> dict:
         raise _bad("invalid_request", "input_file_id: the id of a file you uploaded with purpose=batch.",
                    "input_file_id")
     meta = check_metadata(ask.get("metadata"))
-    check_output_expires(ask.get("output_expires_after"))
+    out_seconds = check_output_expires(ask.get("output_expires_after"))
     db = new_session()
     try:
         conf = batchfiles.load_settings(db)
@@ -276,7 +278,7 @@ def _create(caller: KeyCaller, ask: dict) -> dict:
                         completion_window=ask["completion_window"], status="validating", created_at=now,
                         expires_at=now + window, total=f.lines, completed=0, failed=0, prompt_tokens=0,
                         completion_tokens=0, cached_tokens=0, reasoning_tokens=0, errors=None, meta=meta,
-                        woken=False)
+                        woken=False, output_expires_seconds=out_seconds)
             why = extensions.registry.batch_refused(db, caller, row)
             if why is not None:
                 raise GatewayError(*why)
@@ -1109,7 +1111,16 @@ def _file_row(row: Batch, path: Path, lines: int, name: str, now: datetime, conf
     return BatchFile(public_id=batchfiles.new_public_id(), owner_key_id=row.key_id, user_id=row.user_id,
                      team_id=row.team_id, purpose=batchfiles.OUTPUT_PURPOSE, filename=f"{row.public_id}_{name}.jsonl",
                      bytes=size, lines=lines, sha256=sha.hexdigest(), path=f"{batchfiles.DIR}/{path.name}",
-                     created_at=now, expires_at=now + timedelta(days=conf.retention_days))
+                     created_at=now, expires_at=now + _output_keep(row, conf))
+
+
+def _output_keep(row: Batch, conf) -> timedelta:
+    """How long an output or error file is kept: the server's retention, or the batch's output_expires_after when
+    shorter."""
+    keep = timedelta(days=conf.retention_days)
+    if row.output_expires_seconds:
+        keep = min(keep, timedelta(seconds=row.output_expires_seconds))
+    return keep
 
 
 dispatcher = Dispatcher()
