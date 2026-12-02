@@ -24,8 +24,8 @@ const NO_KEY = "none";
 const keyless = (r: RequestRow) => r.source === "api" && !r.key && !r.team && r.user.id === 0;
 
 // The draft of the filter form: the address's values, as text.
-type Draft = Record<"key" | "user" | "model" | "deployment" | "machine" | "status" | "error_code" | "period" | "since" | "until", string>;
-const DRAFT_FIELDS: (keyof Draft)[] = ["key", "user", "model", "deployment", "machine", "status", "error_code", "period", "since", "until"];
+type Draft = Record<"key" | "user" | "model" | "deployment" | "machine" | "status" | "error_code" | "batch" | "period" | "since" | "until", string>;
+const DRAFT_FIELDS: (keyof Draft)[] = ["key", "user", "model", "deployment", "machine", "status", "error_code", "batch", "period", "since", "until"];
 
 function draftOf(search: URLSearchParams): Draft {
   const d = Object.fromEntries(DRAFT_FIELDS.map((f) => [f, search.get(f) ?? ""])) as Draft;
@@ -247,6 +247,10 @@ function Filters({ search, people, everyone, onApply }: { search: URLSearchParam
           <label htmlFor="req-code">{t("requests.filter.errorCode")}</label>
           <input id="req-code" value={d.error_code} onChange={set("error_code")} placeholder="local_busy" className="mono" autoComplete="off" />
         </div>
+        <div className="field">
+          <label htmlFor="req-batch">{t("requests.filter.batch")}</label>
+          <input id="req-batch" value={d.batch} onChange={set("batch")} placeholder="batch_…" className="mono" autoComplete="off" spellCheck={false} />
+        </div>
       </div>
       <div className="row-gap">
         <button type="submit" className="btn btn-primary btn-small">{t("requests.filter.apply")}</button>
@@ -389,7 +393,8 @@ export function Detail({ r, admin }: { r: RequestRow; admin: boolean }) {
     name ? (to ? <Link to={to}>{name}</Link> : name) : <span className="muted">{t("requests.deleted")}</span>;
   const rows: [string, ReactNode][] = [
     [t("requests.field.at"), exact(r.at)],
-    [t("requests.field.source"), r.source === "console" ? t("requests.playground") : t("requests.source.api")],
+    [t("requests.field.source"), r.source === "console" ? t("requests.playground") : r.source === "batch" ? t("requests.source.batch") : t("requests.source.api")],
+    ...(r.batch_id ? [[t("requests.field.batch"), <Link to={`/batches/${r.batch_id}`} className="mono">{r.batch_id}</Link>] as [string, ReactNode]] : []),
     ...(r.key ? [[t("requests.field.key"), <>{named(r.key.name, "/keys")}{r.key.prefix && <span className="mono muted"> {r.key.prefix}…</span>}</>] as [string, ReactNode]] : []),
     ...(keyless(r) ? [[t("requests.field.key"), t("requests.noKeyDetail")] as [string, ReactNode]] : []),
     ...(r.team ? [[t("requests.field.team"), named(r.team.title ?? r.team.name, r.team.name ? `/teams/${encodeURIComponent(r.team.name)}` : null)] as [string, ReactNode]] : []),

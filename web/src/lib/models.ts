@@ -131,12 +131,13 @@ export type DeployForm = {
   sleepOn: boolean;
   idleMinutes: string;
   wakeWait: string;      // seconds a request waits for a wake ("" = 300)
+  batchMax: string;      // 1.6.6 (#192): batch lines in flight at most ("" = no cap; 0 = no batch lines)
   params: Record<string, string>;
 };
 
 export function emptyDeploy(): DeployForm {
   return { model: "", recipe: "", name: "", servedName: "", device: "gpu", gpus: "1", share: "", replicas: "1", machine: "",
-    vram: "", token: "", extraArgs: "", firstAnswer: "", sleepOn: false, idleMinutes: String(IDLE_DEFAULT), wakeWait: "", params: {} };
+    vram: "", token: "", extraArgs: "", firstAnswer: "", sleepOn: false, idleMinutes: String(IDLE_DEFAULT), wakeWait: "", batchMax: "", params: {} };
 }
 
 // 1.4.5: the gateway's wait for a first answer applies to every deployment but image and video ones (their own timeout).
@@ -181,6 +182,7 @@ export function deployBody(f: DeployForm, recipe: Recipe | undefined): Record<st
     if (f.idleMinutes.trim()) p.idle_minutes = Number(f.idleMinutes.trim());
     if (f.wakeWait.trim()) p.wake_wait = Number(f.wakeWait.trim());
   }
+  if (f.batchMax.trim()) p.batch_max_inflight = Number(f.batchMax.trim());
   const body: Record<string, unknown> = { name: f.name.trim(), model: f.model, recipe: f.recipe, params: p,
     replicas: Number(f.replicas || "1") };
   if (f.servedName.trim()) body.served_name = f.servedName.trim();
@@ -202,6 +204,7 @@ export type EditForm = {
   sleepOn: boolean;
   idleMinutes: string;   // "" = not set (30 when on)
   wakeWait: string;      // "" = not set (300)
+  batchMax: string;      // "" = no cap
   params: Record<string, string>;
 };
 
@@ -223,6 +226,7 @@ export function editForm(d: Deployment, recipe: Recipe): EditForm {
     firstAnswer: typeof p.first_answer_timeout === "number" ? String(p.first_answer_timeout) : "",
     sleepOn: p.sleep_when_idle === true, idleMinutes: typeof p.idle_minutes === "number" ? String(p.idle_minutes) : "",
     wakeWait: typeof p.wake_wait === "number" ? String(p.wake_wait) : "",
+    batchMax: typeof p.batch_max_inflight === "number" ? String(p.batch_max_inflight) : "",
     params,
   };
 }
@@ -245,6 +249,7 @@ export function editBody(f: EditForm, recipe: Recipe): Record<string, unknown> {
   p.sleep_when_idle = f.sleepOn ? true : null;
   p.idle_minutes = f.idleMinutes.trim() ? Number(f.idleMinutes.trim()) : null;
   p.wake_wait = f.wakeWait.trim() ? Number(f.wakeWait.trim()) : null;
+  p.batch_max_inflight = f.batchMax.trim() ? Number(f.batchMax.trim()) : null;
   return { params: p, replicas: Number(f.replicas || "1"), machine_id: f.machine ? Number(f.machine) : null };
 }
 

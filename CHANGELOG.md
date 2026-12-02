@@ -44,12 +44,24 @@ version until 1.0.
 - **Batch scheduling** (#192, community edition; the third part of the Batch API, 1.6.6). A live request that has to
   wait on a tier (in the gateway's line, or in the engine's queue behind full slots) halves the batch share of that
   tier's deployments; each 10 seconds without a live wait gives one slot back. API keys take the spare slots in turn,
-  one line each, so a large batch does not hold back another key's small one. A batch wakes its asleep deployment once,
-  at its first line (the `woken` column); the deployment then follows its normal sleep rules. A new deployment
+  one line each, so a large batch does not hold back another key's small one. A batch wakes its asleep deployment at its
+  first line (the `woken` column) and, with a run window, once more at each opening of the window (decided on #192), so
+  a window closed longer than the deployment's `idle_minutes` does not leave the batch waiting until it expires; the
+  deployment otherwise follows its normal sleep rules. A new deployment
   parameter `batch_max_inflight` (0 to 1,024, restarts nothing) caps a deployment's batch lines. An admin may set one
   server-wide run window (`run_window`: `start`, `end`, `tz`); outside it no batch line starts, and batches still expire
   at their own time. The server keeps each running batch's rate and estimated end for the console (not in OpenAI's batch
   object). Reference: [Batches](docs/guide/reference.md#batches).
+- **The Batches page** (#192, community edition; the fourth part of the Batch API, 1.6.6). **Batches** (next to
+  **Requests**) lists batches newest first with their status, lines done, rate and estimated end; a batch's page shows
+  its lines (answered, failed, not run yet), the problems found in its input file, its result files and **Cancel
+  batch**. Who sees which batches follows the request log: your own, everyone's for admins, a team key's for the
+  team's managers. **Only the person whose personal key made a batch downloads its results** (they hold prompts and
+  answers); admins and team managers see the batch, not its content. Admins change the batch settings there (retention,
+  storage, longest completion window, run window with its time zone). **Requests** filters by batch and links a batch
+  line to its batch; **Usage** splits its chart by source (live API, batch, Playground). A deployment's advanced
+  settings have **Batch lines at most** (`batch_max_inflight`). A new alert kind **`batch.expired`** (a warning, off
+  by default) tells admins when a batch ran out of time with lines not run. Guide: [Send a batch](docs/guide/how-to.md#send-a-batch).
 
 ### API changes
 
@@ -59,6 +71,12 @@ version until 1.0.
   and `storage_gb`, and `run_window` (`{"start": "HH:MM", "end": "HH:MM", "tz": "<time zone>"}` or `null`, the
   default; a bad one answers 422 `bad_run_window`).
 - Deployments take the parameter `batch_max_inflight` (0 to 1,024).
+- `GET /api/batches`, `GET /api/batches/{id}`, `POST /api/batches/{id}/cancel`, `GET /api/batches/{id}/output` and
+  `GET /api/batches/{id}/errors` are new (console session; the result files for the batch's owner only, 403
+  `not_batch_owner` for others who may see it). Audit action `batch.cancelled`.
+- `GET /api/requests` takes `batch=<batch id>`; its rows have `batch_id` (null except on batch lines).
+  `GET /api/usage/series` takes `split=source`.
+- The notification kind `batch.expired` is new (off by default).
 - Usage, the request log and `/metrics` have a new source `batch` (`forgeyard_gateway_requests_total{source="batch"}`);
   a batch line's request-log row carries `batch_id` in JSON downloads and exports (other rows keep exactly the fields
   they had, so checkpoints of rows written before the upgrade still verify).

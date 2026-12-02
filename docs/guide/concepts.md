@@ -574,6 +574,18 @@ requests. How to use it: [Find a request](how-to.md#find-a-request).
 
 The fields, the settings and the API: [The request log](reference.md#the-request-log).
 
+## Batches
+
+1.6.6: a **batch** is a file of requests that a program sends through OpenAI's Batch API (`/v1/files`,
+`/v1/batches`) and collects later. Forgeyard runs its lines on local deployments only, on the slots live requests leave
+free: a quarter of each replica's concurrent requests stays for live traffic, no line starts while a live request
+waits, and the batch share halves while live requests keep waiting. Lines never go to a cloud provider and do not make
+a deployment scale up. A batch that does not finish within its completion window ends `expired` with what it finished.
+
+Each line is a request in Usage and the request log (source `batch`). The **Batches** page shows your batches (admins:
+everyone's; a team's managers: the team's); the results hold prompts and answers, so only the person whose key made
+the batch downloads them. See [Send a batch](how-to.md#send-a-batch) and [Batches](reference.md#batches).
+
 ## Routing, tiers and cloud providers
 
 - A **provider** is a model API outside Forgeyard (OpenAI, Anthropic, Gemini, Azure OpenAI,

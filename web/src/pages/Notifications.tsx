@@ -701,6 +701,7 @@ export function alertSubject(t: Translator, a: Pick<Alert, "kind" | "facts">): s
     case "provider.errors": return t("notify.subject.rate", { name: s("provider"), percent: s("percent") });
     case "gateway.error_rate": return t("notify.subject.rate", { name: "/v1", percent: s("percent") });
     case "notify.channel_failing": return s("channel");
+    case "batch.expired": return t("notify.subject.batch", { batch: s("batch"), left: s("left"), total: s("total") });
     default:
       // A Setup health finding (setup.*, an extension's kind) is named by its title; the rest by what it is about.
       if (a.kind.startsWith("setup.") || f.finding !== undefined) return s("title") || a.kind;

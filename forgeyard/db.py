@@ -910,7 +910,7 @@ class Batch(Base):
     errors: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)  # at most 100 {code, message, param, line}
     # The client's labels (at most 16 pairs). `metadata` is SQLAlchemy's own attribute on a model, hence `meta`.
     meta: Mapped[Optional[dict]] = mapped_column("metadata", JSON, nullable=True)
-    woken: Mapped[bool] = mapped_column(Boolean, default=False)          # it woke its deployment (once)
+    woken: Mapped[bool] = mapped_column(Boolean, default=False)          # it woke its deployment (at its start)
     # The client's output_expires_after (seconds after an output or error file is made); None: the server's retention.
     output_expires_seconds: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 

@@ -118,7 +118,7 @@ describe("Usage over time (1.4)", () => {
     });
     mount();
     const split = (await screen.findByLabelText("Split by")) as HTMLSelectElement;
-    expect([...split.options].map((o) => o.textContent)).toEqual(["Total", "Key", "Model", "Provider"]);
+    expect([...split.options].map((o) => o.textContent)).toEqual(["Total", "Key", "Model", "Provider", "Source"]);
     fireEvent.change(split, { target: { value: "key" } });                   // one line, but split: it is named
     const one = await screen.findByRole("list", { name: /Requests per day, by key: series and their totals/ });
     expect(within(one).getByRole("listitem").textContent).toBe("laptop (fyk_AbCd…)3");

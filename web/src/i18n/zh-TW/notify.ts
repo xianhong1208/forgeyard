@@ -172,6 +172,7 @@ export default {
   "notify.subject.gpu": "{machine} 的 GPU #{gpu} 達 {celsius} °C",
   "notify.subject.budget": "{name}：已用掉預算的 {percent}%",
   "notify.subject.rate": "{name}：{percent}% 失敗",
+  "notify.subject.batch": "{batch}：{total} 行中有 {left} 行沒有執行",
   "notify.kinds.title": "事件種類",
   "notify.kinds.lead": "可以開啟或關閉每種事件、調整有門檻的事件的門檻，並選擇要送到哪些通知管道。在有通知管道之前不會送出任何訊息。",
   "notify.kinds.noChannels": "還沒有通知管道：開啟的事件會在新增通知管道後開始送出。",
@@ -209,6 +210,7 @@ export default {
   "notify.eventKind.setup.error": "設定健康檢查的錯誤",
   "notify.eventKind.setup.warning": "設定健康檢查的警告",
   "notify.eventKind.notify.channel_failing": "通知管道失敗",
+  "notify.eventKind.batch.expired": "批次逾時結束",
   "notify.eventDesc.machine.offline": "超過這裡設定的分鐘數沒有收到心跳。上面有副本時算是錯誤。",
   "notify.eventDesc.machine.gpu_lost": "機器上的新程式打不開它的 GPU。",
   "notify.eventDesc.machine.gpus_changed": "機器的 GPU 有新增、被移除，或正等著允許使用。",
@@ -225,6 +227,7 @@ export default {
   "notify.eventDesc.setup.error": "其他所有設定健康檢查的錯誤。",
   "notify.eventDesc.setup.warning": "其他所有設定健康檢查的警告。預設關閉。",
   "notify.eventDesc.notify.channel_failing": "某個通知管道的訊息已經失敗一小時。會送到其他通知管道。",
+  "notify.eventDesc.batch.expired": "批次的完成期限到了，還有行沒有執行。每個批次只通知一次；送出批次的程式查詢狀態時也會看到。",
 
   "notify.hb.title": "心跳偵測",
   "notify.hb.lead": "警示是由這台伺服器送出的，伺服器一旦停擺，就什麼都不會送。請貼上外部監控服務（healthchecks.io、Uptime Kuma 的 Push 監控）提供的偵測網址：伺服器的背景工作正常執行時，Forgeyard 每分鐘呼叫它一次；呼叫一停，該服務就會通知你。",
