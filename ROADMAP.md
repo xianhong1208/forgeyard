@@ -355,6 +355,11 @@ accepted on are published in [docs/verified-hardware.md](docs/verified-hardware.
 became a long-term support line (#197, see [Support](#support)). Update the agents after the server: TLS, the
 guard's answer when its engine is not running, the NVIDIA device nodes and the replica address need a 1.4.5 agent.
 
+## Shipped: 1.4.7 (2026-12-02), ROCm containers on AMD cards
+
+A container given an AMD card no longer gets `CUDA_VISIBLE_DEVICES=""`, which HIP reads, so ROCm engines (vLLM's
+ROCm image) see their card. The same fix as in 1.6.6. Agents need an update.
+
 ## Shipped: 1.4.6 (2026-12-02), security fixes from 1.6.5
 
 The first release of the 1.4 long-term support line: the fixes of 1.6.5 (#349, #350, #351) backported in #353.

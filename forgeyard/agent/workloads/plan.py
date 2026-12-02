@@ -63,7 +63,8 @@ def gpu_env(gpus: list[dict], runtime: str) -> dict[str, str]:
     OpenCL and everything on ROCr) holds the ROCr UUIDs; HIP then numbers the visible cards 0..n-1,
     so HIP_VISIBLE_DEVICES lists exactly those. Inside a container the engine already hides the
     other cards and renumbers from 0, so there only NVIDIA_VISIBLE_DEVICES is set (the NVIDIA
-    runtime reads it) and CUDA_/ROCR_ variables are left to the image when cards are assigned.
+    runtime reads it) and CUDA_/ROCR_ variables are left to the image when cards are assigned. HIP also reads
+    CUDA_VISIBLE_DEVICES, so it is never "" for a container with AMD cards.
     """
     nv, amd = nvidia_ids(gpus), amd_ids(gpus)
     env: dict[str, str] = {}
@@ -71,7 +72,9 @@ def gpu_env(gpus: list[dict], runtime: str) -> dict[str, str]:
         # A CUDA base image declares NVIDIA_VISIBLE_DEVICES=all; on a host whose default Docker
         # runtime is nvidia that alone would expose every card. Always overridden.
         env["NVIDIA_VISIBLE_DEVICES"] = ",".join(nv) if nv else "void"
-        if not nv:
+        # HIP reads CUDA_VISIBLE_DEVICES too: "" would hide the AMD cards given to this container (a ROCm engine then
+        # sees 0 devices). With AMD cards the engine passes only those, so no list is needed.
+        if not nv and not amd:
             env["CUDA_VISIBLE_DEVICES"] = ""
         if not amd:
             env["ROCR_VISIBLE_DEVICES"] = ""
