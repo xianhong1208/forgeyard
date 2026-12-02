@@ -267,7 +267,7 @@ CONSOLE_WIDTHS = (1440, 1100, 900, 390)
 # compared with the card's box. The Details are closed again afterwards.
 # The deepest elements that reach past the right edge, for a page that scrolls sideways: "tag.class" and the right edge,
 # so a failure names what pushes the page wider (2026-12-03: a 900 px failure needed a rerun to find its cause).
-WIDE_JS = """() => {
+WIDE_JS = r"""() => {
   const w = document.documentElement.clientWidth, out = [];
   for (const el of document.querySelectorAll("body *")) {
     if (!el.checkVisibility()) continue;
