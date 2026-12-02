@@ -11,7 +11,7 @@ version until 1.0.
 Batches on spare slots, in the community edition: OpenAI's Batch API (`/v1/files`, `/v1/batches`) runs a file of
 chat, completion or embedding requests on local deployments, on the slots live requests leave free, optionally only
 inside a run window, with a **Batches** page in the console. Also a fix for AMD cards: a ROCm engine in a container
-now sees its card. One migration (`0027_batches`) runs on start. Agents on machines with AMD cards need an update;
+now sees its card; and a table wider than its card scrolls inside it instead of cutting off its last columns. One migration (`0027_batches`) runs on start. Agents on machines with AMD cards need an update;
 other agents work unchanged.
 
 ### Added
