@@ -48,7 +48,7 @@ from sqlalchemy.orm import Session as DbSession, selectinload
 from forgeyard import extensions
 from forgeyard.config import get_settings
 from forgeyard.db import (
-    ApiKey, BudgetAlert, Deployment, Node, NotifyAlert, NotifyChannel, NotifyDelivery, Provider, ProviderModel,
+    ApiKey, Batch, BudgetAlert, Deployment, Node, NotifyAlert, NotifyChannel, NotifyDelivery, Provider, ProviderModel,
     Team, User, Workload, WorkloadEvent, as_utc, new_session, utcnow,
 )
 from forgeyard import notify
@@ -69,6 +69,7 @@ PRUNE_EVERY = timedelta(hours=1)
 FAILING_WINDOW = timedelta(minutes=15)    # deployment.failing counts restarts in this window
 SLOW_WAKE_WINDOW = timedelta(hours=1)
 SLOW_WAKE_FACTOR = 2.0
+BATCH_EXPIRED_WINDOW = timedelta(hours=1)  # batch.expired looks back this far (the evaluator runs every 15 s)
 PROVIDER_MIN = 20                         # requests in 5 minutes before a provider's error rate counts
 GATEWAY_MIN = 50
 CLEAR_RATIO = {"provider.errors": 0.25, "gateway.error_rate": 0.2}   # 20 % fires, under 5 % resolves; 10 % / 2 %
@@ -306,6 +307,28 @@ def _budgets(db: DbSession, on: kinds_mod.Settings, now: datetime) -> dict[str, 
     return out
 
 
+def _batches(db: DbSession, on: kinds_mod.Settings, now: datetime) -> dict[str, Seen]:
+    """batch.expired (1.6.6, #192): batches that ended `expired` in the last BATCH_EXPIRED_WINDOW, after the oldest
+    channel that is on was made (as budgets). Each fires once; it is never repeated and resolves silently."""
+    out: dict[str, Seen] = {}
+    if not on.on("batch.expired"):
+        return out
+    seen = out["batch.expired"] = Seen()
+    since = now - BATCH_EXPIRED_WINDOW
+    first = db.scalar(select(func.min(NotifyChannel.created_at)).where(NotifyChannel.enabled.is_(True)))
+    if first is not None:
+        since = max(since, as_utc(first))
+    rows = db.scalars(select(Batch).where(Batch.status == "expired", Batch.expired_at >= since)).all()
+    keys = {k.id: k for k in db.scalars(select(ApiKey).where(ApiKey.id.in_({b.key_id for b in rows})))} if rows else {}
+    for b in rows:
+        k = keys.get(b.key_id)
+        seen.conds[f"batch:{b.public_id}"] = Cond("warning", {
+            "batch": b.public_id, "model": b.model, "key": k.name if k else f"#{b.key_id}",
+            "left": max(0, b.total - b.completed - b.failed), "total": b.total,
+            "path": f"/batches/{b.public_id}"}, as_utc(b.expired_at))
+    return out
+
+
 def _rates(db: DbSession, on: kinds_mod.Settings, now: datetime) -> dict[str, Seen]:
     out: dict[str, Seen] = {}
     if not (on.on("provider.errors") or on.on("gateway.error_rate")):
@@ -423,7 +446,7 @@ def _from_findings(db: DbSession, on: kinds_mod.Settings, now: datetime) -> dict
     return out
 
 
-SOURCES = (_machines, _deployments, _budgets, _rates, _channels_failing, _from_findings)
+SOURCES = (_machines, _deployments, _budgets, _batches, _rates, _channels_failing, _from_findings)
 
 
 def observe(db: DbSession, on: kinds_mod.Settings, now: datetime) -> dict[str, Seen]:

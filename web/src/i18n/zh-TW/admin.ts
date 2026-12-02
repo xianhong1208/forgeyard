@@ -138,6 +138,7 @@ export default {
   "admin.action.node.gpus_changed": "GPU 加裝或拆下",
   "admin.action.mfa_policy.changed": "已變更雙重驗證的要求",
   "admin.action.batch.settings_changed": "已變更批次檔案的設定",
+  "admin.action.batch.cancelled": "已在控制台取消批次",
   "admin.action.request_log.settings_changed": "已變更請求紀錄的設定",
   "admin.action.request_log.downloaded": "已下載請求紀錄",
   "admin.action.notify.channel_created": "已新增通知管道",

@@ -178,7 +178,7 @@ def test_fy_nte_001_the_decided_defaults():
     assert on == {"machine.offline", "machine.gpu_lost", "machine.gpus_changed", "gpu.temperature",
                   "deployment.failing", "deployment.cannot_place", "cache.full", "budget.80", "budget.100",
                   "provider.errors", "gateway.error_rate", "setup.error", "notify.channel_failing"}
-    assert set(k) - on == {"machine.agent_outdated", "deployment.slow_wake", "setup.warning"}
+    assert set(k) - on == {"machine.agent_outdated", "deployment.slow_wake", "setup.warning", "batch.expired"}
     assert k["machine.offline"].wait == 120 and k["gpu.temperature"].wait == 300
     assert k["gpu.temperature"].threshold.default == 90
     assert k["machine.offline"].repeat == 24 * 3600
@@ -980,3 +980,59 @@ def test_fy_nte_029_grouped_messages_name_an_extension_kind_by_its_label(sample,
     assert title("sample-licence", "zh-TW") == "[Forgeyard] 警示（2 則）：範例授權即將到期"
     assert title("sample-licence-ended", "zh-TW") == "[Forgeyard] 警示（2 則）：Sample licence ended"
     assert title("nameless-finding", "en") == "[Forgeyard] FIRING (2): nameless-finding"
+
+
+# ------------------------------------------------------------------ batch.expired (1.6.6, #192)
+def _batch(key_id: int, public_id: str, status: str, at: datetime, total: int = 10, completed: int = 4) -> None:
+    from forgeyard.db import Batch, BatchFile
+
+    db = new_session()
+    try:
+        f = BatchFile(public_id=f"file-{public_id}", owner_key_id=key_id, purpose="batch", filename="in.jsonl", bytes=1,
+                      lines=total, sha256="0" * 64, path=f"batches/{public_id}.jsonl", created_at=at - timedelta(days=1),
+                      expires_at=at + timedelta(days=7))
+        db.add(f)
+        db.flush()
+        db.add(Batch(public_id=public_id, key_id=key_id, endpoint="/v1/chat/completions", model="chat-small",
+                     input_file_id=f.id, completion_window="24h", status=status, created_at=at - timedelta(days=1),
+                     expires_at=at, expired_at=at if status == "expired" else None,
+                     completed_at=at if status == "completed" else None, total=total, completed=completed, failed=1))
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_fy_batch_033_batch_expired(owner, slack):
+    """FY-BATCH-033: batch.expired (a warning, off by default: clients poll) fires once for a batch that ended at its
+    completion window, naming the batch, its model, its key and the lines that never ran, with a link to the batch;
+    a completed batch and one that expired before the window it looks back over do not fire it; it never repeats."""
+    from tests.gateway_helpers import new_key
+
+    started(T0 - timedelta(hours=1))
+    slack_channel(owner, slack)
+    key = new_key(owner, "nightly-evals")["api_key"]
+    db = new_session()
+    try:
+        from forgeyard.db import ApiKey
+        key_id = db.scalar(select(ApiKey.id).where(ApiKey.public_id == key["id"]))
+    finally:
+        db.close()
+    _batch(key_id, "batch_late", "expired", T0 - timedelta(minutes=5))
+    _batch(key_id, "batch_done", "completed", T0 - timedelta(minutes=5))
+    _batch(key_id, "batch_old", "expired", T0 - timedelta(hours=2))
+    ev(T0)
+    assert not [k for k in alerts() if k.startswith("batch.")]       # off by default
+    assert owner.patch("/api/notify/kinds/batch.expired", json={"on": True}).status_code == 200
+    ev(T0)
+    assert [k for k in alerts() if k.startswith("batch.")] == ["batch.expired@batch:batch_late"]
+    a = alerts()["batch.expired@batch:batch_late"]
+    assert a.state == "firing" and a.severity == "warning"
+    assert {k: a.facts[k] for k in ("batch", "model", "key", "left", "total", "path")} == {
+        "batch": "batch_late", "model": "chat-small", "key": "nightly-evals", "left": 5, "total": 10,
+        "path": "/batches/batch_late"}
+    send(T0 + timedelta(seconds=31))
+    assert len(texts(slack)) == 1 and "batch batch_late expired with 5 of 10 lines not run" in texts(slack)[0]
+    for minutes in (30, 24 * 60 + 1):
+        ev(T0 + timedelta(minutes=minutes))
+        send(T0 + timedelta(minutes=minutes, seconds=31))
+    assert len(texts(slack)) == 1                                     # never repeated, resolved silently

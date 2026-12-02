@@ -16,13 +16,13 @@ import { useApi } from "../lib/useApi";
 import { SleepSetting, WakeWaitField } from "../components/Sleep";
 import { labels, t as tNow } from "../i18n/core";
 import { useT } from "../i18n/react";
-import { ESTIMATE_DELAY_MS, EstimatePanel, ParamField, ShareHintNotice, Verdicts, paramApplies } from "./ModelDeploy";
+import { BatchMaxField, ESTIMATE_DELAY_MS, EstimatePanel, ParamField, ShareHintNotice, Verdicts, paramApplies } from "./ModelDeploy";
 
 // What a change shows next to each changed setting.
 const CHANGE_LABEL: Record<string, string> = labels({ recipe: "deploy.change.recipe", share: "deploy.change.share", gpus: "deploy.change.gpus", vram: "deploy.change.vram",
   extra_args: "deploy.change.extra_args", first_answer_timeout: "deploy.change.first_answer_timeout", replicas: "deployment.replicas",
   machine_id: "deployment.col.machine", team: "teams.field.label", sleep_when_idle: "deployment.sleep.label", idle_minutes: "deploy.change.idle_minutes",
-  wake_wait: "deploy.change.wake_wait", autoscale: "deploy.change.autoscale", min_replicas: "deploy.change.min_replicas",
+  wake_wait: "deploy.change.wake_wait", batch_max_inflight: "deploy.change.batch_max_inflight", autoscale: "deploy.change.autoscale", min_replicas: "deploy.change.min_replicas",
   max_replicas: "deploy.change.max_replicas", autoscale_target: "deploy.change.autoscale_target",
   scale_up_seconds: "deploy.change.scale_up_seconds", scale_down_minutes: "deploy.change.scale_down_minutes" });
 
@@ -197,6 +197,7 @@ function EditView({ d, recipe: current, recipes, model, machines: usable, operat
                     <p className="field-hint">{t("deploy.edit.firstHint", { def: String(FIRST_ANSWER_DEFAULT) })}</p></div>
                 )}
                 <WakeWaitField id="e-wake" value={f.wakeWait} onChange={(v) => set("wakeWait", v)} />
+                <BatchMaxField id="e-batch" value={f.batchMax} onChange={(v) => set("batchMax", v)} />
               </div>
             </details>
           </section>

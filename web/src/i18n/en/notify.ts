@@ -174,6 +174,7 @@ export default {
   "notify.subject.gpu": "{machine} GPU #{gpu} at {celsius} °C",
   "notify.subject.budget": "{name}: {percent}% of its budget",
   "notify.subject.rate": "{name}: {percent}% failed",
+  "notify.subject.batch": "{batch}: {left} of {total} lines not run",
   "notify.kinds.title": "Event kinds",
   "notify.kinds.lead": "Turn each kind on or off, change its threshold where it has one, and choose the channels it goes to. Nothing is sent until a channel exists.",
   "notify.kinds.noChannels": "No channels yet: kinds that are on are sent once a channel exists.",
@@ -211,6 +212,7 @@ export default {
   "notify.eventKind.setup.error": "Setup health errors",
   "notify.eventKind.setup.warning": "Setup health warnings",
   "notify.eventKind.notify.channel_failing": "A channel failing",
+  "notify.eventKind.batch.expired": "Batch expired",
   "notify.eventDesc.machine.offline": "No heartbeat for the minutes set here. An error when replicas are placed there.",
   "notify.eventDesc.machine.gpu_lost": "New processes on a machine cannot open its GPUs.",
   "notify.eventDesc.machine.gpus_changed": "A machine's GPUs were added, removed, or wait to be allowed.",
@@ -227,6 +229,7 @@ export default {
   "notify.eventDesc.setup.error": "Any other Setup health error.",
   "notify.eventDesc.setup.warning": "Any other Setup health warning. Off by default.",
   "notify.eventDesc.notify.channel_failing": "A channel's messages failed for an hour. Sent to the other channels.",
+  "notify.eventDesc.batch.expired": "A batch's completion window ended before every line ran. Once per batch; programs that send batches see it when they poll.",
 
   // 1.6.4 PR 3: the heartbeat ping (forgeyard/notify/heartbeat.py)
   "notify.hb.title": "Heartbeat ping",

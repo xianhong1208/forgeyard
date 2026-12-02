@@ -198,6 +198,16 @@ def window_open(window: Optional[dict], now: datetime) -> bool:
     return start <= cur < end if start < end else (cur >= start or cur < end)
 
 
+def window_opened(window: Optional[dict], now: datetime) -> Optional[datetime]:
+    """When the run window's current opening began (aware, on the window's clock), or None without a window and
+    outside it. A batch wakes its asleep deployment at most once per opening (batches.Dispatcher._wake_once)."""
+    if window is None or not window_open(window, now):
+        return None
+    local = now.astimezone(ZoneInfo(window["tz"]))
+    start = local.replace(hour=int(window["start"][:2]), minute=int(window["start"][3:]), second=0, microsecond=0)
+    return start if start <= local else start - timedelta(days=1)
+
+
 def save_settings(db: DbSession, new: FileSettings, by: str) -> None:
     """Store the settings (the caller commits and audits)."""
     for key, value in ((RETENTION_KEY, new.retention_days), (STORAGE_KEY, new.storage_gb),

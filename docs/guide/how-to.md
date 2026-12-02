@@ -1568,6 +1568,32 @@ GPU hours (1.6.1) show which deployments, teams and machines hold the cards, and
 For a dashboard, `/metrics` has `forgeyard_gpu_seconds_total{deployment, gpu_model}`
 ([Metrics](reference.md#metrics)). Time while the server was down is not counted.
 
+## Send a batch
+
+1.6.6: a batch runs many requests (an evaluation, embeddings for a document set, a nightly summary run) on the slots
+your deployments have to spare, after live requests. A program sends it with an API key, through OpenAI's Batch API;
+the console shows how it goes. See [Batches](reference.md#batches) for every rule.
+
+1. Write one request per line to a JSONL file: `{"custom_id": "q-1", "method": "POST", "url": "/v1/chat/completions",
+   "body": {"model": "<served name>", "messages": [...]}}`. Every line uses the same endpoint and model.
+2. Upload it with `purpose=batch` and create the batch, for example with the OpenAI Python SDK:
+   `client.files.create(file=open("requests.jsonl", "rb"), purpose="batch")`, then
+   `client.batches.create(input_file_id=f.id, endpoint="/v1/chat/completions", completion_window="24h")`.
+3. Open **Batches** (next to **Requests**). Each row shows its status, how many lines are done, and while it runs the
+   rate (lines a minute over the last 5 minutes) and when it would end at that rate. Open a batch for its lines
+   (answered, failed, not run yet), the problems found in its input file, and its results.
+4. When it is over, choose **Download** next to the output file (the answers) and the error file (lines with no
+   answer). Only the person whose API key made the batch downloads them: they hold prompts and answers. Admins and a
+   team's managers see the batch, not its content. A team key's results are read with that key through `/v1/files`.
+5. **Cancel batch** stops it: lines in flight finish, no new line starts, the rest go to the error file.
+6. **Its requests in the request log** lists the batch's lines in **Requests** (the filter **Batch**); **Usage** splits
+   live and batch requests (group or split by **Source**).
+
+Admins set, under **Batch settings** on the same page: how many days batch files are kept, the storage for them, the
+longest completion window a batch may ask for, and the hours batch lines may start (a time zone of their own). A
+deployment's **Batch lines at most** (its advanced settings) caps its batch lines; 0 runs none there. The alert
+**Batch expired** (off by default, under **Notifications**) tells admins when a batch ran out of time.
+
 ## Find a request
 
 The request log (1.6.3) keeps one row for each request through the gateway and the Playground, 7 days by default:

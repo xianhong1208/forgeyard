@@ -77,6 +77,7 @@ the kinds of event, each with its setting.
 | Setup health errors | any other Setup health error, one alert per finding | on |
 | Setup health warnings | any other Setup health warning | off |
 | A channel failing | a channel's messages failed for an hour; sent to the other channels | on |
+| Batch expired | 1.6.6: a batch's completion window ended before every line ran; once per batch, names the batch, its model, its key and the lines that never ran, never repeated (programs that send batches see it when they poll) | off |
 
 Each kind can be turned on or off, its threshold changed where it has one, and sent to the channels
 you tick (several channels may take one kind; a new channel takes every kind that is on).
