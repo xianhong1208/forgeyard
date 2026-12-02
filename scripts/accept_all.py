@@ -265,6 +265,21 @@ CONSOLE_WIDTHS = (1440, 1100, 900, 390)
 # What shows of an engine card's contents outside the card (1.6.2: a version chip and a Copy button did), with its
 # Details closed and then open: each element's box cut by the ancestors inside the card that hide their overflow,
 # compared with the card's box. The Details are closed again afterwards.
+# The deepest elements that reach past the right edge, for a page that scrolls sideways: "tag.class" and the right edge,
+# so a failure names what pushes the page wider (2026-12-03: a 900 px failure needed a rerun to find its cause).
+WIDE_JS = """() => {
+  const w = document.documentElement.clientWidth, out = [];
+  for (const el of document.querySelectorAll("body *")) {
+    if (!el.checkVisibility()) continue;
+    const r = el.getBoundingClientRect();
+    if (r.right <= w + 1 || [...el.children].some(c => c.getBoundingClientRect().right > w + 1)) continue;
+    const row = el.closest("tr");
+    out.push(`${el.tagName.toLowerCase()}.${String(el.className || "").split(" ")[0]} right ${Math.round(r.right)}: ${(el.textContent || "").trim().slice(0, 40)}`
+             + (row ? ` (its row: ${row.innerText.replace(/\s+/g, " ").slice(0, 160)})` : ""));
+    if (out.length >= 3) break;
+  }
+  return out;
+}"""
 CARD_OUTSIDE_JS = """() => {
   const out = [];
   const look = (state) => {
@@ -2115,7 +2130,7 @@ def group_requests(run: Run) -> None:
     me = c.ok("GET", "/api/auth/me")["user"]
     u = run.user()                       # a team manager, with a key of their own
     member = run.new_user("member")      # a team member who is not a manager
-    team_name = run.name("team")
+    team_name = run.name("reqlog-team")  # not "team": the teams group (later in the same run) makes accept-<run>-team
     team = c.ok("POST", "/api/teams", {"name": team_name})["team"]
     run.cleanup.add(f"team {team_name}", delete, c, f"/api/teams/{team_name}")
     c.ok("PUT", f"/api/teams/{team_name}/members/{u['name']}", {"role": "manager"})
@@ -3323,7 +3338,9 @@ def console_page(run: Run, ctx, who: str, path: str, title: Optional[str], shots
                 page.wait_for_timeout(400)
             sw, cw = page.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
             if sw > cw + 1:
-                scroll.append(str(width))
+                scroll.append(f"{width} ({'; '.join(page.evaluate(WIDE_JS)) or 'no element found'})")
+                if shots:
+                    page.screenshot(path=str(shots / f"{who}-{width}-{slug}-sideways.png"), full_page=True)
             outside += [f"{width} px: {x}" for x in page.evaluate(CARD_OUTSIDE_JS)]
             if shots and width in (1440, 390):
                 page.screenshot(path=str(shots / f"{who}-{width}-{slug}.png"), full_page=True)

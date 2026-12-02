@@ -108,6 +108,14 @@ version until 1.0.
 
 ### Fixed
 
+- **A table wider than its card cut off its last columns.** At widths between 761 and about 1,200 px, a table with
+  long content (on **API keys**, a team key with a long team name) was clipped by its card: the Status column and the
+  Limits and Revoke buttons could not be reached, and the header's hidden text widened the page. Tables now scroll
+  sideways inside their card. Found by the release regression's console group at 900 px; since 1.6.1 (team keys).
+- **`scripts/accept_all.py`**: the `requests` group named its team `accept-<run>-team`, the name the `teams` group makes
+  later in the same run, so a full run failed the `teams` group (409 `team_name_taken`); it is now
+  `accept-<run>-reqlog-team`. A page that scrolls sideways in the console group now names the elements past the edge
+  (with their table row) and saves a screenshot at that width.
 - **A ROCm engine in a container saw no AMD card.** The agent gave every container without NVIDIA cards
   `CUDA_VISIBLE_DEVICES=""`, and HIP reads that variable when `HIP_VISIBLE_DEVICES` is not set, so a container with an
   AMD card (vLLM's ROCm image, llama.cpp's ROCm build) started with 0 devices and failed ("out of bounds for 0
