@@ -2,15 +2,17 @@
 
 `GET /api/batches/settings` (admins): how many days batch files are kept (1 to 30, 7 by default), how much the server
 keeps for them (`storage_gb`, 20 by default), how much they take now (`used_bytes`), and (1.6.6 PR 2) the longest
-completion window a batch may ask for (`max_window_days`, 1 to 30, 7 by default; a running batch keeps its own). `PUT` changes them (a field
-left out keeps its value); each change is in the audit log (`batch.settings_changed`). A new retention applies to files
+completion window a batch may ask for (`max_window_days`, 1 to 30, 7 by default; a running batch keeps its own), and
+(1.6.6 PR 3) the server-wide run window (`run_window`: `{"start": "HH:MM", "end": "HH:MM", "tz": "<time zone>"}`, or
+null for any time: outside it no batch line starts). `PUT` changes them (a field left out keeps its value; `run_window:
+null` removes the window); each change is in the audit log (`batch.settings_changed`). A new retention applies to files
 made after it: a file's `expires_at` is fixed when it is made.
 """
 
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -29,6 +31,7 @@ class SettingsIn(BaseModel):
                                           le=batchfiles.MAX_RETENTION_DAYS)
     storage_gb: Optional[int] = Field(default=None, ge=1, le=batchfiles.MAX_STORAGE_GB)
     max_window_days: Optional[int] = Field(default=None, ge=1, le=batchfiles.MAX_WINDOW_DAYS)
+    run_window: Any = None
 
 
 def _out(db: DbSession) -> dict:
@@ -44,8 +47,15 @@ def get_settings_(_: Caller = Depends(require_admin), db: DbSession = Depends(ge
 @router.put("/settings")
 def set_settings(body: SettingsIn, caller: Caller = Depends(require_admin), db: DbSession = Depends(get_db)):
     changes = body.model_dump(exclude_none=True)
+    if "run_window" in body.model_fields_set:   # null is a value here: no window
+        window = body.run_window
+        if isinstance(window, dict) and "tz" not in window:
+            window = {**window, "tz": "UTC"}
+        if why := batchfiles.check_run_window(window):
+            raise fail(422, "bad_run_window", why, field="run_window")
+        changes["run_window"] = window
     if not changes:
-        raise fail(422, "nothing_to_change", "Send retention_days, storage_gb or max_window_days.")
+        raise fail(422, "nothing_to_change", "Send retention_days, storage_gb, max_window_days or run_window.")
     before = batchfiles.load_settings(db)
     after = replace(before, **changes)
     if after != before:

@@ -3,13 +3,16 @@
 A batch belongs to the key that made it; its lines run only on slots a replica has to spare (25 % of its concurrency,
 at least 1, kept for live requests; never while a live request waits; never on a cloud tier); its results go to output
 and error files of purpose batch_output; each line counts in usage and the request log as source `batch`, not against
-the key's rpm or tpm; a quota refusal pauses it; lines in flight when the server stops run again."""
+the key's rpm or tpm; a quota refusal pauses it; lines in flight when the server stops run again. Scheduling (1.6.6
+PR 3): a live wait halves a deployment's batch share until live requests stop waiting; keys take turns; a batch wakes
+an asleep deployment once; the admin's run window; a deployment's batch_max_inflight; the rate and estimated end."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import threading
+import time
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -40,6 +43,11 @@ V165_EXPORT = ("row_id", "at", "request_id", "source", "key_id", "team_id", "use
                "prompt_tokens", "completion_tokens", "cached_tokens", "reasoning_tokens", "latency_ms", "first_byte_ms",
                "wait_ms", "bytes_in", "bytes_out", "cost_micros", "ip")
 CHAT = "/v1/chat/completions"
+# OpenAI's batch object, field by field.
+OPENAI_BATCH = {"id", "object", "endpoint", "model", "errors", "input_file_id", "completion_window", "status",
+                "output_file_id", "error_file_id", "created_at", "in_progress_at", "expires_at", "finalizing_at",
+                "completed_at", "failed_at", "expired_at", "cancelling_at", "cancelled_at", "request_counts", "usage",
+                "metadata"}
 
 
 def line(cid: str, url: str = CHAT, model: str = "chat", **body) -> dict:
@@ -674,3 +682,269 @@ def test_fy_batch_021_output_expires_after_sets_how_long_results_are_kept(farm):
     assert kept(output_expires_after={"anchor": "created_at", "seconds": 7200}) == 7200
     assert kept() == 7 * 86400
     assert kept(output_expires_after={"anchor": "created_at", "seconds": 30 * 86400}) == 7 * 86400
+
+
+# ------------------------------------------------------------------ scheduling (1.6.6 PR 3)
+def live(api, text: str):
+    return api.post(CHAT, json={"model": "chat", "messages": [{"role": "user", "content": text}]})
+
+
+def in_background(fn) -> tuple[threading.Thread, dict]:
+    out: dict = {}
+    t = threading.Thread(target=lambda: out.setdefault("r", fn()), daemon=True)
+    t.start()
+    return t, out
+
+
+def sent(engine, prefix: str = "hello ") -> list[str]:
+    """What each request held at the engine asked, in the order they reached it."""
+    return [b["messages"][0]["content"][len(prefix):] for b in engine.held]
+
+
+def hhmm(hours: float) -> str:
+    """The UTC time `hours` from now, as HH:MM."""
+    t = utcnow() + timedelta(hours=hours)
+    return f"{t.hour:02d}:{t.minute:02d}"
+
+
+def set_window(owner, window):
+    r = owner.put("/api/batches/settings", json={"run_window": window})
+    assert r.status_code == 200, r.text
+    return r.json()["settings"]["run_window"]
+
+
+def dep_params(c, **params):
+    did = deployment_id(c, "chat")
+    return c.patch(f"/api/deployments/{did}", json={"params": params})
+
+
+def test_fy_batch_022_a_live_wait_halves_the_batch_share_until_live_requests_stop_waiting(farm, monkeypatch):
+    """FY-BATCH-022: concurrency 4 (3 batch slots): with 3 batch lines in flight, one live request takes the reserve
+    slot at once; a second finds no free slot and waits in the engine's queue. The batch share of the deployment halves
+    (3 → 1): once those requests finish, only 1 batch line runs, though rule 3 would allow 2 next to the live one;
+    without further live waits the share comes back a slot at a time, to 3. Both live requests are answered."""
+    # timing: the share stays halved for RECOVER_SECONDS; 60 s here, far longer than the checks below take.
+    monkeypatch.setattr(batches, "RECOVER_SECONDS", 60.0)
+    first, second = threading.Event(), threading.Event()
+    farm.engine.gate = first
+    b = start(farm.api, 12)
+    held(farm.engine, 3)
+    t1, out1 = in_background(lambda: live(farm.api, "live a"))
+    held(farm.engine, 4)
+    assert balancer.live_in_flight(farm.uid) == 1          # the reserve slot, at once
+    t2, out2 = in_background(lambda: live(farm.api, "live b"))
+    held(farm.engine, 5)                                   # 5 > 4 slots: it waits in the engine's own queue
+    rounds_pass()
+    farm.engine.gate = second
+    first.set()
+    t1.join(10)
+    t2.join(10)
+    assert out1["r"].status_code == 200 and out2["r"].status_code == 200
+    held(farm.engine, 6)
+    rounds_pass(5)
+    assert len(farm.engine.held) == 6 and balancer.batch.get(farm.uid) == 1    # halved: 1, not 3
+    # timing: one slot back per RECOVER_SECONDS without a live wait; 0.05 s now, so it is whole again at once.
+    monkeypatch.setattr(batches, "RECOVER_SECONDS", 0.05)
+    wait_until(lambda: balancer.batch.get(farm.uid) == 3, "the batch share back to 3")
+    second.set()
+    farm.engine.gate = None
+    assert until_status(farm.api, b["id"], "completed")["request_counts"]["completed"] == 12
+
+
+def test_fy_batch_023_keys_take_turns_and_live_keeps_its_reserve(farm):
+    """FY-BATCH-023: two keys with a batch each, the second made after the first: when the spare slots free up, they
+    go to the keys in turn (2 and 1 of 3), not all to the older batch; a live request is still served at once on the
+    reserve slot; both batches complete."""
+    other = api_client(farm.owner, new_key(farm.owner, "desk")["key"])
+    set_window(farm.owner, {"start": hhmm(2), "end": hhmm(3)})       # nothing starts while both are made
+    farm.engine.gate = threading.Event()
+    a = start(farm.api, 6, "a")
+    b = start(other, 6, "b")
+    until_status(other, b["id"], "in_progress")
+    until_status(farm.api, a["id"], "in_progress")
+    rounds_pass()
+    assert farm.engine.posts() == []
+    set_window(farm.owner, None)
+    held(farm.engine, 3)
+    rounds_pass()
+    assert sorted(sent(farm.engine)) == ["a0", "a1", "b0"]           # a, b, a: the older batch's key first
+    t, out = in_background(lambda: live(farm.api, "live"))
+    held(farm.engine, 4)
+    assert balancer.live_in_flight(farm.uid) == 1 and balancer.batch[farm.uid] == 3
+    farm.engine.gate.set()
+    t.join(10)
+    assert out["r"].status_code == 200
+    for c, x in ((farm.api, a), (other, b)):
+        assert until_status(c, x["id"], "completed")["request_counts"]["completed"] == 6
+
+
+def test_fy_batch_024_a_batch_wakes_an_asleep_deployment_once(farm):
+    """FY-BATCH-024: a batch for an asleep deployment wakes it at its first line (the event names the batch, the row
+    says `woken`), unless the deployment takes no batch lines (`batch_max_inflight` 0); its lines run once a replica is
+    ready. The deployment then sleeps by the normal rules once nothing used it; the same batch does not wake it a
+    second time (it waits, in progress), also after a server restart."""
+    from tests.test_deploy_edit import set_replica, workload
+    from tests.test_wake import later, nap, wake_up, woken_events
+    from forgeyard.workloads import sleep
+
+    nap(farm.owner, "chat", replicas=1)
+    assert dep_params(farm.owner, batch_max_inflight=0).status_code == 200
+    gen = workload("chat").generation
+    farm.engine.gate = threading.Event()
+    b = start(farm.api, 6)
+    until_status(farm.api, b["id"], "in_progress")
+    rounds_pass(5)
+    assert workload("chat").desired_state == "asleep"               # no batch line may run there: not woken
+    assert dep_params(farm.owner, batch_max_inflight=None).status_code == 200
+    wait_until(lambda: workload("chat").desired_state == "running", "the batch woke chat")
+    assert woken_events("chat") == [f"Woken by batch {b['id']} (generation {gen + 1})."]
+    db = new_session()
+    try:
+        assert db.scalar(select(Batch.woken).where(Batch.public_id == b["id"])) is True
+    finally:
+        db.close()
+    wake_up("chat", [(farm.node, farm.engine.port, farm.engine.secret)])
+    held(farm.engine, 3)
+    set_window(farm.owner, {"start": hhmm(2), "end": hhmm(3)})       # the rest waits for the window
+    farm.engine.gate.set()
+    wait_until(lambda: get(farm.api, b["id"])["request_counts"]["completed"] == 3, "3 lines answered")
+    rounds_pass()
+    assert "chat" in sleep.sweep_once(later(31))                     # nothing uses it: it sleeps as usual
+    set_replica("chat", 0, state="stopped")
+    assert workload("chat").desired_state == "asleep"
+    set_window(farm.owner, None)
+    rounds_pass(5)
+    assert workload("chat").desired_state == "asleep" and len(woken_events("chat")) == 1
+    now = get(farm.api, b["id"])
+    assert now["status"] == "in_progress" and now["request_counts"]["completed"] == 3
+    farm.owner.__exit__(None, None, None)                            # nor after a restart: `woken` is in its row
+    again = make_client()
+    again.__enter__()
+    try:
+        api = api_client(again, farm.key)
+        until_status(api, b["id"], "in_progress")
+        rounds_pass(5)
+        assert workload("chat").desired_state == "asleep" and len(woken_events("chat")) == 1
+        assert api.post(f"/v1/batches/{b['id']}/cancel").status_code == 200
+        until_status(api, b["id"], "cancelled")
+    finally:
+        again.__exit__(None, None, None)
+
+
+def test_fy_batch_025_the_run_window(farm):
+    """FY-BATCH-025: an admin sets one server-wide run window (`run_window`, HH:MM on its own time zone, UTC when left
+    out; audited as batch.settings_changed; null removes it; a bad one answers 422 bad_run_window). Its start is in
+    the window and its end is not, over midnight too. Outside it a batch starts no line and still expires at its own
+    expires_at; inside it the lines run."""
+    for bad in ({"start": "24:00", "end": "08:00"}, {"start": "8:00", "end": "09:00"}, {"start": "20:00", "end": "20:00"},
+                {"start": "20:00", "end": "08:00", "tz": "Mars/Olympus"}, {"start": "20:00"}, "20:00-08:00",
+                {"start": "20:00", "end": "08:00", "days": "mon"}):
+        r = farm.owner.put("/api/batches/settings", json={"run_window": bad})
+        assert r.status_code == 422 and r.json()["detail"]["code"] == "bad_run_window", (bad, r.text)
+    assert set_window(farm.owner, {"start": "20:00", "end": "08:00"}) == {"start": "20:00", "end": "08:00", "tz": "UTC"}
+    assert farm.owner.get("/api/batches/settings").json()["settings"]["run_window"]["tz"] == "UTC"
+    db = new_session()
+    try:
+        from forgeyard.db import AuditEvent
+        ev = db.scalars(select(AuditEvent).where(AuditEvent.action == "batch.settings_changed")).all()[-1]
+        assert ev.detail["before"]["run_window"] is None and ev.detail["after"]["run_window"]["start"] == "20:00"
+    finally:
+        db.close()
+    from datetime import datetime, timezone
+    night = {"start": "20:00", "end": "08:00", "tz": "UTC"}
+    day_taipei = {"start": "09:00", "end": "17:00", "tz": "Asia/Taipei"}
+    at = lambda h, m: datetime(2026, 12, 2, h, m, tzinfo=timezone.utc)   # noqa: E731
+    assert [batches.batchfiles.window_open(night, at(h, m)) for h, m in ((19, 59), (20, 0), (0, 0), (7, 59), (8, 0))] \
+        == [False, True, True, True, False]
+    assert [batches.batchfiles.window_open(day_taipei, at(h, m)) for h, m in ((0, 59), (1, 0), (8, 59), (9, 0))] \
+        == [False, True, True, False]                                 # Taipei is UTC+8
+    assert batches.batchfiles.window_open(None, at(3, 0)) is True
+    set_window(farm.owner, {"start": hhmm(2), "end": hhmm(3)})       # now is outside
+    b = start(farm.api, 3)
+    until_status(farm.api, b["id"], "in_progress")
+    rounds_pass(5)
+    assert farm.engine.posts() == []
+    db = new_session()
+    try:
+        db.execute(update(Batch).where(Batch.public_id == b["id"]).values(expires_at=utcnow() - timedelta(seconds=1)))
+        db.commit()
+    finally:
+        db.close()
+    b = until_status(farm.api, b["id"], "expired")
+    assert [e["error"]["code"] for e in results(farm.api, b["error_file_id"])] == ["batch_expired"] * 3
+    set_window(farm.owner, {"start": hhmm(-1), "end": hhmm(1)})      # now is inside
+    assert until_status(farm.api, start(farm.api, 3, "z")["id"], "completed")["request_counts"]["completed"] == 3
+    assert farm.owner.put("/api/batches/settings", json={"run_window": None}).json()["settings"]["run_window"] is None
+
+
+def test_fy_batch_026_batch_max_inflight_caps_a_deployment(fast, owner):
+    """FY-BATCH-026: a deployment's `batch_max_inflight` (0 to 1,024; changing it restarts nothing) caps its batch
+    lines in flight below what the reserve leaves: concurrency 8 (6 spare) with 2 runs 2 at a time; 0 runs none;
+    removing it (null) gives the reserve's 6 back. Live requests are not capped by it."""
+    farm = _farm(owner, concurrency=8)
+    try:
+        for bad in (-1, 1025, "many", 2.5):
+            r = dep_params(owner, batch_max_inflight=bad)
+            assert r.status_code == 422 and r.json()["detail"]["code"] == "invalid_params", (bad, r.text)
+        r = dep_params(owner, batch_max_inflight=2)
+        assert r.status_code == 200 and r.json()["restart"] == "none", r.text
+        first, second = threading.Event(), threading.Event()
+        farm.engine.gate = first
+        b = start(farm.api, 12)
+        held(farm.engine, 2)
+        rounds_pass(5)
+        assert len(farm.engine.held) == 2 and balancer.batch[farm.uid] == 2
+        ts = [in_background(lambda i=i: live(farm.api, f"live {i}")) for i in range(3)]
+        held(farm.engine, 5)                                         # live requests: not held back by the cap
+        assert dep_params(owner, batch_max_inflight=0).status_code == 200
+        farm.engine.gate = second
+        first.set()
+        for t, out in ts:
+            t.join(10)
+            assert out["r"].status_code == 200
+        wait_until(lambda: get(farm.api, b["id"])["request_counts"]["completed"] == 2, "2 lines answered")
+        rounds_pass(5)
+        assert len(farm.engine.held) == 5 and get(farm.api, b["id"])["status"] == "in_progress"
+        assert dep_params(owner, batch_max_inflight=None).status_code == 200
+        held(farm.engine, 11)
+        rounds_pass()
+        assert balancer.batch[farm.uid] == 6
+        second.set()
+        farm.engine.gate = None
+        assert until_status(farm.api, b["id"], "completed")["request_counts"]["completed"] == 12
+    finally:
+        if farm.engine.gate is not None:
+            farm.engine.gate.set()
+        farm.engine.close()
+
+
+def test_fy_batch_027_the_rate_and_the_estimated_end(farm):
+    """FY-BATCH-027: a running batch's progress (for the console; OpenAI's batch object has no such field) is the lines
+    it finished per minute over the last 5 minutes, or since its first line when that is shorter, and the end that
+    rate gives for the lines left; none while nothing finished lately; the batch object stays OpenAI's."""
+    est = batches.estimate
+    assert est([30.0] * 30, 0.0, 60.0, 90, 1000.0) == {"lines_per_minute": 30.0, "estimated_end_at": 1180}
+    old_and_new = [10.0] * 50 + [590.0] * 10                          # 50 lines 10 minutes ago, 10 in the last 5
+    assert est(old_and_new, 0.0, 600.0, 4, 1000.0) == {"lines_per_minute": 2.0, "estimated_end_at": 1120}
+    assert est([10.0], 0.0, 600.0, 4, 1000.0) == {"lines_per_minute": 0.0, "estimated_end_at": None}
+    assert est([], None, 600.0, 4, 1000.0) == {"lines_per_minute": 0.0, "estimated_end_at": None}
+    first, second = threading.Event(), threading.Event()
+    farm.engine.gate = first
+    b = start(farm.api, 6)
+    held(farm.engine, 3)
+    db = new_session()
+    try:
+        bid = db.scalar(select(Batch.id).where(Batch.public_id == b["id"]))
+    finally:
+        db.close()
+    assert batches.dispatcher.progress(bid) == {"lines_per_minute": 0.0, "estimated_end_at": None}
+    farm.engine.gate = second
+    first.set()
+    held(farm.engine, 6)
+    wait_until(lambda: get(farm.api, b["id"])["request_counts"]["completed"] == 3, "3 lines answered")
+    p = batches.dispatcher.progress(bid)
+    assert p["lines_per_minute"] > 0 and p["estimated_end_at"] >= int(time.time())
+    assert set(get(farm.api, b["id"])) == OPENAI_BATCH                # nothing added to OpenAI's object
+    second.set()
+    until_status(farm.api, b["id"], "completed")
+    assert batches.dispatcher.progress(bid) is None

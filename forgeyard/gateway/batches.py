@@ -46,10 +46,24 @@ deployments only, never a provider: no cloud spill), and no `batch_hold` hook ho
 live request waits in that tier's fair line (forgeyard/gateway/waiting.py) or wake line, checked under the line's lock
 with the slot taken; (3) live and batch requests in flight on the replica stay below `concurrency − reserve`, where the
 reserve is RESERVE_SHARE of `concurrency` rounded up, at least 1 (vLLM's 4: 3 for batches; llama.cpp's 2: 1; a
-deployment of 1: none). Batches take turns in `batch_order`'s order (oldest first without an extension). Batch slots
-are marked in the balancer, so the autoscaler does not count them as load, and lines count as use of their deployment
-(it does not fall asleep under a batch); an asleep deployment is not woken by a batch here. A line a replica provably
-never received (the connection could not be made, the replica's guard says its engine is down) waits for another turn.
+deployment of 1: none); (4) batch lines in flight on the deployment stay below its **batch share**: what rule 3
+leaves on its ready replicas, at most its `batch_max_inflight` parameter (0: no batch line there), and **halved** when
+a live request had to wait on its tier (in the fair line, or sent to a replica with no free slot, so it waits in the
+engine's queue): at most once per RECOVER_SECONDS while live requests keep waiting, one slot back per RECOVER_SECONDS
+without a live wait, until it is whole again; (5) the time is inside the admin's run window (`batch.run_window`, on
+its own time zone; none: any time). Outside the window lines in flight finish and no new one starts; a batch's
+`expires_at` counts as always. **Keys take turns** (round-robin, one line each, from the key after the one served
+last), so one key's 50,000 lines do not hold back another's 100; a key's own batches go in `batch_order`'s order
+(oldest first without an extension). Batch slots are marked in the balancer, so the autoscaler does not count them as
+load, and lines count as use of their deployment (it does not fall asleep under a batch). **Waking:** a batch with a
+line to start whose route has no ready replica it may use wakes the asleep deployments of the first tier that has
+one, as a live request does, once in its life (`woken`, kept in the row); then the normal sleep rules apply. A line a
+replica provably never received (the connection could not be made, the replica's guard says its engine is down) waits
+for another turn.
+
+**Progress** (`Dispatcher.progress`, for the console; OpenAI's batch object has no such field): lines finished per
+minute over the last RATE_SECONDS (or since the batch's first line here, when shorter), and the end that rate gives
+for the lines left.
 
 **Restarts.** The batch row (status, counts every FLUSH_SECONDS) and the output and error files (each line appended as
 it finishes) are the state. When the server starts, every batch that was in progress is opened again: its output and
@@ -115,6 +129,8 @@ SYNC_SECONDS = 2.0                # the dispatcher reads new, cancelled and expi
 TICK_SECONDS = 1.0                # and looks for spare slots at least this often (and whenever a slot is freed)
 FLUSH_SECONDS = 5.0               # a running batch's counts are written this often
 PAUSE_SECONDS = 30.0              # a batch a quota refused tries again after this
+RECOVER_SECONDS = 10.0            # a halved batch share gets one slot back after this long without a live wait
+RATE_SECONDS = 300.0              # a batch's rate: the lines it finished in this recent window
 INLINE_READ = 1024**2             # a line up to this is read on the event loop; a longer one in a thread
 NOT_RUN = ("batch_expired", "batch_cancelled", "revoked_api_key", "expired_api_key", "account_disabled")
 _WINDOW = re.compile(r"([1-9][0-9]{0,3})([hd])")
@@ -535,6 +551,9 @@ class Run:
     finishing: bool = False
     dirty: bool = False
     flushed: float = 0.0
+    woken: bool = False                          # it woke its deployment once (the row's `woken`)
+    first_line: Optional[float] = None           # monotonic: its first line started here (the rate's start)
+    finished: deque = field(default_factory=deque)   # monotonic: when its lines finished, the last RATE_SECONDS
     _out_fd: Optional[int] = None
     _err_fd: Optional[int] = None
 
@@ -561,6 +580,12 @@ class Run:
         else:
             self.err_lines += 1
         self.dirty = True
+
+    def ran(self, now: float) -> None:
+        """A line of it finished here (answered or failed): the rate counts it."""
+        self.finished.append(now)
+        while self.finished and self.finished[0] < now - RATE_SECONDS:
+            self.finished.popleft()
 
     def answered(self, cid: str, rid: str, status: int, body) -> None:
         self._append("out", {"id": "batch_req_" + secrets.token_hex(16), "custom_id": cid,
@@ -627,7 +652,7 @@ def _open_run(row: Batch, path: Path, entries: list[Entry], resume: bool) -> Run
     run = Run(id=row.id, public_id=row.public_id, key_id=row.key_id, user_id=row.user_id, team_id=row.team_id,
               url=row.endpoint, model=row.model, created_at=as_utc(row.created_at), expires_at=as_utc(row.expires_at),
               input_fd=os.open(path, os.O_RDONLY | os.O_CLOEXEC), out_path=out_path, err_path=err_path,
-              pending=deque())
+              pending=deque(), woken=bool(row.woken))
     done: set[str] = set()
     if resume:
         d1, run.out_lines = _done(out_path, run.counts, True)
@@ -656,6 +681,11 @@ class Dispatcher:
         self._next_sync = 0.0
         self.rounds = 0                              # rounds done (a test waits for some to pass)
         self._routes: dict = {}
+        self.run_window: Optional[dict] = None       # the admin's run window (None: any time), read at each sync
+        self.shares: dict[int, Share] = {}           # deployment id -> its batch share while halved
+        self.groups: dict[int, object] = {}          # deployment id -> its LocalGroup, as of the last sync
+        self._seen: dict[str, int] = {}              # fair line -> its `waits` when last looked at
+        self.last_key: Optional[int] = None          # the key that started the last line (round-robin)
 
     def reset(self) -> None:
         for run in self.runs.values():
@@ -681,6 +711,15 @@ class Dispatcher:
     def counts(self, batch_id: int) -> Optional[Counts]:
         run = self.runs.get(batch_id)
         return replace(run.counts) if run is not None else None
+
+    def progress(self, batch_id: int) -> Optional[dict]:
+        """A running batch's rate and estimated end (part 4's console reads it; not in OpenAI's batch object), or None
+        when this dispatcher does not run it."""
+        run = self.runs.get(batch_id)
+        if run is None:
+            return None
+        return estimate(list(run.finished), run.first_line, time.monotonic(), len(run.pending) + run.inflight,
+                        time.time())
 
     def in_flight(self) -> dict[str, int]:
         """Batch lines in flight per deployment name (/metrics)."""
@@ -744,6 +783,7 @@ class Dispatcher:
         found = await asyncio.to_thread(self._read, known, {i: c for i, (c, _) in flush.items()})
         for _, r in flush.values():
             r.flushed = time.monotonic()
+        self.run_window = found.run_window
         for run in found.new:
             self.runs[run.id] = run
         for bid, look in found.looks.items():
@@ -767,6 +807,7 @@ class Dispatcher:
             for tier in (look.route.tiers if look.route else []):
                 for g in tier.locals:
                     self.names[g.deployment_id] = g.name
+                    self.groups[g.deployment_id] = g
 
     def _read(self, known: dict, flush: dict) -> "Found":
         """New, cancelled and expired batches, keys, routes and holds; counts written."""
@@ -779,6 +820,7 @@ class Dispatcher:
                 if row is not None:
                     _write_counts(row, c)
             db.commit()
+            found.run_window = batchfiles.load_settings(db).run_window
             ids = db.scalars(select(Batch.id).where(Batch.status.in_(ACTIVE)).order_by(Batch.id)).all()
             self._routes = {}   # a model's route, loaded once per read
             for bid in ids:
@@ -942,6 +984,9 @@ class Dispatcher:
     # -------------------------------------------------------------- starting lines (the event loop)
     def dispatch(self) -> None:
         now = time.monotonic()
+        self._back_off(now)
+        if not batchfiles.window_open(self.run_window, utcnow()):
+            return   # outside the admin's run window: lines in flight finish, no new one starts
         ready = [r for r in self.runs.values() if r.stop is None and not r.finishing and r.pending
                  and r.route is not None and r.caller is not None and r.paused_until <= now]
         if not ready:
@@ -952,6 +997,7 @@ class Dispatcher:
             c = r.candidate()
             by_id[id(c)] = r
             cands.append(c)
+        runs: list[Run] = []
         for c in extensions.registry.batch_ordered(cands):
             run = by_id[id(c)]
             why = extensions.registry.gateway_refused(run.caller, run.route)
@@ -960,9 +1006,23 @@ class Dispatcher:
                 run.paused_until = now + PAUSE_SECONDS
                 log.info("Batch %s paused for %g s: %s (%s)", run.public_id, PAUSE_SECONDS, why[1], why[2])
                 continue
-            self._fill(run)
+            self._wake_once(run)
+            runs.append(run)
+        # Keys take turns, one line each (round-robin, from the key after the last one served); within a key, its
+        # batches in batch_order's order (oldest first). A key whose batches can start nothing leaves the round.
+        keys = list(dict.fromkeys(r.key_id for r in runs))
+        if self.last_key in keys:
+            i = keys.index(self.last_key) + 1
+            keys = keys[i:] + keys[:i]
+        while keys:
+            for k in list(keys):
+                if any(self._one(r) for r in runs if r.key_id == k and r.pending):
+                    self.last_key = k
+                else:
+                    keys.remove(k)
 
-    def _fill(self, run: Run) -> None:
+    def _one(self, run: Run) -> bool:
+        """Start one line of `run` on a spare slot (rules 1 to 3, the deployment's batch share); whether it did."""
         route = run.route
         for tier in route.tiers:
             key = f"{route.served_name}#{tier.index}"
@@ -973,15 +1033,91 @@ class Dispatcher:
                 if g.deployment_id in run.held:
                     continue
                 cap = batch_cap(g.concurrency)
-                if cap < 1:
+                if cap < 1 or self.slots.get(g.deployment_id, 0) >= self.share(g):
                     continue
                 for t in balancer.order(f"batch:{key}", [t for t in g.replicas if t.uid not in run.skip]):
-                    while run.pending and line.if_empty(lambda uid=t.uid: balancer.try_acquire(uid, cap, batch=True)):
+                    if line.if_empty(lambda uid=t.uid: balancer.try_acquire(uid, cap, batch=True)):
                         self._start_line(run, run.pending.popleft(), g, t, tier.index)
-                    if not run.pending:
-                        return
+                        return True
+        return False
+
+    # -------------------------------------------------------------- the batch share of a deployment
+    def full_share(self, g) -> int:
+        """Batch lines the deployment may have in flight with no live request waiting: what the reserve leaves on its
+        ready replicas, and at most its `batch_max_inflight`."""
+        n = batch_cap(g.concurrency) * len(g.replicas)
+        return n if g.batch_max is None else min(n, g.batch_max)
+
+    def share(self, g) -> int:
+        """Batch lines the deployment may have in flight now: its full share, or less while it is halved."""
+        full = self.full_share(g)
+        s = self.shares.get(g.deployment_id)
+        return full if s is None else min(full, s.limit)
+
+    def _back_off(self, now: float) -> None:
+        """A live request that had to wait on a tier (in the gateway's fair line, or sent to a replica with no free
+        slot) halves the batch share of the tier's deployments, at most once per RECOVER_SECONDS while live requests
+        keep waiting; each RECOVER_SECONDS without a live wait gives one slot back, up to the full share."""
+        tiers: dict[str, set] = {}
+        for run in self.runs.values():
+            for tier in (run.route.tiers if run.route is not None else []):
+                tiers.setdefault(f"{run.route.served_name}#{tier.index}", set()).update(
+                    g.deployment_id for g in tier.locals)
+        for key, deps in tiers.items():
+            ln = waiting.line(key)
+            waits, before = ln.waits, self._seen.get(key)
+            self._seen[key] = waits
+            if not len(ln) and (before is None or waits == before):
+                continue
+            for dep in deps:
+                g = self.groups.get(dep)
+                s = self.shares.get(dep)
+                if s is None:
+                    if g is not None:
+                        self.shares[dep] = Share(self.full_share(g) // 2, now, now)
+                elif now - s.changed >= RECOVER_SECONDS:
+                    s.limit, s.changed, s.waited = s.limit // 2, now, now
+                else:
+                    s.waited = now
+        for dep, s in list(self.shares.items()):
+            g = self.groups.get(dep)
+            if g is None:
+                del self.shares[dep]
+                continue
+            if now - max(s.changed, s.waited) >= RECOVER_SECONDS:
+                s.limit, s.changed = s.limit + 1, now
+                if s.limit >= self.full_share(g):
+                    del self.shares[dep]
+
+    # -------------------------------------------------------------- waking an asleep deployment (once per batch)
+    def _wake_once(self, run: Run) -> None:
+        """A batch with lines to start whose route has no ready replica it may use, and an asleep deployment it may
+        use, wakes that deployment's tier: once in the batch's life (its `woken`), the way a live request does."""
+        if run.woken:
+            return
+        usable = [[g for g in tier.locals if g.deployment_id not in run.held and batch_cap(g.concurrency) >= 1
+                   and g.batch_max != 0] for tier in run.route.tiers]
+        if any(g.replicas for groups in usable for g in groups):
+            return
+        asleep = next(([g for g in groups if g.asleep] for groups in usable if any(g.asleep for g in groups)), [])
+        if not asleep:
+            return
+        run.woken = True
+        task = asyncio.ensure_future(self._wake(run, asleep))
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+
+    async def _wake(self, run: Run, groups: list) -> None:
+        try:
+            await asyncio.to_thread(_mark_woken, run.id)
+            log.info("Batch %s wakes %s", run.public_id, ", ".join(g.name for g in groups))
+            await waking.ask(groups, f"batch {run.public_id}")
+        except Exception:
+            log.exception("Batch %s could not wake its deployment", run.public_id)
 
     def _start_line(self, run: Run, entry: Entry, g, t, tier: int) -> None:
+        if run.first_line is None:
+            run.first_line = time.monotonic()
         run.inflight += 1
         self.slots[g.deployment_id] = self.slots.get(g.deployment_id, 0) + 1
         task = asyncio.ensure_future(self._line(run, entry, g, t, tier))
@@ -1032,6 +1168,7 @@ class Dispatcher:
             if failure is not None:
                 status, code, message = failure
                 run.errored(entry.custom_id, code, message)
+                run.ran(time.monotonic())
                 run.counts.failed += 1
                 metrics.batch_lines("failed")
                 record(run.caller, run.model, g.deployment_id, status, started, error_code=code, **common)
@@ -1043,6 +1180,7 @@ class Dispatcher:
                 answer = response.text
             u = quirks.read_usage(answer.get("usage") if status == 200 and isinstance(answer, dict) else None)
             run.answered(entry.custom_id, rid, status, answer)
+            run.ran(time.monotonic())
             ok = 200 <= status < 300
             run.counts.completed += ok
             run.counts.failed += not ok
@@ -1073,6 +1211,35 @@ class Look:
 class Found:
     new: list = field(default_factory=list)
     looks: dict = field(default_factory=dict)
+    run_window: Optional[dict] = None
+
+
+@dataclass
+class Share:
+    """A deployment's batch share while live requests made it back off (`Dispatcher._back_off`)."""
+    limit: int           # batch lines in flight at most
+    changed: float       # monotonic: last halved, or given a slot back
+    waited: float        # monotonic: a live request last waited
+
+
+def estimate(finished: list, since: Optional[float], now: float, left: int, wall: float) -> dict:
+    """A batch's rate (lines finished per minute over the last RATE_SECONDS, or since its first line here when that is
+    shorter) and when it would end at that rate (unix seconds; None while nothing finished lately)."""
+    recent = sum(1 for t in finished if t >= now - RATE_SECONDS)
+    span = min(RATE_SECONDS, now - since) if since is not None else 0.0
+    rate = recent * 60.0 / span if span > 0 and recent else 0.0
+    return {"lines_per_minute": round(rate, 2),
+            "estimated_end_at": int(wall + left * 60.0 / rate) if rate > 0 else None}
+
+
+def _mark_woken(batch_id: int) -> None:
+    db = new_session()
+    try:
+        db.execute(update(Batch).where(Batch.id == batch_id).values(woken=True)
+                   .execution_options(synchronize_session=False))
+        db.commit()
+    finally:
+        db.close()
 
 
 def _open_empty(row: Batch) -> Run:

@@ -345,11 +345,12 @@ def test_fy_bfile_009_retention_and_expires_after(owner, api):
 
     first = upload(api).json()
     s = owner.get("/api/batches/settings").json()
-    assert s["settings"] == {"retention_days": 7, "storage_gb": 20, "max_window_days": 7} and s["max_retention_days"] == 30
+    assert s["settings"] == {"retention_days": 7, "storage_gb": 20, "max_window_days": 7,
+                             "run_window": None} and s["max_retention_days"] == 30
     for bad in ({"retention_days": 0}, {"retention_days": 31}, {"storage_gb": 0}, {}):
         assert owner.put("/api/batches/settings", json=bad).status_code == 422
     r = owner.put("/api/batches/settings", json={"retention_days": 3})
-    assert r.json()["settings"] == {"retention_days": 3, "storage_gb": 20, "max_window_days": 7}
+    assert r.json()["settings"] == {"retention_days": 3, "storage_gb": 20, "max_window_days": 7, "run_window": None}
     assert keep() == 3 * 86400
     assert keep(**{"expires_after[anchor]": "created_at", "expires_after[seconds]": "3600"}) == 3600
     assert keep(**{"expires_after[anchor]": "created_at", "expires_after[seconds]": "2592000"}) == 3 * 86400
