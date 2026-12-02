@@ -224,6 +224,7 @@ export function ModelDeployPage() {
                       <p className="field-hint">{t("deploy.firstHint")}</p></div>
                   )}
                   <WakeWaitField id="d-wake" value={f.wakeWait} onChange={(v) => set("wakeWait", v)} />
+                  <BatchMaxField id="d-batch" value={f.batchMax} onChange={(v) => set("batchMax", v)} />
                   <div className="field"><label htmlFor="d-token">{t("deploy.token")}</label>
                     <input id="d-token" type="password" autoComplete="off" value={f.token} onChange={(e) => set("token", e.target.value)}
                       placeholder={cat?.hf_token_set ? t("deploy.tokenServer") : undefined} />
@@ -408,5 +409,16 @@ export function Verdicts({ list }: { list: MachineVerdict[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+// 1.6.6 (#192): the most batch lines (/v1/batches) in flight on the deployment; empty: what the reserve for live
+// requests leaves; 0: no batch line runs here.
+export function BatchMaxField({ id, value, onChange }: { id: string; value: string; onChange: (v: string) => void }) {
+  const t = useT();
+  return (
+    <div className="field"><label htmlFor={id}>{t("deploy.change.batch_max_inflight")}</label>
+      <input id={id} inputMode="numeric" value={value} onChange={(e) => onChange(e.target.value)} placeholder={t("deploy.batchMax.placeholder")} />
+      <p className="field-hint">{t("deploy.batchMax.hint", { max: "1,024" })}</p></div>
   );
 }

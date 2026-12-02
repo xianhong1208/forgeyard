@@ -2167,3 +2167,23 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .notify-hb-form .check { margin-top: 4px; }
 .update-banner { margin-bottom: 20px; }
 .update-banner-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+
+/* Batches (1.6.6, #192): the list, one batch's lines and results, the admins' settings. */
+.batch-table td { font-size: 13px; vertical-align: top; }
+.batch-id { overflow-wrap: anywhere; }
+.batch-lines { display: grid; gap: 4px; min-width: 110px; }
+.batch-bar { margin: 8px 0 4px; }
+.batch-lines .batch-bar { margin: 0; }
+.batch-st { white-space: nowrap; }
+.batch-st-in_progress, .batch-st-validating, .batch-st-finalizing { background: var(--heat-soft); border-color: #f3d39b; color: var(--heat-ink); }
+.batch-st-completed { background: var(--ok-soft); border-color: #bfe0cc; color: var(--ok); }
+.batch-st-failed, .batch-st-expired { background: var(--bad-soft); border-color: #f2c4c0; color: var(--bad); }
+.batch-st-cancelling, .batch-st-cancelled { background: var(--surface-2); color: var(--muted); }
+.batch-facts { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px 20px; }
+.batch-counts { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; margin: 4px 0 6px; }
+.batch-count { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.batch-count strong { font-size: 20px; font-variant-numeric: tabular-nums; }
+.batch-file { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.batch-window { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0 14px; }
+.batch-window .field { min-width: 0; }
+.batch-window input, .batch-settings input[type="number"] { min-width: 0; max-width: 100%; }

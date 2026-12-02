@@ -696,7 +696,7 @@ for line in client.files.content(b.output_file_id).text.splitlines():
 
 **輪流使用。** 各把 API 金鑰輪流使用多出來的空位，一次一個請求，所以一把金鑰的 50,000 行不會擋住另一把金鑰的 100 行。同一把金鑰的批次，先建立的先執行（擴充套件的 `batch_order` 可以改變這個順序）。
 
-**休眠中的部署。** 批次有請求要開始、但模型沒有執行中的副本時，會像即時請求一樣喚醒休眠中的部署（部署的事件會寫「Woken by batch batch_…」）。每個批次一生**只喚醒一次**：之後部署照一般的休眠規則運作，如果它又進入休眠（例如在執行時段以外），批次就等別的請求喚醒它，或等到期限結束。批次絕不會啟動被停止的部署。
+**休眠中的部署。** 批次有請求要開始、但模型沒有執行中的副本時，會像即時請求一樣喚醒休眠中的部署（部署的事件會寫「Woken by batch batch_…」）。批次在第一行開始時喚醒**一次**；設了[執行時段](#batches)的話，**每次時段開始時會再喚醒一次**：部署在時段關閉期間（超過它的 `idle_minutes`）進入休眠，時段一開始就會被喚醒，批次不必一直等到過期。同一個時段內只喚醒一次；之後部署照一般的休眠規則運作。上一次喚醒的時間只記在記憶體裡，所以伺服器重新啟動後，批次在目前的時段內可能會再喚醒一次。批次絕不會啟動被停止的部署。
 
 **執行時段。** 管理員可以讓批次請求只在每天的某個時段開始，套用到整台伺服器：
 
@@ -708,6 +708,17 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 `start` 包含在時段內，`end` 不包含；`end` 早於 `start` 時，時段會跨過午夜。時間依 `tz`（IANA 時區名稱，沒有填就是 UTC）的時鐘計算，和伺服器本身的時區設定無關，所以伺服器的容器用 UTC 執行時，時段也不會跑掉。送 `{"run_window": null}` 就移除時段（預設：任何時間都可以開始批次請求）。時段以外不會開始新的請求，執行中的會做完。批次的 `completion_window` 在時段以外照樣計算：來不及做完的批次照常過期，保留已經完成的部分。
 
 **進度。** 伺服器會記下每個執行中批次的速度（最近 5 分鐘每分鐘完成幾行），以及照這個速度做完剩下各行的預估時間，給主控台的批次頁面使用。OpenAI 的批次物件沒有這個欄位，所以 `/v1/batches` 不會顯示：物件和 OpenAI 的完全一樣。
+
+**透過 API 使用批次頁面**（1.6.6）。主控台的**批次**頁面讀取下面這些 API，和其他主控台 API 一樣用登入的 cookie。誰看得到哪些批次和[請求紀錄](#the-request-log-through-the-api)相同：自己的（自己的個人金鑰送出的批次）；管理員加上 `everyone=true` 看所有人的；管理員和團隊的管理者加上 `team=<name>` 看該團隊的（團隊金鑰送出的批次；成員得到 403 `not_team_manager`，其他人得到 404 `team_not_found`）。
+
+| 呼叫 | 作用 |
+|---|---|
+| `GET /api/batches` | 由新到舊列出批次：每一筆是 OpenAI 的批次物件，再加上 `key`（`id`、`name`、`prefix`）、`user`、`team`、`progress`（`lines_per_minute`、`estimated_end_at`；只有正在這台伺服器上執行時才有，否則為 `null`）和 `mine`。`limit`（預設 50，最多 200）和 `before`（最後一列的 `row_id`；回應裡的 `next_before` 就是下一頁要帶的值） |
+| `GET /api/batches/{id}` | 你可以查看的某一個批次（自己的、你管理的團隊的、管理員看所有人的），附上 `output_file` 和 `error_file`（`id`、`bytes`、`lines`、`expires_at`、`kept`）；否則回 404 `batch_not_found`，不論是不存在還是別人的 |
+| `POST /api/batches/{id}/cancel` | 同樣範圍的批次：不再開始新的一行，正在執行的會做完，接著變成 `cancelled`；已經結束的回 409 `batch_not_cancellable`。會記在稽核紀錄（`batch.cancelled`） |
+| `GET /api/batches/{id}/output`、`GET /api/batches/{id}/errors` | 結果檔案（JSONL）。**只有建立批次的個人金鑰的擁有者可以下載**：檔案裡有提示詞和回答，所以看得到這個批次的管理員或團隊管理者會得到 403 `not_batch_owner`。團隊金鑰的結果請用那把金鑰讀取（`GET /v1/files/{id}/content`）。404 `batch_file_not_found`：還沒產生，或已經不再保留 |
+
+請求紀錄可以用 `batch=<批次 id>` 列出某個批次的各行，用量的圖表也可以依來源拆分（`GET /api/usage/series?split=source`：`api`、`batch` 和 `console`）。
 
 **用量與限制。** 每個執行過的請求都會記在用量和[請求紀錄](#the-request-log)裡，來源為 `batch`（附上金鑰、金鑰所屬的團隊和 `batch_id`；那一列的 `request_id` 就是輸出那一行的 `response.request_id`），也計入 `/metrics`（`source="batch"`）。批次請求不計入金鑰每分鐘的請求數和 token 數，但計入用量和團隊的 token 配額：配額拒絕這把金鑰時，批次會暫停（請求不算失敗），每 30 秒再試一次，直到配額允許或期限到為止。預算不適用：批次請求絕不會送到雲端供應商。
 
@@ -960,6 +971,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | `team=<name>` | 某個團隊的列（團隊金鑰的請求），給管理員和該團隊的管理者（成員得到 403 `not_team_manager`，其他人得到 404 `team_not_found`） |
 | `since`、`until` | 在 `since` 當時或之後、`until` 之前結束的列（ISO 8601 時間） |
 | `key` | API 金鑰的 id，或 `none`：在檢查金鑰前就被拒絕的請求（管理員，搭配 `everyone=true`） |
+| `batch` | 1.6.6：批次的 id（`batch_…`）：它各行的紀錄（批次請求的每一列都會寫出它的 `batch_id`） |
 | `user` | 某個人的使用者名稱 |
 | `model`、`deployment`、`machine`、`status`、`error_code` | 模型名稱、部署的 id、機器的 id、HTTP 狀態碼、錯誤代碼 |
 | `errors=true` | 只列出狀態碼 400 以上的回應 |
@@ -1494,7 +1506,7 @@ agent 遇到 401、403 和 404 會停止（並顯示伺服器的說明），遇�
 事件種類（預設值請見[警示](notifications.md#alerts)）：`machine.offline`、`machine.gpu_lost`、`machine.gpus_changed`、
 `machine.agent_outdated`、`gpu.temperature`、`deployment.failing`、`deployment.cannot_place`、`deployment.slow_wake`、
 `cache.full`、`budget.80`、`budget.100`、`provider.errors`、`gateway.error_rate`、`setup.error`、`setup.warning`、
-`notify.channel_failing`。警示的鍵是 `<kind>@<scope>`；設定健康檢查結果的 scope 是該結果自己的鍵（`<id>@<scope>`）。
+`notify.channel_failing`、`batch.expired`（1.6.6）。警示的鍵是 `<kind>@<scope>`；設定健康檢查結果的 scope 是該結果自己的鍵（`<id>@<scope>`）。
 
 Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒數）與 `X-Forgeyard-Signature`（`sha256=` 加上以簽章密鑰
 對 `<timestamp>.<body>` 計算的 HMAC-SHA256 十六進位值）：請見[驗證 Webhook 的簽章](notifications.md#check-a-webhooks-signature)。

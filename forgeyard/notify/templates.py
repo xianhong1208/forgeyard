@@ -36,7 +36,7 @@ LABELS = {
         "cache.full": "Model cache nearly full", "budget.80": "Budget at 80%", "budget.100": "Budget used up",
         "provider.errors": "Provider errors", "gateway.error_rate": "Gateway error rate",
         "setup.error": "Setup health error", "setup.warning": "Setup health warning",
-        "notify.channel_failing": "Channel failing",
+        "notify.channel_failing": "Channel failing", "batch.expired": "Batch expired",
     },
     "zh-TW": {
         "machine.offline": "機器離線", "machine.gpu_lost": "GPU 無法開啟",
@@ -46,7 +46,7 @@ LABELS = {
         "cache.full": "模型快取快滿了", "budget.80": "預算已用 80%", "budget.100": "預算已用完",
         "provider.errors": "供應商出錯", "gateway.error_rate": "閘道錯誤率",
         "setup.error": "設定健康檢查：錯誤", "setup.warning": "設定健康檢查：警告",
-        "notify.channel_failing": "通知管道失敗",
+        "notify.channel_failing": "通知管道失敗", "batch.expired": "批次逾時結束",
     },
 }
 
@@ -134,6 +134,15 @@ TEMPLATES: dict[str, dict[str, dict[str, str]]] = {
         "zh-TW": {"fire": "{machine} 的模型快取快滿了",
                   "text": "只剩 {free}（共 {total}）。請移除不再部署的模型，或把快取移到更大的磁碟。",
                   "resolve": "{machine} 的模型快取又有空間了", "resolve_text": ""},
+    },
+    "batch.expired": {
+        "en": {"fire": "batch {batch} expired with {left} of {total} lines not run",
+               "text": "Model {model}, key {key}. Its completion window ended before every line ran: the spare slots "
+                       "were too few, or the run window too short.",
+               "resolve": "batch {batch} expired", "resolve_text": ""},
+        "zh-TW": {"fire": "批次 {batch} 已逾時結束，{total} 行中有 {left} 行沒有執行",
+                  "text": "模型 {model}，金鑰 {key}。完成期限到了還有行沒跑完：可能是空閒的位置太少，或執行時段太短。",
+                  "resolve": "批次 {batch} 已逾時結束", "resolve_text": ""},
     },
     "budget.80": {
         "en": {"fire": "{who} used {percent}% of its budget for {month}",
@@ -398,4 +407,6 @@ def sample_facts(kind: str) -> dict[str, Any]:
         "setup.error": {"title": "Requests to OpenAI are blocked", "detail": "EGRESS_ALLOWED_HOSTS leaves it out."},
         "setup.warning": {"title": "PUBLIC_URL is not set", "detail": "Links in messages need it."},
         "notify.channel_failing": {"channel": "ops-slack", "error": "Slack answered 404: no_service."},
+        "batch.expired": {"batch": "batch_6f0c2a", "model": "chat-small", "key": "nightly-evals", "left": 1200,
+                          "total": 5000},
     }.get(kind, {"title": "A finding", "detail": "Its detail."})

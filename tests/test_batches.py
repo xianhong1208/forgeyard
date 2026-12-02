@@ -948,3 +948,64 @@ def test_fy_batch_027_the_rate_and_the_estimated_end(farm):
     second.set()
     until_status(farm.api, b["id"], "completed")
     assert batches.dispatcher.progress(bid) is None
+
+
+def test_fy_batch_028_a_batch_wakes_its_deployment_again_at_each_opening_of_the_run_window(farm, monkeypatch):
+    """FY-BATCH-028 (decided on #192, 2026-12-02): with a run window, a batch wakes its asleep deployment at its first
+    line and once more at each opening of the window, so a window closed longer than `idle_minutes` does not leave it
+    waiting until it expires; within one opening it wakes it once. The start of the current opening is worked out on
+    the window's own clock, over midnight too."""
+    from datetime import datetime, timezone
+    from tests.test_deploy_edit import set_replica, workload
+    from tests.test_wake import later, nap, wake_up, woken_events
+    from forgeyard.workloads import sleep
+
+    at = lambda d, h, m: datetime(2026, 12, d, h, m, tzinfo=timezone.utc)   # noqa: E731
+    night = {"start": "20:00", "end": "08:00", "tz": "UTC"}
+    opened = batches.batchfiles.window_opened
+    assert [opened(night, at(2, h, 0)) for h in (19, 20, 23)] == [None, at(2, 20, 0), at(2, 20, 0)]
+    assert opened(night, at(3, 7, 59)) == at(2, 20, 0) and opened(night, at(3, 8, 0)) is None
+    taipei = opened({"start": "09:00", "end": "17:00", "tz": "Asia/Taipei"}, at(2, 2, 30))
+    assert taipei == at(2, 1, 0) and opened(None, at(2, 3, 0)) is None
+
+    shift = [timedelta(0)]                                            # the dispatcher's clock, moved by the test
+    real = batches.utcnow
+    monkeypatch.setattr(batches, "utcnow", lambda: real() + shift[0])
+    targets = [(farm.node, farm.engine.port, farm.engine.secret)]
+
+    def asleep_again() -> None:
+        wait_until(lambda: batches.dispatcher.slots.get(deployment_id(farm.owner, "chat"), 0) == 0, "no line in flight")
+        assert "chat" in sleep.sweep_once(later(31))
+        set_replica("chat", 0, state="stopped")
+        assert workload("chat").desired_state == "asleep"
+
+    nap(farm.owner, "chat", replicas=1)
+    set_window(farm.owner, {"start": hhmm(-1), "end": hhmm(1)})       # open now, for 2 hours
+    farm.engine.gate = threading.Event()
+    b = create(farm.api, upload(farm.api, [line(f"w{i}") for i in range(9)]), completion_window="72h").json()
+    wait_until(lambda: len(woken_events("chat")) == 1, "the batch woke chat at its first line")
+    wake_up("chat", targets)
+    held(farm.engine, 3)
+    shift[0] = timedelta(hours=2)                                     # the window closes
+    farm.engine.gate.set()
+    wait_until(lambda: get(farm.api, b["id"])["request_counts"]["completed"] == 3, "3 lines answered")
+    asleep_again()
+    rounds_pass(5)
+    assert len(woken_events("chat")) == 1                             # closed: nothing starts, nothing wakes
+    farm.engine.gate = threading.Event()
+    shift[0] = timedelta(hours=24)                                    # the next day's opening
+    wait_until(lambda: len(woken_events("chat")) == 2, "the batch woke chat again when the window opened")
+    wake_up("chat", targets)
+    held(farm.engine, 6)
+    shift[0] = timedelta(hours=26)
+    farm.engine.gate.set()
+    wait_until(lambda: get(farm.api, b["id"])["request_counts"]["completed"] == 6, "6 lines answered")
+    asleep_again()
+    shift[0] = timedelta(hours=24, minutes=30)                        # the same opening as the last wake
+    rounds_pass(5)
+    assert len(woken_events("chat")) == 2 and workload("chat").desired_state == "asleep"
+    assert get(farm.api, b["id"])["status"] == "in_progress"
+    shift[0] = timedelta(0)
+    set_window(farm.owner, None)
+    assert farm.api.post(f"/v1/batches/{b['id']}/cancel").status_code == 200
+    until_status(farm.api, b["id"], "cancelled")

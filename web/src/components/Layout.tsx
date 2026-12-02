@@ -61,6 +61,8 @@ export function Layout() {
     { to: "/usage", label: t("shell.nav.usage") },
     // 1.6.3 (#40): the request log, for everyone (each person sees what Usage shows them).
     { to: "/requests", label: t("shell.nav.requests") },
+    // 1.6.6 (#192): batches sent through /v1/batches (each person sees their own, as on Requests).
+    { to: "/batches", label: t("shell.nav.batches") },
     ...(showTeams ? [{ to: "/teams", label: t("shell.nav.teams") }] : []),
     ...(admin
       ? [

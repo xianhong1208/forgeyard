@@ -960,10 +960,12 @@ share. Set it with the deployment's other parameters, for example
 another key's 100. A key's own batches go oldest first (an extension's `batch_order` may change that order).
 
 **Asleep deployments.** A batch with a line to start whose model has no running replica wakes its asleep deployment,
-as a live request does (the deployment's event says "Woken by batch batch_…"). It does so **once** in the batch's life:
-afterwards the deployment follows its normal sleep rules, and if it falls asleep again (say, outside the run window)
-the batch waits for something else to wake it or for its window to end. A stopped deployment is never started by a
-batch.
+as a live request does (the deployment's event says "Woken by batch batch_…"). It does so **once** at its first line,
+and with a [run window](#batches), **once more at each opening of the window**: a deployment that fell asleep while
+the window was closed (longer than its `idle_minutes`) is woken when the window opens again, instead of the batch
+waiting until it expires. Within one opening it wakes the deployment once; afterwards the deployment follows its
+normal sleep rules. The time of the last wake is kept in memory, so after a server restart a batch may wake its
+deployment once more in the current opening. A stopped deployment is never started by a batch.
 
 **Run window.** An admin may let batch lines start only between two times of day, server-wide:
 
@@ -981,6 +983,21 @@ counts outside the run window: a batch that does not fit expires as usual, with 
 **Progress.** The server keeps each running batch's rate (lines finished per minute over the last 5 minutes) and the
 end that rate gives for the lines left, for the console's Batches page. OpenAI's batch object has no field for it, so
 `/v1/batches` does not show it: the object stays exactly OpenAI's.
+
+**The Batches page through the API** (1.6.6). The console's **Batches** page reads these, with the session cookie as
+the other console APIs. Who sees which batches is as on the [request log](#the-request-log-through-the-api): your own
+(your personal keys' batches), everyone's for admins with `everyone=true`, a team's (its keys' batches) for admins and
+the team's managers with `team=<name>` (403 `not_team_manager` for a member, 404 `team_not_found` otherwise).
+
+| Call | What it does |
+|---|---|
+| `GET /api/batches` | Batches newest first: each is OpenAI's batch object plus `key` (`id`, `name`, `prefix`), `user`, `team`, `progress` (`lines_per_minute`, `estimated_end_at`; `null` unless it runs on this server now) and `mine`. `limit` (50 by default, at most 200) and `before` (the last row's `row_id`; the answer's `next_before` is the next page's) |
+| `GET /api/batches/{id}` | One batch among those you may open (your own, the teams you manage, everyone's for admins), with `output_file` and `error_file` (`id`, `bytes`, `lines`, `expires_at`, `kept`); 404 `batch_not_found` otherwise, whether it never existed or is someone else's |
+| `POST /api/batches/{id}/cancel` | The same batches: no new line starts, lines in flight finish, then `cancelled`; 409 `batch_not_cancellable` once it is over. Audited as `batch.cancelled` |
+| `GET /api/batches/{id}/output`, `GET /api/batches/{id}/errors` | The result files, as JSONL. **Only for the person whose personal key made the batch**: they hold prompts and answers, so an admin or a team's manager who may see the batch gets 403 `not_batch_owner`. A team key's results are read with that key (`GET /v1/files/{id}/content`). 404 `batch_file_not_found`: not made yet, or no longer kept |
+
+The request log takes `batch=<batch id>` to list a batch's lines, and the Usage chart splits by source
+(`GET /api/usage/series?split=source`: `api`, `batch` and `console`).
 
 **Usage and limits.** Each line that ran is a request in Usage and in the [request log](#the-request-log) with
 source `batch` (its key, its key's team, `batch_id`; the row's `request_id` is the output line's
@@ -1271,6 +1288,7 @@ the size of one retention period. At 10 requests a second, 7 days take about 2 G
 | `key` | An API key's id, or `none`: the requests refused before a key was checked (admins, with `everyone=true`) |
 | `user` | A person's username |
 | `model`, `deployment`, `machine`, `status`, `error_code` | A model name, a deployment's id, a machine's id, an HTTP status, an error code |
+| `batch` | 1.6.6: a batch's id (`batch_…`): its lines' rows (each row of a batch line names its `batch_id`) |
 | `errors=true` | Only answers with a status of 400 or above |
 | `limit`, `before` | Up to `limit` rows (100 by default, at most 1,000) with an id below `before`: pass the answer's `next_before` for the next page (`null` on the last) |
 
@@ -2084,7 +2102,7 @@ replaced or removed, never their values), `notify.channel_deleted`, `notify.chan
 Event kinds (their defaults: [Alerts](notifications.md#alerts)): `machine.offline`, `machine.gpu_lost`,
 `machine.gpus_changed`, `machine.agent_outdated`, `gpu.temperature`, `deployment.failing`, `deployment.cannot_place`,
 `deployment.slow_wake`, `cache.full`, `budget.80`, `budget.100`, `provider.errors`, `gateway.error_rate`,
-`setup.error`, `setup.warning`, `notify.channel_failing`. An alert's key is `<kind>@<scope>`; a Setup health finding's
+`setup.error`, `setup.warning`, `notify.channel_failing`, `batch.expired` (1.6.6). An alert's key is `<kind>@<scope>`; a Setup health finding's
 scope is the finding's own key (`<id>@<scope>`).
 
 A webhook channel's requests carry `X-Forgeyard-Timestamp` (Unix seconds) and `X-Forgeyard-Signature`

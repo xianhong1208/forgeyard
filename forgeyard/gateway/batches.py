@@ -57,7 +57,10 @@ last), so one key's 50,000 lines do not hold back another's 100; a key's own bat
 (oldest first without an extension). Batch slots are marked in the balancer, so the autoscaler does not count them as
 load, and lines count as use of their deployment (it does not fall asleep under a batch). **Waking:** a batch with a
 line to start whose route has no ready replica it may use wakes the asleep deployments of the first tier that has
-one, as a live request does, once in its life (`woken`, kept in the row); then the normal sleep rules apply. A line a
+one, as a live request does: once at its first line (`woken`, kept in the row), and once more at each opening of
+the admin's run window (so a window closed longer than the deployment's `idle_minutes` does not leave the batch waiting
+until it expires; the time of its last wake is kept in memory: after a restart a batch may wake once more in the
+current opening); then the normal sleep rules apply. A line a
 replica provably never received (the connection could not be made, the replica's guard says its engine is down) waits
 for another turn.
 
@@ -87,7 +90,7 @@ from collections import deque
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 import httpx
 from sqlalchemy import func, select, update
@@ -199,7 +202,7 @@ def batch_out(b: Batch, ids: dict[int, str], live: Optional["Counts"] = None) ->
             "metadata": b.meta}
 
 
-def _file_ids(db, rows: list[Batch]) -> dict[int, str]:
+def file_ids(db, rows: list[Batch]) -> dict[int, str]:
     want = {i for b in rows for i in (b.input_file_id, b.output_file_id, b.error_file_id) if i}
     if not want:
         return {}
@@ -339,7 +342,7 @@ def _retrieve(caller: KeyCaller, public_id: str) -> dict:
     db = new_session()
     try:
         row = _own(db, caller, public_id)
-        return batch_out(row, _file_ids(db, [row]), dispatcher.counts(row.id))
+        return batch_out(row, file_ids(db, [row]), dispatcher.counts(row.id))
     finally:
         db.close()
 
@@ -358,7 +361,7 @@ def _list(caller: KeyCaller, limit: int, after: Optional[str]) -> dict:
                 raise GatewayError(400, "invalid_request", "after: not one of your batches.", param="after")
             q = q.where(Batch.id < cursor)
         rows = db.scalars(q.order_by(Batch.id.desc()).limit(limit + 1)).all()
-        ids = _file_ids(db, rows[:limit])
+        ids = file_ids(db, rows[:limit])
         data = [batch_out(b, ids, dispatcher.counts(b.id)) for b in rows[:limit]]
     finally:
         db.close()
@@ -376,23 +379,31 @@ async def listing(caller: KeyCaller, limit: Optional[str], after: Optional[str])
     return await run_in_threadpool(_list, caller, n, after or None)
 
 
+def cancel_found(db, find: Callable[[], Batch]) -> Batch:
+    """Move the batch `find` loads (it raises when there is none) to `cancelling`, and return it; a batch that is
+    over (or finalizing) is 409 `batch_not_cancellable`, one already cancelling is returned as it is. The caller
+    commits nothing more and pokes the dispatcher. /v1/batches/{id}/cancel and the console's cancel share it."""
+    while True:
+        row = find()
+        if row.status not in ("validating", "in_progress"):
+            break
+        try:
+            move(db, row, "cancelling", utcnow())
+            db.commit()
+            break
+        except Moved:   # the dispatcher moved it meanwhile: look again
+            db.rollback()
+    if row.status != "cancelling":
+        raise GatewayError(409, "batch_not_cancellable", f"The batch is {row.status}; only a batch that is "
+                                                         "validating or in progress can be cancelled.")
+    return row
+
+
 def _cancel(caller: KeyCaller, public_id: str) -> dict:
     db = new_session()
     try:
-        while True:
-            row = _own(db, caller, public_id)
-            if row.status not in ("validating", "in_progress"):
-                break
-            try:
-                move(db, row, "cancelling", utcnow())
-                db.commit()
-                break
-            except Moved:   # the dispatcher moved it meanwhile: look again
-                db.rollback()
-        if row.status != "cancelling":
-            raise GatewayError(409, "batch_not_cancellable", f"The batch is {row.status}; only a batch that is "
-                                                             "validating or in progress can be cancelled.")
-        return batch_out(row, _file_ids(db, [row]), dispatcher.counts(row.id))
+        row = cancel_found(db, lambda: _own(db, caller, public_id))
+        return batch_out(row, file_ids(db, [row]), dispatcher.counts(row.id))
     finally:
         db.close()
 
@@ -552,6 +563,7 @@ class Run:
     dirty: bool = False
     flushed: float = 0.0
     woken: bool = False                          # it woke its deployment once (the row's `woken`)
+    woke_at: Optional[datetime] = None           # when it last woke one here (None: not since this server started)
     first_line: Optional[float] = None           # monotonic: its first line started here (the rate's start)
     finished: deque = field(default_factory=deque)   # monotonic: when its lines finished, the last RATE_SECONDS
     _out_fd: Optional[int] = None
@@ -1089,11 +1101,14 @@ class Dispatcher:
                 if s.limit >= self.full_share(g):
                     del self.shares[dep]
 
-    # -------------------------------------------------------------- waking an asleep deployment (once per batch)
+    # -------------------------------------------------------------- waking an asleep deployment
     def _wake_once(self, run: Run) -> None:
         """A batch with lines to start whose route has no ready replica it may use, and an asleep deployment it may
-        use, wakes that deployment's tier: once in the batch's life (its `woken`), the way a live request does."""
-        if run.woken:
+        use, wakes that deployment's tier, the way a live request does: once at its start (its `woken`), and once in
+        each opening of the run window (1.6.6, decided on #192): not again when it last woke in the current one."""
+        now = utcnow()
+        opened = batchfiles.window_opened(self.run_window, now)
+        if run.woken and (opened is None or (run.woke_at is not None and run.woke_at >= opened)):
             return
         usable = [[g for g in tier.locals if g.deployment_id not in run.held and batch_cap(g.concurrency) >= 1
                    and g.batch_max != 0] for tier in run.route.tiers]
@@ -1102,7 +1117,7 @@ class Dispatcher:
         asleep = next(([g for g in groups if g.asleep] for groups in usable if any(g.asleep for g in groups)), [])
         if not asleep:
             return
-        run.woken = True
+        run.woken, run.woke_at = True, now
         task = asyncio.ensure_future(self._wake(run, asleep))
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)

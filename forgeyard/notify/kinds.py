@@ -101,6 +101,8 @@ BUILT_IN: tuple[Kind, ...] = (
     Kind("setup.error", "setup", "error", True),
     Kind("setup.warning", "setup", "warning", False),
     Kind("notify.channel_failing", "notifications", "warning", True),
+    # 1.6.6 (#192): a batch ended at its completion window with lines that never ran. Off by default: clients poll.
+    Kind("batch.expired", "gateway", "warning", False, repeat=None, resolve=False),
 )
 
 # Findings that a kind above already covers: never also sent as setup.error / setup.warning. A machine offline with

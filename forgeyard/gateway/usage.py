@@ -335,7 +335,7 @@ def summary(db: DbSession, *, days: int = 7, user_id: Optional[int] = None, depl
 
 # ------------------------------------------------------------------ over time (1.4)
 STEPS = ("day", "week", "month")
-SPLITS = ("none", "key", "model", "provider", "user", "team")
+SPLITS = ("none", "key", "model", "provider", "user", "team", "source")   # 1.6.6: source (live or batch)
 SERIES_METRICS = ("requests", "errors", "prompt_tokens", "completion_tokens", "tokens", "cost_micros") + UNITS
 # How far back each view may reach: a year of days, two years of weeks, three years of months.
 MAX_PERIODS = {"day": 366, "week": 104, "month": 36}
