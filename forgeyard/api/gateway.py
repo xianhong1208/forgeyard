@@ -14,6 +14,9 @@ answers 410 since 1.5.3 (#89, forgeyard/removed.py).
 Videos (1.3, /v1/videos) are jobs (forgeyard/gateway/videojobs.py): POST answers at once, GET polls,
 GET …/content fetches the MP4, DELETE cancels or deletes. The Playground's `/api/playground/videos…`
 are the same, for the signed-in person's own jobs.
+
+Files (1.6.6, #192, /v1/files) are the Batch API's input files (forgeyard/gateway/batchfiles.py): uploaded, listed,
+read and deleted by the API key that made them. API keys only: the Playground has no files.
 """
 
 from __future__ import annotations
@@ -27,7 +30,7 @@ from starlette.concurrency import run_in_threadpool
 
 from forgeyard import removed
 from forgeyard.db import new_session
-from forgeyard.gateway import (classify, embeddings as gembeddings, imageedit, imagegen, keys, media as gmedia, proxy,
+from forgeyard.gateway import (batchfiles, classify, embeddings as gembeddings, imageedit, imagegen, keys, media as gmedia, proxy,
                                requestlog, speech, videogen, videojobs, vision)
 from forgeyard.gateway.balancer import balancer
 from forgeyard.gateway.errors import GatewayError
@@ -299,6 +302,49 @@ async def videos_other(request: Request, video_id: str = ""):
                                                        "then poll GET /v1/videos/{id}. Remixing is not offered.").response()
 
 
+# ------------------------------------------------------------------ files (1.6.6, #192)
+@router.post("/files")
+async def files_upload(request: Request):
+    """A batch input file (OpenAI's Files API): multipart with `file` and `purpose=batch`."""
+    try:
+        return await batchfiles.upload(request, await _caller(request))
+    except GatewayError as e:
+        return e.response()
+
+
+@router.get("/files")
+async def files_list(request: Request, purpose: Optional[str] = None, limit: Optional[str] = None,
+                     after: Optional[str] = None, order: Optional[str] = None):
+    try:
+        return await batchfiles.listing(await _caller(request), purpose, limit, after, order)
+    except GatewayError as e:
+        return e.response()
+
+
+@router.get("/files/{file_id}")
+async def files_get(file_id: str, request: Request):
+    try:
+        return await batchfiles.retrieve(file_id, await _caller(request))
+    except GatewayError as e:
+        return e.response()
+
+
+@router.get("/files/{file_id}/content")
+async def files_content(file_id: str, request: Request):
+    try:
+        return await batchfiles.content(file_id, await _caller(request))
+    except GatewayError as e:
+        return e.response()
+
+
+@router.delete("/files/{file_id}")
+async def files_delete(file_id: str, request: Request):
+    try:
+        return await batchfiles.remove(file_id, await _caller(request))
+    except GatewayError as e:
+        return e.response()
+
+
 def _speaks_out(sp: Optional[speech.Speaks]) -> dict:
     """What a client can ask of the deployment besides the voice."""
     if sp is None:
@@ -402,7 +448,7 @@ async def unknown(rest: str):
                                                  "/v1/chat/completions, /v1/completions, /v1/embeddings, /v1/rerank, "
                                                  "/v1/score, /v1/audio/transcriptions, /v1/audio/speech, "
                                                  "/v1/audio/voices, /v1/images/generations, /v1/images/edits, "
-                                                 "/v1/videos and "
+                                                 "/v1/videos, /v1/files and "
                                                  "/v1/vision/detect, /segment, /depth and /classify, and "
                                                  "/v1/classify.").response()
 

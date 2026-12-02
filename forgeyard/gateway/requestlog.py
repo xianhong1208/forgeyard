@@ -95,7 +95,7 @@ UNKEYED_PER_MINUTE = 60     # rows a minute for requests refused before a key wa
 UNKEYED_MINUTES = 60        # how many of the latest minutes over that limit the Requests page can list
 ERROR_HEAD = 4096           # bytes of an error answer kept to read its error code
 # /v1 paths that are not one of route.ENDPOINTS, as their row names them (anything else: empty).
-_OTHER_ENDPOINTS = ("models", "videos", "audio/voices", "images/variations")
+_OTHER_ENDPOINTS = ("models", "videos", "audio/voices", "images/variations", "files")
 _CODE_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_.-")
 
 

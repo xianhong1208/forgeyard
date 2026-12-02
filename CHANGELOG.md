@@ -6,6 +6,24 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Added
+
+- **Batch files** (#192, community edition; the first part of the Batch API, 1.6.6). `/v1/files` takes the input files
+  of OpenAI's Batch API the way OpenAI does: `POST /v1/files` (multipart, `purpose=batch`, optional `expires_after`),
+  `GET /v1/files` (`purpose`, `limit`, `after`, `order`), `GET /v1/files/{id}`, `GET /v1/files/{id}/content` and
+  `DELETE /v1/files/{id}`, in OpenAI's shapes (`status: "processed"`), so the official SDKs work unchanged. An upload is
+  read as it arrives and checked line by line as OpenAI does (JSON objects, a unique `custom_id` of at most 512
+  characters, `method` POST, `url` one of `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `body` an
+  object); the first problem answers 400 with its code and `error.line`, and nothing is kept. At most 200 MiB and
+  50,000 request lines a file, one line at most `GATEWAY_MAX_BODY_MB`; all batch files of the server together at most
+  `storage_gb` (20 GiB; 413 `storage_full`, Setup health `batch-storage-high` at 80 % and `batch-storage-full` at
+  100 %). A file is seen only by the API key that uploaded it (another key's id answers 404 `file_not_found`), expires
+  after `retention_days` (7; an admin sets 1 to 30 with `PUT /api/batches/settings`, audited as
+  `batch.settings_changed`) or the client's shorter `expires_after`, and is deleted by an hourly prune. **Batch files
+  are prompt content kept on disk**, the first Forgeyard keeps: under `data/batches/`, mode 0600, not encrypted (the
+  reference advises disk encryption). Migration `0027_batches` adds `batch_files`, `batches` and
+  `request_log.batch_id` (a partial index) for the whole Batch API. Reference: [Batch files](docs/guide/reference.md#batch-files).
+
 ## [1.6.5] — 2026-12-02
 
 A security release, from a review of the whole server in December 2026. The server decides where the gateway sends a

@@ -140,6 +140,7 @@ export default {
   "admin.action.machine.gpu_keys_changed": "GPU keys changed",
   "admin.action.node.gpus_changed": "GPUs added or removed",
   "admin.action.mfa_policy.changed": "Two-factor requirement changed",
+  "admin.action.batch.settings_changed": "Batch file settings changed",
   "admin.action.request_log.settings_changed": "Request log settings changed",
   "admin.action.request_log.downloaded": "Request log downloaded",
   "admin.action.notify.channel_created": "Notification channel added",
