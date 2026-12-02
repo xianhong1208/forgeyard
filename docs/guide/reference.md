@@ -896,8 +896,9 @@ for line in client.files.content(b.output_file_id).text.splitlines():
 `input_file_id` is a file this key uploaded with `purpose=batch` (404 `file_not_found` otherwise, as `/v1/files`
 answers); `completion_window` is `"24h"`, or a longer `<n>h` or `<n>d` up to the admin's `max_window_days` (7 days by
 default, 1 to 30); `metadata` holds at most 16 pairs of strings (keys up to 64 characters, values up to 512).
-`output_expires_after` (`{"anchor": "created_at", "seconds": 3600 to 2592000}`) is checked, but in 1.6.6 output and
-error files keep the server's `retention_days`. A key has at most **10 batches that are not over** (429
+`output_expires_after` (`{"anchor": "created_at", "seconds": 3600 to 2592000}`) sets how long the batch's output and
+error files are kept after each is made; the server's `retention_days` still caps it (as for an upload's
+`expires_after`), and without it they keep `retention_days`. A key has at most **10 batches that are not over** (429
 `too_many_active_batches`). The answer is the batch, `validating`.
 
 **Validation** reads every line: its `url` is the batch's endpoint; every line names the same `model`; that model is

@@ -658,3 +658,19 @@ def test_fy_batch_020_a_torn_last_line_is_cut_and_run_again(fast, owner):
     finally:
         again.__exit__(None, None, None)
         farm.engine.close()
+
+
+def test_fy_batch_021_output_expires_after_sets_how_long_results_are_kept(farm):
+    """FY-BATCH-021: a batch made with output_expires_after keeps its output file that many seconds after the file was
+    made; without it, the server's retention (7 days); a value longer than the retention is cut to the retention, as
+    for an uploaded file's expires_after."""
+    def kept(**over) -> int:
+        r = create(farm.api, upload(farm.api, [line("a"), line("b")]), **over)
+        assert r.status_code == 200, r.text
+        done = until_status(farm.api, r.json()["id"], "completed")
+        f = farm.api.get(f"/v1/files/{done['output_file_id']}").json()
+        return f["expires_at"] - f["created_at"]
+
+    assert kept(output_expires_after={"anchor": "created_at", "seconds": 7200}) == 7200
+    assert kept() == 7 * 86400
+    assert kept(output_expires_after={"anchor": "created_at", "seconds": 30 * 86400}) == 7 * 86400

@@ -31,7 +31,8 @@ version until 1.0.
   call and a deployment serves, no streams, text only) and lists up to 100 problems with line numbers.
   `completion_window` is `24h` or longer, up to the admin's `max_window_days` (7; 1 to 30); a key has at most 10 batches
   that are not over. Results go to an output file (each engine answer, any status) and an error file (lines with no
-  answer, and lines that never ran: `batch_expired`, `batch_cancelled`), both `batch_output` files of the batch's key.
+  answer, and lines that never ran: `batch_expired`, `batch_cancelled`), both `batch_output` files of the batch's key,
+  kept for `output_expires_after` when given (capped by the retention days), else for the retention days.
   **Lines use spare slots only**: a quarter of each replica's `concurrency` (at least 1) stays free for live requests,
   no line starts while a live request waits for a slot or a wake, lines never go to a cloud provider, and they do not
   drive autoscaling. Each line is a request in Usage, the request log and `/metrics` with source `batch`; batch lines
