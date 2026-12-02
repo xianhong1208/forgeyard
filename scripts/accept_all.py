@@ -50,6 +50,15 @@ Groups, in the order they run (`--only` and `--skip` take comma-separated names)
              to the team's budget, which is then used up (402, X-Forgeyard-Budget-Exhausted: team, its 80% and 100%
              alerts, the Budgets API); the Teams pages in a browser; the key works after its maker leaves the team and
              is deleted, and stops when revoked; a team with a working key or a deployment is not deleted (409)
+  batch      the Batch API (1.6.6, scripts/accept_batch.py's checks) on Qwen3-0.6B on vLLM on the GPU machine (else the
+             CPU model): /v1/files with the official SDK and its refusals; a 20-line chat batch completes with the right
+             answers, request_counts that match its files, a request log row (source batch) per line, usage by source,
+             and lines not counted against the key's rpm of 1; batches naming an unknown or a second model fail with
+             their errors; live requests answered while a batch of long lines runs, whose lines in flight stay within
+             concurrency less the reserve (the live latency with and without it in the notes); that batch cancelled;
+             a closed run window runs no line, an open one does; another person's key gets 404, a team key's results
+             are read only with that key (the console says 403 not_batch_owner); output_expires_after within the
+             retention; an embeddings batch on the CPU machine when one can be placed; the Batches pages in a browser
   tts        text to speech (1.3, scripts/accept_tts.py's checks): Qwen3-TTS 0.6B on vLLM-Omni on the GPU
              machine and Chatterbox Turbo GGUF on llama.cpp on the CPU machine: the SDK's speech calls,
              every format, streaming, voices, voice cloning refused, the input cap, usage (characters and
@@ -124,7 +133,7 @@ chosen. A machine that is not given skips what would run on it, saying so.
 Waiting has two limits (1.4.5): --timeout (40 minutes) for a deployment or workload to download and start, and
 --place-timeout (5 minutes) for one the server cannot place at all (no machine has the room: "Cannot be placed:
 GPU #4 has 1.8 GiB available, needs 3 GiB"), after which its checks are a SKIP naming that shortage. Before each
-group that deploys on the GPU machine (teams, tts, img, video, vision, transformers, scale: GPU_GROUPS) the run stops what earlier
+group that deploys on the GPU machine (teams, batch, tts, img, video, vision, transformers, scale: GPU_GROUPS) the run stops what earlier
 groups left on a GPU and no later group needs, waits until it is stopped and the machine has reported its memory
 again, and removes it; the models group's deployments are only stopped (the console shows one, the cleanup removes
 them), and its speech-to-text one stays while the tts group may use it. So on a card shared with other people's
@@ -134,7 +143,8 @@ Everything the run creates is named accept-<run>-… (the run id is printed firs
 end, also after a failure or Ctrl-C: deployments, routes, API keys, the throwaway users, the teams,
 the catalog entries it added (models it found in the catalog stay), the relay group's model in the
 machines' caches and their fetch_via, the images group's image (accept-<run>-image:1, a few KB) and its
-custom recipe, the notify group's channels and the heartbeat URL it set. When a machine's agent cannot remove images (older than 1.4.2), that tiny image stays
+custom recipe, the notify group's channels and the heartbeat URL it set, the batch group's files (its batches
+still running cancelled first) and the batches' run window. When a machine's agent cannot remove images (older than 1.4.2), that tiny image stays
 there and the report says so. A provider's budget goes back
 to what it was. Nothing it did not create is changed, except that one budget for a few seconds. Usage
 rows and audit events of the run stay, like those of any request. Objects left by an earlier run
@@ -197,7 +207,7 @@ PLACE_TIMEOUT = 300
 # no group still to run needs is stopped, and then removed (the models group's deployments only stopped: the
 # console shows one), so that a card shared with other people's work has room for the next group's models. The
 # models group's speech-to-text deployment stays while the tts group (--tts-asr) may still use it.
-GPU_GROUPS = ("teams", "tts", "img", "video", "vision", "transformers", "scale")
+GPU_GROUPS = ("teams", "batch", "tts", "img", "video", "vision", "transformers", "scale")
 FREE_WAIT = 120
 SDK_SPEC = "openai>=2,<4"
 PLAYWRIGHT_SPEC = "playwright>=1.48,<2"
@@ -1192,6 +1202,8 @@ def ensure_model(run: Run, spec: dict) -> None:
     body = {"name": spec["model"], "source": spec["source"], "task": spec["task"], "title": spec["model"]}
     if spec.get("file"):
         body["file"] = spec["file"]
+    if spec.get("revision"):
+        body["revision"] = spec["revision"]
     if spec.get("engine_args"):
         body["engine_args"] = spec["engine_args"]
     m = c.ok("POST", "/api/models", body, timeout=300)["model"]
@@ -2370,6 +2382,16 @@ def group_teams(run: Run) -> None:
     accept_teams.exercise(run)
 
 
+# ------------------------------------------------------------------ group: batch (1.6.6)
+@group("batch", "the Batch API: files, batches on a real replica, live traffic first, cancel, run window, ownership")
+def group_batch(run: Run) -> None:
+    """scripts/accept_batch.py's checks (its docstring lists them)."""
+    sys.path.insert(0, str(HERE))
+    import accept_batch
+
+    accept_batch.exercise(run)
+
+
 # ------------------------------------------------------------------ group: tts (1.3)
 # Text to speech: one model per machine role, the ones scripts/accept_tts.py knows; that script's checks
 # run on each (the SDK's speech calls, every format, streaming, voices, refusals, usage, the key guard and,
@@ -3319,9 +3341,9 @@ def console_page(run: Run, ctx, who: str, path: str, title: Optional[str], shots
 # ------------------------------------------------------------------ the SDK in its own venv
 def ensure_deps(args) -> None:
     want = {}
-    if planned(args, "gateway") or planned(args, "cloud"):
+    if planned(args, "gateway") or planned(args, "cloud") or planned(args, "batch"):
         want["openai"] = SDK_SPEC
-    if args.install_playwright and (planned(args, "console") or planned(args, "teams")):
+    if args.install_playwright and (planned(args, "console") or planned(args, "teams") or planned(args, "batch")):
         want["playwright"] = PLAYWRIGHT_SPEC
     missing = [m for m in want if importlib.util.find_spec(m) is None]
     if not missing:
