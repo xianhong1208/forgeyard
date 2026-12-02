@@ -6,6 +6,12 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Fixed
+
+- `scripts/accept_all.py`: the snippet that names what widens a page held `\s` in a plain Python string, so every run
+  printed a `SyntaxWarning`; it is a raw string now. Ruff's W605 (invalid escape sequence) is on, so CI refuses the next
+  one.
+
 ## [1.6.6] — 2026-12-03
 
 Batches on spare slots, in the community edition: OpenAI's Batch API (`/v1/files`, `/v1/batches`) runs a file of
