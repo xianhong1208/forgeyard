@@ -163,6 +163,12 @@ third-party script. A SQLite database is copied before every migration. No migra
 update; an agent that publishes on another address than it connects from needs `REPLICA_NETWORKS`
 ([release notes](CHANGELOG.md#165--2026-12-02)). The same fixes are in 1.4.6 for the 1.4 long-term support line.
 
+1.6.6 adds **batches** in the community edition: OpenAI's Batch API (`/v1/files`, `/v1/batches`) runs a file of
+requests on local deployments, on the slots live requests leave free, optionally only inside a run window, and the
+**Batches** page shows their progress ([how](docs/guide/how-to.md#send-a-batch)). A ROCm engine in a container now
+sees its AMD card. One migration runs on start; agents on machines with AMD cards need an update
+([release notes](CHANGELOG.md#166--2026-12-03)).
+
 ## What's new in 1.5
 
 1.5.0 uses GPUs only while they are needed. A deployment can **sleep when idle** and give its memory back; the
@@ -248,7 +254,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.5
+  docker.io/tonyhuang1101/forgeyard:1.6.6
 sudo docker logs forgeyard
 ```
 
@@ -294,7 +300,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.5
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.6
 ```
 
 The join token works once, within 15 minutes. AMD, CPU-only and Windows machines:

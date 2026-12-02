@@ -6,6 +6,14 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.6.6] — 2026-12-03
+
+Batches on spare slots, in the community edition: OpenAI's Batch API (`/v1/files`, `/v1/batches`) runs a file of
+chat, completion or embedding requests on local deployments, on the slots live requests leave free, optionally only
+inside a run window, with a **Batches** page in the console. Also a fix for AMD cards: a ROCm engine in a container
+now sees its card. One migration (`0027_batches`) runs on start. Agents on machines with AMD cards need an update;
+other agents work unchanged.
+
 ### Added
 
 - **Batch files** (#192, community edition; the first part of the Batch API, 1.6.6). `/v1/files` takes the input files
@@ -115,6 +123,18 @@ version until 1.0.
   affected. **Agents need an update** for this fix. Checked on a Ryzen AI MAX+ 395 (Radeon 8060S, gfx1151) with vLLM
   0.32's ROCm image: Qwen3-VL-8B started and answered an image in chat 3 times out of 3; the docs no longer list
   that image as not checked on real hardware.
+
+### Upgrade notes
+
+- **One migration** (`0027_batches`) runs on start: two new tables (`batch_files`, `batches`) and a column
+  `request_log.batch_id` with a partial index. A SQLite database is copied first, as since 1.6.5.
+- **Batch files are prompt and answer content kept on disk**, the first Forgeyard keeps: under `data/batches/`, mode
+  0600, not encrypted. They are deleted after the retention (7 days by default). Use disk encryption if that content
+  must be protected at rest. Back up `data/batches/` with the rest of the data folder.
+- Nothing runs until a client creates a batch; no setting is needed. Batches use only local deployments and never
+  spill to a cloud tier.
+- **Agents on machines with AMD cards need an update** (the machine's page shows the command) for ROCm engines in
+  containers. Agents on NVIDIA and CPU machines need no update.
 
 ## [1.6.5] — 2026-12-02
 

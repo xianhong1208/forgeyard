@@ -52,6 +52,8 @@
 
 1.6.5 是**安全性修正版本**。閘道要把副本的請求送到哪裡，現在由伺服器決定；同一時間送出的請求也受登入限制；擁有者的密碼連結只有擁有者本人能取得；位址換到別的伺服器時，原本存的密鑰不會跟過去；資料夾只有伺服器的帳號能讀；主控台的網域不再執行第三方的 script。每次 migration 前會先複製 SQLite 資料庫。這個版本沒有 migration，agent 也不需要更新；agent 公開副本的位址和它連線時的位址不同時，請設定 `REPLICA_NETWORKS`（[版本說明](CHANGELOG.md#165--2026-12-02)）。1.4 長期支援版本的 1.4.6 也有同樣的修正。
 
+1.6.6 在社群版加入**批次**：OpenAI 的 Batch API（`/v1/files`、`/v1/batches`）把一個檔案裡的請求放到本機部署上執行，只用即時請求沒用到的位置，也可以限定只在設定的時段執行；**批次** 頁面顯示每個批次的進度（[作法](docs/guide/zh-TW/how-to.md#send-a-batch)）。容器裡的 ROCm 推論引擎現在看得到它的 AMD 顯示卡。啟動時會跑一個 migration；有 AMD 顯示卡的機器要更新 agent（[版本說明](CHANGELOG.md#166--2026-12-03)）。
+
 ## 1.5 的新功能
 
 1.5.0 只在需要時使用 GPU。部署可以**閒置時休眠**，把記憶體還回來；下一個請求會喚醒它，不論同時來了多少個請求都只喚醒一次，
@@ -96,7 +98,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.5
+  docker.io/tonyhuang1101/forgeyard:1.6.6
 sudo docker logs forgeyard
 ```
 
@@ -139,7 +141,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.5
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.6
 ```
 
 加入權杖只能用一次，而且 15 分鐘內有效。AMD、純 CPU 與 Windows 機器：
