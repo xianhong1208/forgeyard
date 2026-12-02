@@ -33,6 +33,12 @@ from tests.waits import wait_until
 from tests.workload_helpers import make_node
 
 PW = "quiet-meadow-4821"
+# What a request-log row exported in 1.6.5 (forgeyard/gateway/requestlog.py export_row): rows that are not batch lines
+# must keep exactly these fields, since an extension's checkpoints hash the export events.
+V165_EXPORT = ("row_id", "at", "request_id", "source", "key_id", "team_id", "user_id", "endpoint", "model",
+               "deployment_id", "node_id", "replica_id", "target", "tier", "spilled", "stream", "status", "error_code",
+               "prompt_tokens", "completion_tokens", "cached_tokens", "reasoning_tokens", "latency_ms", "first_byte_ms",
+               "wait_ms", "bytes_in", "bytes_out", "cost_micros", "ip")
 CHAT = "/v1/chat/completions"
 
 
@@ -476,7 +482,8 @@ def test_fy_batch_014_batch_lines_never_spill_to_the_cloud(farm):
 def test_fy_batch_015_usage_and_the_request_log_say_batch_and_skip_the_rate_limits(fast, owner):
     """FY-BATCH-015: with a team key limited to 1 request a minute, a batch of 3 completes (batch lines are not counted
     against rpm/tpm); each line is a request-log row with source batch, its batch id and team, and usage counts them
-    under source batch and the key's team; the key's one live request a minute is still there, and the next is 429."""
+    under source batch and the key's team; the key's one live request a minute is still there, and the next is 429. A
+    batch row exports its batch id; a live row exports exactly the fields of 1.6.5 (extension checkpoints hash them)."""
     assert owner.post("/api/teams", json={"name": "ml", "title": "ML"}).status_code in (200, 201)
     farm = _farm(owner, key_name="team-key", team="ml", rpm=1)
     try:
@@ -495,6 +502,10 @@ def test_fy_batch_015_usage_and_the_request_log_say_batch_and_skip_the_rate_limi
             assert len(rows) == 3 and {r.batch_id for r in rows} == {bid} and all(r.team_id for r in rows)
             assert {(r.status, r.endpoint, r.deployment_id is not None) for r in rows} == \
                 {(200, "chat/completions", True)}
+            # A batch line's row exports its batch; a live row exports exactly the fields it did before 1.6.6.
+            assert requestlog.export_row(rows[0])["batch_id"] == bid
+            [live_row] = db.scalars(select(RequestLog).where(RequestLog.source == "api", RequestLog.status == 200)).all()
+            assert set(requestlog.export_row(live_row)) == set(V165_EXPORT)
             u = db.scalars(select(UsageDaily).where(UsageDaily.source == "batch")).all()
             assert sum(x.requests for x in u) == 3 and sum(x.prompt_tokens for x in u) == 30
             assert {x.team_id for x in u} == {rows[0].team_id}

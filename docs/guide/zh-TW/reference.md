@@ -922,7 +922,7 @@ for line in client.files.content(b.output_file_id).text.splitlines():
 | `bytes_in`、`bytes_out` | 請求內容和回應內容的大小 |
 | `cost_micros` | 網路外的供應商收取的費用，單位是百萬分之一美元（本機回應為 0） |
 | `ip` | 用戶端的位址，只有管理員開啟時才會記錄；只有管理員看得到 |
-| `batch_id` | 1.6.6：`batch` 列來自哪個批次（它的編號，不是 `batch_…` id）；下載和匯出時才有。其他列都是 `null` |
+| `batch_id` | 1.6.6：`batch` 列來自哪個批次（它的編號，不是 `batch_…` id）。只出現在 JSON 下載和匯出裡，而且只在批次的列上：其他列的欄位和以前一樣，所以舊列的匯出和檢查點讀起來不會變 |
 
 每 5 秒寫入一次，在用量之後寫入。在那之前列會先放在記憶體裡，最多 200,000 列：資料庫跟不上或無法寫入時，最舊的列會被捨棄並計數（下方的 `not_logged`、指標 `forgeyard_request_log_dropped_total`、設定健康檢查的警告 `request-log-dropped`）。請求絕不會因為請求紀錄而延遲或被拒絕。用量、預算和配額都不依賴它：它們計入每一個請求。
 

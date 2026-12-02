@@ -1200,7 +1200,7 @@ What it records and what it never records: [The request log](concepts.md#the-req
 | `bytes_in`, `bytes_out` | The sizes of the request's body and of the answer's |
 | `cost_micros` | What a provider outside your network cost, in millionths of a dollar (0 for local answers) |
 | `ip` | The client's address, only while an admin turned it on; shown to admins only |
-| `batch_id` | 1.6.6: the batch a `batch` row came from (its number, not its `batch_…` id); in downloads and exports. `null` for every other row |
+| `batch_id` | 1.6.6: the batch a `batch` row came from (its number, not its `batch_…` id). Only in JSON downloads and exports, and only on batch rows: every other row keeps the fields it had, so exports and checkpoints of older rows read the same |
 
 Rows are written every 5 seconds, after the usage. Until then they wait in memory, at most 200,000: when the
 database cannot keep up or cannot be written to, the oldest are dropped and counted (`not_logged` below, the metric

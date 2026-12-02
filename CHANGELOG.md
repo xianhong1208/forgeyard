@@ -48,7 +48,8 @@ version until 1.0.
 - `GET`/`PUT /api/batches/settings` take and answer `max_window_days` (1 to 30, 7 by default) next to `retention_days`
   and `storage_gb`.
 - Usage, the request log and `/metrics` have a new source `batch` (`forgeyard_gateway_requests_total{source="batch"}`);
-  request-log downloads and exports have a new column `batch_id` (null except for batch lines).
+  a batch line's request-log row carries `batch_id` in JSON downloads and exports (other rows keep exactly the fields
+  they had, so checkpoints of rows written before the upgrade still verify).
 
 ## [1.6.5] — 2026-12-02
 

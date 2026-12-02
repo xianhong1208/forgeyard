@@ -84,11 +84,15 @@ ENABLED_KEY = "request_log.enabled"
 RETENTION_KEY = "request_log.retention_days"
 IP_KEY = "request_log.ip"
 
-# The columns of a queued row, in order (a tuple per row keeps 200,000 of them small).
+# The columns every row exports and downloads, in order.
 COLUMNS = ("at", "request_id", "source", "key_id", "team_id", "user_id", "endpoint", "model", "deployment_id",
            "node_id", "replica_id", "target", "tier", "spilled", "stream", "status", "error_code", "prompt_tokens",
            "completion_tokens", "cached_tokens", "reasoning_tokens", "latency_ms", "first_byte_ms", "wait_ms",
-           "bytes_in", "bytes_out", "cost_micros", "ip", "batch_id")
+           "bytes_in", "bytes_out", "cost_micros", "ip")
+# The columns of a queued row, in order (a tuple per row keeps 200,000 of them small). 1.6.6 (#192): `batch_id`, which
+# export_row adds only to a batch line's row, so every other row exports exactly as before (an extension's checkpoints
+# hash the export events of rows written by an older version).
+STORED = COLUMNS + ("batch_id",)
 # Paths whose answers carry X-Request-Id: the gateway and the Playground (which goes through the same code).
 PLAYGROUND = "/api/playground/"
 UNKEYED_PER_MINUTE = 60     # rows a minute for requests refused before a key was checked, whole server (not a setting)
@@ -358,7 +362,7 @@ def caller_known(caller) -> None:
 
 def _row(fields: dict, request_id: str, bytes_in: int, bytes_out: int, ip: Optional[str]) -> tuple:
     f = {**fields, "at": utcnow(), "request_id": request_id, "bytes_in": bytes_in, "bytes_out": bytes_out, "ip": ip}
-    return tuple(f.get(c) for c in COLUMNS)
+    return tuple(f.get(c) for c in STORED)
 
 
 def note(*, source: str, key_id: int, user_id: int, team_id: Optional[int] = None, endpoint: str, model: str,
@@ -522,7 +526,7 @@ def write() -> int:
                 break
             db = new_session()
             try:
-                db.execute(insert(RequestLog), [dict(zip(COLUMNS, r)) for r in batch])
+                db.execute(insert(RequestLog), [dict(zip(STORED, r)) for r in batch])
                 db.commit()
             except Exception:
                 db.rollback()
@@ -616,12 +620,14 @@ async def prune_forever() -> None:
 # ------------------------------------------------------------------ reading (part of the extension interface)
 def export_row(row: RequestLog) -> dict:
     """A row's fields as a download and an export carry them: every column, the row's id as `row_id`, the time as
-    exports.stamp writes it. Includes the client address (`ip`, null unless an admin turned it on): drop it before
+    exports.stamp writes it, and (1.6.6) `batch_id` on a batch line's row only. Includes the client address (`ip`, null unless an admin turned it on): drop it before
     showing a row to someone who is not an admin."""
     out = {"row_id": row.id}
     for c in COLUMNS:
         out[c] = getattr(row, c)
     out["at"] = exports.stamp(row.at)
+    if row.batch_id is not None:
+        out["batch_id"] = row.batch_id   # 1.6.6: a batch line's batch; other rows keep the shape they always had
     return out
 
 
