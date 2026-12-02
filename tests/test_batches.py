@@ -708,9 +708,13 @@ def hhmm(hours: float) -> str:
 
 
 def set_window(owner, window):
+    """Set the run window and wait until the dispatcher reads it (it does at its next sync): a line released before
+    that could start under the old window."""
     r = owner.put("/api/batches/settings", json={"run_window": window})
     assert r.status_code == 200, r.text
-    return r.json()["settings"]["run_window"]
+    got = r.json()["settings"]["run_window"]
+    wait_until(lambda: batches.dispatcher.run_window == got, "the dispatcher reads the run window")
+    return got
 
 
 def dep_params(c, **params):
