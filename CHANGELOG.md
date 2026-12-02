@@ -93,6 +93,18 @@ version until 1.0.
   `X-Forgeyard-Budget-Exhausted: team`) and alerts at 80 % and 100 %; the Teams pages in a browser; a team key outlives
   its maker and stops when revoked; a team with a working key or a deployment is not deleted (409). The run lists
   teams left by a killed run, and `teams` runs before the other GPU groups, after `requests`.
+- **`scripts/accept_all.py` group `batch`** (#192, the fifth part of the Batch API; `scripts/accept_batch.py`;
+  acceptance only, nothing changes for a server). The Batch API is checked on a real replica (Qwen3-0.6B on vLLM on a
+  share of a card; the CPU model without a GPU machine) in every release regression: `/v1/files` with the official SDK
+  and its refusals; a 20-line chat batch completes with the right answers, one result line per `custom_id`,
+  `request_counts` that match its files, a request log row with source `batch` per line, the batch source in Usage, and
+  a key with rpm 1 that still finishes it; batches naming an unknown or a second model end `failed` with their errors;
+  live requests are answered while a batch of long lines runs, and its lines in flight stay within `concurrency` less
+  the reserve (read from `/metrics`; the live latency with and without the batch is in the report's notes); cancel; the
+  run window; another person's key gets 404, and a team key's results are read only with that key; `output_expires_after`
+  within the retention; an embeddings batch on the CPU machine when one can be placed; the Batches pages in a browser.
+  `batch` runs after `teams` and is a GPU group. Its cleanup cancels its batches that are still running and deletes
+  their files, and puts the run window back.
 
 ### Fixed
 

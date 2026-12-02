@@ -13,7 +13,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "accept_all.py"
-ORDER = ["server", "machines", "models", "gateway", "cloud", "requests", "teams", "tts", "img", "video", "vision", "transformers", "relay", "images",
+ORDER = ["server", "machines", "models", "gateway", "cloud", "requests", "teams", "batch", "tts", "img", "video", "vision", "transformers", "relay", "images",
          "notify", "scale", "console"]
 
 
@@ -28,14 +28,14 @@ def acc():
 
 
 def test_fy_acc_001_groups_in_order_and_their_needs(acc):
-    """FY-ACC-001: the seventeen groups run in this order (1.3 adds tts, img and video, 1.4 vision, relay and images,
-    1.5 scale, 1.5.4 transformers, 1.6.3 requests, 1.6.4 notify, teams for 1.6.1's teams; the workloads and passthrough
+    """FY-ACC-001: the eighteen groups run in this order (1.3 adds tts, img and video, 1.4 vision, relay and images,
+    1.5 scale, 1.5.4 transformers, 1.6.3 requests, 1.6.4 notify, teams for 1.6.1's teams, 1.6.6 batch; the workloads and passthrough
     groups went with apps in 1.5.3, #89);
     gateway, cloud and requests need the models group, the others make their own."""
     assert list(acc.GROUPS) == ORDER
     assert acc.GROUPS["gateway"].needs == ("models",) and acc.GROUPS["cloud"].needs == ("models",)
     assert acc.GROUPS["requests"].needs == ("models",)
-    assert all(not acc.GROUPS[g].needs for g in ("server", "machines", "models", "teams", "tts", "img", "video", "vision", "transformers",
+    assert all(not acc.GROUPS[g].needs for g in ("server", "machines", "models", "teams", "batch", "tts", "img", "video", "vision", "transformers",
                                                   "relay", "images", "notify", "scale", "console"))
 
 
@@ -72,7 +72,7 @@ def test_fy_acc_003_plan_keeps_what_a_chosen_group_needs(acc):
     needs = {"gateway": ("models",), "cloud": ("models",)}
     plan = acc.plan_groups([], ["models", "console"], ORDER, needs)
     assert plan == [("server", ""), ("machines", ""), ("models", "needed by gateway"),
-                    ("gateway", ""), ("cloud", ""), ("requests", ""), ("teams", ""), ("tts", ""), ("img", ""), ("video", ""),
+                    ("gateway", ""), ("cloud", ""), ("requests", ""), ("teams", ""), ("batch", ""), ("tts", ""), ("img", ""), ("video", ""),
                     ("vision", ""), ("transformers", ""), ("relay", ""), ("images", ""), ("notify", ""), ("scale", "")]
     assert acc.plan_groups(["cloud", "gateway"], [], ORDER, needs) == [
         ("models", "needed by gateway"), ("gateway", ""), ("cloud", "")]
@@ -635,14 +635,14 @@ def acc_resp(status, data):
 
 
 def test_fy_acc_024_before_a_gpu_group_the_run_lets_go_of_its_own_gpu_work(acc, monkeypatch):
-    """FY-ACC-024: before each GPU group (teams, tts, img, video, vision, transformers, scale) the run stops what earlier groups
+    """FY-ACC-024: before each GPU group (teams, batch, tts, img, video, vision, transformers, scale) the run stops what earlier groups
     deployed on a GPU, waits until that is stopped, removes it (the models group's deployments are only stopped:
     the console shows one; they are removed at the end like everything else), and notes it; the models group's
     speech-to-text deployment stays while the tts group may use it (--tts-asr), CPU work and the group's own stay;
     run_groups does this before the GPU groups only, and every object is still removed by the cleanup."""
     ft = FakeTime()
     monkeypatch.setattr(acc, "time", ft)
-    assert acc.GPU_GROUPS == ("teams", "tts", "img", "video", "vision", "transformers", "scale")
+    assert acc.GPU_GROUPS == ("teams", "batch", "tts", "img", "video", "vision", "transformers", "scale")
     run = acc.Run(acc.parse_args([]), None)
     objs = {f"/api/deployments/{i}": {"kind": "deployment", "state": "healthy"} for i in (1, 2, 3, 4, 5, 6)}
     run.admin = admin = GpuAdmin(objs)
@@ -844,3 +844,159 @@ def test_fy_acc_030_the_teams_group(acc):
         ("GPU hours of the team's deployment", "SKIP"), ("the team's deployment", "SKIP")]
     acc.leftovers(run)
     assert any(f"team accept-{run.tag}-team" in n and "team ml" not in n for n in run.report.notes)
+
+
+@pytest.fixture()
+def batch(acc):
+    sys.path.insert(0, str(ROOT / "scripts"))
+    try:
+        import accept_batch
+    finally:
+        sys.path.remove(str(ROOT / "scripts"))
+    return accept_batch
+
+
+def test_fy_acc_031_the_batch_cap_is_concurrency_less_a_quarter(batch):
+    """FY-ACC-031: the batch group's bound on batch lines in flight is #192's rule: a replica's concurrency less a
+    reserve of 25 % of it rounded up, at least 1 (vLLM's 4: 3; llama.cpp's 2: 1; a deployment of 1, or without a
+    concurrency: none)."""
+    assert [batch.batch_cap(c) for c in (None, 1, 2, 3, 4, 5, 8, 16)] == [0, 0, 1, 2, 3, 3, 6, 12]
+
+
+def test_fy_acc_032_the_run_windows_it_sets_are_closed_and_open_now(batch):
+    """FY-ACC-032: the run window the batch group sets to stop batches is closed at the time it is made and the one
+    that lets them run is open, by the server's own rule, at any time of day (also over midnight); both are valid
+    settings."""
+    from datetime import datetime, timedelta, timezone
+
+    from forgeyard.gateway import batchfiles
+
+    t = datetime(2026, 12, 2, 0, 0, tzinfo=timezone.utc)
+    for minutes in range(0, 24 * 60, 7):
+        now = t + timedelta(minutes=minutes)
+        closed, opened = batch.run_window(now, is_open=False), batch.run_window(now, is_open=True)
+        assert batchfiles.check_run_window(closed) is None and batchfiles.check_run_window(opened) is None
+        assert not batchfiles.window_open(closed, now), (now, closed)
+        assert not batchfiles.window_open(closed, now + timedelta(seconds=59))
+        assert batchfiles.window_open(opened, now) and batchfiles.window_open(opened, now + timedelta(minutes=30))
+    taipei = datetime(2026, 12, 2, 9, 30, tzinfo=timezone(timedelta(hours=8)))
+    assert batch.run_window(taipei, is_open=True) == {"start": "00:30", "end": "02:30", "tz": "UTC"}
+
+
+def test_fy_acc_033_the_batch_slots_are_read_from_metrics(batch):
+    """FY-ACC-033: the batch lines in flight are read from /metrics by the deployment's exact label; another
+    deployment's line, another metric and a missing deployment are not taken for it."""
+    page = "\n".join([
+        "# HELP forgeyard_batch_slots_in_flight Batch lines in flight now",
+        "# TYPE forgeyard_batch_slots_in_flight gauge",
+        'forgeyard_batch_slots_in_flight{deployment="accept-ab12-batch-gpu"} 3.0',
+        'forgeyard_batch_slots_in_flight{deployment="accept-ab12-batch-gpu2"} 5.0',
+        'forgeyard_batch_slots_in_flight_total{deployment="x"} 9.0',
+        'forgeyard_batch_slots_in_flight{deployment="y",replica="0"} 7.0',
+        'forgeyard_batches{status="in_progress"} 1.0',
+    ])
+    m = "forgeyard_batch_slots_in_flight"
+    assert batch.gauge(page, m, {"deployment": "accept-ab12-batch-gpu"}) == 3.0
+    assert batch.gauge(page, m, {"deployment": "accept-ab12-batch-gpu2"}) == 5.0
+    assert batch.gauge(page, m, {"deployment": "x"}) is None
+    assert batch.gauge(page, m, {"deployment": "y"}) is None
+    assert batch.gauge(page, m, {"deployment": "other"}) is None
+    assert batch.gauge(page, "forgeyard_batches", {"status": "in_progress"}) == 1.0
+    assert batch.gauge("", m, {"deployment": "accept-ab12-batch-gpu"}) is None
+
+
+def test_fy_acc_034_latency_and_answers_as_the_report_gives_them(batch):
+    """FY-ACC-034: live latency is reported with its run count, median and spread (never a check); a sum counts as
+    answered only by a 200 whose content holds the number; the input lines have different custom_ids and ask the engine
+    not to think; an upload is a multipart form with purpose and file."""
+    assert batch.spread([0.2, 0.1, 0.4]) == "n=3, median 200 ms, min 100, max 400"
+    assert batch.spread([]) == "no samples"
+    ok = {"response": {"status_code": 200, "body": {"choices": [{"message": {"content": "The answer is 12."}}]}}}
+    assert batch.answered_sum(ok, 5, 7)
+    assert not batch.answered_sum(ok, 5, 6)
+    assert not batch.answered_sum({"response": {"status_code": 400, "body": {}}}, 5, 7)
+    refused = {"response": {"status_code": 400, "body": {"choices": [{"message": {"content": "12"}}]}}}
+    assert not batch.answered_sum(refused, 5, 7)
+    assert not batch.answered_sum({"response": None, "error": {"code": "x"}}, 5, 7)
+    s = batch.sums(19)
+    assert len({c for c, _, _ in s}) == 19
+    line = batch.chat_line("c1", "m", "Hi", 16)
+    assert line["url"] == "/v1/chat/completions" and line["body"]["chat_template_kwargs"] == {"enable_thinking": False}
+    data = batch.jsonl([line, line])
+    assert batch.read_jsonl(data) == [line, line] and data.endswith(b"\n")
+    body, ctype = batch.file_form(b'{"a": 1}\n', "batch")
+    boundary = ctype.split("boundary=", 1)[1]
+    assert body.count(boundary.encode()) == 3 and b'name="purpose"\r\n\r\nbatch\r\n' in body
+    assert b'filename="batch.jsonl"' in body and b'{"a": 1}\n' in body
+
+
+def test_fy_acc_035_the_batch_group(acc, batch):
+    """FY-ACC-035: the batch group (1.6.6) runs after teams and is a GPU group; its GPU model is the teams group's (one
+    catalog entry, one copy in the cache), its CPU fallback the models group's CPU model, and its embedding model is
+    added with its revision; without a machine it skips, saying why, and touches nothing; at the end each key's batches
+    that are not over are cancelled and its files deleted (before its key is revoked)."""
+    import accept_teams
+
+    assert acc.GROUPS["batch"].needs == () and "batch" in acc.GPU_GROUPS
+    assert batch.GPU_SPEC["model"] == accept_teams.GPU_SPEC["model"] and batch.GPU_SPEC["params"]["share"] == "vram"
+    assert batch.CPU_SPEC["model"] == acc.MODELS[0]["model"] and batch.CPU_SPEC["device"] == "cpu"
+    assert batch.EMBED_SPEC["device"] == "cpu" and batch.EMBED_SPEC["params"]["gpus"] == 0
+
+    run = acc.Run(acc.parse_args(["--only", "batch"]), None)
+    run.current = "batch"
+    sent = []
+
+    class Admin:
+        def ok(self, method, path, body=None, **kw):
+            sent.append((method, path, body))
+            if path == "/api/models" and method == "GET":
+                return {"models": []}
+            if path == "/api/models":
+                return {"model": {"name": body["name"], "source": body["source"], "size_bytes": 1}}
+            raise AssertionError(path)
+
+    run.admin = Admin()
+    acc.ensure_model(run, batch.EMBED_SPEC)
+    assert [b for m, p, b in sent if m == "POST"][0]["revision"] == batch.EMBED_SPEC["revision"]
+
+    sent.clear()
+    b = batch.Batches(run)
+    assert b.deploy() is False and not sent
+    assert [(c.name, c.status) for c in run.report.checks] == [("the batch group's deployment", "SKIP")]
+
+    calls = []
+    states = {"batch_1": ["in_progress", "cancelling", "cancelled"], "batch_2": ["completed"]}
+
+    def v1(key, method, path, body=None, **kw):
+        calls.append((key, method, path))
+        if path.startswith("batches?"):
+            return acc_resp(200, {"data": [{"id": i, "status": s[0]} for i, s in states.items()]})
+        if path.startswith("batches/") and path.endswith("/cancel"):
+            return acc_resp(200, {})
+        if path.startswith("batches/"):
+            s = states[path.split("/")[1]]
+            if len(s) > 1:
+                s.pop(0)
+            return acc_resp(200, {"id": path.split("/")[1], "status": s[0]})
+        if path.startswith("files?"):
+            return acc_resp(200, {"data": [{"id": "file-a"}, {"id": "file-b"}]})
+        return acc_resp(200, {})
+
+    b.v1 = v1
+    real_time = batch.time
+
+    class Clock:
+        monotonic = staticmethod(real_time.monotonic)
+
+        @staticmethod
+        def sleep(_s):
+            return None
+
+    batch.time = Clock
+    try:
+        b._drop_key_work("k1", "the owner")
+    finally:
+        batch.time = real_time
+    assert ("k1", "POST", "batches/batch_1/cancel") in calls and ("k1", "POST", "batches/batch_2/cancel") not in calls
+    assert [c for c in calls if c[1] == "DELETE"] == [("k1", "DELETE", "files/file-a"), ("k1", "DELETE", "files/file-b")]
+    assert calls.index(("k1", "DELETE", "files/file-a")) > max(i for i, c in enumerate(calls) if c[2] == "batches/batch_1")
