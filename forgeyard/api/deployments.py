@@ -101,7 +101,9 @@ def _model(db: DbSession, ref: str) -> CatalogModel:
 FIRST_ANSWER_MIN, FIRST_ANSWER_MAX = 5, 3600
 # 1.5.0 (#37): sleep when idle and the idle time are the server's too (forgeyard/workloads/sleep.py), and so are
 # automatic replicas (forgeyard/workloads/autoscale.py).
-GATEWAY_PARAMS = ("first_answer_timeout",) + sleep.PARAMS + autoscale.PARAMS
+# 1.6.6 (#192): batch_max_inflight, the most batch lines in flight on the deployment (forgeyard/gateway/batches.py).
+BATCH_MAX_INFLIGHT = 1024
+GATEWAY_PARAMS = ("first_answer_timeout", "batch_max_inflight") + sleep.PARAMS + autoscale.PARAMS
 
 
 def normalise_params(recipe: Recipe, raw: dict) -> dict:
@@ -156,11 +158,21 @@ def normalise_params(recipe: Recipe, raw: dict) -> dict:
         if not FIRST_ANSWER_MIN <= wait <= FIRST_ANSWER_MAX:
             raise fail(422, "invalid_params", f"first_answer_timeout: {FIRST_ANSWER_MIN} to {FIRST_ANSWER_MAX} seconds")
         out["first_answer_timeout"] = wait
+    most = raw.get("batch_max_inflight")
+    if most not in (None, ""):
+        try:
+            most = int(str(most).strip())
+        except ValueError:
+            raise fail(422, "invalid_params", "batch_max_inflight must be a whole number of requests") from None
+        if not 0 <= most <= BATCH_MAX_INFLIGHT:
+            raise fail(422, "invalid_params", f"batch_max_inflight: 0 (no batch lines) to {BATCH_MAX_INFLIGHT:,}")
+        out["batch_max_inflight"] = most
     if why := sleep.normalise(raw, out):
         raise fail(422, "invalid_params", why)
     if why := autoscale.normalise(raw, out, video=autoscale.is_video(recipe)):
         raise fail(422, "invalid_params", why)
-    unknown = sorted(set(raw) - set(out) - {"vram", "extra_args", "first_answer_timeout", *sleep.PARAMS,
+    unknown = sorted(set(raw) - set(out) - {"vram", "extra_args", "first_answer_timeout", "batch_max_inflight",
+                                            *sleep.PARAMS,
                                             *autoscale.PARAMS})
     if unknown:
         raise fail(422, "invalid_params", f"{recipe.name} has no parameter {unknown[0]!r}")

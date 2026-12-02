@@ -22,6 +22,7 @@
 - **部署前先估算記憶體。** Forgeyard 不用下載模型就能讀到它的資訊，顯示一份副本需要多少記憶體、放得進哪些機器，小模型還能共用一張 GPU。偶爾才用的模型可以在閒置時休眠，把記憶體還回來（1.5.0）：下一個請求就會喚醒它並等它就緒。
 - **每個模型、每個推論引擎都有自己的頁面。** 目錄模型的頁面列出哪些機器已經快取它、一份副本現在放得進哪裡、它的部署、推論引擎和檔案；推論引擎的頁面列出它的變體，以及哪些機器已經有它的映像檔或程式。管理員可以檢查內建推論引擎在上游有沒有更新的穩定版本（1.5.2）：每個新版本會列出哪些變體有它的映像檔、它的版本說明，以及說明裡提到的、這個推論引擎會傳入的參數。**試用這個版本** 會建立一個以 digest 釘選在那個版本的自訂複本（專案有提供簽章時會先驗證，例如 llama.cpp），它的映像檔和內建的一樣可以經由伺服器傳送、離線執行；內建推論引擎本身不會改變。部署可以在它的編輯頁面換到複本、也能換回來，名稱、金鑰和路由都不變；推論引擎頁面上的 **下載到…** 可以先只把它的映像檔或程式下載到選定的機器。**試跑** 會用某個版本暫時部署一個模型幾分鐘（和金鑰、用量完全隔離），檢查它能不能啟動、實際的記憶體用量和估算的差距，以及它的回應和延遲跟內建推論引擎比起來如何，結束後就移除；結果會保留在推論引擎的頁面上。
 - **OpenAI 相容的閘道。** 每個部署都在 `/v1` 提供服務，有 API 金鑰、每個金鑰的限制、依金鑰、模型和人統計的用量與費用（可按日、週、月畫成折線圖），副本之間會自動容錯移轉。`/metrics` 提供 Prometheus 指標。一直離線的機器，它的副本會重新放到放得下的機器上。模型每次啟動都會計時，並分出各部分（模型檔案、映像檔、推論引擎）；啟動中的副本每秒檢查一次，一就緒就開始服務。開啟自動副本數（1.5.0）時，閘道看到部署忙碌就在放得下的地方加一個副本，閒下來幾分鐘後先排空再移除一個。
+- **用空出來的位置跑批次（1.6.6）。** 支援 OpenAI 的 Batch API（`/v1/files`、`/v1/batches`），官方 SDK 可以直接使用：批次的每一行只在本機部署上執行，只用即時請求空出來的位置，即時請求在等的時候會自動退讓。管理員可以讓批次只在夜間開始執行（執行時段可以指定時區），也可以限制每個部署的批次數量。**批次**頁面會顯示每個批次的進度、速度和預計完成時間；只有建立批次的金鑰的擁有者可以下載結果（[做法](docs/guide/zh-TW/how-to.md#send-a-batch)）。
 - **本機優先，必要時才用雲端。** 只有本機副本忙碌或停擺時，而且只限允許的金鑰，請求才會在每月預算內溢出到
   OpenAI、Anthropic、Gemini、Azure 或 OpenRouter。
 - **只在需要時使用 GPU（1.5.0）。** 沒人呼叫的部署可以休眠，把記憶體還回來；下一個請求會喚醒它並等待回應（金鑰允許時，等待期間改由雲端服務），無法喚醒的模型會立刻說明原因。
@@ -50,6 +51,8 @@
 1.6.4 在社群版加入**通知**。管理員在 **通知** 頁面新增通知管道：Discord、Slack、Microsoft Teams、Telegram、LINE、電子郵件、有簽章的 Webhook、ntfy 和 PagerDuty。機器離線、GPU、一直失敗的部署、預算、錯誤率和設定健康檢查錯誤的警示，會在發生和解除時各送一則訊息；30 秒內的訊息會合併成一則，每則警示可以靜音，每個通知管道也可以設定勿擾時段（[作法](docs/guide/zh-TW/notifications.md)）。心跳偵測會定期呼叫外部監控服務，伺服器本身停擺時也能通知你。管理員新增通知管道之前什麼都不會送出；用伺服器資料的複本啟動時，請加上 `FORGEYARD_NOTIFY=off`。啟動時會執行一個資料庫遷移，agent 也不必更新（[版本說明](CHANGELOG.md#164--2026-12-01)（英文））。
 
 1.6.5 是**安全性修正版本**。閘道要把副本的請求送到哪裡，現在由伺服器決定；同一時間送出的請求也受登入限制；擁有者的密碼連結只有擁有者本人能取得；位址換到別的伺服器時，原本存的密鑰不會跟過去；資料夾只有伺服器的帳號能讀；主控台的網域不再執行第三方的 script。每次 migration 前會先複製 SQLite 資料庫。這個版本沒有 migration，agent 也不需要更新；agent 公開副本的位址和它連線時的位址不同時，請設定 `REPLICA_NETWORKS`（[版本說明](CHANGELOG.md#165--2026-12-02)）。1.4 長期支援版本的 1.4.6 也有同樣的修正。
+
+1.6.6 在社群版加入**批次**：OpenAI 的 Batch API（`/v1/files`、`/v1/batches`）把一個檔案裡的請求放到本機部署上執行，只用即時請求沒用到的位置，也可以限定只在設定的時段執行；**批次** 頁面顯示每個批次的進度（[作法](docs/guide/zh-TW/how-to.md#send-a-batch)）。容器裡的 ROCm 推論引擎現在看得到它的 AMD 顯示卡。啟動時會跑一個 migration；有 AMD 顯示卡的機器要更新 agent（[版本說明](CHANGELOG.md#166--2026-12-03)）。
 
 ## 1.5 的新功能
 
@@ -95,7 +98,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.5
+  docker.io/tonyhuang1101/forgeyard:1.6.6
 sudo docker logs forgeyard
 ```
 
@@ -138,7 +141,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.5
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.6
 ```
 
 加入權杖只能用一次，而且 15 分鐘內有效。AMD、純 CPU 與 Windows 機器：
@@ -219,11 +222,11 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
 | 硬體 | 軟體 | 測過的內容 |
 |---|---|---|
 | NVIDIA A100 80GB PCIe（8 卡主機，使用 GPU 允許清單） | driver 580、CUDA 13.0、Docker | 加入伺服器與 GPU 允許清單；服務和任務以行程或容器執行，各自只看到分配到的顯示卡；vLLM 0.32（Qwen3-4B 對話、Qwen3 embedding 與 reranker、用 Qwen3-VL-2B 在對話中處理圖片與影片、用 Gemma 4 12B 在對話中處理音訊）、speaches 0.8.3（faster-whisper）、vLLM-Omni（Qwen3-TTS 文字轉語音、Stable Diffusion XL 與 Z-Image-Turbo 生成圖片、Wan2.1 生成影片）、llama.cpp 1.0.0 的 CUDA 版本（用 Qwen3-VL-2B 與 Qwen2.5-Omni-3B GGUF 在對話中處理圖片、音訊與影片，用 Qwen3-TTS 1.7B 與 Chatterbox Turbo GGUF 做文字轉語音）；用官方 OpenAI SDK 呼叫閘道；以容器映像檔執行 agent |
-| AMD Ryzen AI MAX+ 395 與 Radeon 8060S（Strix Halo，gfx1151 APU，BIOS 切出 96 GiB 給 VRAM） | Ubuntu 24.04、ROCm 7.0.2、amd-smi 26.0.2 | 透過 `amdsmi` 函式庫偵測硬體（統一記憶體）、加入伺服器，並在連不到 Hugging Face 和 `ghcr.io` 的機器上用 llama.cpp 的 Vulkan 版本（在 b12242 上驗收）跑 Qwen3-1.7B GGUF，透過 `/v1` 提供服務；在 llama.cpp 1.0.0 的 Vulkan 版本上（同樣離線）測了對話中的圖片、音訊與影片（Qwen3-VL-2B 與 Qwen2.5-Omni-3B GGUF）以及文字轉語音（Qwen3-TTS 1.7B 與 Chatterbox Turbo GGUF）；用 stable-diffusion.cpp 的 Vulkan 版本生成圖片（Z-Image-Turbo GGUF），映像檔從檔案載入 |
+| AMD Ryzen AI MAX+ 395 與 Radeon 8060S（Strix Halo，gfx1151 APU，BIOS 切出 96 GiB 給 VRAM） | Ubuntu 24.04、ROCm 7.0.2、amd-smi 26.0.2 | 透過 `amdsmi` 函式庫偵測硬體（統一記憶體）、加入伺服器，並在連不到 Hugging Face 和 `ghcr.io` 的機器上用 llama.cpp 的 Vulkan 版本（在 b12242 上驗收）跑 Qwen3-1.7B GGUF，透過 `/v1` 提供服務；在 llama.cpp 1.0.0 的 Vulkan 版本上（同樣離線）測了對話中的圖片、音訊與影片（Qwen3-VL-2B 與 Qwen2.5-Omni-3B GGUF）以及文字轉語音（Qwen3-TTS 1.7B 與 Chatterbox Turbo GGUF）；用 stable-diffusion.cpp 的 Vulkan 版本生成圖片（Z-Image-Turbo GGUF），映像檔從檔案載入；vLLM 0.32 的 ROCm 映像檔（Qwen3-VL-8B，對話中的圖片） |
 | 沒有 GPU 的 x86-64 | Linux | llama.cpp 1.0.0 以行程執行（Qwen3-1.7B GGUF），同時跑在兩個 agent 上：負載分配，一台的推論引擎掛掉時自動轉到另一台；用 llama.cpp 在對話中處理圖片、音訊與影片（Qwen3-VL-2B 與 Qwen2.5-Omni-3B GGUF）；llama.cpp 1.0.0（Qwen3-TTS 1.7B GGUF 說中文與英文、Chatterbox Turbo）與 speaches（Kokoro 82M）的文字轉語音，並以 faster-whisper 聽寫確認內容；用 stable-diffusion.cpp 以行程方式生成圖片（Stable Diffusion 1.5 與 Z-Image-Turbo GGUF） |
 | Google Gemini（`gemini-2.5-flash`） | 它的 OpenAI 相容端點 | 請求超過本機模型的 context 時溢出到雲端、串流、費用（含思考 tokens）與預算 |
 
-還沒在真實硬體上檢查的：`vllm` 和 `llama-cpp` 配方的 ROCm 映像檔、獨立 AMD 顯示卡，以及在有 systemd 的主機上用單行指令安裝。影片生成已用 vLLM-Omni 檢查過（A100 上的 Wan2.1-T2V-1.3B，832x480、5 秒，以及從起始圖片產生影片的 Wan2.2-TI2V-5B）。NVIDIA 上的圖片生成已用 vLLM-Omni（A100 上的 Stable Diffusion XL 與 Z-Image-Turbo）與 stable-diffusion.cpp 的 CUDA 版本（A100 上的 Stable Diffusion 1.5 與 Z-Image-Turbo GGUF）檢查過。歡迎回報在其他機器上的結果（見 [CONTRIBUTING.md](CONTRIBUTING.md)，英文）。
+還沒在真實硬體上檢查的：`llama-cpp` 配方的 ROCm 映像檔、獨立 AMD 顯示卡，以及在有 systemd 的主機上用單行指令安裝。影片生成已用 vLLM-Omni 檢查過（A100 上的 Wan2.1-T2V-1.3B，832x480、5 秒，以及從起始圖片產生影片的 Wan2.2-TI2V-5B）。NVIDIA 上的圖片生成已用 vLLM-Omni（A100 上的 Stable Diffusion XL 與 Z-Image-Turbo）與 stable-diffusion.cpp 的 CUDA 版本（A100 上的 Stable Diffusion 1.5 與 Z-Image-Turbo GGUF）檢查過。歡迎回報在其他機器上的結果（見 [CONTRIBUTING.md](CONTRIBUTING.md)，英文）。
 
 ### 實測過的模型
 

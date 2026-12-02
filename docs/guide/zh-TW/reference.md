@@ -265,6 +265,15 @@ local_dirs = ["/data/models"]
 | `POST /v1/vision/classify` | 圖片分類（1.4.4）：送一張圖片，傳回最符合的類別和分數；零樣本分類器（CLIP、SigLIP）由 `labels` 給它可選的標籤 | 否 |
 | `POST /v1/vision/depth` | 深度估計（1.4）：送一張圖片，傳回 16 位元深度圖 | 否 |
 | `POST /v1/classify` | 文字分類（1.4.4）：送文字，傳回每段的標籤和機率；1.5.4 起零樣本模型由請求告訴它 `labels`。見[文字分類](#text-classification) | 否 |
+| `POST /v1/files` | 1.6.6：上傳 Batch API 的輸入檔案（`purpose=batch`，JSONL），以 `multipart/form-data` 送出（OpenAI SDK 送的格式）。見[批次檔案](#batch-files) | — |
+| `GET /v1/files` | 這把金鑰自己的檔案，最新的在前：`purpose`、`limit`（1 到 10,000，預設 10,000）、`after`（看過的最後一個 id）、`order`（`desc` 或 `asc`） | — |
+| `GET /v1/files/{id}` | 單一檔案：OpenAI 的檔案物件，`status` 一律是 `processed` | — |
+| `GET /v1/files/{id}/content` | 檔案內容，和上傳時一模一樣 | — |
+| `DELETE /v1/files/{id}` | 刪除檔案，內容立即刪除 | — |
+| `POST /v1/batches` | 1.6.6：用部署多出來的空位執行批次檔案裡的請求：`input_file_id`、`endpoint`、`completion_window`，可加 `metadata`。見[批次](#batches) | — |
+| `GET /v1/batches` | 這把金鑰自己的批次，最新的在前：`limit`（1 到 100，預設 20）、`after`（看過的最後一個 id） | — |
+| `GET /v1/batches/{id}` | 單一批次：OpenAI 的批次物件（狀態、計數、用量、檔案 id） | — |
+| `POST /v1/batches/{id}/cancel` | 停止批次：不再開始新的請求，執行中的請求做完，之後變成 `cancelled` | — |
 
 `/v1` 底下的其他路徑都回 404 `unknown_endpoint`。
 
@@ -598,6 +607,123 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 | tokens | 推論引擎回應裡的 `prompt_tokens`，和嵌入一樣（零樣本：每組文字和標籤的 token）。金鑰的每分鐘 token 數照常適用 |
 | `busy_ms` | transformers 伺服器的副本處理這個請求花的時間（1.5.4） |
 
+### 批次檔案
+
+1.6.6（#192）：`/v1/files` 接收 OpenAI Batch API 的輸入檔案，做法和 OpenAI 相同：每一行是一個 JSON 請求，以 `purpose=batch` 上傳。由[批次](#batches)（`/v1/batches`）執行。
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="https://<server>:7860/v1", api_key="fyk_…")
+f = client.files.create(file=open("requests.jsonl", "rb"), purpose="batch")
+print(f.id, f.bytes, f.expires_at)
+```
+
+檔案的每一行是一個請求：
+
+```json
+{"custom_id": "q-1", "method": "POST", "url": "/v1/chat/completions", "body": {"model": "chat", "messages": [{"role": "user", "content": "Hello"}]}}
+```
+
+**上傳時檢查什麼。** 每一行一送到就檢查：必須是 JSON 物件；`custom_id` 是 1 到 512 個字元的字串，在檔案裡只能用一次；`method` 是 `POST`；`url` 是 `/v1/chat/completions`、`/v1/completions` 或 `/v1/embeddings`；`body` 是物件。空白行會略過。遇到第一個問題就回應 400，附上錯誤代碼，並在 `error.line` 寫出行號（從 1 起算，空白行也算），而且什麼都不會留下。模型和請求內容的其他部分，要等用這個檔案建立批次時才檢查。
+
+| 限制 | 值 |
+|---|---|
+| 單一檔案 | 200 MiB（413 `file_too_large`），最多 50,000 行請求（413 `too_many_lines`） |
+| 單一行 | `GATEWAY_MAX_BODY_MB`，也就是一個請求的上限（400 `line_too_large`） |
+| 整台伺服器所有批次檔案加起來 | `storage_gb`，預設 20 GiB（413 `storage_full`）：計入尚未刪除的輸入、輸出和錯誤檔案 |
+| 檔案保留多久 | `retention_days`，預設 7 天（管理員可設 1 到 30 天）。用戶端的 `expires_after`（`{"anchor": "created_at", "seconds": 3600 到 2592000}`）比較短時，以它為準 |
+
+`expires_at` 在檔案建立時就決定了：之後改了保留天數，只會套用到新的檔案。到期的檔案立即回應 404，內容在一小時內刪除。用 `DELETE /v1/files/{id}` 刪除的檔案，內容會立即刪除。
+
+**誰看得到檔案。** 只有上傳它的那把 API 金鑰：用別把金鑰查詢會回應 404 `file_not_found`，和從來不存在的 id 一樣。被撤銷的金鑰上傳的檔案會留到到期，期間沒有人讀得到。檔案物件是OpenAI 的格式（`id` 為 `file-…`、`object`、`bytes`、`created_at`、`expires_at`、`filename`、`purpose`、`status` 為 `processed`），所以 OpenAI 的 SDK 不用改就能用，包括 `files.wait_for_processing()`。上傳、列出、讀取和刪除都不是對模型的請求：不會在[請求紀錄](#the-request-log)留下任何一列，只有被拒絕的會留下（那一列記下端點 `files` 和錯誤代碼，絕不記檔案內容）。
+
+**存放方式。** 批次檔案就是提示和回答的內容，也是 Forgeyard 第一次把這類內容存在磁碟上：放在 `data/batches/`（伺服器映像檔裡是 `/data/batches/`），檔案權限 0600，資料夾權限 0700，只有執行伺服器的帳號讀得到。檔案**沒有加密**：如果提示內容存在磁碟上也必須受到保護，請把資料目錄放在加密的磁碟上（LUKS、雲端的加密磁碟區），也別忘了資料目錄的備份同樣包含這些檔案。這些內容從不寫進資料庫。
+
+**設定**（管理員）：`GET /api/batches/settings` 回應 `retention_days`、`storage_gb`、`max_window_days`（批次能要求的最長完成期限，見[批次](#batches)）、`run_window`（批次請求可以開始的時段，見[批次](#batches)）和 `used_bytes`；用 `PUT /api/batches/settings` 送這四個欄位中的任一個就能變更（每次變更都會記錄在稽核紀錄裡，動作是 `batch.settings_changed`，附上變更前後的值）。批次檔案用到 `storage_gb` 的 80 % 時，設定健康檢查會提出警告（`batch-storage-high`），用滿 100 % 時回報錯誤（`batch-storage-full`）。
+
+```bash
+curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Content-Type: application/json' \
+  -H 'X-Forgeyard: 1' -d '{"retention_days": 3, "storage_gb": 50}'
+```
+
+### 批次
+
+1.6.6（#192）：`/v1/batches` 依照 OpenAI Batch API 的做法，執行[批次檔案](#batch-files)裡的請求，只用部署多出來的空位。結果寫在輸出檔案裡；你定期查詢批次，直到它結束。
+
+```python
+import json, time
+from openai import OpenAI
+
+client = OpenAI(base_url="https://<server>:7860/v1", api_key="fyk_…")
+f = client.files.create(file=open("requests.jsonl", "rb"), purpose="batch")
+b = client.batches.create(input_file_id=f.id, endpoint="/v1/chat/completions", completion_window="24h")
+while (b := client.batches.retrieve(b.id)).status not in ("completed", "failed", "expired", "cancelled"):
+    time.sleep(30)
+for line in client.files.content(b.output_file_id).text.splitlines():
+    r = json.loads(line)
+    print(r["custom_id"], r["response"]["status_code"])
+```
+
+**建立批次。** `endpoint` 是 `/v1/chat/completions`、`/v1/completions` 或 `/v1/embeddings`；`input_file_id` 必須是這把金鑰以 `purpose=batch` 上傳的檔案（否則回應 404 `file_not_found`，和 `/v1/files` 一樣）；`completion_window` 是 `"24h"`，或更長的 `<n>h`、`<n>d`，最長到管理員設定的 `max_window_days`（預設 7 天，可設 1 到 30）；`metadata` 最多 16 組字串（鍵最多 64 個字元，值最多 512 個）。`output_expires_after`（`{"anchor": "created_at", "seconds": 3600 到 2592000}`）設定批次的輸出和錯誤檔案從產生起保留多久，上限仍是伺服器的 `retention_days`（和上傳檔案的 `expires_after` 一樣）；沒有指定時保留 `retention_days`。一把金鑰最多有 **10 個還沒結束的批次**（429 `too_many_active_batches`）。回應是這個批次，狀態為 `validating`。
+
+**驗證**會讀每一行：`url` 必須是批次的端點；每一行的 `model` 都相同；這個模型必須是金鑰能在這個端點呼叫、而且由本伺服器的部署提供的模型（只有雲端供應商提供的模型會以 `no_local_target` 失敗）；不能有任何一行要求 `stream: true`；內容只能是文字（聊天裡不能有圖片、音訊或檔案，嵌入只能是字串或 token id：推論引擎絕不會拿到要它自己下載的網址）。有問題的批次會變成 `failed`，前 100 個問題列在 `errors`（`code`、`message`、`param`、`line`）；沒有問題就變成 `in_progress`。
+
+**狀態。** `validating` → `in_progress` → `finalizing` → `completed`。`failed`：驗證發現問題。`expired`：期限先到了；執行中的請求會做完並保留，其餘的列在錯誤檔案，代碼 `batch_expired`。`cancelling` → `cancelled`：呼叫 `POST /v1/batches/{id}/cancel` 之後；不再開始新的請求，執行中的做完並保留，其餘的代碼是 `batch_cancelled`。取消已經結束的批次會回應 409 `batch_not_cancellable`。API 金鑰被撤銷、過期，或擁有者被停用時，伺服器會在幾秒內取消它的批次：剩下的請求列上金鑰的錯誤代碼（`revoked_api_key` 等），`errors` 會說明原因。
+
+**結果。** 輸出檔案裡，每個得到推論引擎回應的請求佔一行，不論狀態碼是多少：
+
+```json
+{"id": "batch_req_…", "custom_id": "q-1", "response": {"status_code": 200, "request_id": "01J…", "body": {…}}, "error": null}
+```
+
+錯誤檔案列出沒有得到回應的請求：`error` 裡是 Forgeyard 自己的代碼（`upstream_error`、`upstream_timeout`、`replica_refused_key`、`batch_expired`、`batch_cancelled`，執行途中模型被移除時是 `model_not_found` 等），`response` 為 `null`。各行依完成的順序排列，不是輸入的順序：請用 `custom_id` 對應。兩個檔案的用途都是 `batch_output`，屬於這個批次的金鑰，計入 `storage_gb`，在批次結束 `retention_days` 天後到期；批次回報結束之前，檔案 id 就已經填好。`request_counts.completed` 計算狀態碼為 2xx 的回應，`failed` 計算其他回應以及錯誤檔案裡執行過的請求；從沒執行過的請求兩邊都不算。`usage` 是推論引擎回報的 token 加總。
+
+**和即時請求共用部署。** 批次只用多出來的空位。每個副本會保留它*同時處理的請求數*（`concurrency`）的四分之一（至少 1）給即時請求：只有在這個副本上執行中的即時和批次請求少於 `concurrency` 減去保留數時，才會開始一個批次請求。
+
+| `concurrency` | 每個副本最多同時執行的批次請求 |
+|---|---|
+| 1（影像推論引擎、沒有設定這個值的部署） | 0：批次不會在這裡執行 |
+| 2（llama.cpp 的預設值） | 1 |
+| 4（vLLM 的預設值） | 3 |
+| 32（vLLM pooling，嵌入） | 24 |
+
+另外，只有在這一層沒有即時請求排隊等空位（或等模型喚醒）時，才會開始批次請求。批次請求絕不會送到雲端供應商，也不會送到登記成供應商的自有伺服器：只會送到路由裡的部署，哪一層都可以。批次請求不計入自動擴展的負載，但算是使用，所以部署不會在執行批次時進入休眠。
+
+**讓路給即時請求。** 只要有即時請求在某一層必須等待（在閘道排隊等空位，或送到空位全滿的副本、在推論引擎自己的佇列裡等），這一層各部署的**批次份額**就減半：原本有 3 個批次空位的部署，最多只跑 1 個批次請求。即時請求持續等待時，最快每 10 秒再減半一次；每過 10 秒沒有即時請求等待，就還回一個空位，直到恢復完整的份額。執行中的請求不會被中斷：份額只限制新開始的請求。
+
+**`batch_max_inflight`**（部署參數，0 到 1,024；變更不會重新啟動任何東西）限制整個部署同時執行的批次請求數，上限仍是保留數留下的空位；設成 0 就不在這個部署執行批次。沒有設定時，就用保留數留下的份額。和部署的其他參數一起設定，例如對 `PATCH /api/deployments/{id}` 送 `{"params": {"batch_max_inflight": 2}}`；送 `null` 就移除。
+
+**輪流使用。** 各把 API 金鑰輪流使用多出來的空位，一次一個請求，所以一把金鑰的 50,000 行不會擋住另一把金鑰的 100 行。同一把金鑰的批次，先建立的先執行（擴充套件的 `batch_order` 可以改變這個順序）。
+
+**休眠中的部署。** 批次有請求要開始、但模型沒有執行中的副本時，會像即時請求一樣喚醒休眠中的部署（部署的事件會寫「Woken by batch batch_…」）。批次在第一行開始時喚醒**一次**；設了[執行時段](#batches)的話，**每次時段開始時會再喚醒一次**：部署在時段關閉期間（超過它的 `idle_minutes`）進入休眠，時段一開始就會被喚醒，批次不必一直等到過期。同一個時段內只喚醒一次；之後部署照一般的休眠規則運作。上一次喚醒的時間只記在記憶體裡，所以伺服器重新啟動後，批次在目前的時段內可能會再喚醒一次。批次絕不會啟動被停止的部署。
+
+**執行時段。** 管理員可以讓批次請求只在每天的某個時段開始，套用到整台伺服器：
+
+```bash
+curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Content-Type: application/json' \
+  -H 'X-Forgeyard: 1' -d '{"run_window": {"start": "20:00", "end": "08:00", "tz": "Asia/Taipei"}}'
+```
+
+`start` 包含在時段內，`end` 不包含；`end` 早於 `start` 時，時段會跨過午夜。時間依 `tz`（IANA 時區名稱，沒有填就是 UTC）的時鐘計算，和伺服器本身的時區設定無關，所以伺服器的容器用 UTC 執行時，時段也不會跑掉。送 `{"run_window": null}` 就移除時段（預設：任何時間都可以開始批次請求）。時段以外不會開始新的請求，執行中的會做完。批次的 `completion_window` 在時段以外照樣計算：來不及做完的批次照常過期，保留已經完成的部分。
+
+**進度。** 伺服器會記下每個執行中批次的速度（最近 5 分鐘每分鐘完成幾行），以及照這個速度做完剩下各行的預估時間，給主控台的批次頁面使用。OpenAI 的批次物件沒有這個欄位，所以 `/v1/batches` 不會顯示：物件和 OpenAI 的完全一樣。
+
+**透過 API 使用批次頁面**（1.6.6）。主控台的**批次**頁面讀取下面這些 API，和其他主控台 API 一樣用登入的 cookie。誰看得到哪些批次和[請求紀錄](#the-request-log-through-the-api)相同：自己的（自己的個人金鑰送出的批次）；管理員加上 `everyone=true` 看所有人的；管理員和團隊的管理者加上 `team=<name>` 看該團隊的（團隊金鑰送出的批次；成員得到 403 `not_team_manager`，其他人得到 404 `team_not_found`）。
+
+| 呼叫 | 作用 |
+|---|---|
+| `GET /api/batches` | 由新到舊列出批次：每一筆是 OpenAI 的批次物件，再加上 `key`（`id`、`name`、`prefix`）、`user`、`team`、`progress`（`lines_per_minute`、`estimated_end_at`；只有正在這台伺服器上執行時才有，否則為 `null`）和 `mine`。`limit`（預設 50，最多 200）和 `before`（最後一列的 `row_id`；回應裡的 `next_before` 就是下一頁要帶的值） |
+| `GET /api/batches/{id}` | 你可以查看的某一個批次（自己的、你管理的團隊的、管理員看所有人的），附上 `output_file` 和 `error_file`（`id`、`bytes`、`lines`、`expires_at`、`kept`）；否則回 404 `batch_not_found`，不論是不存在還是別人的 |
+| `POST /api/batches/{id}/cancel` | 同樣範圍的批次：不再開始新的一行，正在執行的會做完，接著變成 `cancelled`；已經結束的回 409 `batch_not_cancellable`。會記在稽核紀錄（`batch.cancelled`） |
+| `GET /api/batches/{id}/output`、`GET /api/batches/{id}/errors` | 結果檔案（JSONL）。**只有建立批次的個人金鑰的擁有者可以下載**：檔案裡有提示詞和回答，所以看得到這個批次的管理員或團隊管理者會得到 403 `not_batch_owner`。團隊金鑰的結果請用那把金鑰讀取（`GET /v1/files/{id}/content`）。404 `batch_file_not_found`：還沒產生，或已經不再保留 |
+
+請求紀錄可以用 `batch=<批次 id>` 列出某個批次的各行，用量的圖表也可以依來源拆分（`GET /api/usage/series?split=source`：`api`、`batch` 和 `console`）。
+
+**用量與限制。** 每個執行過的請求都會記在用量和[請求紀錄](#the-request-log)裡，來源為 `batch`（附上金鑰、金鑰所屬的團隊和 `batch_id`；那一列的 `request_id` 就是輸出那一行的 `response.request_id`），也計入 `/metrics`（`source="batch"`）。批次請求不計入金鑰每分鐘的請求數和 token 數，但計入用量和團隊的 token 配額：配額拒絕這把金鑰時，批次會暫停（請求不算失敗），每 30 秒再試一次，直到配額允許或期限到為止。預算不適用：批次請求絕不會送到雲端供應商。
+
+**重新啟動。** 批次的狀態和它的輸出、錯誤檔案都在磁碟上，每個請求做完就寫入一行。重新啟動後，原本執行中的批次會繼續：寫到一半被中斷的那一行會捨棄，伺服器停止時正在執行的請求會重新執行。**每個請求至少執行一次**：停止時正在執行的請求可能執行了兩次，但它在輸出檔案只會有一行。
+
 ### 標頭
 
 | 標頭 | 方向 | 值 |
@@ -672,6 +798,20 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 | 4xx/5xx | `engine_error` | 圖片與影片：推論引擎拒絕了請求或處理失敗；會轉送它的狀態碼和訊息 | 看訊息；記憶體不足的錯誤代表要用小一點的尺寸或少幾張圖片 |
 | 400 | `structured_output_not_supported` | 請求要求結構化輸出（JSON 的 `response_format`、`structured_outputs`、`guided_*`、`grammar`、`json_schema`、strict 工具），但提供這個模型的每個供應商都會拿掉或忽略它。訊息會列出它們和參數 | 拿掉這個參數，或改用接受它的目標（OpenAI 相容伺服器、本機部署） |
 | 400 | `cloud_only_model` | 只有雲端供應商提供這個模型，但請求帶了 `X-Forgeyard-Local-Only`，或路由設為 **僅本機** | 拿掉標頭，或改用本機模型 |
+| 400 | `unsupported_purpose` | 檔案（1.6.6）：`purpose` 不是 `batch` | 上傳 Batch API 的輸入檔案時用 `purpose=batch` |
+| 400 | `invalid_json_line` | 檔案（1.6.6）：某一行不是 JSON，或不是物件；`error.line` 寫出是哪一行 | 每行寫一個 JSON 物件 |
+| 400 | `invalid_custom_id` | 檔案（1.6.6）：某一行沒有 `custom_id`，或它不是 1 到 512 個字元的字串 | 每一行都給它自己的 `custom_id` |
+| 400 | `duplicate_custom_id` | 檔案（1.6.6）：這個 `custom_id` 在前面的行已經用過 | 讓檔案裡的每個 `custom_id` 都不重複 |
+| 400 | `invalid_method` | 檔案（1.6.6）：某一行的 `method` 不是 `POST` | 送 `"method": "POST"` |
+| 400 | `invalid_url` | 檔案（1.6.6）：某一行的 `url` 不是 `/v1/chat/completions`、`/v1/completions` 或 `/v1/embeddings` | 改用其中一個 |
+| 400 | `invalid_body` | 檔案（1.6.6）：某一行的 `body` 不是物件 | 把請求放在 `body` 裡 |
+| 400 | `line_too_large` | 檔案（1.6.6）：某一行超過 `GATEWAY_MAX_BODY_MB` | 縮短那個請求 |
+| 400 | `empty_file` | 檔案（1.6.6）：檔案裡沒有任何請求（空的，或只有空白行） | 放入請求 |
+| 400 | `invalid_expires_after` | 檔案（1.6.6）：`expires_after[anchor]` 不是 `created_at`，或 `expires_after[seconds]` 不在 3,600 到 2,592,000 之間。批次：`output_expires_after` 也一樣 | 修正，或不要送 |
+| 400 | `invalid_endpoint` | 批次（1.6.6）：`endpoint` 不是 `/v1/chat/completions`、`/v1/completions` 或 `/v1/embeddings` | 改用其中之一 |
+| 400 | `invalid_completion_window` | 批次（1.6.6）：`completion_window` 不是 `24h`，也不是不超過 `max_window_days` 的更長 `<n>h` / `<n>d` | 用 `24h`，或伺服器允許的期限 |
+| 400 | `invalid_metadata` | 批次（1.6.6）：`metadata` 不是最多 16 組字串（鍵最多 64 個字元，值最多 512 個） | 送少一點或短一點的標籤 |
+| 400 | `invalid_input_file` | 批次（1.6.6）：`input_file_id` 是某個批次的輸出或錯誤檔案 | 用 `purpose=batch` 上傳請求 |
 | 401 | `missing_api_key` | 沒有 `Authorization: Bearer` 標頭 | 送出金鑰 |
 | 401 | `invalid_api_key` | 不是 Forgeyard 金鑰，或沒有這把金鑰 | 檢查金鑰 |
 | 401 | `revoked_api_key` | 金鑰已被撤銷 | 建立新金鑰 |
@@ -684,17 +824,25 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 | 404 | `unknown_endpoint` | 閘道沒有這個路徑 | 使用上面列出的端點 |
 | 404 | `endpoint_not_supported` | `/v1/images/variations`、`/v1/videos/sync` 或 `/v1/videos/{id}/remix`：不提供 | 改用 `/v1/images/edits`（附上 `n` 和提示），或 `/v1/videos` 的工作 |
 | 404 | `video_not_found` | 影片：這把金鑰沒有這段影片（別的金鑰的 id 也一樣回應） | 查看 `GET /v1/videos` |
+| 404 | `file_not_found` | 檔案（1.6.6）：這把金鑰沒有這個檔案：屬於別的金鑰、已刪除或已到期（回應都一樣） | 查看 `GET /v1/files` |
+| 404 | `batch_not_found` | 批次（1.6.6）：這把金鑰沒有這個批次（別的金鑰的 id 回應也一樣） | 查看 `GET /v1/batches` |
+| 409 | `batch_not_cancellable` | 批次（1.6.6）：取消正在收尾或已經結束的批次 | 不用做什麼：直接讀它的結果 |
 | 409 | `video_not_ready` | 影片：取還在 `queued` 或 `in_progress` 的工作的內容 | 輪詢到 `completed` |
 | 409 | `video_failed` | 影片：取失敗工作的內容 | 看工作的 `error`，重新要求 |
 | 410 | `video_expired` | 影片：結果超過部署的 *Keep results*，已被刪除 | 重新要求 |
 | 410 | `video_lost` | 影片：製作它的副本重新啟動或被停止，它的檔案也跟著不見了 | 重新要求 |
 | 413 | `request_too_large` | 請求內容（媒體網址下載並內嵌後）大於模型的 *Largest request* 或 `GATEWAY_MAX_BODY_MB` | 送少一點或縮小圖片，或調高參數或設定 |
 | 413 | `media_too_large` | 媒體網址的檔案大於 `MEDIA_FETCH_MAX_MB` | 送小一點的檔案，或調高設定 |
+| 413 | `file_too_large` | 檔案（1.6.6）：檔案超過 200 MiB，或請求內容超過這個大小加上 multipart 的框架 | 把檔案拆小 |
+| 413 | `too_many_lines` | 檔案（1.6.6）：請求超過 50,000 行 | 把檔案拆小 |
+| 413 | `storage_full` | 檔案（1.6.6）：伺服器的批次檔案已經用滿為它們保留的儲存空間（`storage_gb`） | 刪掉不再需要的檔案，或請管理員調高 |
 | 421 | `host_not_allowed` | 伺服器不回應網址裡的主機名稱 | 使用它的位址，或把名稱加進 `ALLOWED_HOSTS` |
 | 429 | `rate_limit_exceeded` | 超過金鑰每分鐘的請求數或 token 數 | 等待 `Retry-After` 秒 |
 | 429 | `provider_rate_limited` | 每個能提供服務的雲端目標都達到速率限制 | 有 `Retry-After` 就等待那麼多秒 |
 | 429 | `queue_full` | 圖片：每個副本都在忙，部署的佇列也滿了。影片：部署已經有 *Jobs at once* 個工作 | 等待 `Retry-After` 秒 |
+| 429 | `too_many_active_batches` | 批次（1.6.6）：這把金鑰已經有 10 個還沒結束的批次 | 等其中一個結束，或取消一個 |
 | 429 | `too_many_jobs` | 影片：這把金鑰（或這個人）在部署上已經有 *Jobs per key* 段影片在等待或製作中 | 等待 `Retry-After` 秒，或刪掉一段 |
+| 500 | `file_content_missing` | 檔案（1.6.6）：檔案的紀錄還在，但內容不在磁碟上（有人手動改過資料目錄）；伺服器會記下這件事 | 請管理員檢查 `data/batches/` |
 | 502 | `upstream_unreachable` | 連不上任何副本，或每個副本的推論引擎都沒有在執行 | 通常是 agent 或推論引擎重新啟動了，會自己恢復。檢查部署 |
 | 502 | `upstream_error` | 請求送出之後，或回應傳送到一半時，和副本的連線斷了。不會送到另一個副本，以免跑兩次 | 安全的話再重試 |
 | 502 | `replica_refused_key` | 副本拒絕了閘道的內部金鑰 | 停止再啟動部署 |
@@ -734,7 +882,7 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 
 | 指標 | 類型 | 標籤 | 是什麼 |
 |---|---|---|---|
-| `forgeyard_gateway_requests_total` | counter | `endpoint`、`model`、`status`、`source`、`target` | 已結束的請求。`endpoint`：`chat/completions`、`embeddings`、`audio/speech`、`videos`、`x`（直通）… `status`：HTTP 狀態碼（499：用戶端離開了）。`source`：`api`（API 金鑰）或 `console`（試用區）。`target`：`local` 或 `provider` |
+| `forgeyard_gateway_requests_total` | counter | `endpoint`、`model`、`status`、`source`、`target` | 已結束的請求。`endpoint`：`chat/completions`、`embeddings`、`audio/speech`、`videos`、`x`（直通）… `status`：HTTP 狀態碼（499：用戶端離開了）。`source`：`api`（API 金鑰）、`console`（試用區）或（1.6.6）`batch`（批次裡的請求）。`target`：`local` 或 `provider` |
 | `forgeyard_gateway_request_duration_seconds` | histogram | `endpoint`、`model` | 從請求到達到結束；影片工作是從建立到結束 |
 | `forgeyard_gateway_time_to_first_byte_seconds` | histogram | `endpoint`、`model` | 從請求到達，到收到副本或供應商回應的第一批位元組：串流是第一個區塊，其他是它的狀態列。只計有收到回應的請求 |
 | `forgeyard_gateway_tokens_total` | counter | `model`、`direction` | 推論引擎或供應商回報的 token：`in` 是提示，`out` 是產生的內容 |
@@ -748,6 +896,9 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 | `forgeyard_request_log_rows_total` | counter | | 1.6.3：寫進[請求紀錄](#the-request-log)的列數 |
 | `forgeyard_request_log_dropped_total` | counter | | 1.6.3：請求紀錄因為記憶體裡的佇列已滿而捨棄的請求數（這些請求都有回應，也都計入用量） |
 | `forgeyard_request_log_unkeyed_not_logged_total` | counter | | 1.6.3：在檢查金鑰前就被拒絕、超過每分鐘 60 列上限而沒有記錄成列的請求數 |
+| `forgeyard_batch_lines_total` | counter | `status` | 1.6.6：[批次](#batches)裡的請求：`completed`（2xx 回應）、`failed`（其他回應，或拿不到回應）、`expired` 和 `cancelled`（從沒執行） |
+| `forgeyard_batches` | gauge | `status` | 1.6.6：各狀態的批次數（`validating`、`in_progress`、`finalizing`、`cancelling`、`completed`、`failed`、`expired`、`cancelled`） |
+| `forgeyard_batch_slots_in_flight` | gauge | `deployment` | 1.6.6：部署的副本上正在執行的批次請求數 |
 
 模型部署的副本就緒時（1.5.0）：
 
@@ -789,7 +940,7 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 | `id` | 這一列的編號。最新的列排在前面；編號絕不會重複使用 |
 | `at` | 回應結束的時間（影片工作：完成的時間） |
 | `request_id` | 回應的 `X-Request-Id`。完成的影片工作沒有回應帶著它，所以有自己的一個 |
-| `source` | `api`（API 金鑰）或 `console`（試用區） |
+| `source` | `api`（API 金鑰）、`console`（試用區）或（1.6.6）`batch`（[批次](#batches)裡的請求） |
 | `key`、`team`、`user` | API 金鑰（`id`、`name`、`prefix`；試用區沒有）、團隊金鑰所屬的團隊，以及金鑰的擁有者或登入的人。對象被刪除後，名稱會是 `null`。在檢查金鑰前就被拒絕的請求沒有金鑰、沒有團隊，使用者為 0 |
 | `endpoint`、`model` | `chat/completions`、`embeddings`、`videos`、`models` 等，以及請求指定的模型名稱。閘道還沒處理到那一步時兩者都是空的：閘道沒有的端點（不保留路徑），或是沒有讀取的請求內容 |
 | `deployment`、`machine`、`replica_id` | 在本機由哪裡處理 |
@@ -801,6 +952,7 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 | `bytes_in`、`bytes_out` | 請求內容和回應內容的大小 |
 | `cost_micros` | 網路外的供應商收取的費用，單位是百萬分之一美元（本機回應為 0） |
 | `ip` | 用戶端的位址，只有管理員開啟時才會記錄；只有管理員看得到 |
+| `batch_id` | 1.6.6：`batch` 列來自哪個批次（它的編號，不是 `batch_…` id）。只出現在 JSON 下載和匯出裡，而且只在批次的列上：其他列的欄位和以前一樣，所以舊列的匯出和檢查點讀起來不會變 |
 
 每 5 秒寫入一次，在用量之後寫入。在那之前列會先放在記憶體裡，最多 200,000 列：資料庫跟不上或無法寫入時，最舊的列會被捨棄並計數（下方的 `not_logged`、指標 `forgeyard_request_log_dropped_total`、設定健康檢查的警告 `request-log-dropped`）。請求絕不會因為請求紀錄而延遲或被拒絕。用量、預算和配額都不依賴它：它們計入每一個請求。
 
@@ -819,6 +971,7 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 | `team=<name>` | 某個團隊的列（團隊金鑰的請求），給管理員和該團隊的管理者（成員得到 403 `not_team_manager`，其他人得到 404 `team_not_found`） |
 | `since`、`until` | 在 `since` 當時或之後、`until` 之前結束的列（ISO 8601 時間） |
 | `key` | API 金鑰的 id，或 `none`：在檢查金鑰前就被拒絕的請求（管理員，搭配 `everyone=true`） |
+| `batch` | 1.6.6：批次的 id（`batch_…`）：它各行的紀錄（批次請求的每一列都會寫出它的 `batch_id`） |
 | `user` | 某個人的使用者名稱 |
 | `model`、`deployment`、`machine`、`status`、`error_code` | 模型名稱、部署的 id、機器的 id、HTTP 狀態碼、錯誤代碼 |
 | `errors=true` | 只列出狀態碼 400 以上的回應 |
@@ -860,7 +1013,7 @@ rm fy.cookies
 
 ### 回 410 的位址
 
-下面這些位址從 1.5.3 起都回 **410 Gone**（1.6.5 也是），讓還在呼叫它們的腳本或程式知道原因。之後的某個 1.6.x 版會改回一般的 404，屆時的版本說明會寫出來。
+下面這些位址從 1.5.3 起都回 **410 Gone**（1.6.6 也是），讓還在呼叫它們的腳本或程式知道原因。之後的某個 1.6.x 版會改回一般的 404，屆時的版本說明會寫出來。
 
 | 位址 | 原本是 |
 |---|---|
@@ -1353,7 +1506,7 @@ agent 遇到 401、403 和 404 會停止（並顯示伺服器的說明），遇�
 事件種類（預設值請見[警示](notifications.md#alerts)）：`machine.offline`、`machine.gpu_lost`、`machine.gpus_changed`、
 `machine.agent_outdated`、`gpu.temperature`、`deployment.failing`、`deployment.cannot_place`、`deployment.slow_wake`、
 `cache.full`、`budget.80`、`budget.100`、`provider.errors`、`gateway.error_rate`、`setup.error`、`setup.warning`、
-`notify.channel_failing`。警示的鍵是 `<kind>@<scope>`；設定健康檢查結果的 scope 是該結果自己的鍵（`<id>@<scope>`）。
+`notify.channel_failing`、`batch.expired`（1.6.6）。警示的鍵是 `<kind>@<scope>`；設定健康檢查結果的 scope 是該結果自己的鍵（`<id>@<scope>`）。
 
 Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒數）與 `X-Forgeyard-Signature`（`sha256=` 加上以簽章密鑰
 對 `<timestamp>.<body>` 計算的 HMAC-SHA256 十六進位值）：請見[驗證 Webhook 的簽章](notifications.md#check-a-webhooks-signature)。
@@ -1422,6 +1575,8 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 | `keys-idle-never-expire` | 提示 | 永不過期的金鑰已經 90 天沒有使用 |
 | `request-log-dropped` | 警告 | 1.6.3：伺服器啟動以來，[請求紀錄](#the-request-log)在記憶體裡的佇列滿過而捨棄了一些列（這些請求都有回應，也都計入用量）：資料庫跟不上，或無法寫入 |
 | `request-log-large` | 提示 | 1.6.3：在 SQLite 上，請求紀錄大約有 5 GiB 以上（依列數估計）：請改用 PostgreSQL，或縮短保留天數 |
+| `batch-storage-high` | 警告 | 1.6.6：批次檔案用掉為它們保留的儲存空間（`storage_gb`，見[批次檔案](#batch-files)）的 80 % 以上 |
+| `batch-storage-full` | 錯誤 | 1.6.6：批次檔案用滿了這個儲存空間：在刪除檔案、檔案到期或調高空間之前，上傳到 `/v1/files` 都會回應 413 `storage_full` |
 | `notify-channel-failing` | 警告 | 1.6.4：某個通知管道的警示訊息已經失敗一小時以上，之後也沒有成功送出過（webhook 被撤銷、密碼改了、LINE 的月額度用完）；這則警示也會送到其他通知管道。請到[通知](notifications.md)修正設定，再傳一則測試訊息 |
 | `notify-off` | 資訊 | 1.6.4：伺服器以 `FORGEYARD_NOTIFY=off` 啟動，不會送出任何警示、測試訊息或心跳偵測。伺服器資料的複本這樣設定沒錯；在大家實際使用的伺服器上，請拿掉這項設定再重新啟動（見[伺服器的複本](notifications.md#copies-of-a-server)） |
 
@@ -1666,7 +1821,7 @@ Variant 的欄位：`name`、`when`（`vendor`：`nvidia`、`amd` 或 `cpu`；`a
 | `docker.io/tonyhuang1101/forgeyard` | 伺服器（`Dockerfile.server`） | linux/amd64、linux/arm64 |
 | `docker.io/tonyhuang1101/forgeyard-agent` | agent（`Dockerfile.agent`） | linux/amd64、linux/arm64（AMD 顯示卡只支援 amd64） |
 
-- **tag**：`1.6.5`（就是那個版本）、`1.6`（它最新的修補版本）、`latest`（最新的正式版本）。預發布版本只會有它自己的版本號。每個映像檔都帶有 OCI 標籤（原始碼、授權、版本、revision）、建置來源證明（provenance）和 SBOM。
+- **tag**：`1.6.6`（就是那個版本）、`1.6`（它最新的修補版本）、`latest`（最新的正式版本）。預發布版本只會有它自己的版本號。每個映像檔都帶有 OCI 標籤（原始碼、授權、版本、revision）、建置來源證明（provenance）和 SBOM。
 - **伺服器映像檔**以帳號 `forgeyard`（uid 10001）執行 `python main.py`，設定 `DATA_DIR=/data`（一個 volume）、`HOST=0.0.0.0` 和 `PORT=7860`（對外公開），並有針對 `/api/health` 的健康檢查。見[用 Docker 執行伺服器](how-to.md#run-the-server-in-docker)。
 - **agent 映像檔**在 `tini` 底下執行 `forgeyard agent`，身分是 root（它要操作主機的 Docker），設定 `FORGEYARD_LIMITS=rlimit`、執行行程的帳號 `forgeyard-run`（uid 990），以及掛載在 `/var/lib/forgeyard-agent` 的 volume。見[用 Docker 執行 agent](how-to.md#run-the-agent-in-docker)。
 - **伺服器指定哪個 agent 映像檔**：[`AGENT_IMAGE`](#machines)，否則就是伺服器版本的已發布映像檔。還沒有任何發布（`forgeyard/install/images.py` 裡的 namespace 是空的）而且沒有設定 `AGENT_IMAGE` 時，會指定本機建置的 `forgeyard-agent:<version>`，**加入機器** 會說明怎麼建置。
@@ -1683,6 +1838,7 @@ Variant 的欄位：`name`、`when`（`vendor`：`nvidia`、`amd` 或 `cpu`；`a
 | `data/tls/ca.crt`, `ca.key` | Forgeyard 的憑證授權單位（金鑰為 0600） |
 | `data/tls/server.crt`, `server.key` | 伺服器憑證，會自動更新 |
 | `data/secrets.json` | 一次性的設定權杖，設定完成前會一直存在 |
+| `data/batches/` | 1.6.6：Batch API 的檔案（資料夾 0700，每個檔案 0600）：提示和回答的內容，沒有加密，到期就刪除（見[批次檔案](#batch-files)） |
 
 在用單行安裝裝好的機器上：
 

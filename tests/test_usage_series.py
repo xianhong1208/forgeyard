@@ -136,7 +136,7 @@ def test_fy_use_009_people_see_their_own_series_admins_everyones(gw):  # noqa: F
     own = gw.owner.get("/api/usage/series?split=key&metric=tokens").json()
     assert own["everyone"] is False and [s["name"].split(" (")[0] for s in own["series"]] == ["laptop"]
     assert own["series"][0]["total"] == 30 and own["totals"]["requests"] == 1
-    for bad, code in (("step=hour", "bad_step"), ("split=source", "bad_split"), ("metric=latency", "bad_metric"),
+    for bad, code in (("step=hour", "bad_step"), ("split=machine", "bad_split"), ("metric=latency", "bad_metric"),
                       ("step=day&periods=367", "too_many_periods"), ("step=week&periods=105", "too_many_periods"),
                       ("step=month&periods=37", "too_many_periods"), ("periods=0", None)):
         r = gw.owner.get(f"/api/usage/series?{bad}")

@@ -145,7 +145,7 @@ describe("Usage in Traditional Chinese", () => {
     expect(chart.getAttribute("aria-roledescription")).toBe("折線圖");
     expect(screen.getByRole("heading", { name: "隨時間變化" })).toBeTruthy();
     expect(within(screen.getByRole("group", { name: "圖表檢視" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["每日", "每週", "每月"]);
-    expect([...(screen.getByLabelText("拆分依據") as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(["總計", "金鑰", "模型", "供應商"]);
+    expect([...(screen.getByLabelText("拆分依據") as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(["總計", "金鑰", "模型", "供應商", "來源"]);
     expect((screen.getByLabelText("顯示") as HTMLSelectElement).selectedOptions[0].textContent).toBe("請求");
     const legend = screen.getByRole("list", { name: "每天的請求，依金鑰：各條線及其總計" });
     expect(within(legend).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["laptop (fyk_ab…)10", "主控台試用區2", "其他（2）2"]);

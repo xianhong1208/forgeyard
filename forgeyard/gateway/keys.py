@@ -196,6 +196,24 @@ def authenticate(db: DbSession, authorization: Optional[str], *, now: Optional[d
     key = db.scalar(select(ApiKey).where(ApiKey.hash == digest))
     if key is None or not hmac.compare_digest(key.hash, digest):
         raise GatewayError(401, "invalid_api_key", "This is not a valid Forgeyard API key.")
+    caller = _caller_of(db, key, now)
+    last = as_utc(key.last_used_at)
+    if last is None or now - last >= LAST_USED_EVERY:
+        key.last_used_at = now
+    return caller
+
+
+def caller_of_key(db: DbSession, key_id: int, *, now: Optional[datetime] = None) -> KeyCaller:
+    """1.6.6 (#192): who a batch's lines are for, read again from its key as a request's key is: GatewayError(401) once
+    the key was revoked, expired, deleted or its person disabled; its allowlist, team and cloud setting as they are now.
+    Writes nothing."""
+    key = db.get(ApiKey, key_id)
+    if key is None:
+        raise GatewayError(401, "revoked_api_key", "This API key was deleted.")
+    return _caller_of(db, key, now or utcnow())
+
+
+def _caller_of(db: DbSession, key: ApiKey, now: datetime) -> KeyCaller:
     if key.revoked_at is not None:
         raise GatewayError(401, "revoked_api_key", "This API key was revoked.")
     expires = as_utc(key.expires_at)
@@ -208,9 +226,6 @@ def authenticate(db: DbSession, authorization: Optional[str], *, now: Optional[d
     user: Optional[User] = key.user if team is None else None
     if team is None and (user is None or user.status != "active"):
         raise GatewayError(401, "account_disabled", "The account this API key belongs to is not active.")
-    last = as_utc(key.last_used_at)
-    if last is None or now - last >= LAST_USED_EVERY:
-        key.last_used_at = now
     limits = get_limits(db)
     return KeyCaller(source="api", user_id=user.id if user else 0, username=user.username if user else "",
                      key_id=key.id, key_name=key.name,

@@ -55,6 +55,7 @@ class Line:
         self.key = key
         self._lock = threading.Lock()
         self.waiting: deque[Waiter] = deque()
+        self.waits = 0     # 1.6.6 (#192): live requests that had to wait for this tier, ever (batches back off)
 
     def __len__(self) -> int:
         return len(self.waiting)
@@ -66,7 +67,13 @@ class Line:
                 return None
             w = Waiter()
             self.waiting.append(w)
+            self.waits += 1
             return w
+
+    def queued(self) -> None:
+        """1.6.6 (#192): a live request was sent to a replica with no free slot: it waits in the engine's own queue."""
+        with self._lock:
+            self.waits += 1
 
     def may_try(self, w: Optional[Waiter]) -> bool:
         """May this request take a free slot now: one not in line only when nobody waits, one in line
@@ -75,6 +82,12 @@ class Line:
             if w is None:
                 return not self.waiting
             return bool(self.waiting) and self.waiting[0] is w
+
+    def if_empty(self, take) -> bool:
+        """1.6.6 (#192): `take()` (a batch line taking a slot) only while nobody waits in this line, under its lock, so a
+        live request that joins the line is never passed by a batch line that looked first. Its answer, or False."""
+        with self._lock:
+            return False if self.waiting else bool(take())
 
     def leave(self, w: Optional[Waiter]) -> None:
         """Out of the line (served, given up, or gone); the next one is woken if it is now first."""

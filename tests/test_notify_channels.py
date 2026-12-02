@@ -744,7 +744,8 @@ def test_fy_ntf_023_the_migration_adds_and_drops_three_tables(owner):
     with get_engine().begin() as conn:
         cfg.attributes["connection"] = conn
         command.downgrade(cfg, "0025_request_log")
-    assert tables() == before - {"notify_channels", "notify_alerts", "notify_deliveries"}
+    # The batch tables (0027, 1.6.6) come with a later migration.
+    assert tables() == before - {"notify_channels", "notify_alerts", "notify_deliveries", "batch_files", "batches"}
     with get_engine().connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM server_settings WHERE key LIKE 'notify.%'")).scalar() == 0
     upgrade()

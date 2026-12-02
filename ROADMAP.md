@@ -622,6 +622,20 @@ the enterprise edition.
 
 The same security fixes are in **1.4.6** for the 1.4 long-term support line. No migration; the agents need no update.
 
+## Shipped: 1.6.6 (2026-12-03), batches
+
+1. ✅ **Batch files** (#360): `/v1/files` with purpose `batch`, OpenAI's line format and limits, kept 7 days by default.
+2. ✅ **Batches** (#361, #362): `/v1/batches` in OpenAI's shapes; lines run on local deployments only, on spare slots
+   with a reserve kept for live requests, and run again after a server restart.
+3. ✅ **Scheduling** (#364): batches back off while live requests wait, keys take turns, an asleep deployment wakes
+   once, an optional run window, and a per-deployment cap.
+4. ✅ **The Batches page** (#365): progress, cancel, downloads for the batch's owner, Usage split by source, and the
+   `batch.expired` alert.
+5. ✅ **Acceptance** (#371): the release regression runs batches on a real replica.
+
+Also: a ROCm engine in a container now sees its AMD card (#366); vLLM's ROCm image is checked on a Ryzen AI MAX+ 395.
+One migration (`0027_batches`); agents on machines with AMD cards need an update.
+
 ## Community and enterprise editions
 
 Forgeyard is open source under the Apache License 2.0, and this repository is its **community edition**.
@@ -654,7 +668,6 @@ the rest one release at a time.
 
 | Version | What you get |
 |---|---|
-| **1.6.6: Batch API** | An **OpenAI-compatible Batch API:** large jobs run at quiet times (#192). |
 | **1.6.7: an agent-ready gateway** | Tool calling and reasoning on the recommended models, `/v1/responses` and `/v1/messages`, a page that shows how to connect common tools, and a single-host install in about five minutes. |
 | **1.6.8: directory sync** *(enterprise edition)* | **SCIM provisioning**: the identity provider creates, updates and deactivates accounts, and a deactivated account's personal API keys stop working. Identity-provider **groups map to teams**. Sign-in through SSO only, and more than one identity provider. SAML when a customer needs it (#336). |
 | **1.7.0: PII masking** *(enterprise edition)* | Personal data is masked in requests that go to a cloud tier, by a built-in filter or your own DLP hook. An optional, encrypted audit of request content (#193). |

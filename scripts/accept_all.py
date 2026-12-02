@@ -41,6 +41,24 @@ Groups, in the order they run (`--only` and `--skip` take comma-separated names)
              id); the CSV and JSON-lines downloads agree field for field and are audited with their row counts; the
              retention shown; the log turned off for about 10 seconds (everyone's requests in that time have no row)
              and on again; its settings put back
+  teams      teams (1.6.1, scripts/accept_teams.py's checks): two teams with a manager, a member and another team's
+             manager; who adds people and makes team keys; a team-owned deployment (Qwen3-0.6B on vLLM on the GPU
+             machine, else the CPU model on the CPU machine) answers the team key, whose request log row and usage name
+             the team; GPU hours grow like a measured window times the card share and stop when it is stopped; the
+             manager changes, stops and starts it, a member and another team's manager get 403, the engine arguments
+             and the team are operators' (403 operators_only); with --cloud-provider one request to the provider counts
+             to the team's budget, which is then used up (402, X-Forgeyard-Budget-Exhausted: team, its 80% and 100%
+             alerts, the Budgets API); the Teams pages in a browser; the key works after its maker leaves the team and
+             is deleted, and stops when revoked; a team with a working key or a deployment is not deleted (409)
+  batch      the Batch API (1.6.6, scripts/accept_batch.py's checks) on Qwen3-0.6B on vLLM on the GPU machine (else the
+             CPU model): /v1/files with the official SDK and its refusals; a 20-line chat batch completes with the right
+             answers, request_counts that match its files, a request log row (source batch) per line, usage by source,
+             and lines not counted against the key's rpm of 1; batches naming an unknown or a second model fail with
+             their errors; live requests answered while a batch of long lines runs, whose lines in flight stay within
+             concurrency less the reserve (the live latency with and without it in the notes); that batch cancelled;
+             a closed run window runs no line, an open one does; another person's key gets 404, a team key's results
+             are read only with that key (the console says 403 not_batch_owner); output_expires_after within the
+             retention; an embeddings batch on the CPU machine when one can be placed; the Batches pages in a browser
   tts        text to speech (1.3, scripts/accept_tts.py's checks): Qwen3-TTS 0.6B on vLLM-Omni on the GPU
              machine and Chatterbox Turbo GGUF on llama.cpp on the CPU machine: the SDK's speech calls,
              every format, streaming, voices, voice cloning refused, the input cap, usage (characters and
@@ -115,17 +133,18 @@ chosen. A machine that is not given skips what would run on it, saying so.
 Waiting has two limits (1.4.5): --timeout (40 minutes) for a deployment or workload to download and start, and
 --place-timeout (5 minutes) for one the server cannot place at all (no machine has the room: "Cannot be placed:
 GPU #4 has 1.8 GiB available, needs 3 GiB"), after which its checks are a SKIP naming that shortage. Before each
-group that deploys on the GPU machine (tts, img, video, vision, transformers, scale: GPU_GROUPS) the run stops what earlier
+group that deploys on the GPU machine (teams, batch, tts, img, video, vision, transformers, scale: GPU_GROUPS) the run stops what earlier
 groups left on a GPU and no later group needs, waits until it is stopped and the machine has reported its memory
 again, and removes it; the models group's deployments are only stopped (the console shows one, the cleanup removes
 them), and its speech-to-text one stays while the tts group may use it. So on a card shared with other people's
 work each group has the run's share of it.
 
 Everything the run creates is named accept-<run>-… (the run id is printed first) and removed at the
-end, also after a failure or Ctrl-C: deployments, routes, API keys, the throwaway user,
+end, also after a failure or Ctrl-C: deployments, routes, API keys, the throwaway users, the teams,
 the catalog entries it added (models it found in the catalog stay), the relay group's model in the
 machines' caches and their fetch_via, the images group's image (accept-<run>-image:1, a few KB) and its
-custom recipe, the notify group's channels and the heartbeat URL it set. When a machine's agent cannot remove images (older than 1.4.2), that tiny image stays
+custom recipe, the notify group's channels and the heartbeat URL it set, the batch group's files (its batches
+still running cancelled first) and the batches' run window. When a machine's agent cannot remove images (older than 1.4.2), that tiny image stays
 there and the report says so. A provider's budget goes back
 to what it was. Nothing it did not create is changed, except that one budget for a few seconds. Usage
 rows and audit events of the run stay, like those of any request. Objects left by an earlier run
@@ -188,7 +207,7 @@ PLACE_TIMEOUT = 300
 # no group still to run needs is stopped, and then removed (the models group's deployments only stopped: the
 # console shows one), so that a card shared with other people's work has room for the next group's models. The
 # models group's speech-to-text deployment stays while the tts group (--tts-asr) may still use it.
-GPU_GROUPS = ("tts", "img", "video", "vision", "transformers", "scale")
+GPU_GROUPS = ("teams", "batch", "tts", "img", "video", "vision", "transformers", "scale")
 FREE_WAIT = 120
 SDK_SPEC = "openai>=2,<4"
 PLAYWRIGHT_SPEC = "playwright>=1.48,<2"
@@ -246,6 +265,21 @@ CONSOLE_WIDTHS = (1440, 1100, 900, 390)
 # What shows of an engine card's contents outside the card (1.6.2: a version chip and a Copy button did), with its
 # Details closed and then open: each element's box cut by the ancestors inside the card that hide their overflow,
 # compared with the card's box. The Details are closed again afterwards.
+# The deepest elements that reach past the right edge, for a page that scrolls sideways: "tag.class" and the right edge,
+# so a failure names what pushes the page wider (2026-12-03: a 900 px failure needed a rerun to find its cause).
+WIDE_JS = """() => {
+  const w = document.documentElement.clientWidth, out = [];
+  for (const el of document.querySelectorAll("body *")) {
+    if (!el.checkVisibility()) continue;
+    const r = el.getBoundingClientRect();
+    if (r.right <= w + 1 || [...el.children].some(c => c.getBoundingClientRect().right > w + 1)) continue;
+    const row = el.closest("tr");
+    out.push(`${el.tagName.toLowerCase()}.${String(el.className || "").split(" ")[0]} right ${Math.round(r.right)}: ${(el.textContent || "").trim().slice(0, 40)}`
+             + (row ? ` (its row: ${row.innerText.replace(/\s+/g, " ").slice(0, 160)})` : ""));
+    if (out.length >= 3) break;
+  }
+  return out;
+}"""
 CARD_OUTSIDE_JS = """() => {
   const out = [];
   const look = (state) => {
@@ -979,6 +1013,7 @@ def leftovers(run: Run) -> None:
     for kind, path, key, field_ in (("deployment", "/api/deployments", "deployments", "name"),
                                     ("route", "/api/routes", "routes", "served_name"),
                                     ("user", "/api/users", "users", "username"),
+                                    ("team", "/api/teams", "teams", "name"),
                                     ("notification channel", "/api/notify/channels", "channels", "name")):
         for x in run.admin.ok("GET", path).get(key) or []:
             if pat.match(str(x.get(field_, ""))):
@@ -1182,6 +1217,8 @@ def ensure_model(run: Run, spec: dict) -> None:
     body = {"name": spec["model"], "source": spec["source"], "task": spec["task"], "title": spec["model"]}
     if spec.get("file"):
         body["file"] = spec["file"]
+    if spec.get("revision"):
+        body["revision"] = spec["revision"]
     if spec.get("engine_args"):
         body["engine_args"] = spec["engine_args"]
     m = c.ok("POST", "/api/models", body, timeout=300)["model"]
@@ -1197,13 +1234,13 @@ def _remove_model(c: Client, name: str) -> None:
             raise Fail(f"{r.status} {r.code()}")
 
 
-def deploy(run: Run, key: str, spec: dict, m: dict) -> Optional[dict]:
-    """Estimate, then deploy `spec` on machine `m` as accept-<run>-<key>; None (with a SKIP or FAIL) when
-    it does not fit or is refused."""
+def deploy(run: Run, key: str, spec: dict, m: dict, extra: Optional[dict] = None) -> Optional[dict]:
+    """Estimate, then deploy `spec` on machine `m` as accept-<run>-<key> (with `extra` fields, e.g. its team); None
+    (with a SKIP or FAIL) when it does not fit or is refused."""
     c = run.admin
     name = run.name(key)
     body = {"name": name, "model": spec["model"], "recipe": spec["recipe"], "params": spec["params"],
-            "served_name": name, "replicas": 1, "machine_id": m["id"]}
+            "served_name": name, "replicas": 1, "machine_id": m["id"], **(extra or {})}
     est = c.ok("POST", "/api/deployments/estimate", body)
     plan = est["placement"]
     amount = est["estimate"]["amount"]
@@ -2093,7 +2130,7 @@ def group_requests(run: Run) -> None:
     me = c.ok("GET", "/api/auth/me")["user"]
     u = run.user()                       # a team manager, with a key of their own
     member = run.new_user("member")      # a team member who is not a manager
-    team_name = run.name("team")
+    team_name = run.name("reqlog-team")  # not "team": the teams group (later in the same run) makes accept-<run>-team
     team = c.ok("POST", "/api/teams", {"name": team_name})["team"]
     run.cleanup.add(f"team {team_name}", delete, c, f"/api/teams/{team_name}")
     c.ok("PUT", f"/api/teams/{team_name}/members/{u['name']}", {"role": "manager"})
@@ -2350,6 +2387,26 @@ def _settings_checks(run: Run, key: str, model: str, before: dict) -> None:
 
 
 # ------------------------------------------------------------------ group: console
+# ------------------------------------------------------------------ group: teams (1.6.1)
+@group("teams", "teams: people, team keys, a team-owned deployment, GPU hours, the team's cloud budget, the Teams pages")
+def group_teams(run: Run) -> None:
+    """scripts/accept_teams.py's checks (its docstring lists them)."""
+    sys.path.insert(0, str(HERE))
+    import accept_teams
+
+    accept_teams.exercise(run)
+
+
+# ------------------------------------------------------------------ group: batch (1.6.6)
+@group("batch", "the Batch API: files, batches on a real replica, live traffic first, cancel, run window, ownership")
+def group_batch(run: Run) -> None:
+    """scripts/accept_batch.py's checks (its docstring lists them)."""
+    sys.path.insert(0, str(HERE))
+    import accept_batch
+
+    accept_batch.exercise(run)
+
+
 # ------------------------------------------------------------------ group: tts (1.3)
 # Text to speech: one model per machine role, the ones scripts/accept_tts.py knows; that script's checks
 # run on each (the SDK's speech calls, every format, streaming, voices, refusals, usage, the key guard and,
@@ -3281,7 +3338,9 @@ def console_page(run: Run, ctx, who: str, path: str, title: Optional[str], shots
                 page.wait_for_timeout(400)
             sw, cw = page.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
             if sw > cw + 1:
-                scroll.append(str(width))
+                scroll.append(f"{width} ({'; '.join(page.evaluate(WIDE_JS)) or 'no element found'})")
+                if shots:
+                    page.screenshot(path=str(shots / f"{who}-{width}-{slug}-sideways.png"), full_page=True)
             outside += [f"{width} px: {x}" for x in page.evaluate(CARD_OUTSIDE_JS)]
             if shots and width in (1440, 390):
                 page.screenshot(path=str(shots / f"{who}-{width}-{slug}.png"), full_page=True)
@@ -3299,9 +3358,9 @@ def console_page(run: Run, ctx, who: str, path: str, title: Optional[str], shots
 # ------------------------------------------------------------------ the SDK in its own venv
 def ensure_deps(args) -> None:
     want = {}
-    if planned(args, "gateway") or planned(args, "cloud"):
+    if planned(args, "gateway") or planned(args, "cloud") or planned(args, "batch"):
         want["openai"] = SDK_SPEC
-    if args.install_playwright and planned(args, "console"):
+    if args.install_playwright and (planned(args, "console") or planned(args, "teams") or planned(args, "batch")):
         want["playwright"] = PLAYWRIGHT_SPEC
     missing = [m for m in want if importlib.util.find_spec(m) is None]
     if not missing:

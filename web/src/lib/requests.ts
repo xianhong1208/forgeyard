@@ -2,7 +2,7 @@
 // machine or a team opens the page with that filter, and the back button goes back to the last one.
 
 // Address parameters that are passed to the API as they are.
-export const FILTER_PARAMS = ["everyone", "team", "key", "user", "model", "deployment", "machine", "status", "errors", "error_code"] as const;
+export const FILTER_PARAMS = ["everyone", "team", "key", "user", "model", "deployment", "machine", "status", "errors", "error_code", "batch"] as const;
 // The period: a preset or custom (`since` / `until` in the address, as local date and time).
 export const PERIODS = ["", "1h", "24h", "7d", "custom"] as const;
 export type Period = (typeof PERIODS)[number];

@@ -76,6 +76,7 @@ class LocalGroup:
     embeds: Optional[embeddings.Embeds] = None      # embeddings: texts, images or both, images per request (1.5.4)
     classifies: Optional[classify.Classifies] = None  # text classification: zero-shot or fixed labels (1.5.4)
     busy_usage: bool = False                        # usage counts the replica's busy time (the transformers server)
+    batch_max: Optional[int] = None                 # 1.6.6: batch lines in flight at most, the whole deployment
 
 
 @dataclass
@@ -167,6 +168,10 @@ def _int(value) -> Optional[int]:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
 
 
+def _count(value) -> Optional[int]:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
 def local_group(t: RouteTarget, d: Deployment, recipes: Optional[dict] = None) -> LocalGroup:
     w = d.workload
     replicas = []
@@ -212,7 +217,8 @@ def local_group(t: RouteTarget, d: Deployment, recipes: Optional[dict] = None) -
                       running=w.desired_state in ("running", "asleep"), asleep=w.desired_state == "asleep",
                       speaks=speaks, draws=draws, films=films,
                       first_answer=float(_int(params.get("first_answer_timeout")) or FIRST_ANSWER_DEFAULT),
-                      wake_wait=sleep.wake_wait_of(params), embeds=embeds, classifies=classifies, busy_usage=busy)
+                      wake_wait=sleep.wake_wait_of(params), embeds=embeds, classifies=classifies, busy_usage=busy,
+                      batch_max=_count(params.get("batch_max_inflight")))
 
 
 def cloud_target(t: RouteTarget, pm: ProviderModel) -> CloudTarget:

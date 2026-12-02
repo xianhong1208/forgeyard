@@ -94,6 +94,8 @@ export default {
   "advisor.finding.model-cache-full": "A machine's model cache is nearly full",
   "advisor.finding.request-log-dropped": "The request log missed requests",
   "advisor.finding.request-log-large": "The request log is large for SQLite",
+  "advisor.finding.batch-storage-high": "Storage for batch files is nearly full",
+  "advisor.finding.batch-storage-full": "Storage for batch files is full",
   "advisor.finding.notify-channel-failing": "Alerts to a notification channel are not getting through",
   "advisor.finding.notify-off": "Notifications are not sent (FORGEYARD_NOTIFY=off)",
   "advisor.finding.prices-stale": "Model prices are old",

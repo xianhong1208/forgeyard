@@ -6,6 +6,144 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.6.6] — 2026-12-03
+
+Batches on spare slots, in the community edition: OpenAI's Batch API (`/v1/files`, `/v1/batches`) runs a file of
+chat, completion or embedding requests on local deployments, on the slots live requests leave free, optionally only
+inside a run window, with a **Batches** page in the console. Also a fix for AMD cards: a ROCm engine in a container
+now sees its card; and a table wider than its card scrolls inside it instead of cutting off its last columns. One migration (`0027_batches`) runs on start. Agents on machines with AMD cards need an update;
+other agents work unchanged.
+
+### Added
+
+- **Batch files** (#192, community edition; the first part of the Batch API, 1.6.6). `/v1/files` takes the input files
+  of OpenAI's Batch API the way OpenAI does: `POST /v1/files` (multipart, `purpose=batch`, optional `expires_after`),
+  `GET /v1/files` (`purpose`, `limit`, `after`, `order`), `GET /v1/files/{id}`, `GET /v1/files/{id}/content` and
+  `DELETE /v1/files/{id}`, in OpenAI's shapes (`status: "processed"`), so the official SDKs work unchanged. An upload is
+  read as it arrives and checked line by line as OpenAI does (JSON objects, a unique `custom_id` of at most 512
+  characters, `method` POST, `url` one of `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `body` an
+  object); the first problem answers 400 with its code and `error.line`, and nothing is kept. At most 200 MiB and
+  50,000 request lines a file, one line at most `GATEWAY_MAX_BODY_MB`; all batch files of the server together at most
+  `storage_gb` (20 GiB; 413 `storage_full`, Setup health `batch-storage-high` at 80 % and `batch-storage-full` at
+  100 %). A file is seen only by the API key that uploaded it (another key's id answers 404 `file_not_found`), expires
+  after `retention_days` (7; an admin sets 1 to 30 with `PUT /api/batches/settings`, audited as
+  `batch.settings_changed`) or the client's shorter `expires_after`, and is deleted by an hourly prune. **Batch files
+  are prompt content kept on disk**, the first Forgeyard keeps: under `data/batches/`, mode 0600, not encrypted (the
+  reference advises disk encryption). Migration `0027_batches` adds `batch_files`, `batches` and
+  `request_log.batch_id` (a partial index) for the whole Batch API. Reference: [Batch files](docs/guide/reference.md#batch-files).
+- **Batches** (#192, community edition; the second part of the Batch API, 1.6.6). `POST /v1/batches`,
+  `GET /v1/batches`, `GET /v1/batches/{id}` and `POST /v1/batches/{id}/cancel` in OpenAI's shapes, so the official SDKs
+  work unchanged. A batch runs the lines of an input file against `/v1/chat/completions`, `/v1/completions` or
+  `/v1/embeddings`, one model per batch, through the states `validating`, `in_progress`, `finalizing`, `completed`,
+  `failed`, `expired`, `cancelling` and `cancelled`. Validation checks every line (the endpoint, one model the key may
+  call and a deployment serves, no streams, text only) and lists up to 100 problems with line numbers.
+  `completion_window` is `24h` or longer, up to the admin's `max_window_days` (7; 1 to 30); a key has at most 10 batches
+  that are not over. Results go to an output file (each engine answer, any status) and an error file (lines with no
+  answer, and lines that never ran: `batch_expired`, `batch_cancelled`), both `batch_output` files of the batch's key,
+  kept for `output_expires_after` when given (capped by the retention days), else for the retention days.
+  **Lines use spare slots only**: a quarter of each replica's `concurrency` (at least 1) stays free for live requests,
+  no line starts while a live request waits for a slot or a wake, lines never go to a cloud provider, and they do not
+  drive autoscaling. Each line is a request in Usage, the request log and `/metrics` with source `batch`; batch lines
+  are not counted against the key's rpm and tpm, and a quota refusal from an extension pauses the batch instead of
+  failing lines. Revoking the key cancels its batches. After a restart, batches in progress go on; lines that were in
+  flight run again (at least once). New extension hooks `batch_admit`, `batch_order` and `batch_hold` (no-ops without
+  an extension). New metrics `forgeyard_batch_lines_total`, `forgeyard_batches` and
+  `forgeyard_batch_slots_in_flight`. Reference: [Batches](docs/guide/reference.md#batches).
+- **Batch scheduling** (#192, community edition; the third part of the Batch API, 1.6.6). A live request that has to
+  wait on a tier (in the gateway's line, or in the engine's queue behind full slots) halves the batch share of that
+  tier's deployments; each 10 seconds without a live wait gives one slot back. API keys take the spare slots in turn,
+  one line each, so a large batch does not hold back another key's small one. A batch wakes its asleep deployment at its
+  first line (the `woken` column) and, with a run window, once more at each opening of the window (decided on #192), so
+  a window closed longer than the deployment's `idle_minutes` does not leave the batch waiting until it expires; the
+  deployment otherwise follows its normal sleep rules. A new deployment
+  parameter `batch_max_inflight` (0 to 1,024, restarts nothing) caps a deployment's batch lines. An admin may set one
+  server-wide run window (`run_window`: `start`, `end`, `tz`); outside it no batch line starts, and batches still expire
+  at their own time. The server keeps each running batch's rate and estimated end for the console (not in OpenAI's batch
+  object). Reference: [Batches](docs/guide/reference.md#batches).
+- **The Batches page** (#192, community edition; the fourth part of the Batch API, 1.6.6). **Batches** (next to
+  **Requests**) lists batches newest first with their status, lines done, rate and estimated end; a batch's page shows
+  its lines (answered, failed, not run yet), the problems found in its input file, its result files and **Cancel
+  batch**. Who sees which batches follows the request log: your own, everyone's for admins, a team key's for the
+  team's managers. **Only the person whose personal key made a batch downloads its results** (they hold prompts and
+  answers); admins and team managers see the batch, not its content. Admins change the batch settings there (retention,
+  storage, longest completion window, run window with its time zone). **Requests** filters by batch and links a batch
+  line to its batch; **Usage** splits its chart by source (live API, batch, Playground). A deployment's advanced
+  settings have **Batch lines at most** (`batch_max_inflight`). A new alert kind **`batch.expired`** (a warning, off
+  by default) tells admins when a batch ran out of time with lines not run. Guide: [Send a batch](docs/guide/how-to.md#send-a-batch).
+
+### API changes
+
+- `POST /v1/batches`, `GET /v1/batches`, `GET /v1/batches/{id}` and `POST /v1/batches/{id}/cancel` are new (they
+  answered 404 `unknown_endpoint` before).
+- `GET`/`PUT /api/batches/settings` take and answer `max_window_days` (1 to 30, 7 by default) next to `retention_days`
+  and `storage_gb`, and `run_window` (`{"start": "HH:MM", "end": "HH:MM", "tz": "<time zone>"}` or `null`, the
+  default; a bad one answers 422 `bad_run_window`).
+- Deployments take the parameter `batch_max_inflight` (0 to 1,024).
+- `GET /api/batches`, `GET /api/batches/{id}`, `POST /api/batches/{id}/cancel`, `GET /api/batches/{id}/output` and
+  `GET /api/batches/{id}/errors` are new (console session; the result files for the batch's owner only, 403
+  `not_batch_owner` for others who may see it). Audit action `batch.cancelled`.
+- `GET /api/requests` takes `batch=<batch id>`; its rows have `batch_id` (null except on batch lines).
+  `GET /api/usage/series` takes `split=source`.
+- The notification kind `batch.expired` is new (off by default).
+- Usage, the request log and `/metrics` have a new source `batch` (`forgeyard_gateway_requests_total{source="batch"}`);
+  a batch line's request-log row carries `batch_id` in JSON downloads and exports (other rows keep exactly the fields
+  they had, so checkpoints of rows written before the upgrade still verify).
+
+### Changed
+
+- **`scripts/accept_all.py` group `teams`** (`scripts/accept_teams.py`; acceptance only, nothing changes for a
+  server). Teams (1.6.1) are now checked end to end on a real server in every release regression: who adds people and
+  who makes team keys; a team-owned deployment (Qwen3-0.6B on vLLM on a share of a card) answers the team key, and its
+  request log row and usage name the team; the team's GPU hours grow like a measured 90-second window times the card
+  share and stop when the deployment is stopped; the manager changes, stops and starts it, a member and another team's
+  manager get 403, engine arguments and the team stay with operators; with `--cloud-provider` one request reaches the
+  provider, counts to the team's budget, and a budget just above that spend refuses the next one (402,
+  `X-Forgeyard-Budget-Exhausted: team`) and alerts at 80 % and 100 %; the Teams pages in a browser; a team key outlives
+  its maker and stops when revoked; a team with a working key or a deployment is not deleted (409). The run lists
+  teams left by a killed run, and `teams` runs before the other GPU groups, after `requests`.
+- **`scripts/accept_all.py` group `batch`** (#192, the fifth part of the Batch API; `scripts/accept_batch.py`;
+  acceptance only, nothing changes for a server). The Batch API is checked on a real replica (Qwen3-0.6B on vLLM on a
+  share of a card; the CPU model without a GPU machine) in every release regression: `/v1/files` with the official SDK
+  and its refusals; a 20-line chat batch completes with the right answers, one result line per `custom_id`,
+  `request_counts` that match its files, a request log row with source `batch` per line, the batch source in Usage, and
+  a key with rpm 1 that still finishes it; batches naming an unknown or a second model end `failed` with their errors;
+  live requests are answered while a batch of long lines runs, and its lines in flight stay within `concurrency` less
+  the reserve (read from `/metrics`; the live latency with and without the batch is in the report's notes); cancel; the
+  run window; another person's key gets 404, and a team key's results are read only with that key; `output_expires_after`
+  within the retention; an embeddings batch on the CPU machine when one can be placed; the Batches pages in a browser.
+  `batch` runs after `teams` and is a GPU group. Its cleanup cancels its batches that are still running and deletes
+  their files, and puts the run window back.
+
+### Fixed
+
+- **A table wider than its card cut off its last columns.** At widths between 761 and about 1,200 px, a table with
+  long content (on **API keys**, a team key with a long team name) was clipped by its card: the Status column and the
+  Limits and Revoke buttons could not be reached, and the header's hidden text widened the page. Tables now scroll
+  sideways inside their card. Found by the release regression's console group at 900 px; since 1.6.1 (team keys).
+- **`scripts/accept_all.py`**: the `requests` group named its team `accept-<run>-team`, the name the `teams` group makes
+  later in the same run, so a full run failed the `teams` group (409 `team_name_taken`); it is now
+  `accept-<run>-reqlog-team`. A page that scrolls sideways in the console group now names the elements past the edge
+  (with their table row) and saves a screenshot at that width.
+- **A ROCm engine in a container saw no AMD card.** The agent gave every container without NVIDIA cards
+  `CUDA_VISIBLE_DEVICES=""`, and HIP reads that variable when `HIP_VISIBLE_DEVICES` is not set, so a container with an
+  AMD card (vLLM's ROCm image, llama.cpp's ROCm build) started with 0 devices and failed ("out of bounds for 0
+  devices"). A container with AMD cards no longer gets it. Engines in containers using Vulkan and processes were not
+  affected. **Agents need an update** for this fix. Checked on a Ryzen AI MAX+ 395 (Radeon 8060S, gfx1151) with vLLM
+  0.32's ROCm image: Qwen3-VL-8B started and answered an image in chat 3 times out of 3; the docs no longer list
+  that image as not checked on real hardware.
+
+### Upgrade notes
+
+- **One migration** (`0027_batches`) runs on start: two new tables (`batch_files`, `batches`) and a column
+  `request_log.batch_id` with a partial index. A SQLite database is copied first, as since 1.6.5.
+- **Batch files are prompt and answer content kept on disk**, the first Forgeyard keeps: under `data/batches/`, mode
+  0600, not encrypted. They are deleted after the retention (7 days by default). Use disk encryption if that content
+  must be protected at rest. Back up `data/batches/` with the rest of the data folder.
+- Nothing runs until a client creates a batch; no setting is needed. Batches use only local deployments and never
+  spill to a cloud tier.
+- **Agents on machines with AMD cards need an update** (the machine's page shows the command) for ROCm engines in
+  containers. Agents on NVIDIA and CPU machines need no update.
+
 ## [1.6.5] — 2026-12-02
 
 A security release, from a review of the whole server in December 2026. The server decides where the gateway sends a

@@ -3,7 +3,7 @@
 `GET /api/requests`: rows, newest first, paged by id (`before`). Who sees which rows is the Usage page's rule: your
 own (your keys and your Playground), everyone's for admins with ?everyone=true, a team's (its keys' requests) for
 admins and the team's managers with ?team=<name>. Filters narrow that: time, key, person, model, deployment, machine,
-status (or every error) and error code, or `key=none`: the requests refused before a key was checked (key 0, person 0,
+status (or every error), error code and batch (1.6.6: `batch=<batch id>`, its lines), or `key=none`: the requests refused before a key was checked (key 0, person 0,
 no team: admins see them with ?everyone=true, nobody else ever does). The client address is shown to admins only.
 
 `GET /api/requests/{request_id}`: the row of one X-Request-Id, among every row the caller may see (their own, the
@@ -37,7 +37,7 @@ from sqlalchemy.orm import Session as DbSession
 from forgeyard import audit, teams as tm
 from forgeyard.api.deps import Caller, current, fail, require_admin
 from forgeyard.api.keys import _usage_team, _usage_teams
-from forgeyard.db import ApiKey, Deployment, Node, RequestLog, Team, User, as_utc, get_db, new_session
+from forgeyard.db import ApiKey, Batch, Deployment, Node, RequestLog, Team, User, as_utc, get_db, new_session
 from forgeyard.gateway import requestlog
 from forgeyard.gateway.usage import target_info
 
@@ -67,6 +67,7 @@ class Names:
     deployments: dict
     machines: dict
     targets: dict
+    batches: dict = None     # 1.6.6 (#192): a batch line's batch id, by its row id
 
 
 def names_for(db: DbSession, rows) -> Names:
@@ -80,6 +81,8 @@ def names_for(db: DbSession, rows) -> Names:
                  users=by_id(User, (r.user_id for r in rows)),
                  deployments=by_id(Deployment, (r.deployment_id for r in rows)),
                  machines=by_id(Node, (r.node_id for r in rows)),
+                 batches=dict(db.execute(select(Batch.id, Batch.public_id).where(Batch.id.in_(
+                     {r.batch_id for r in rows if r.batch_id}))).all()) if any(r.batch_id for r in rows) else {},
                  targets={t: i.name for t, i in target_info(db, {r.target for r in rows}).items()
                           if t.startswith("pm:") and i.provider_id.startswith("p:")})
 
@@ -122,6 +125,7 @@ def _out(rows: list[RequestLog], db: DbSession, admin: bool) -> list[dict]:
             "cached_tokens": r.cached_tokens, "reasoning_tokens": r.reasoning_tokens,
             "latency_ms": r.latency_ms, "first_byte_ms": r.first_byte_ms, "wait_ms": r.wait_ms,
             "bytes_in": r.bytes_in, "bytes_out": r.bytes_out, "cost_micros": r.cost_micros,
+            "batch_id": n.batches.get(r.batch_id) if r.batch_id else None,
             **({"ip": r.ip} if admin else {}),
         })
     return out
@@ -143,6 +147,7 @@ class Filter:
     status: Optional[int]
     errors: bool
     error_code: Optional[str]
+    batch: Optional[str] = None
 
     def given(self) -> dict:
         """The filter as it was asked for (for the audit log)."""
@@ -167,8 +172,10 @@ def the_filter(
     status: Optional[int] = Query(None, ge=100, le=599),
     errors: bool = Query(False, description="Only answers with a status of 400 or above."),
     error_code: Optional[str] = Query(None, max_length=48),
+    batch: Optional[str] = Query(None, max_length=40, description="A batch's id: its lines (1.6.6)."),
 ) -> Filter:
-    return Filter(since, until, everyone, team, key, user, model, deployment, machine, status, errors, error_code)
+    return Filter(since, until, everyone, team, key, user, model, deployment, machine, status, errors, error_code,
+                  batch)
 
 
 @dataclass
@@ -199,6 +206,10 @@ def _scoped(db: DbSession, f: Filter, caller: Caller) -> Scoped:
         u = db.scalar(select(User).where(User.username == f.user.strip().lower()))
         nothing = nothing or u is None
         stmt = stmt.where(RequestLog.user_id == (u.id if u else -1))
+    if f.batch is not None:
+        b = db.scalar(select(Batch.id).where(Batch.public_id == f.batch.strip()))
+        nothing = nothing or b is None
+        stmt = stmt.where(RequestLog.batch_id == (b if b is not None else -1))
     for column, value in ((RequestLog.model, f.model), (RequestLog.deployment_id, f.deployment),
                           (RequestLog.node_id, f.machine), (RequestLog.status, f.status),
                           (RequestLog.error_code, f.error_code)):

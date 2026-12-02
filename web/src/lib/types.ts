@@ -978,6 +978,8 @@ export type RequestRow = {
   status: number; error_code: string | null;
   prompt_tokens: number; completion_tokens: number; cached_tokens: number; reasoning_tokens: number;
   latency_ms: number; first_byte_ms: number | null; wait_ms: number; bytes_in: number; bytes_out: number; cost_micros: number;
+  // 1.6.6 (#192): a batch line's batch id (its rows are source "batch"); null for every other row.
+  batch_id?: string | null;
   // Admins only, and only while an admin turned the client address on.
   ip?: string | null;
 };
@@ -991,3 +993,33 @@ export type RequestsResponse = {
     minutes: { minute: string; not_logged: number }[];
   } | null;
 };
+
+// ---------------------------------------------------------------- batches (1.6.6, #192)
+// OpenAI's batch object (times in unix seconds) plus who made it and, while it runs here, its rate and estimated end.
+export type BatchFileInfo = { id: string; bytes: number; lines: number; expires_at: number; kept: boolean };
+export type BatchRow = {
+  id: string; row_id?: number; endpoint: string; model: string; status: string; completion_window: string;
+  created_at: number; in_progress_at: number | null; expires_at: number; finalizing_at: number | null;
+  completed_at: number | null; failed_at: number | null; expired_at: number | null; cancelling_at: number | null;
+  cancelled_at: number | null;
+  input_file_id: string | null; output_file_id: string | null; error_file_id: string | null;
+  errors: { object: "list"; data: { code: string; message: string; param?: string | null; line?: number | null }[] } | null;
+  request_counts: { total: number; completed: number; failed: number };
+  usage: { input_tokens: number; output_tokens: number; total_tokens: number };
+  metadata: Record<string, string> | null;
+  key: { id: string | null; name: string | null; prefix: string | null };
+  user: { id: number; username: string | null } | null;
+  team: TeamBrief | null;
+  progress: { lines_per_minute: number; estimated_end_at: number | null } | null;
+  mine: boolean;
+  // The detail only.
+  output_file?: BatchFileInfo | null; error_file?: BatchFileInfo | null;
+};
+export type BatchesResponse = {
+  batches: BatchRow[]; next_before: number | null; everyone: boolean; team: TeamBrief | null; teams: TeamBrief[]; is_admin: boolean;
+};
+export type BatchSettings = {
+  retention_days: number; storage_gb: number; max_window_days: number;
+  run_window: { start: string; end: string; tz: string } | null;
+};
+export type BatchSettingsResponse = { settings: BatchSettings; used_bytes: number; max_retention_days: number };

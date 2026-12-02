@@ -35,7 +35,7 @@ name machines and networks. Only the hardware models and the counts are.
 | Machine | Used for |
 |---|---|
 | NVIDIA A100 80GB PCIe, an 8-GPU host shared with other work (Forgeyard limited to its cards by a GPU allowlist) | GPU engines: vLLM, vLLM-Omni, llama.cpp (CUDA), stable-diffusion.cpp (CUDA), speaches, the vision image |
-| AMD Ryzen AI MAX+ 395 with Radeon 8060S (Strix Halo APU) | Vulkan builds of llama.cpp and stable-diffusion.cpp, and the CPU; files and images through the server, for a machine without internet |
+| AMD Ryzen AI MAX+ 395 with Radeon 8060S (Strix Halo APU) | Vulkan builds of llama.cpp and stable-diffusion.cpp, vLLM's ROCm image, and the CPU; files and images through the server, for a machine without internet |
 | x86-64 machine without a GPU | CPU engines as processes and containers |
 | Google Gemini (`gemini-2.5-flash`) | the cloud tier: spill, cost and budgets |
 
@@ -43,6 +43,10 @@ name machines and networks. Only the hardware models and the counts are.
 
 | Release | Run | Machines | Passed | Failed |
 |---|---|---|---|---|
+| 1.6.6 | full regression (`accept_all.py`, all groups), the first with the `batch` group: chat batches on a real vLLM replica, cancel, the run window, live traffic first, ownership, the request log and the console page. The Ryzen AI MAX+ 395 was not part of this run (its 1.6.6 row is below). 20 checks skipped: 6 deploys on the x86-64 CPU machine, which has no container engine (the vision and transformers images, and the embeddings model of the batch group; those engines did not change since the 1.5.4 runs below); Wan2.2-TI2V-5B, which did not fit on the shared card at that moment (accepted in the 1.5.5 rows below); 4 that need a second CPU machine in this script, covered by `accept_scale.py`; an expired key, since the API's shortest expiry is a day, covered by a unit test; a provider budget, since the admin has a budget of their own; Gemini, which has no embeddings model; 2 picture checks that need a chat model that reads images; and 4 information lines. Nothing in 1.6.6 changes an engine | A100 host, x86-64 CPU machine, Gemini | 601 | 0 |
+| 1.6.6 | sleep when idle, waking and automatic replicas (`accept_scale.py`); 1 information line | A100 host, x86-64 CPU machine, the A100 host's CPU as the second CPU machine, Gemini | 73 | 0 |
+| 1.6.6 | single sign-on (`accept_sso.py`) against a real Keycloak, set up as for 1.6.0 | Keycloak on the A100 host, the server, Chrome | 36 | 0 |
+| 1.6.6 | during development: vLLM 0.32's ROCm image, Qwen3-VL-8B, an image in chat answered correctly after the agent fix of #366 (before it the engine saw 0 devices) | Ryzen AI MAX+ 395 | 3 | 0 |
 | 1.6.5 | full regression (`accept_all.py`, all groups), the first run with the server deciding where replica traffic goes: every machine's replicas reached through its own connection address, including the Ryzen AI MAX+ 395 behind an SSH tunnel that ends on the server's host. The Ryzen AI MAX+ 395 was online again, so copying an image to another machine ran. 19 checks skipped: 5 deploys of the vision and transformers images on the x86-64 CPU machine, which has no container engine (those engines did not change since the 1.5.4 runs below); Wan2.2-TI2V-5B, which did not fit on the shared card at that moment (accepted in the 1.5.5 rows below); 4 that need a second CPU machine in this script, covered by `accept_scale.py`; an expired key, since the API's shortest expiry is a day, covered by a unit test; a provider budget, since the admin has a budget of their own; Gemini, which has no embeddings model; 2 picture checks that need a chat model that reads images; and 4 information lines. Nothing in 1.6.5 changes an engine, so no engine was accepted separately | A100 host, x86-64 CPU machine, Ryzen AI MAX+ 395, Gemini | 515 | 0 |
 | 1.6.5 | sleep when idle, waking and automatic replicas (`accept_scale.py`) | A100 host, x86-64 CPU machine, the A100 host's CPU as the second CPU machine, Gemini | 73 | 0 |
 | 1.6.5 | single sign-on (`accept_sso.py`) against a real Keycloak, set up as for 1.6.0 | Keycloak on the A100 host, the server, Chrome | 36 | 0 |
@@ -104,6 +108,6 @@ name machines and networks. Only the hardware models and the counts are.
 | 1.4.3 | the web console (`accept_all.py` console group) | the same | 31 | 0 |
 
 The Ryzen AI MAX+ 395 machine was not part of the 1.4.5, 1.5.0, 1.5.1, 1.5.2 and 1.5.3 runs; it took part in 1.5.4.
-In 1.5.5 it took part in the image-edit acceptance, not in the full regression. It was offline during the 1.5.6, 1.6.0, 1.6.1, 1.6.2, 1.6.3 and 1.6.4 runs, and took part in the 1.6.5 full regression.
+In 1.5.5 it took part in the image-edit acceptance, not in the full regression. It was offline during the 1.5.6, 1.6.0, 1.6.1, 1.6.2, 1.6.3 and 1.6.4 runs, took part in the 1.6.5 full regression, and in 1.6.6 had its own acceptance of the ROCm fix rather than the full regression.
 
 Reports from other machines are welcome: see [CONTRIBUTING.md](../CONTRIBUTING.md).

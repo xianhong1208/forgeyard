@@ -39,8 +39,8 @@ from tests.workload_helpers import make_node
 
 GIB = 1024**3
 SAMPLE = EntryPoint("sample", "tests.fixtures.ext_sample:extension", extensions.GROUP)
-COMMUNITY_HEAD = "0026_notifications"
-COMMUNITY_TABLE = "notify_channels"   # made by the community head
+COMMUNITY_HEAD = "0027_batches"
+COMMUNITY_TABLE = "batches"           # made by the community head
 
 
 @pytest.fixture()

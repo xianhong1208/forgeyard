@@ -95,9 +95,10 @@ image is the loaded tag without the digest; Docker then finds it locally and doe
 > AMD support has been checked on a real Strix Halo (Radeon 8060S, gfx1151) with ROCm 7.0.2: the
 > inventory (through the `amdsmi` library, `amd-smi` and `rocm-smi`), joining, the GPU allowlist,
 > and models served through `/v1` with llama.cpp's Vulkan build, first as a custom recipe (build
-> b11977), then with the built-in Vulkan variant (build b12242) from an image loaded from a file. Not
-> checked on real hardware yet: the built-in Vulkan variant on llama.cpp 1.0.0, the ROCm images of the
-> `vllm` and `llama-cpp` recipes, and discrete AMD cards (recorded data only). Report anything that
+> b11977), then with the built-in Vulkan variant (build b12242) from an image loaded from a file; and the
+> `vllm` recipe's ROCm image (vLLM 0.32, Qwen3-VL-8B with an image in chat, 1.6.6). Not checked on real
+> hardware yet: the built-in Vulkan variant on llama.cpp 1.0.0, the ROCm image of the `llama-cpp` recipe,
+> and discrete AMD cards (recorded data only). Report anything that
 > looks wrong with the output of `forgeyard agent inventory --json --raw`.
 
 ## Add a CPU-only machine
@@ -153,7 +154,7 @@ command here runs in that distribution's shell (type `wsl` in PowerShell to open
      -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
      -e FORGEYARD_JOIN_TOKEN=fyj_… \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.5
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.6
    ```
 
    It is the NVIDIA command without the `$(for d in /dev/nvidia…)` line: WSL2 passes the GPU through
@@ -228,7 +229,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.5
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.6
 ```
 
 The `$(for d in …)` line passes each NVIDIA device node of the host (`/dev/nvidiactl`, `/dev/nvidia-uvm`,
@@ -270,7 +271,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.5
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.6
 ```
 
 The host's ROCm is mounted read-only so the agent can use `amdsmi`, `amd-smi` and `rocm-smi` to
@@ -285,7 +286,7 @@ To check what the agent sees before it joins, run its `inventory` command with t
 sudo docker run --rm --device /dev/kfd --device /dev/dri \
   --group-add "$(getent group video | cut -d: -f3)" --group-add "$(getent group render | cut -d: -f3)" \
   -v /opt/rocm:/opt/rocm:ro \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.5 inventory
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.6 inventory
 ```
 
 ### CPU only
@@ -299,7 +300,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.5
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.6
 ```
 
 ### Why these options
@@ -332,8 +333,8 @@ internet access, or a DNS filter) gets the image as a file. On a machine that ca
 it:
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.5 && \
-  sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.5 | gzip > forgeyard-agent.tar.gz
+sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.6 && \
+  sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.6 | gzip > forgeyard-agent.tar.gz
 ```
 
 Copy `forgeyard-agent.tar.gz` to the new machine (`scp`, a USB disk) and load it there:
@@ -352,18 +353,18 @@ Or build the image on that machine, in a Forgeyard checkout of the server's vers
 name:
 
 ```bash
-sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent:1.6.5 .
+sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent:1.6.6 .
 ```
 
 A server that names no published image ([Container images](reference.md#container-images)) puts a
-local build, `forgeyard-agent:1.6.5`, in the command, and the page shows that `docker build` as its
+local build, `forgeyard-agent:1.6.6`, in the command, and the page shows that `docker build` as its
 first step.
 
 ### Move an installed agent into Docker
 
 A machine that already joined keeps its identity if the container gets its state directory:
 
-1. Pull the image: `sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.5` (or bring it
+1. Pull the image: `sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.6` (or bring it
    over, as above).
 2. Stop the old agent: `sudo systemctl disable --now forgeyard-agent` (installed), or stop the
    process you started. Its models in containers keep running.
@@ -377,7 +378,7 @@ A machine that already joined keeps its identity if the container gets its state
      -v /var/lib/forgeyard-agent:/var/lib/forgeyard-agent \
      -v /srv/forgeyard-models:/srv/forgeyard-models \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.5
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.6
    ```
 
 4. `sudo docker logs -f forgeyard-agent` shows `Adopted replica …` for every running model: the new
@@ -504,8 +505,8 @@ carries the agent image instead of pulling it. Run its first step on a machine t
 (replace `USER`, and the host name if you reach the machine by another):
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.5 && \
-sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.5 | gzip | ssh USER@amd-01 'gunzip -c | sudo docker load'
+sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.6 && \
+sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.6 | gzip | ssh USER@amd-01 'gunzip -c | sudo docker load'
 ```
 
 Then run its second step on `amd-01`: the `docker rm -f` and the same `docker run` on the loaded image.
@@ -1568,6 +1569,32 @@ GPU hours (1.6.1) show which deployments, teams and machines hold the cards, and
 For a dashboard, `/metrics` has `forgeyard_gpu_seconds_total{deployment, gpu_model}`
 ([Metrics](reference.md#metrics)). Time while the server was down is not counted.
 
+## Send a batch
+
+1.6.6: a batch runs many requests (an evaluation, embeddings for a document set, a nightly summary run) on the slots
+your deployments have to spare, after live requests. A program sends it with an API key, through OpenAI's Batch API;
+the console shows how it goes. See [Batches](reference.md#batches) for every rule.
+
+1. Write one request per line to a JSONL file: `{"custom_id": "q-1", "method": "POST", "url": "/v1/chat/completions",
+   "body": {"model": "<served name>", "messages": [...]}}`. Every line uses the same endpoint and model.
+2. Upload it with `purpose=batch` and create the batch, for example with the OpenAI Python SDK:
+   `client.files.create(file=open("requests.jsonl", "rb"), purpose="batch")`, then
+   `client.batches.create(input_file_id=f.id, endpoint="/v1/chat/completions", completion_window="24h")`.
+3. Open **Batches** (next to **Requests**). Each row shows its status, how many lines are done, and while it runs the
+   rate (lines a minute over the last 5 minutes) and when it would end at that rate. Open a batch for its lines
+   (answered, failed, not run yet), the problems found in its input file, and its results.
+4. When it is over, choose **Download** next to the output file (the answers) and the error file (lines with no
+   answer). Only the person whose API key made the batch downloads them: they hold prompts and answers. Admins and a
+   team's managers see the batch, not its content. A team key's results are read with that key through `/v1/files`.
+5. **Cancel batch** stops it: lines in flight finish, no new line starts, the rest go to the error file.
+6. **Its requests in the request log** lists the batch's lines in **Requests** (the filter **Batch**); **Usage** splits
+   live and batch requests (group or split by **Source**).
+
+Admins set, under **Batch settings** on the same page: how many days batch files are kept, the storage for them, the
+longest completion window a batch may ask for, and the hours batch lines may start (a time zone of their own). A
+deployment's **Batch lines at most** (its advanced settings) caps its batch lines; 0 runs none there. The alert
+**Batch expired** (off by default, under **Notifications**) tells admins when a batch ran out of time.
+
 ## Find a request
 
 The request log (1.6.3) keeps one row for each request through the gateway and the Playground, 7 days by default:
@@ -1896,7 +1923,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.5
+  docker.io/tonyhuang1101/forgeyard:1.6.6
 sudo docker logs forgeyard
 ```
 
@@ -1930,7 +1957,7 @@ To read the token again later: `sudo docker logs forgeyard 2>&1 | grep -A 2 "set
 ```bash
 sudo docker stop forgeyard
 sudo docker run --rm --user 0 -v forgeyard-data:/data:ro -v "$PWD":/backup \
-  docker.io/tonyhuang1101/forgeyard:1.6.5 tar czf /backup/forgeyard-data.tar.gz -C /data .
+  docker.io/tonyhuang1101/forgeyard:1.6.6 tar czf /backup/forgeyard-data.tar.gz -C /data .
 sudo docker start forgeyard
 ```
 
@@ -1939,7 +1966,7 @@ owner, the server's account):
 
 ```bash
 sudo docker run --rm --user 0 -v forgeyard-data:/data -v "$PWD":/backup \
-  docker.io/tonyhuang1101/forgeyard:1.6.5 tar xzf /backup/forgeyard-data.tar.gz -C /data
+  docker.io/tonyhuang1101/forgeyard:1.6.6 tar xzf /backup/forgeyard-data.tar.gz -C /data
 ```
 
 A restored copy that runs next to the original takes `-e FORGEYARD_NOTIFY=off`, or it sends the
@@ -1951,13 +1978,13 @@ As with any backup, keep `secret.key` apart from the database ([why](#back-up-an
 volume keeps everything, and database changes run on start:
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard:1.6.5
+sudo docker pull docker.io/tonyhuang1101/forgeyard:1.6.6
 sudo docker rm -f forgeyard
 sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.5
+  docker.io/tonyhuang1101/forgeyard:1.6.6
 ```
 
 `1.6.5` is exactly that release, `1.6` follows its newest patch release and `latest` the newest
@@ -1967,7 +1994,7 @@ right after it ([how](#upgrade-the-server-and-the-agents)).
 **Pin a digest** when a tag must never change under you. Look it up:
 
 ```bash
-sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.6.5
+sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.6.6
 ```
 
 It prints, among other lines, `Digest: sha256:…`: run `docker.io/tonyhuang1101/forgeyard@sha256:…` instead of the tag. For
@@ -1975,7 +2002,7 @@ the agents, set `AGENT_IMAGE=docker.io/tonyhuang1101/forgeyard-agent@sha256:…`
 digest in every agent's command. Each image also carries its build provenance and an SBOM
 (`docker buildx imagetools inspect --format '{{ json .SBOM }}' …`).
 
-**Build it yourself**, from a checkout: `sudo docker build -f Dockerfile.server -t forgeyard:1.6.5 .`
+**Build it yourself**, from a checkout: `sudo docker build -f Dockerfile.server -t forgeyard:1.6.6 .`
 
 ## Run the server as a service
 
@@ -2093,7 +2120,7 @@ start the previous tag with the same volume:
 
 ```bash
 docker stop forgeyard
-docker run --rm -v forgeyard-data:/data --entrypoint sh tonyhuang1101/forgeyard:1.6.5 -c \
+docker run --rm -v forgeyard-data:/data --entrypoint sh tonyhuang1101/forgeyard:1.6.6 -c \
   'rm -f /data/forgeyard.db-wal /data/forgeyard.db-shm && cp /data/backups/forgeyard-before-1.6.5-20261201T080000Z.db /data/forgeyard.db'
 ```
 
@@ -2117,7 +2144,7 @@ that machine's agent to the server's version, made from what the agent reported 
   of the server's version, removes the old container and starts the same one on the new image:
 
    ```bash
-   sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.5 && \
+   sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.6 && \
    sudo docker rm -f forgeyard-agent && \
    sudo docker run -d \
      --name forgeyard-agent \
@@ -2132,7 +2159,7 @@ that machine's agent to the server's version, made from what the agent reported 
      -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
      -e HF_TOKEN="$HF_TOKEN" \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.5
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.6
    ```
 
    On an NVIDIA machine the command also passes the GPU device nodes with `--device` next to `--gpus all`, so the
@@ -2224,6 +2251,8 @@ saying so. The groups, in the order they run:
 | `gateway` | `/v1`: chat, streaming, embeddings, rerank, transcription; key allowlists, limits and revoking; the key guard on every replica port; balancing between the two CPU machines; the Playground; usage |
 | `cloud` | with `--cloud-provider`: spilling, keys set to **Never**, local only, the cloud maximum, cost, and budgets with their alerts |
 | `requests` | the [request log](concepts.md#the-request-log): the `X-Request-Id` of a chat, a streamed chat, an unknown model (404), a key over its limit (429), a key that does not exist (401), the Playground, a person's key, a team key and the `cloud` group's spill each leads to a row with what the client saw (status, error code, tokens, deployment, machine, target, tier, spill reason, stream, key, team, person); a random string sent in the prompts, the `user` field and a header appears in no row and neither download, nor in the files given with `--canary-files` (the SQLite database, its `-wal` file and the server's log, when you run the script on the server's computer); who sees which rows; the CSV and JSON-lines downloads agree field for field and are in the audit log; the log is turned off for about 10 seconds and on again (requests from anyone in those seconds have no row), and its settings are put back |
+| `teams` | [teams](concepts.md#teams) and [GPU hours](concepts.md#gpu-hours) (`scripts/accept_teams.py`): two teams, one with a manager and a member, the other with a manager of its own. Who adds people and who makes team keys (a member gets `403 not_team_manager`, another team's manager `404 team_not_found`); a deployment that belongs to the team (Qwen3-0.6B on vLLM, on a share of a card on the GPU machine; without one, the `models` group's CPU model on the CPU machine) answers the team key, and the request log row and the usage name the team; the team's GPU hours grow like a measured 90-second window times the replica's share of the card (within two 5-second usage writes) and stop growing when it is stopped, and only the team's manager sees them; the manager changes a setting, stops and starts it, but not its engine arguments or its team (`403 operators_only`), and a member or another team's manager gets `403 forbidden`; with `--cloud-provider`, one request to the provider counts to the team's budget and no person's, then a budget just above that spend refuses the next request (`402 budget_exhausted`, `X-Forgeyard-Budget-Exhausted: team`) and alerts at 80 % and 100 % once each; the **Teams** pages as an admin and as the manager at 1440, 1100, 900 and 390 px; the team key still works after its maker leaves the team and is deleted, and gets `401` once revoked; a team is not deleted while a key or a deployment is its (`409`) |
+| `batch` | the [Batch API](reference.md#batches) (`scripts/accept_batch.py`) on Qwen3-0.6B on vLLM on a share of a card of the GPU machine (without one, the `models` group's CPU model): an input file uploaded, listed and read back with the official SDK, and refused with its code for a line that is not JSON, a line for another endpoint and another purpose; a 20-line chat batch made with the SDK completes on the real replica with the right answers, one result line per `custom_id` and `request_counts` that match its files, while batches that name an unknown model or a second model end `failed` with the problem in `errors`; each line has a request log row with source `batch` and the batch id, Usage shows the batch source, and the key's rpm of 1 does not stop its 20 lines; while a batch of long lines runs, live requests to the same deployment are answered and the batch lines in flight never exceed `concurrency` less the reserve (read from `/metrics` and the replica's in-flight count; the live latency with and without the batch goes into the report's notes); that batch cancelled keeps what it finished and starts no new line; a closed run window runs no line and an open one does; another person's key gets `404` for the batch and its files; a team key's results are not downloadable in the console (`403 not_batch_owner`, also for its manager and admins), only with that key through `/v1/files`; `output_expires_after` within the retention; an embeddings batch on the CPU machine when an embedding model can be placed there; the **Batches** pages as an admin and as the owner at 1440, 1100, 900 and 390 px |
 | `tts`, `img`, `video` | speech, image and video generation on the GPU machine (and the CPU machine where a CPU engine exists): the SDK's calls, formats, caps, the queue, usage and the key guard |
 | `vision` | detection, segmentation and depth models with the vision recipe: the results, refusals, keys and usage |
 | `relay` | models through the server: with the CPU machine's **Internet access for downloads** set to **Always through the server**, **Download to…** of a small GGUF (26 MB) arrives through the server; then a second machine (`--relay-second-machine`, default the second CPU machine, else the GPU machine) gets it from the first machine's cache. Both machines' setting goes back, and the model leaves their caches |
@@ -2239,7 +2268,8 @@ failed, 2 when the run could not start.
 What to know before you run it:
 
 - **It cleans up after itself.** Everything it creates is named `accept-<run>-…`: deployments,
-  routes, API keys, a throwaway user, catalog entries it had to add, and notification channels. It removes them
+  routes, API keys, throwaway users and teams, catalog entries it had to add, notification channels, and batch files
+  (its batches still running are cancelled first; the run window goes back to what it was). It removes them
   at the end, also after a failure or **Ctrl-C**, with the relay group's model in the machines'
   caches, their fetch setting, and the images group's image and recipe. Usage rows and audit events
   of the run stay; so do the alerts the `notify` group caused, which end on their own. Only on an agent older than 1.4.2, which cannot remove images, the tiny image
@@ -2248,17 +2278,18 @@ What to know before you run it:
   card has the memory free, is skipped after `--place-timeout` seconds (5 minutes) with the server's
   reason (`Cannot be placed: GPU #4 has 1.8 GiB available, needs 3 GiB`), instead of waiting for
   `--timeout` (40 minutes, which stays the limit for downloads and starts). Before each group that
-  deploys on the GPU machine (`tts`, `img`, `video`, `passthrough`, `vision`, `scale`), the run stops what its
+  deploys on the GPU machine (`teams`, `batch`, `tts`, `img`, `video`, `vision`, `transformers`, `scale`), the run stops what its
   earlier groups left on a GPU and no later group needs, and removes it (the `models` group's
   deployments are only stopped: the console group shows one; the speech-to-text model stays while
   `tts` may use it), so each group has the run's share of the card to itself. The report's notes list
   what was freed.
-- **Two requests reach the cloud provider** (one from `cloud`, one from `notify`), each a fixed short prompt, so
-  they cost a fraction of a cent. The provider's monthly budget is changed for a few seconds and put back; the other budget
+- **Three requests reach the cloud provider** (one each from `cloud`, `teams` and `notify`), each a fixed short prompt,
+  so they cost a fraction of a cent. The provider's monthly budget is changed for a few seconds and put back; the other budget
   checks use the run's own keys and user.
 - **The `notify` group's alerts reach the server's own channels too.** It makes its own channels, but the machine
   that goes offline, the deployment that keeps failing and the key over its budget are real alerts: a Discord or
-  e-mail channel an admin set up for that kind gets them as well, so tell its readers before you run it. The group
+  e-mail channel an admin set up for that kind gets them as well, so tell its readers before you run it. The same goes
+  for the `teams` group's two budget alerts (its team's budget used up). The group
   never changes, turns off or deletes a channel it did not make, and does not turn on a kind the server has turned
   off (the parts that need it are skipped). Its stand-ins listen on 127.0.0.1 unless `--notify-host` names an address
   of your computer that the server reaches, so run it on the server's computer or give one. It takes about 10
