@@ -665,7 +665,7 @@ for line in client.files.content(b.output_file_id).text.splitlines():
     print(r["custom_id"], r["response"]["status_code"])
 ```
 
-**建立批次。** `endpoint` 是 `/v1/chat/completions`、`/v1/completions` 或 `/v1/embeddings`；`input_file_id` 必須是這把金鑰以 `purpose=batch` 上傳的檔案（否則回應 404 `file_not_found`，和 `/v1/files` 一樣）；`completion_window` 是 `"24h"`，或更長的 `<n>h`、`<n>d`，最長到管理員設定的 `max_window_days`（預設 7 天，可設 1 到 30）；`metadata` 最多 16 組字串（鍵最多 64 個字元，值最多 512 個）。`output_expires_after`（`{"anchor": "created_at", "seconds": 3600 到 2592000}`）會檢查格式，但 1.6.6 的輸出和錯誤檔案一律依伺服器的 `retention_days` 保留。一把金鑰最多有 **10 個還沒結束的批次**（429 `too_many_active_batches`）。回應是這個批次，狀態為 `validating`。
+**建立批次。** `endpoint` 是 `/v1/chat/completions`、`/v1/completions` 或 `/v1/embeddings`；`input_file_id` 必須是這把金鑰以 `purpose=batch` 上傳的檔案（否則回應 404 `file_not_found`，和 `/v1/files` 一樣）；`completion_window` 是 `"24h"`，或更長的 `<n>h`、`<n>d`，最長到管理員設定的 `max_window_days`（預設 7 天，可設 1 到 30）；`metadata` 最多 16 組字串（鍵最多 64 個字元，值最多 512 個）。`output_expires_after`（`{"anchor": "created_at", "seconds": 3600 到 2592000}`）設定批次的輸出和錯誤檔案從產生起保留多久，上限仍是伺服器的 `retention_days`（和上傳檔案的 `expires_after` 一樣）；沒有指定時保留 `retention_days`。一把金鑰最多有 **10 個還沒結束的批次**（429 `too_many_active_batches`）。回應是這個批次，狀態為 `validating`。
 
 **驗證**會讀每一行：`url` 必須是批次的端點；每一行的 `model` 都相同；這個模型必須是金鑰能在這個端點呼叫、而且由本伺服器的部署提供的模型（只有雲端供應商提供的模型會以 `no_local_target` 失敗）；不能有任何一行要求 `stream: true`；內容只能是文字（聊天裡不能有圖片、音訊或檔案，嵌入只能是字串或 token id：推論引擎絕不會拿到要它自己下載的網址）。有問題的批次會變成 `failed`，前 100 個問題列在 `errors`（`code`、`message`、`param`、`line`）；沒有問題就變成 `in_progress`。
 
