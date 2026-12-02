@@ -47,7 +47,7 @@ LATENCY_BUCKETS = (0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0,
 WAIT_BUCKETS = (0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0)   # a wait for a slot is at most 10 s
 
 REQUESTS = Counter("forgeyard_gateway_requests", "Requests the gateway finished, by endpoint, model, HTTP status, "
-                   "source (api: an API key; console: the playground) and target (local, or provider: a cloud or "
+                   "source (api: an API key; console: the playground; batch: a line of a batch) and target (local, or provider: a cloud or "
                    "other provider model)", ("endpoint", "model", "status", "source", "target"), registry=REGISTRY)
 DURATION = Histogram("forgeyard_gateway_request_duration_seconds", "Time from a request's arrival to its end (the "
                      "whole answer sent), per model", ("endpoint", "model"), buckets=LATENCY_BUCKETS, registry=REGISTRY)
@@ -99,9 +99,15 @@ REQUEST_LOG_UNKEYED_NOT_LOGGED = Counter("forgeyard_request_log_unkeyed_not_logg
                                          "got no request log row: over the limit of rows of that kind a minute",
                                          registry=REGISTRY)
 
+# 1.6.6 (#192): batch lines (forgeyard/gateway/batches.py), by what became of them.
+BATCH_LINES = Counter("forgeyard_batch_lines", "Lines of batches, by what became of them: completed (an answer with a "
+                      "2xx status), failed (another answer, or no answer could be had), expired or cancelled (never "
+                      "ran: the batch's window ended, or it was cancelled)", ("status",), registry=REGISTRY)
+BATCH_LINE_STATUSES = frozenset({"completed", "failed", "expired", "cancelled"})
+
 SPILL_REASONS = frozenset({"unavailable", "busy", "waking", "refused", "too_long", "budget"})
 WOKEN_BY = frozenset({"request", "person"})
-SOURCES = frozenset({"api", "console"})
+SOURCES = frozenset({"api", "console", "batch"})
 
 _seen: dict[str, set[str]] = {}
 _seen_lock = threading.Lock()
@@ -158,6 +164,14 @@ def waited(line_key: str, seconds: float) -> None:
         WAITED.labels(bounded("model", line_key.rsplit("#", 1)[0])).observe(max(0.0, seconds))
     except Exception:
         log.exception("Counting a wait for /metrics failed")
+
+
+def batch_lines(status: str, n: int = 1) -> None:
+    """`n` lines of a batch completed, failed, expired or were cancelled (1.6.6)."""
+    try:
+        BATCH_LINES.labels(bounded("status", status, BATCH_LINE_STATUSES)).inc(n)
+    except Exception:
+        log.exception("Counting batch lines for /metrics failed")
 
 
 def replica_started(recipe: Optional[str], model: Optional[str], seconds: float) -> None:
@@ -218,7 +232,7 @@ class _State(Collector):
         families = []
         db = new_session()
         try:
-            for part in (_build, _replicas, _deployment_replicas, _machines, _memory, _budgets):
+            for part in (_build, _replicas, _deployment_replicas, _machines, _memory, _budgets, _batches):
                 try:
                     families.extend(part(db))
                 except Exception:  # one part failing (a locked database) leaves the others
@@ -400,6 +414,21 @@ def _budget_limits(db) -> list[tuple[str, int, int]]:
     out += [("provider", p.id, p.budget_micros) for p in db.scalars(select(Provider)
                                                                     .where(Provider.budget_micros.is_not(None)))]
     return out
+
+
+def _batches(db):
+    """1.6.6 (#192): batches by status, and the batch lines in flight on each deployment now."""
+    from forgeyard.gateway import batches
+
+    by = GaugeMetricFamily("forgeyard_batches", "Batches by status (validating, in_progress, finalizing, cancelling, "
+                           "completed, failed, expired, cancelled)", labels=("status",))
+    for status, n in batches.status_counts(db).items():
+        by.add_metric((status,), n)
+    slots = GaugeMetricFamily("forgeyard_batch_slots_in_flight", "Batch lines in flight now, per deployment (each "
+                              "holds one of its replicas' slots)", labels=("deployment",))
+    for name, n in sorted(batches.dispatcher.in_flight().items()):
+        slots.add_metric((bounded("deployment", name),), n)
+    return [by, slots]
 
 
 def _waiting():

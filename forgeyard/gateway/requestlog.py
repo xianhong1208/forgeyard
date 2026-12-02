@@ -84,11 +84,15 @@ ENABLED_KEY = "request_log.enabled"
 RETENTION_KEY = "request_log.retention_days"
 IP_KEY = "request_log.ip"
 
-# The columns of a queued row, in order (a tuple per row keeps 200,000 of them small).
+# The columns every row exports and downloads, in order.
 COLUMNS = ("at", "request_id", "source", "key_id", "team_id", "user_id", "endpoint", "model", "deployment_id",
            "node_id", "replica_id", "target", "tier", "spilled", "stream", "status", "error_code", "prompt_tokens",
            "completion_tokens", "cached_tokens", "reasoning_tokens", "latency_ms", "first_byte_ms", "wait_ms",
            "bytes_in", "bytes_out", "cost_micros", "ip")
+# The columns of a queued row, in order (a tuple per row keeps 200,000 of them small). 1.6.6 (#192): `batch_id`, which
+# export_row adds only to a batch line's row, so every other row exports exactly as before (an extension's checkpoints
+# hash the export events of rows written by an older version).
+STORED = COLUMNS + ("batch_id",)
 # Paths whose answers carry X-Request-Id: the gateway and the Playground (which goes through the same code).
 PLAYGROUND = "/api/playground/"
 UNKEYED_PER_MINUTE = 60     # rows a minute for requests refused before a key was checked, whole server (not a setting)
@@ -358,7 +362,7 @@ def caller_known(caller) -> None:
 
 def _row(fields: dict, request_id: str, bytes_in: int, bytes_out: int, ip: Optional[str]) -> tuple:
     f = {**fields, "at": utcnow(), "request_id": request_id, "bytes_in": bytes_in, "bytes_out": bytes_out, "ip": ip}
-    return tuple(f.get(c) for c in COLUMNS)
+    return tuple(f.get(c) for c in STORED)
 
 
 def note(*, source: str, key_id: int, user_id: int, team_id: Optional[int] = None, endpoint: str, model: str,
@@ -367,9 +371,10 @@ def note(*, source: str, key_id: int, user_id: int, team_id: Optional[int] = Non
          spilled: Optional[str] = None, error_code: Optional[str] = None, node_id: Optional[int] = None,
          replica_id: Optional[int] = None, tier: Optional[int] = None, stream: bool = False,
          first_byte_ms: Optional[float] = None, wait_ms: float = 0, cost_micros: int = 0,
-         own_id: bool = False) -> None:
+         own_id: bool = False, request_id: Optional[str] = None, batch_id: Optional[int] = None) -> None:
     """One finished request (or video job, with `own_id`: no answer carries it, so it gets an id of its own). No I/O;
-    never raises (a log bug must not fail a request)."""
+    never raises (a log bug must not fail a request). 1.6.6 (#192): a batch line (`batch_id`) carries the id it was
+    given (`request_id`: the output line names it), with `own_id`."""
     try:
         if not current.value.enabled:
             return
@@ -378,12 +383,12 @@ def note(*, source: str, key_id: int, user_id: int, team_id: Optional[int] = Non
                          prompt_tokens=prompt_tokens, completion_tokens=completion_tokens, cached_tokens=cached_tokens,
                          reasoning_tokens=reasoning_tokens, target=target, spilled=spilled, error_code=error_code,
                          node_id=node_id, replica_id=replica_id, tier=tier, stream=stream, first_byte_ms=first_byte_ms,
-                         wait_ms=wait_ms, cost_micros=cost_micros)
+                         wait_ms=wait_ms, cost_micros=cost_micros, batch_id=batch_id)
         p = None if own_id else _pending.get()
         if p is not None and not p.closed:
             p.rows.append(fields)   # written once its answer is sent, with the bytes
         else:
-            queue.add(_row(fields, p.request_id if p is not None else new_id(), 0, 0, None))
+            queue.add(_row(fields, p.request_id if p is not None else (request_id or new_id()), 0, 0, None))
     except Exception:
         log.exception("The request log could not take a request's row")
 
@@ -391,7 +396,7 @@ def note(*, source: str, key_id: int, user_id: int, team_id: Optional[int] = Non
 def _fields(*, source, key_id, user_id, team_id, endpoint, model, deployment_id, status, latency_ms, prompt_tokens=0,
             completion_tokens=0, cached_tokens=0, reasoning_tokens=0, target="local", spilled=None, error_code=None,
             node_id=None, replica_id=None, tier=None, stream=False, first_byte_ms=None, wait_ms=0,
-            cost_micros=0) -> dict:
+            cost_micros=0, batch_id=None) -> dict:
     """A row's fields, each bounded."""
     return {"source": (source or "")[:8], "key_id": int(key_id or 0), "team_id": team_id or None,
             "user_id": int(user_id or 0), "endpoint": (endpoint or "")[:24], "model": (model or "")[:128],
@@ -403,7 +408,8 @@ def _fields(*, source, key_id, user_id, team_id, endpoint, model, deployment_id,
             "cached_tokens": max(0, int(cached_tokens or 0)), "reasoning_tokens": max(0, int(reasoning_tokens or 0)),
             "latency_ms": max(0, int(latency_ms)),
             "first_byte_ms": None if first_byte_ms is None else max(0, int(first_byte_ms)),
-            "wait_ms": max(0, int(wait_ms or 0)), "cost_micros": max(0, int(cost_micros or 0))}
+            "wait_ms": max(0, int(wait_ms or 0)), "cost_micros": max(0, int(cost_micros or 0)),
+            "batch_id": batch_id}
 
 
 def _unnoted(p: Pending, path: str) -> Optional[dict]:
@@ -520,7 +526,7 @@ def write() -> int:
                 break
             db = new_session()
             try:
-                db.execute(insert(RequestLog), [dict(zip(COLUMNS, r)) for r in batch])
+                db.execute(insert(RequestLog), [dict(zip(STORED, r)) for r in batch])
                 db.commit()
             except Exception:
                 db.rollback()
@@ -614,12 +620,14 @@ async def prune_forever() -> None:
 # ------------------------------------------------------------------ reading (part of the extension interface)
 def export_row(row: RequestLog) -> dict:
     """A row's fields as a download and an export carry them: every column, the row's id as `row_id`, the time as
-    exports.stamp writes it. Includes the client address (`ip`, null unless an admin turned it on): drop it before
+    exports.stamp writes it, and (1.6.6) `batch_id` on a batch line's row only. Includes the client address (`ip`, null unless an admin turned it on): drop it before
     showing a row to someone who is not an admin."""
     out = {"row_id": row.id}
     for c in COLUMNS:
         out[c] = getattr(row, c)
     out["at"] = exports.stamp(row.at)
+    if row.batch_id is not None:
+        out["batch_id"] = row.batch_id   # 1.6.6: a batch line's batch; other rows keep the shape they always had
     return out
 
 

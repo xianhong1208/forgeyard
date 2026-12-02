@@ -39,6 +39,8 @@ from forgeyard.workloads import gpu_hours
 
 log = logging.getLogger("forgeyard")
 
+# The sources whose rows belong to an API key, and so to its team (1.6.1); 1.6.6 (#192): a batch line ("batch") is one.
+KEY_SOURCES = ("api", "batch")
 # Upper bounds (ms) of the latency buckets; one more bucket holds everything slower.
 FLUSH_SECONDS = 5.0   # usage counted in memory is written to the database this often (and on shutdown)
 BUCKETS_MS = (50, 100, 200, 400, 800, 1600, 3200, 6400, 12800, 25600, 51200, 102400, 204800, 409600)
@@ -199,7 +201,7 @@ class Recorder:
             carry: dict[tuple, int] = {}
             try:
                 # 1.6.1 (#190): an API key's requests count to its team (none for the Playground and personal keys).
-                teams = teams_of_keys(db, {slot[2] for slot in pending if slot[1] == "api" and slot[2]})
+                teams = teams_of_keys(db, {slot[2] for slot in pending if slot[1] in KEY_SOURCES and slot[2]})
                 for slot, c in pending.items():
                     day, source, key_id, user_id, username, model, target = slot
                     picos = c.cost_picos + self._carry.get(slot, 0)
@@ -212,7 +214,7 @@ class Recorder:
                     if row is None:
                         row = UsageDaily(day=day, source=source, key_id=key_id, user_id=user_id, username=username,
                                          model=model, target=target,
-                                         team_id=teams.get(key_id, 0) if source == "api" else 0, requests=0, errors=0, limited=0, prompt_tokens=0,
+                                         team_id=teams.get(key_id, 0) if source in KEY_SOURCES else 0, requests=0, errors=0, limited=0, prompt_tokens=0,
                                          completion_tokens=0, cached_tokens=0, reasoning_tokens=0, spilled=0,
                                          cost_micros=0, unpriced=0, cost_reported=0, cost_estimated=0,
                                          **{name: 0 for name in UNITS}, latency_ms_sum=0,
@@ -250,7 +252,7 @@ class Recorder:
                     self._carry = {k: v for k, v in self._carry.items() if k[0] >= today}
                 if pending and extensions.registry.usage_observers:   # 1.6.1 (#190): what this write added, to an extension
                     extensions.registry.usage_written([
-                        _written(slot, c, teams.get(slot[2], 0) if slot[1] == "api" else 0) for slot, c in pending.items()])
+                        _written(slot, c, teams.get(slot[2], 0) if slot[1] in KEY_SOURCES else 0) for slot, c in pending.items()])
             except Exception:
                 db.rollback()
                 self.gpu.failed()
@@ -465,7 +467,7 @@ def labeler(db: DbSession, rows, group_by: str) -> tuple[Callable[[UsageDaily], 
             t = teams.get(r.team_id)
             return str(r.team_id), t.title if t else f"deleted team #{r.team_id}"
         if group_by == "source":
-            return r.source, "API keys" if r.source == "api" else "Console playground"
+            return r.source, {"api": "API keys", "batch": "Batches"}.get(r.source, "Console playground")
         if group_by == "target":
             t = r.target or "local"
             return t, targets[t].name

@@ -166,7 +166,7 @@ class GatewaySignals:
     def in_flight(self, uid: str) -> int:
         from forgeyard.gateway.balancer import balancer
 
-        return balancer.snapshot(uid)["in_flight"]
+        return balancer.live_in_flight(uid)   # 1.6.6 (#192): batch lines do not drive autoscaling
 
     def waiting(self) -> dict[str, int]:
         from forgeyard.gateway import imagegen, waiting

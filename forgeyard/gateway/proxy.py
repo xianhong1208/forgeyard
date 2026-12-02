@@ -130,7 +130,7 @@ from forgeyard.gateway.streaming import (AUDIO_HEADERS, AudioResponse, SpeechSSE
 from forgeyard.gateway.upstream import (CLIENT_CLOSED, NOT_TAKEN_HEADER, RETRYABLE, SENT_BROKE, ClientGone,
                                         EngineUnreachable, Failed, _clients, _empty, _until_disconnect, client,
                                         close_client, not_taken, unless_gone, upstream_retry_after)
-from forgeyard.gateway.usage import recorder
+from forgeyard.gateway.usage import KEY_SOURCES, recorder
 from forgeyard.gateway.outcomes import counters as notify_counters
 from forgeyard.workloads.sleep import idle, route_deployments
 
@@ -464,11 +464,13 @@ def record(caller: KeyCaller, model: str, deployment_id: Optional[int], status: 
            units: Optional[dict] = None, endpoint: str = "", known: bool = True, first_byte: Optional[float] = None,
            spill_reason: Optional[str] = None, error_code: Optional[str] = None, node_id: Optional[int] = None,
            replica_id: Optional[int] = None, tier: Optional[int] = None, stream: bool = False,
-           waited: float = 0.0) -> None:
+           waited: float = 0.0, batch_id: Optional[int] = None, request_id: Optional[str] = None) -> None:
     """Usage, /metrics (1.4.5, #165) and the request log (1.6.3, #40). `known`: `model` is a route the gateway has (not
     only a name a client sent); `first_byte`: when the answer's first bytes came (monotonic); `error_code`: Forgeyard's
     own code of the error it answered (never a message); `node_id`/`replica_id`: the replica that answered; `tier`:
-    the route's tier it was last tried in; `waited`: seconds it waited for a slot, in a queue or for a wake."""
+    the route's tier it was last tried in; `waited`: seconds it waited for a slot, in a queue or for a wake. 1.6.6 (#192):
+    a batch line (caller source "batch") names its batch (`batch_id`) and the request id its output line carries; it
+    counts to its key's team as the key's live requests do."""
     cost = cost or pricing.Cost(0, pricing.NONE)
     now = time.monotonic()
     metrics.request(endpoint=endpoint, model=model, known=known, status=status, source=caller.source, target=target,
@@ -482,10 +484,11 @@ def record(caller: KeyCaller, model: str, deployment_id: Optional[int], status: 
                     reasoning_tokens=reasoning, spilled=spilled, cost_picos=cost.picos, cost_method=cost.method,
                     units=units)
     requestlog.note(source=caller.source, key_id=caller.key_id,
-                    team_id=(caller.team_id or None) if caller.source == "api" else None, user_id=caller.user_id,
+                    team_id=(caller.team_id or None) if caller.source in KEY_SOURCES else None, user_id=caller.user_id,
                     endpoint=endpoint, model=model, deployment_id=deployment_id, status=status,
                     latency_ms=(now - started) * 1000, prompt_tokens=prompt, completion_tokens=completion,
                     cached_tokens=cached, reasoning_tokens=reasoning, target=target, spilled=spill_reason,
                     error_code=error_code, node_id=node_id, replica_id=replica_id, tier=tier, stream=stream,
                     first_byte_ms=None if first_byte is None else (first_byte - started) * 1000, wait_ms=waited * 1000,
-                    cost_micros=pricing.micros_of(cost.picos) if cost.picos else 0)
+                    cost_micros=pricing.micros_of(cost.picos) if cost.picos else 0,
+                    own_id=batch_id is not None, request_id=request_id, batch_id=batch_id)

@@ -334,6 +334,10 @@ page cannot use a signed-in browser against it.
 | `GET /v1/files/{id}` | One file: OpenAI's file object, `status` always `processed` | — |
 | `GET /v1/files/{id}/content` | The file's bytes, as uploaded | — |
 | `DELETE /v1/files/{id}` | Deletes the file and its content at once | — |
+| `POST /v1/batches` | 1.6.6: runs a batch file's requests on spare local slots: `input_file_id`, `endpoint`, `completion_window`, optional `metadata`. See [Batches](#batches) | — |
+| `GET /v1/batches` | The key's own batches, newest first: `limit` (1 to 100, 20), `after` (the last id seen) | — |
+| `GET /v1/batches/{id}` | One batch: OpenAI's batch object (status, counts, usage, file ids) | — |
+| `POST /v1/batches/{id}/cancel` | Stops the batch: no new line starts, lines in flight finish, then `cancelled` | — |
 
 Any other path under `/v1` answers 404 `unknown_endpoint`.
 
@@ -813,7 +817,7 @@ The label names are on the catalog entry (`GET /api/models/<name>`, `classify.la
 ### Batch files
 
 1.6.6 (#192): `/v1/files` takes the input files of OpenAI's Batch API, the way OpenAI does: one JSON request per line,
-uploaded with `purpose=batch`. The batches that run them (`/v1/batches`) come in the next part of 1.6.6.
+uploaded with `purpose=batch`. [Batches](#batches) (`/v1/batches`) run them.
 
 ```python
 from openai import OpenAI
@@ -858,8 +862,9 @@ server's account. They are **not encrypted**: put the data directory on an encry
 volume) if prompts must be protected at rest, and remember that backups of the data directory hold these files too.
 They are never in the database.
 
-**Settings** (admins): `GET /api/batches/settings` answers `retention_days`, `storage_gb` and `used_bytes`;
-`PUT /api/batches/settings` with either field changes it (each change is in the audit log as
+**Settings** (admins): `GET /api/batches/settings` answers `retention_days`, `storage_gb`, `max_window_days` (the
+longest completion window a batch may ask for, see [Batches](#batches)) and `used_bytes`; `PUT /api/batches/settings`
+with any of the three fields changes it (each change is in the audit log as
 `batch.settings_changed`, with the values before and after). Setup health warns when batch files take 80 % of
 `storage_gb` (`batch-storage-high`) and reports an error at 100 % (`batch-storage-full`).
 
@@ -867,6 +872,89 @@ They are never in the database.
 curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Content-Type: application/json' \
   -H 'X-Forgeyard: 1' -d '{"retention_days": 3, "storage_gb": 50}'
 ```
+
+### Batches
+
+1.6.6 (#192): `/v1/batches` runs the requests of a [batch file](#batch-files) the way OpenAI's Batch API does, on the
+slots your deployments have to spare. Results come back in an output file; you poll the batch until it is over.
+
+```python
+import json, time
+from openai import OpenAI
+
+client = OpenAI(base_url="https://<server>:7860/v1", api_key="fyk_…")
+f = client.files.create(file=open("requests.jsonl", "rb"), purpose="batch")
+b = client.batches.create(input_file_id=f.id, endpoint="/v1/chat/completions", completion_window="24h")
+while (b := client.batches.retrieve(b.id)).status not in ("completed", "failed", "expired", "cancelled"):
+    time.sleep(30)
+for line in client.files.content(b.output_file_id).text.splitlines():
+    r = json.loads(line)
+    print(r["custom_id"], r["response"]["status_code"])
+```
+
+**Creating a batch.** `endpoint` is `/v1/chat/completions`, `/v1/completions` or `/v1/embeddings`;
+`input_file_id` is a file this key uploaded with `purpose=batch` (404 `file_not_found` otherwise, as `/v1/files`
+answers); `completion_window` is `"24h"`, or a longer `<n>h` or `<n>d` up to the admin's `max_window_days` (7 days by
+default, 1 to 30); `metadata` holds at most 16 pairs of strings (keys up to 64 characters, values up to 512).
+`output_expires_after` (`{"anchor": "created_at", "seconds": 3600 to 2592000}`) is checked, but in 1.6.6 output and
+error files keep the server's `retention_days`. A key has at most **10 batches that are not over** (429
+`too_many_active_batches`). The answer is the batch, `validating`.
+
+**Validation** reads every line: its `url` is the batch's endpoint; every line names the same `model`; that model is
+one the key may call at that endpoint and one a deployment of this server serves (a model only cloud providers serve
+fails with `no_local_target`); no line asks for `stream: true`; lines carry text only (no images, audio or files in
+chat, only strings or token ids to embed: the engine never gets a URL to fetch). A batch with problems ends `failed`,
+with the first 100 in `errors` (`code`, `message`, `param`, `line`); otherwise it is `in_progress`.
+
+**States.** `validating` → `in_progress` → `finalizing` → `completed`. `failed`: validation found problems. `expired`:
+the window ended first; lines in flight finish and are kept, the rest are listed in the error file with
+`batch_expired`. `cancelling` → `cancelled`: after `POST /v1/batches/{id}/cancel`; no new line starts, lines in
+flight finish and are kept, the rest get `batch_cancelled`. A cancel of a batch that is over answers 409
+`batch_not_cancellable`. When the API key is revoked or expires, or its person is disabled, the server cancels its
+batches within seconds: the rest of the lines get the key's code (`revoked_api_key`, …) and `errors` says why.
+
+**Results.** The output file has one line per request that got an answer from the engine, whatever its status:
+
+```json
+{"id": "batch_req_…", "custom_id": "q-1", "response": {"status_code": 200, "request_id": "01J…", "body": {…}}, "error": null}
+```
+
+The error file has the lines with no answer: Forgeyard's own code in `error` (`upstream_error`, `upstream_timeout`,
+`replica_refused_key`, `batch_expired`, `batch_cancelled`, `model_not_found` when the model was removed meanwhile,
+…) and `response: null`. Lines are in the order they finished, not the input's: match them by `custom_id`. Both
+files are files of purpose `batch_output` that belong to the batch's key, count in `storage_gb` and expire
+`retention_days` after the batch ended; their ids are set before the batch says it is over.
+`request_counts.completed` counts the answers with a 2xx status, `failed` the other answers and the lines in the error
+file that were tried; lines that never ran count in neither. `usage` adds up the tokens the engine reported.
+
+**Sharing a deployment with live requests.** Batch lines use spare slots only. On each replica, a quarter of its
+*Concurrent requests* (`concurrency`), at least 1, is kept for live requests: a batch line starts only while live and
+batch requests in flight there are fewer than `concurrency` less that reserve.
+
+| `concurrency` | Batch lines at most, per replica |
+|---|---|
+| 1 (image engines, a deployment without the setting) | 0: batches do not run there |
+| 2 (llama.cpp's default) | 1 |
+| 4 (vLLM's default) | 3 |
+| 32 (vLLM pooling, embeddings) | 24 |
+
+A batch line also starts only while no live request waits for a slot on that tier (or for the model to wake). Batch
+lines never go to a cloud provider, or to a server of yours registered as a provider: only to the route's
+deployments, in any tier. A deployment that is stopped or asleep holds its batches until it runs again or the window
+ends (a batch does not wake it). Batch lines do not count as autoscaling load; they do count as use, so a deployment
+does not fall asleep under a batch. Batches compete for spare slots oldest first.
+
+**Usage and limits.** Each line that ran is a request in Usage and in the [request log](#the-request-log) with
+source `batch` (its key, its key's team, `batch_id`; the row's `request_id` is the output line's
+`response.request_id`) and in `/metrics` (`source="batch"`). Batch lines are not counted against the key's requests
+or tokens per minute. They are counted in usage and in team token quotas: when a quota refuses the key, the batch waits
+(its lines are not failed) and tries again every 30 seconds until the quota allows it or the window ends. Budgets do
+not apply: batch lines never reach a cloud provider.
+
+**A restart.** The batch's state and its output and error files are on disk, each line written as it finishes. After
+a restart, batches that were in progress go on: a line that was cut off mid-write is dropped, and the lines in flight
+when the server stopped run again. **Each line runs at least once**: one in flight at a stop may have run twice; its
+output line is written once.
 
 ### Headers
 
@@ -953,7 +1041,11 @@ Errors have OpenAI's shape, so every OpenAI client library reads them:
 | 400 | `invalid_body` | Files (1.6.6): a line whose `body` is not an object | Put the request in `body` |
 | 400 | `line_too_large` | Files (1.6.6): one line is longer than `GATEWAY_MAX_BODY_MB` | Shorten that request |
 | 400 | `empty_file` | Files (1.6.6): the file holds no request (empty, or blank lines only) | Send the requests |
-| 400 | `invalid_expires_after` | Files (1.6.6): `expires_after[anchor]` is not `created_at`, or `expires_after[seconds]` is not 3,600 to 2,592,000 | Fix it, or leave it out |
+| 400 | `invalid_expires_after` | Files (1.6.6): `expires_after[anchor]` is not `created_at`, or `expires_after[seconds]` is not 3,600 to 2,592,000. Batches: the same for `output_expires_after` | Fix it, or leave it out |
+| 400 | `invalid_endpoint` | Batches (1.6.6): `endpoint` is not `/v1/chat/completions`, `/v1/completions` or `/v1/embeddings` | Use one of those |
+| 400 | `invalid_completion_window` | Batches (1.6.6): `completion_window` is not `24h`, or a longer `<n>h` / `<n>d` up to `max_window_days` | Ask for `24h`, or a window the server allows |
+| 400 | `invalid_metadata` | Batches (1.6.6): `metadata` is not at most 16 pairs of strings (keys up to 64 characters, values up to 512) | Send fewer or shorter labels |
+| 400 | `invalid_input_file` | Batches (1.6.6): `input_file_id` names a batch's output or error file | Upload the requests with `purpose=batch` |
 | 401 | `missing_api_key` | No `Authorization: Bearer` header | Send the key |
 | 401 | `invalid_api_key` | Not a Forgeyard key, or no such key | Check the key |
 | 401 | `revoked_api_key` | The key was revoked | Create a new key |
@@ -967,6 +1059,8 @@ Errors have OpenAI's shape, so every OpenAI client library reads them:
 | 404 | `endpoint_not_supported` | `/v1/images/variations`, `/v1/videos/sync` or `/v1/videos/{id}/remix`: not offered | Use `/v1/images/edits` with `n` and a prompt, or a job at `/v1/videos` |
 | 404 | `video_not_found` | Videos: no such video for this key (another key's id answers the same) | Check `GET /v1/videos` |
 | 404 | `file_not_found` | Files (1.6.6): no such file for this key: another key's, deleted or expired (all answer the same) | Check `GET /v1/files` |
+| 404 | `batch_not_found` | Batches (1.6.6): no such batch for this key (another key's id answers the same) | Check `GET /v1/batches` |
+| 409 | `batch_not_cancellable` | Batches (1.6.6): a cancel of a batch that is finalizing or over | Nothing to do: read its results |
 | 409 | `video_not_ready` | Videos: the content of a job still `queued` or `in_progress` | Poll until it is `completed` |
 | 409 | `video_failed` | Videos: the content of a failed job | Read the job's `error`, and ask again |
 | 410 | `video_expired` | Videos: the result is older than the deployment's *Keep results* and was deleted | Ask for it again |
@@ -980,6 +1074,7 @@ Errors have OpenAI's shape, so every OpenAI client library reads them:
 | 429 | `rate_limit_exceeded` | Over the key's requests or tokens per minute | Wait `Retry-After` seconds |
 | 429 | `provider_rate_limited` | Every cloud target that could serve it was rate limited | Wait `Retry-After` seconds, if given |
 | 429 | `queue_full` | Images: every replica is busy and the deployment's queue is full. Videos: the deployment holds *Jobs at once* | Wait `Retry-After` seconds |
+| 429 | `too_many_active_batches` | Batches (1.6.6): this key already has 10 batches that are not over | Wait for one to end, or cancel one |
 | 429 | `too_many_jobs` | Videos: this key (or person) already has *Jobs per key* videos waiting or being made on the deployment | Wait `Retry-After` seconds, or delete one |
 | 500 | `file_content_missing` | Files (1.6.6): the file's record is there but its content is not on disk (the data directory was changed by hand); the server logs it | An admin checks `data/batches/` |
 | 502 | `upstream_unreachable` | No replica could be connected to, or every one's engine was not running | Usually its agent or engine restarted; it recovers by itself. Check the deployment |
@@ -1029,7 +1124,7 @@ they end:
 
 | Metric | Type | Labels | What it is |
 |---|---|---|---|
-| `forgeyard_gateway_requests_total` | counter | `endpoint`, `model`, `status`, `source`, `target` | Finished requests. `endpoint`: `chat/completions`, `embeddings`, `audio/speech`, `videos`, `x` (the passthrough), … `status`: the HTTP status (499: the client went away). `source`: `api` (an API key) or `console` (the Playground). `target`: `local` or `provider` |
+| `forgeyard_gateway_requests_total` | counter | `endpoint`, `model`, `status`, `source`, `target` | Finished requests. `endpoint`: `chat/completions`, `embeddings`, `audio/speech`, `videos`, `x` (the passthrough), … `status`: the HTTP status (499: the client went away). `source`: `api` (an API key), `console` (the Playground) or (1.6.6) `batch` (a line of a batch). `target`: `local` or `provider` |
 | `forgeyard_gateway_request_duration_seconds` | histogram | `endpoint`, `model` | From the request's arrival to its end; for a video job, from its creation to its end |
 | `forgeyard_gateway_time_to_first_byte_seconds` | histogram | `endpoint`, `model` | From the request's arrival to the first bytes of the answer from the replica or provider: a stream's first chunk, otherwise its status line. Only requests that got an answer |
 | `forgeyard_gateway_tokens_total` | counter | `model`, `direction` | Tokens the engine or provider reported: `in` the prompt, `out` the completion |
@@ -1043,6 +1138,9 @@ they end:
 | `forgeyard_request_log_rows_total` | counter | | 1.6.3: rows written to the [request log](#the-request-log) |
 | `forgeyard_request_log_dropped_total` | counter | | 1.6.3: requests the request log dropped because its queue in memory was full (the requests were answered and are in Usage) |
 | `forgeyard_request_log_unkeyed_not_logged_total` | counter | | 1.6.3: requests refused before a key was checked that got no row, over the 60 such rows kept a minute |
+| `forgeyard_batch_lines_total` | counter | `status` | 1.6.6: lines of [batches](#batches): `completed` (a 2xx answer), `failed` (another answer, or none could be had), `expired` and `cancelled` (never ran) |
+| `forgeyard_batches` | gauge | `status` | 1.6.6: batches by status (`validating`, `in_progress`, `finalizing`, `cancelling`, `completed`, `failed`, `expired`, `cancelled`) |
+| `forgeyard_batch_slots_in_flight` | gauge | `deployment` | 1.6.6: batch lines in flight now on a deployment's replicas |
 
 When a replica of a model deployment becomes ready (1.5.0):
 
@@ -1090,7 +1188,7 @@ What it records and what it never records: [The request log](concepts.md#the-req
 | `id` | The row's number. Rows come newest first; ids are never given out twice |
 | `at` | When the answer ended (a video job: when it finished) |
 | `request_id` | The answer's `X-Request-Id`. A finished video job, which no answer carries, has one of its own |
-| `source` | `api` (an API key) or `console` (the Playground) |
+| `source` | `api` (an API key), `console` (the Playground) or (1.6.6) `batch` (a line of a [batch](#batches)) |
 | `key`, `team`, `user` | The API key (`id`, `name`, `prefix`; none for the Playground), a team key's team, and the key's owner or the person signed in. A name is `null` once what it names was deleted. A request refused before a key was checked has no key, no team and person 0 |
 | `endpoint`, `model` | `chat/completions`, `embeddings`, `videos`, `models`, …, and the model name the request asked for. Both are empty when the gateway did not get that far: an endpoint it does not have (the path is not kept), or a body it did not read |
 | `deployment`, `machine`, `replica_id` | Where it was served locally |
@@ -1102,6 +1200,7 @@ What it records and what it never records: [The request log](concepts.md#the-req
 | `bytes_in`, `bytes_out` | The sizes of the request's body and of the answer's |
 | `cost_micros` | What a provider outside your network cost, in millionths of a dollar (0 for local answers) |
 | `ip` | The client's address, only while an admin turned it on; shown to admins only |
+| `batch_id` | 1.6.6: the batch a `batch` row came from (its number, not its `batch_…` id). Only in JSON downloads and exports, and only on batch rows: every other row keeps the fields it had, so exports and checkpoints of older rows read the same |
 
 Rows are written every 5 seconds, after the usage. Until then they wait in memory, at most 200,000: when the
 database cannot keep up or cannot be written to, the oldest are dropped and counted (`not_logged` below, the metric

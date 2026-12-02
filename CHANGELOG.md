@@ -23,6 +23,33 @@ version until 1.0.
   are prompt content kept on disk**, the first Forgeyard keeps: under `data/batches/`, mode 0600, not encrypted (the
   reference advises disk encryption). Migration `0027_batches` adds `batch_files`, `batches` and
   `request_log.batch_id` (a partial index) for the whole Batch API. Reference: [Batch files](docs/guide/reference.md#batch-files).
+- **Batches** (#192, community edition; the second part of the Batch API, 1.6.6). `POST /v1/batches`,
+  `GET /v1/batches`, `GET /v1/batches/{id}` and `POST /v1/batches/{id}/cancel` in OpenAI's shapes, so the official SDKs
+  work unchanged. A batch runs the lines of an input file against `/v1/chat/completions`, `/v1/completions` or
+  `/v1/embeddings`, one model per batch, through the states `validating`, `in_progress`, `finalizing`, `completed`,
+  `failed`, `expired`, `cancelling` and `cancelled`. Validation checks every line (the endpoint, one model the key may
+  call and a deployment serves, no streams, text only) and lists up to 100 problems with line numbers.
+  `completion_window` is `24h` or longer, up to the admin's `max_window_days` (7; 1 to 30); a key has at most 10 batches
+  that are not over. Results go to an output file (each engine answer, any status) and an error file (lines with no
+  answer, and lines that never ran: `batch_expired`, `batch_cancelled`), both `batch_output` files of the batch's key.
+  **Lines use spare slots only**: a quarter of each replica's `concurrency` (at least 1) stays free for live requests,
+  no line starts while a live request waits for a slot or a wake, lines never go to a cloud provider, and they do not
+  drive autoscaling. Each line is a request in Usage, the request log and `/metrics` with source `batch`; batch lines
+  are not counted against the key's rpm and tpm, and a quota refusal from an extension pauses the batch instead of
+  failing lines. Revoking the key cancels its batches. After a restart, batches in progress go on; lines that were in
+  flight run again (at least once). New extension hooks `batch_admit`, `batch_order` and `batch_hold` (no-ops without
+  an extension). New metrics `forgeyard_batch_lines_total`, `forgeyard_batches` and
+  `forgeyard_batch_slots_in_flight`. Reference: [Batches](docs/guide/reference.md#batches).
+
+### API changes
+
+- `POST /v1/batches`, `GET /v1/batches`, `GET /v1/batches/{id}` and `POST /v1/batches/{id}/cancel` are new (they
+  answered 404 `unknown_endpoint` before).
+- `GET`/`PUT /api/batches/settings` take and answer `max_window_days` (1 to 30, 7 by default) next to `retention_days`
+  and `storage_gb`.
+- Usage, the request log and `/metrics` have a new source `batch` (`forgeyard_gateway_requests_total{source="batch"}`);
+  a batch line's request-log row carries `batch_id` in JSON downloads and exports (other rows keep exactly the fields
+  they had, so checkpoints of rows written before the upgrade still verify).
 
 ## [1.6.5] — 2026-12-02
 

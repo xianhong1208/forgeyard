@@ -12,6 +12,10 @@ The penalty ends early when the replica has become ready again since (it was res
 A replica the autoscaler removes is **drained** first (1.5.0, #37; forgeyard/workloads/autoscale.py): it takes no new
 request (try_acquire refuses it, order puts it last), the ones it has finish, and `drained` says when none is left.
 
+Batch lines (1.6.6, #192; forgeyard/gateway/batches.py) take slots here too, marked as batch slots
+(`try_acquire(..., batch=True)`, `release(..., batch=True)`): they count in `inflight` like any request (a live
+request sees the replica as busy as it is), and `live_in_flight` leaves them out, for the autoscaler's load.
+
 Provider targets (1.2) are counted the same way, keyed "pm:<provider model id>", and one that
 failed (429, 5xx, no connection) cools down for longer (`PROVIDER_COOLDOWN`, or the provider's
 Retry-After when that is longer, up to `PROVIDER_COOLDOWN_MAX`).
@@ -67,6 +71,7 @@ class Balancer:
         # 1.6.1 (#190): since when a replica has had a request in flight, and its busy seconds not yet taken.
         self._busy_since: dict[str, float] = {}
         self._busy: dict[str, float] = {}
+        self.batch: dict[str, int] = {}                     # of `inflight`, the batch lines (1.6.6)
 
     def reset(self) -> None:
         with self._lock:
@@ -78,6 +83,7 @@ class Balancer:
             self._draining.clear()
             self._busy_since.clear()
             self._busy.clear()
+            self.batch.clear()
 
     def order(self, route: str, targets: list[Target]) -> list[Target]:
         """Every target, best first: not being drained, not recently failed, fewest in flight, then in turn."""
@@ -108,16 +114,18 @@ class Balancer:
         with self._lock:
             self._take_slot(uid)
 
-    def try_acquire(self, uid: str, cap: Optional[int]) -> bool:
+    def try_acquire(self, uid: str, cap: Optional[int], batch: bool = False) -> bool:
         """Take a slot only while the replica has fewer than `cap` requests in flight (its deployment's
         concurrency): the check and the count happen together, so two requests cannot both take the
-        last slot. No cap: always. Never on a replica being drained (1.5.0)."""
+        last slot. No cap: always. Never on a replica being drained (1.5.0). `batch` (1.6.6): a batch line's slot."""
         with self._lock:
             if uid in self._draining:
                 return False
             if cap and self.inflight.get(uid, 0) >= cap:
                 return False
             self._take_slot(uid)
+            if batch:
+                self.batch[uid] = self.batch.get(uid, 0) + 1
             return True
 
     def drain(self, uid: str) -> None:
@@ -145,8 +153,19 @@ class Balancer:
             if fn not in self._listeners:
                 self._listeners.append(fn)
 
-    def release(self, uid: str) -> None:
+    def unlisten(self, fn: Callable[[str], None]) -> None:
         with self._lock:
+            if fn in self._listeners:
+                self._listeners.remove(fn)
+
+    def release(self, uid: str, batch: bool = False) -> None:
+        with self._lock:
+            if batch:
+                n = self.batch.get(uid, 0) - 1
+                if n > 0:
+                    self.batch[uid] = n
+                else:
+                    self.batch.pop(uid, None)
             left = self.inflight.get(uid, 0) - 1
             if left > 0:
                 self.inflight[uid] = left
@@ -190,6 +209,11 @@ class Balancer:
     def snapshot(self, uid: str) -> dict:
         with self._lock:
             return {"in_flight": self.inflight.get(uid, 0), "served": self.served.get(uid, 0)}
+
+    def live_in_flight(self, uid: str) -> int:
+        """Requests in flight on the replica that are not batch lines (1.6.6): what the autoscaler counts."""
+        with self._lock:
+            return self.inflight.get(uid, 0) - self.batch.get(uid, 0)
 
 
 balancer = Balancer()
