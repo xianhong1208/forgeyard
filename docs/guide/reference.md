@@ -309,6 +309,8 @@ takes no cookies and sends no CORS headers, so a web page cannot use a signed-in
 | `POST /v1/completions` | The same models, with a plain `prompt` | yes |
 | `POST /v1/messages` | 1.6.7: Anthropic's Messages API for the same models, passed to a local replica or an Anthropic provider. See [Anthropic's Messages API](#anthropics-messages-api) | Anthropic only |
 | `POST /v1/messages/count_tokens` | 1.6.7: a Messages request's input tokens, counted by the replica or by Anthropic | Anthropic only |
+| `POST /v1/responses` | 1.6.7: OpenAI's Responses API for the same models, passed to a local replica; stateless (nothing is stored). See [OpenAI's Responses API](#openais-responses-api) | no |
+| `GET`, `DELETE /v1/responses/{id}`, `POST …/{id}/cancel`, `GET …/{id}/input_items` | 1.6.7: always 404 `response_not_stored`: Forgeyard stores no response | — |
 | `POST /v1/embeddings` | Embedding models; 1.5.4: images too, as typed items, for CLIP-like models and DINOv2. See [Embeddings](#embeddings) | yes (texts only) |
 | `POST /v1/rerank` | Rerankers (vLLM's rerank API) | no |
 | `POST /v1/score` | Rerankers (vLLM's score API) | no |
@@ -1069,6 +1071,55 @@ shows the Anthropic Python SDK.
   `unknown_endpoint`); these endpoints in a [batch](#batches) (400 `invalid_endpoint`, `invalid_url`); the
   Playground.
 
+### OpenAI's Responses API
+
+`POST /v1/responses` (1.6.7) takes OpenAI's Responses request for a chat model (a route at `/v1/chat/completions`)
+and passes it to a local replica, which answers it itself: vLLM 0.32 serves the path, and llama.cpp 1.0.0 turns it
+into a chat completion inside the engine. The body goes as you sent it with only `model` replaced and `store` set to
+`false`, and the answer or stream comes back as the engine sends it. Errors have OpenAI's shape, as on
+`/v1/chat/completions`. The how-to [Use the Responses API](how-to.md#use-the-responses-api) shows the OpenAI Python
+SDK.
+
+- **Stateless.** Forgeyard keeps no response and no conversation, so a client sends the whole conversation as
+  `input` each time: its earlier messages, the model's output items, function calls and their outputs (what OpenAI
+  calls replayed input, and what Codex does over HTTP). Refused with 400 `response_state_not_supported`, naming the
+  field: `previous_response_id`, `conversation`, `background: true` (a response fetched later) and an `item_reference`
+  in `input`. `store` is accepted and ignored: the engine always gets `store: false`, so it keeps nothing either.
+  Retrieving, deleting or cancelling a response and listing its input items (`GET`/`DELETE /v1/responses/{id}`,
+  `POST /v1/responses/{id}/cancel`, `GET /v1/responses/{id}/input_items`) answer 404 `response_not_stored`; any
+  other path under `/v1/responses/` (such as `input_tokens`) is 404 `unknown_endpoint`. The `id` of an answer is the
+  engine's and names nothing Forgeyard can find again.
+- **As for a chat request:** the key's model list, requests and tokens per minute (`max_output_tokens` counts as
+  `max_tokens` does), the line for a busy deployment, waking a sleeping one, balancing over the replicas, spilling
+  between local tiers, and **Spill a long prompt** (the estimate counts `input`, `instructions` and
+  `max_output_tokens`).
+- **Providers are skipped** in this version: a route's provider targets never get a Responses request, a key's
+  **Fallback** never spills to them, and a model only providers serve (in the cloud or inside your network) answers
+  400 `endpoint_local_only`; use `/v1/chat/completions` for it.
+- **Tools:** `function` tools only. Built-in tools (`web_search`, `file_search`, `code_interpreter`,
+  `computer_use_preview`, `image_generation`, `mcp`, `local_shell` and any other type) run at OpenAI, and no local
+  engine runs them: vLLM opens no tool session without a tool server and llama.cpp drops them without a word, so the
+  gateway answers 400 `tool_type_not_supported` naming the type. A request with function tools (and `tool_choice`
+  other than `"none"`) goes only to deployments that call tools, as at `/v1/chat/completions`; with none, 400
+  `tools_not_supported`. The model's call comes back as a `function_call` output item; your program runs it and
+  sends the result as a `function_call_output` item in the next request's `input`.
+- **Images and files:** `input_image` parts, in a message's `content` and in a `function_call_output`'s `output`,
+  follow the [media rules](#images-audio-and-video-in-chat): only deployments that take that many images get the
+  request (400 `media_not_supported`, `too_many_media_items` otherwise). An `image_url` that is a `data:` URI goes as
+  sent; an http(s) URL is fetched by the gateway, never by the engine, and sent as a `data:` URI in the same part.
+  An `input_file` goes only to deployments that take files, and only with its content as a base64 `data:` URI in
+  `file_data`. A `file_id`, a `file_url` and any other part type are 400 (`invalid_content_part`,
+  `invalid_media_data`). llama.cpp 1.0.0 answers 400 to every `input_file`.
+- **Usage:** a plain answer's `usage`; a stream's from the `response` of its `response.completed` event (or
+  `response.incomplete`, `response.failed`). `input_tokens` is the whole prompt; `input_tokens_details.cached_tokens`
+  counts as cached prompt tokens and `output_tokens_details.reasoning_tokens` as reasoning tokens (llama.cpp reports
+  no reasoning tokens). The [request log](#the-request-log) names the endpoint `responses`.
+- **Streams** pass through event by event (`event:` and `data:` lines unchanged). A stream that breaks off ends with
+  an `error` event (`code` `upstream_stream_broken`) and a `response.failed` event for the same response id, with
+  `sequence_number`s after the last one passed.
+- **Not offered:** this endpoint in a [batch](#batches) (400 `invalid_endpoint`, `invalid_url`), the Playground,
+  WebSocket mode.
+
 ### Headers
 
 | Header | Direction | Value |
@@ -1148,7 +1199,9 @@ Errors have OpenAI's shape, so every OpenAI client library reads them (on `/v1/m
 | 400 | `tools_not_supported` | A chat request with `tools` (and `tool_choice` not `"none"`) for a model whose every target is a deployment that cannot call tools: a vLLM model of a family with no tool-call parser (Gemma 3). The message names the model and its deployment. Nothing reaches the engine (1.6.7) | Send the request without `tools`, add a target that calls tools to the route, or give the deployment a parser in its extra engine arguments |
 | 400 | `structured_output_not_supported` | The request asks for structured output (`response_format` JSON, `structured_outputs`, `guided_*`, `grammar`, `json_schema`, a strict tool) and every provider that serves the model would drop or ignore it. The message names them and the parameter | Leave the parameter out, or use a target that takes it (an OpenAI-compatible server, a local deployment) |
 | 400 | `cloud_only_model` | Only a cloud provider serves the model, but the request has `X-Forgeyard-Local-Only` or the route is **Local only** | Drop the header, or use a local model |
-| 400 | `endpoint_local_only` | `/v1/messages` or `/v1/messages/count_tokens` (1.6.7) for a model that only providers other than Anthropic serve: these endpoints reach local deployments and Anthropic providers only | Use `/v1/chat/completions` for this model, or add a deployment or an Anthropic model to its route |
+| 400 | `endpoint_local_only` | `/v1/messages` or `/v1/messages/count_tokens` (1.6.7) for a model that only providers other than Anthropic serve: these endpoints reach local deployments and Anthropic providers only. `/v1/responses` (1.6.7) for a model that only providers serve: it reaches local deployments only | Use `/v1/chat/completions` for this model, or add a deployment (or, for Messages, an Anthropic model) to its route |
+| 400 | `response_state_not_supported` | `/v1/responses` (1.6.7) with `previous_response_id`, `conversation`, `background: true` or an `item_reference` input item: each needs a stored response, and Forgeyard stores none. `param` names the field | Send the whole conversation as `input` (earlier output items, function calls and outputs included); stream instead of `background` |
+| 400 | `tool_type_not_supported` | `/v1/responses` (1.6.7) with a built-in tool (`web_search`, `file_search`, `code_interpreter`, `mcp`, …): no local engine runs them. The message names the types | Send `function` tools only, and run the tool in your program |
 | 400 | `unsupported_purpose` | Files (1.6.6): a `purpose` other than `batch` | Upload Batch API input files with `purpose=batch` |
 | 400 | `invalid_json_line` | Files (1.6.6): a line that is not JSON, or not an object; `error.line` names it | Write one JSON object per line |
 | 400 | `invalid_custom_id` | Files (1.6.6): a line without `custom_id`, or one that is not a string of 1 to 512 characters | Give every line its own `custom_id` |
@@ -1173,6 +1226,7 @@ Errors have OpenAI's shape, so every OpenAI client library reads them (on `/v1/m
 | 403 | `model_not_allowed` | The key is limited to other models | Use an allowed model, or change the key's models |
 | 404 | `model_not_found` | No such model for this key: it does not exist, or it is cloud-only and the key's cloud setting is not **Allowed**. From `GET /v1/models/{model}`, also a stopped model | Check `GET /v1/models` |
 | 404 | `unknown_endpoint` | The gateway has no such path | Use an endpoint above |
+| 404 | `response_not_stored` | 1.6.7: `GET`/`DELETE /v1/responses/{id}`, `…/cancel`, `…/input_items`: Forgeyard stores no response | Use the answer of `POST /v1/responses` as it comes |
 | 404 | `endpoint_not_supported` | `/v1/images/variations`, `/v1/videos/sync` or `/v1/videos/{id}/remix`: not offered | Use `/v1/images/edits` with `n` and a prompt, or a job at `/v1/videos` |
 | 404 | `video_not_found` | Videos: no such video for this key (another key's id answers the same) | Check `GET /v1/videos` |
 | 404 | `file_not_found` | Files (1.6.6): no such file for this key: another key's, deleted or expired (all answer the same) | Check `GET /v1/files` |

@@ -46,6 +46,8 @@ ENDPOINTS: dict[str, tuple[str, str]] = {
     # (forgeyard/gateway/messages.py)
     "messages": ("openai-chat", "json"),
     "messages/count_tokens": ("openai-chat", "json"),
+    # 1.6.7 (#378): OpenAI's Responses API, passed through to local replicas, stateless (forgeyard/gateway/responses.py)
+    "responses": ("openai-chat", "json"),
 }
 # Where an engine serves an endpoint when it is not /v1/<endpoint>: vLLM's /classify has no /v1.
 UPSTREAM_PATHS = {"classify": classify.UPSTREAM_PATH}

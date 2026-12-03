@@ -11,7 +11,7 @@ from dataclasses import replace
 import httpx
 from starlette.responses import Response
 
-from forgeyard.gateway import imagegen, messages, speech
+from forgeyard.gateway import imagegen, messages, responses, speech
 from forgeyard.gateway.balancer import balancer
 from forgeyard.gateway.errors import GatewayError
 from forgeyard.gateway.route import _int
@@ -146,6 +146,8 @@ class Answering:
                 sse = SpeechSSE(self.speech_rate)
             elif self.endpoint in messages.ENDPOINTS:
                 sse = messages.MessagesSSE()   # 1.6.7 (#378): usage from message_start and message_delta
+            elif self.endpoint == responses.ENDPOINT:
+                sse = responses.ResponsesSSE()   # 1.6.7 (#378): usage from response.completed
             else:
                 sse = SSEFilter(strip)
             return StreamResponse(response, sse, out_headers, done, who=who, first=first, chunks=chunks)

@@ -572,6 +572,62 @@ Qwen3 的思考內容會放在 `text` 區塊前面的 `thinking` 區塊，所以
 
 Claude Code 會在之後的版本有自己的說明頁；端點的細節見參考資料（[Anthropic 的 Messages API](reference.md#anthropics-messages-api)）。
 
+## 使用 Responses API
+
+從 1.6.7 起，閘道也為聊天模型提供 OpenAI 的 Responses API：`POST /v1/responses`。vLLM 和 llama.cpp 會自己回答；閘道把請求送到部署的副本，規則和聊天請求一樣（金鑰的限制、路由的層級、喚醒休眠的模型）。使用 OpenAI Python SDK 時，base URL 和金鑰就是聊天用的那組：
+
+```python
+import httpx
+from openai import OpenAI
+
+client = OpenAI(base_url="https://192.168.1.20:7860/v1", api_key="fyk_…",
+                http_client=httpx.Client(verify="forgeyard-ca.pem"))
+
+r = client.responses.create(model="qwen3-4b", instructions="Answer in one sentence.", input="Why is the sky blue?",
+                            max_output_tokens=512)
+print(r.output_text, r.usage.input_tokens, r.usage.output_tokens)
+
+stream = client.responses.create(model="qwen3-4b", input="Count to five.", stream=True)
+for event in stream:
+    if event.type == "response.output_text.delta":
+        print(event.delta, end="", flush=True)
+```
+
+**Forgeyard 不儲存回應。** 每個請求都在 `input` 帶著完整對話：先接上一次回應的 `output` 項目，再接你的下一則訊息。帶 `previous_response_id` 會回 400 `response_state_not_supported`，`GET /v1/responses/{id}` 回 404 `response_not_stored`。`store` 可以送，但會被忽略。
+
+```python
+history = [{"role": "user", "content": "My name is Ann."}]
+r = client.responses.create(model="qwen3-4b", input=history)
+history += [item.model_dump(exclude_none=True) for item in r.output]
+history.append({"role": "user", "content": "What is my name?"})
+print(client.responses.create(model="qwen3-4b", input=history).output_text)
+```
+
+**工具** 是你自己的函式（`"type": "function"`），而且模型要能呼叫工具（見[使用工具呼叫與推理](#use-tool-calling-and-reasoning)）。模型的呼叫會以 `function_call` 輸出項目回來；執行它，再把結果以 `function_call_output` 送回去：
+
+```python
+import json
+
+tools = [{"type": "function", "name": "get_weather", "description": "The weather in a city",
+          "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}]
+history = [{"role": "user", "content": "What is the weather in Taipei?"}]
+r = client.responses.create(model="qwen3-4b", input=history, tools=tools)
+call = next(item for item in r.output if item.type == "function_call")
+args = json.loads(call.arguments)
+history += [item.model_dump(exclude_none=True) for item in r.output]
+history.append({"type": "function_call_output", "call_id": call.call_id, "output": f"Sunny in {args['city']}"})
+print(client.responses.create(model="qwen3-4b", input=history, tools=tools).output_text)
+```
+
+和 OpenAI 自己的 API 不同的地方：
+
+- **內建工具**（`web_search`、`file_search`、`code_interpreter`、`computer_use_preview`、`image_generation`、`mcp`）在 OpenAI 那邊執行；這裡會回 400 `tool_type_not_supported`。
+- **圖片** 以 `input_image` 部分送出，用 `data:` URI 或 http(s) URL，URL 由閘道自己下載；不接受檔案 id。Qwen3 的思考內容會以 `reasoning` 輸出項目出現在訊息前面，所以請讀 `output_text`，不要只讀第一個項目。
+- **這個版本不送供應商：** 只有供應商提供的模型回 400 `endpoint_local_only`；這種模型請改用 `/v1/chat/completions`。
+- **不提供：** 背景回應、對話（conversation）、在 `/v1/batches` 使用這個端點，以及試用區。
+
+Codex CLI 會在之後的版本有自己的說明；細節見參考資料（[OpenAI 的 Responses API](reference.md#openais-responses-api)）。
+
 ## 把文字轉成語音
 
 1. **加入語音模型。** 在 **模型 → 加入模型 → 推薦** 的 **文字轉語音** 群組裡有：

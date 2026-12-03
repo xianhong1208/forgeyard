@@ -227,18 +227,25 @@ def read_usage(usage) -> Usage:
     Cached and cache-write tokens are always a part of `prompt`, reasoning tokens a part of
     `completion`, as in OpenAI's shape; tokens that only `total_tokens` counts (Gemini's thinking)
     are added to `completion` as reasoning. Anthropic's native `input_tokens` leaves the cache out, so
-    there the prompt is input + cache reads + cache writes."""
+    there the prompt is input + cache reads + cache writes. OpenAI's Responses usage (1.6.7, #378) has the same names
+    with `input_tokens_details` / `output_tokens_details`, and its `input_tokens` is the whole prompt."""
     if not isinstance(usage, dict):
         return Usage()
     prompt, completion = _num(usage.get("prompt_tokens")), _num(usage.get("completion_tokens"))
     pd = usage.get("prompt_tokens_details")
     cd = usage.get("completion_tokens_details")
+    details = usage.get("input_tokens_details")
+    if not isinstance(cd, dict):
+        cd = usage.get("output_tokens_details")
     cached = _num(pd.get("cached_tokens")) if isinstance(pd, dict) else 0
     written = _num(pd.get("cache_write_tokens")) if isinstance(pd, dict) else 0
     if not prompt and not completion:
         prompt = _num(usage.get("input_tokens"))
         completion = _num(usage.get("output_tokens"))
-        if prompt or completion:
+        if isinstance(details, dict):      # Responses: cached and written tokens are a part of input_tokens
+            cached = _num(details.get("cached_tokens"))
+            written = _num(details.get("cache_write_tokens"))
+        elif prompt or completion:
             cached = cached or _num(usage.get("cache_read_input_tokens"))
             written = written or _num(usage.get("cache_creation_input_tokens"))
             prompt += cached + written

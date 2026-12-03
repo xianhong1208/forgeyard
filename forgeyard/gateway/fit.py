@@ -9,7 +9,7 @@ from dataclasses import replace
 from typing import Optional
 
 from forgeyard.config import get_settings
-from forgeyard.gateway import classify, embeddings, imageedit, imagegen, media as gmedia, messages, speech
+from forgeyard.gateway import classify, embeddings, imageedit, imagegen, media as gmedia, messages, responses, speech
 from forgeyard.gateway.body import Parsed
 from forgeyard.gateway.errors import GatewayError
 from forgeyard.gateway.route import LocalGroup, Route, Tier
@@ -46,6 +46,9 @@ def scan_media(parsed: "Parsed", endpoint: str) -> Optional[gmedia.Media]:
     request's image blocks (forgeyard/gateway/messages.py)."""
     if endpoint in messages.ENDPOINTS and parsed.obj is not None:
         parsed.media = messages.scan(parsed.obj)
+        return parsed.media
+    if endpoint == responses.ENDPOINT and parsed.obj is not None:
+        parsed.media = responses.scan(parsed.obj)   # input_image and input_file parts (forgeyard/gateway/responses.py)
         return parsed.media
     if endpoint not in MEDIA_ENDPOINTS or parsed.obj is None:
         return None
@@ -122,14 +125,14 @@ def fit_route(route: Route, parsed: "Parsed", size: int) -> Route:
 def wants_tools(parsed: "Parsed", endpoint: str) -> bool:
     """A chat request that may call tools: `tools` given, and `tool_choice` not "none" (vLLM takes that one anyway).
     A Messages request (1.6.7) the same, its "none" being `{"type": "none"}`; count_tokens too, as vLLM renders the
-    prompt with the same check."""
+    prompt with the same check. A Responses request (1.6.7) as a chat request."""
     obj = parsed.obj
     if not isinstance(obj, dict) or not obj.get("tools"):
         return False
     choice = obj.get("tool_choice")
     if endpoint in messages.ENDPOINTS:
         return not (isinstance(choice, dict) and choice.get("type") == "none")
-    return endpoint == "chat/completions" and choice != "none"
+    return endpoint in ("chat/completions", responses.ENDPOINT) and choice != "none"
 
 
 def fit_tools(route: Route, parsed: "Parsed", endpoint: str) -> Route:
@@ -221,12 +224,14 @@ def fit_edits(route: Route, parsed: "Parsed") -> Route:
 
 def prompt_estimate(parsed: "Parsed", endpoint: str = "") -> int:
     """Tokens the request needs, estimated on the high side: the prompt's size plus max_tokens. A Messages request's
-    `system` prompt (1.6.7) counts too."""
+    `system` prompt (1.6.7) counts too, and a Responses request's `instructions`."""
     obj = parsed.obj or {}
     text = obj.get("messages") if "messages" in obj else obj.get("prompt", obj.get("input", ""))
     size = len(json.dumps(text, ensure_ascii=False).encode("utf-8")) if text is not None else 0
     if endpoint in messages.ENDPOINTS:
         size += messages.system_size(obj)
+    elif endpoint == responses.ENDPOINT:
+        size += responses.instructions_size(obj)
     m = parsed.media
     if m is not None:  # an image is so many tokens, not the size of its base64 text
         return max(0, size - m.data_bytes) // BYTES_PER_TOKEN + m.items * gmedia.TOKENS_PER_ITEM + (parsed.max_tokens or 0)
