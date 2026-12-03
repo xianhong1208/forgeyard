@@ -9,7 +9,7 @@ from dataclasses import replace
 from typing import Optional
 
 from forgeyard.config import get_settings
-from forgeyard.gateway import classify, embeddings, imageedit, imagegen, media as gmedia, speech
+from forgeyard.gateway import classify, embeddings, imageedit, imagegen, media as gmedia, messages, speech
 from forgeyard.gateway.body import Parsed
 from forgeyard.gateway.errors import GatewayError
 from forgeyard.gateway.route import LocalGroup, Route, Tier
@@ -42,7 +42,11 @@ KIND_WORDS = {"image": "images", "audio": "audio clips", "video": "videos"}
 
 
 def scan_media(parsed: "Parsed", endpoint: str) -> Optional[gmedia.Media]:
-    """Rebuild the request's media parts (400 for anything not accepted); None for text only."""
+    """Rebuild the request's media parts (400 for anything not accepted); None for text only. 1.6.7 (#378): a Messages
+    request's image blocks (forgeyard/gateway/messages.py)."""
+    if endpoint in messages.ENDPOINTS and parsed.obj is not None:
+        parsed.media = messages.scan(parsed.obj)
+        return parsed.media
     if endpoint not in MEDIA_ENDPOINTS or parsed.obj is None:
         return None
     parsed.media = gmedia.scan(parsed.obj)
@@ -116,10 +120,16 @@ def fit_route(route: Route, parsed: "Parsed", size: int) -> Route:
 
 # ------------------------------------------------------------------ tools (1.6.7, #378)
 def wants_tools(parsed: "Parsed", endpoint: str) -> bool:
-    """A chat request that may call tools: `tools` given, and `tool_choice` not "none" (vLLM takes that one anyway)."""
+    """A chat request that may call tools: `tools` given, and `tool_choice` not "none" (vLLM takes that one anyway).
+    A Messages request (1.6.7) the same, its "none" being `{"type": "none"}`; count_tokens too, as vLLM renders the
+    prompt with the same check."""
     obj = parsed.obj
-    return endpoint == "chat/completions" and isinstance(obj, dict) and bool(obj.get("tools")) \
-        and obj.get("tool_choice") != "none"
+    if not isinstance(obj, dict) or not obj.get("tools"):
+        return False
+    choice = obj.get("tool_choice")
+    if endpoint in messages.ENDPOINTS:
+        return not (isinstance(choice, dict) and choice.get("type") == "none")
+    return endpoint == "chat/completions" and choice != "none"
 
 
 def fit_tools(route: Route, parsed: "Parsed", endpoint: str) -> Route:
@@ -209,11 +219,14 @@ def fit_edits(route: Route, parsed: "Parsed") -> Route:
     raise imageedit.refusal(route.served_name, code, ask, inputs, [g.draws for g in groups if g.draws is not None])
 
 
-def prompt_estimate(parsed: "Parsed") -> int:
-    """Tokens the request needs, estimated on the high side: the prompt's size plus max_tokens."""
+def prompt_estimate(parsed: "Parsed", endpoint: str = "") -> int:
+    """Tokens the request needs, estimated on the high side: the prompt's size plus max_tokens. A Messages request's
+    `system` prompt (1.6.7) counts too."""
     obj = parsed.obj or {}
     text = obj.get("messages") if "messages" in obj else obj.get("prompt", obj.get("input", ""))
     size = len(json.dumps(text, ensure_ascii=False).encode("utf-8")) if text is not None else 0
+    if endpoint in messages.ENDPOINTS:
+        size += messages.system_size(obj)
     m = parsed.media
     if m is not None:  # an image is so many tokens, not the size of its base64 text
         return max(0, size - m.data_bytes) // BYTES_PER_TOKEN + m.items * gmedia.TOKENS_PER_ITEM + (parsed.max_tokens or 0)

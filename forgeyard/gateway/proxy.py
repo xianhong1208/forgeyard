@@ -86,6 +86,7 @@ cloud provider.
    of texts) for a text classification model; the body is checked and rebuilt with the fields Forgeyard knows,
    sent to the engine's /classify (vLLM serves it without /v1), and the answer passed back, counted in prompt
    tokens. Local only.
+16. Anthropic's Messages API (1.6.7, #378): local deployments only, through these steps (forgeyard/gateway/messages.py).
 
 The parts (1.4.5, #173): forgeyard/gateway/route.py (a route and its targets, steps 1 and 4), body.py (the
 request body), fit.py (the targets that can take it), upstream.py (the client to the replicas, what may be

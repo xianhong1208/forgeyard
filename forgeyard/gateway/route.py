@@ -42,6 +42,9 @@ ENDPOINTS: dict[str, tuple[str, str]] = {
     "vision/classify": ("vision-classify", "vision"),   # 1.4.4: image classification (#141)
     # 1.4.4: text classification (forgeyard/gateway/classify.py)
     "classify": ("classify", "json"),
+    # 1.6.7 (#378): Anthropic's Messages API, passed through to local replicas (forgeyard/gateway/messages.py)
+    "messages": ("openai-chat", "json"),
+    "messages/count_tokens": ("openai-chat", "json"),
 }
 # Where an engine serves an endpoint when it is not /v1/<endpoint>: vLLM's /classify has no /v1.
 UPSTREAM_PATHS = {"classify": classify.UPSTREAM_PATH}

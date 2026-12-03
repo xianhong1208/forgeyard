@@ -47,6 +47,9 @@ class FakeEngine:
         # Set to a threading.Event: a stream's headers go out at once and its first chunk waits until the test sets it
         # (at most 30 s), so "no first chunk in time" does not depend on how fast the machine is (#226).
         self.first_gate: Optional[threading.Event] = None
+        # /v1/messages (1.6.7, #378): answer in vLLM 0.32's shapes ("vllm": message_delta repeats the input tokens) or
+        # llama.cpp 1.0.0's ("llama": input tokens only in message_start, cache reads apart), from their source.
+        self.anthropic = "vllm"
         self.seen: list[dict] = []
         self.refused = 0
         self.disconnects = 0
@@ -89,6 +92,10 @@ class FakeEngine:
                                                                 "code": engine.status}},
                                       {"Retry-After": engine.retry_after} if engine.retry_after else None)
                 body = entry["body"] or {}
+                if self.path == "/v1/messages/count_tokens":
+                    return self._json(200, {"input_tokens": engine.usage["prompt_tokens"]})
+                if self.path == "/v1/messages" and body.get("stream"):
+                    return self._messages_stream(body)
                 if self.path == "/v1/chat/completions" and body.get("stream"):
                     if engine.gate is not None and engine.gate_streams:
                         engine.gate.wait(30)   # not even the headers until the test opens it (1.4.5)
@@ -105,6 +112,11 @@ class FakeEngine:
                                                          "message": {"role": "assistant",
                                                                      "content": f"hello from {engine.name}"}}],
                                             "usage": engine.usage})
+                if self.path == "/v1/messages":
+                    return self._json(200, {"id": "msg-1", "type": "message", "role": "assistant",
+                                            "content": engine.blocks(body), "model": body.get("model"),
+                                            "stop_reason": "tool_use" if body.get("tools") else "end_turn",
+                                            "stop_sequence": None, "usage": engine.anthropic_usage()})
                 if self.path == "/v1/embeddings":
                     return self._json(200, {"object": "list", "model": body.get("model"),
                                             "data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2, 0.3]}],
@@ -167,10 +179,70 @@ class FakeEngine:
                 except (BrokenPipeError, ConnectionResetError):
                     engine.disconnects += 1
 
+            def _event(self, name: str, obj: dict) -> None:
+                self.wfile.write(f"event: {name}\ndata: ".encode() + json.dumps(obj).encode() + b"\n\n")
+                self.wfile.flush()
+
+            def _messages_stream(self, body):
+                """vLLM's or llama.cpp's Messages stream: message_start, a text block in `chunks` deltas (or a tool_use
+                block when the request has tools), message_delta with the usage, message_stop."""
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                if engine.cut_after is not None:
+                    self.send_header("Content-Length", "1000000")
+                self.end_headers()
+                u = engine.anthropic_usage()
+                start = {**u, "output_tokens": 0}
+                ended = u if engine.anthropic == "vllm" else {"output_tokens": u["output_tokens"]}
+                try:
+                    self._event("message_start", {"type": "message_start", "message": {
+                        "id": "msg-1", "type": "message", "role": "assistant", "content": [], "model": body.get("model"),
+                        "stop_reason": None, "stop_sequence": None, "usage": start}})
+                    if body.get("tools"):
+                        block = engine.blocks(body)[0]
+                        self._event("content_block_start", {"type": "content_block_start", "index": 0,
+                                                            "content_block": {**block, "input": {}}})
+                        self._event("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {
+                            "type": "input_json_delta", "partial_json": json.dumps(block["input"])}})
+                    else:
+                        self._event("content_block_start", {"type": "content_block_start", "index": 0,
+                                                            "content_block": {"type": "text", "text": ""}})
+                        for i in range(engine.chunks):
+                            if engine.cut_after is not None and i == engine.cut_after:
+                                self.close_connection = True
+                                return
+                            self._event("content_block_delta", {"type": "content_block_delta", "index": 0,
+                                                                "delta": {"type": "text_delta", "text": f"t{i} "}})
+                            if engine.delay:
+                                time.sleep(engine.delay)
+                    self._event("content_block_stop", {"type": "content_block_stop", "index": 0})
+                    self._event("message_delta", {"type": "message_delta", "delta": {
+                        "stop_reason": "tool_use" if body.get("tools") else "end_turn", "stop_sequence": None},
+                        "usage": ended})
+                    self._event("message_stop", {"type": "message_stop"})
+                    engine.finished_streams += 1
+                except (BrokenPipeError, ConnectionResetError):
+                    engine.disconnects += 1
+
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def anthropic_usage(self) -> dict:
+        """The Messages usage of `usage`: vLLM's input and output tokens, or llama.cpp's with 4 of the input tokens read
+        from its cache (`input_tokens` then leaves them out)."""
+        prompt, completion = self.usage["prompt_tokens"], self.usage["completion_tokens"]
+        if self.anthropic == "vllm":
+            return {"input_tokens": prompt, "output_tokens": completion}
+        return {"cache_read_input_tokens": 4, "input_tokens": prompt - 4, "output_tokens": completion}
+
+    def blocks(self, body: dict) -> list[dict]:
+        """A Messages answer's content: a tool_use block for the first tool when the request has tools, else text."""
+        tools = body.get("tools") or []
+        if tools:
+            return [{"type": "tool_use", "id": "call-1", "name": tools[0].get("name"), "input": {"city": "Taipei"}}]
+        return [{"type": "text", "text": f"hello from {self.name}"}]
 
     def close(self):
         self.server.shutdown()

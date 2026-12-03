@@ -233,7 +233,7 @@ local_dirs = ["/data/models"]
 
 ## 閘道（/v1）
 
-程式以 API 金鑰呼叫 `https://<server>:7860/v1` 上的模型：`Authorization: Bearer fyk_…`。閘道不接受 cookie，也不送 CORS 標頭，所以網頁無法借用已登入的瀏覽器來呼叫它。
+程式以 API 金鑰呼叫 `https://<server>:7860/v1` 上的模型：`Authorization: Bearer fyk_…`（Anthropic 的 `/v1/messages` 路徑也接受 `x-api-key: fyk_…`，1.6.7）。閘道不接受 cookie，也不送 CORS 標頭，所以網頁無法借用已登入的瀏覽器來呼叫它。
 
 ### 端點
 
@@ -246,6 +246,8 @@ local_dirs = ["/data/models"]
 | `POST /v1/embeddings` | 嵌入模型；1.5.4 起也接受圖片，以帶型別的項目送給 CLIP 類模型和 DINOv2。見[嵌入](#embeddings) | 是（只有文字） |
 | `POST /v1/rerank` | 重排序模型（vLLM 的 rerank API） | 否 |
 | `POST /v1/score` | 重排序模型（vLLM 的 score API） | 否 |
+| `POST /v1/messages` | 1.6.7：給同一批聊天模型的 Anthropic Messages API，轉給本機副本。見 [Anthropic 的 Messages API](#anthropics-messages-api) | 否 |
+| `POST /v1/messages/count_tokens` | 1.6.7：Messages 請求的輸入 token 數，由副本計算 | 否 |
 | `POST /v1/audio/transcriptions` | 語音轉文字（faster-whisper），以 `multipart/form-data` 送出，含 `model` 欄位 | 否 |
 | `POST /v1/audio/translations` | 語音轉成英文文字，格式同上 | 否 |
 | `POST /v1/audio/speech` | 文字轉語音（1.3）：OpenAI 的請求格式，音訊一邊產生一邊傳回。見[文字轉語音](#text-to-speech) | 否 |
@@ -724,11 +726,31 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 
 **重新啟動。** 批次的狀態和它的輸出、錯誤檔案都在磁碟上，每個請求做完就寫入一行。重新啟動後，原本執行中的批次會繼續：寫到一半被中斷的那一行會捨棄，伺服器停止時正在執行的請求會重新執行。**每個請求至少執行一次**：停止時正在執行的請求可能執行了兩次，但它在輸出檔案只會有一行。
 
+### Anthropic 的 Messages API
+
+`POST /v1/messages` 和 `POST /v1/messages/count_tokens`（1.6.7）接受送給聊天模型（在 `/v1/chat/completions` 提供的路由）的 Anthropic Messages 請求，轉給本機副本，由引擎自己回答：vLLM 0.32 和 llama.cpp 1.0.0 都提供這兩個路徑。請求內容照你送出的樣子轉過去，只換掉 `model`；回應或串流也照引擎送回的樣子傳回來。做法 [使用 Anthropic Messages API](how-to.md#use-the-anthropic-messages-api) 有 Anthropic Python SDK 的範例。
+
+- **金鑰：** `x-api-key: fyk_…`（Anthropic 的 SDK 送的就是這個）或 `Authorization: Bearer fyk_…`。只有這兩個路徑接受 `x-api-key`。`anthropic-version`、`anthropic-beta` 和你的其他標頭都不會轉送。
+- **和聊天請求一樣：** 金鑰的模型清單和雲端政策、每分鐘的請求數和 token 數（計入 `max_tokens`）、部署忙碌時排隊、喚醒休眠的部署、在副本間分配、在本機層級間溢出，以及 **提示詞太長時溢出**（估算計入 `messages`、`system` 和 `max_tokens`）。
+- **只送本機部署：** 會略過供應商。有供應商層級的路由只用它的部署，所以請求絕不會溢出到供應商；只有供應商提供的模型回 400 `endpoint_local_only`。Anthropic 供應商之後的版本才會支援。
+- **工具：** 帶 `tools`（且 `tool_choice` 不是 `{"type": "none"}`）的請求只送給能呼叫工具的部署，和 `/v1/chat/completions` 一樣；沒有的話回 400 `tools_not_supported`。`count_tokens` 也一樣，因為 vLLM 在那裡同樣會檢查工具。
+- **圖片：** `image` 區塊（也包括 `tool_result` 裡的）依照[媒體規則](#images-audio-and-video-in-chat)處理：只有能接受這麼多張圖片的部署會收到請求（否則回 400 `media_not_supported`、`too_many_media_items`）。`base64` 來源照原樣送出（`media_type` 必須是圖片類型）；`url` 來源由閘道下載，絕不由引擎下載，再以 `data:` URI 放回同一個來源。其他來源回 400 `invalid_content_part`。其餘內容由引擎決定：vLLM 0.32 不接受 `document` 區塊。
+- **用量：** 一般回應看它的 `usage`；串流的輸入 token 來自 `message_start`，輸出 token 來自 `message_delta`。`cache_read_input_tokens` 算成快取的提示 token。`count_tokens` 會記錄並計為一個請求，token 數為 0。[請求紀錄](#the-request-log)的端點欄位是 `messages` 或 `messages/count_tokens`。
+- **錯誤** 採用 Anthropic 的格式，Forgeyard 的 `code`（有的話還有 `param`）放在 `error` 裡：
+
+  ```json
+  {"type": "error", "error": {"type": "not_found_error", "message": "The model 'x' does not exist. GET /v1/models lists yours.", "code": "model_not_found", "param": "model"}}
+  ```
+
+  `error.type` 依狀態碼而定：400 `invalid_request_error`、401 `authentication_error`、402 `billing_error`、403 `permission_error`、404 `not_found_error`、413 `request_too_large`、429 `rate_limit_error`、504 `timeout_error`，其他 500 以上為 `api_error`。`code` 是[錯誤代碼](#errors)之一。引擎以 OpenAI 格式回的錯誤（llama.cpp）會用同樣方式改寫；vLLM 的錯誤本來就是這個格式。中途斷掉的串流最後會是一個 `event: error`，`code` 為 `upstream_stream_broken`。
+- **不提供：** Message Batches（`/v1/messages/batches`）以及 `/v1/messages/` 底下的其他路徑（404 `unknown_endpoint`）；在[批次](#batches)裡使用這兩個端點（400 `invalid_endpoint`、`invalid_url`）；試用區。
+
 ### 標頭
 
 | 標頭 | 方向 | 值 |
 |---|---|---|
 | `Authorization` | 請求 | `Bearer fyk_…`：你的 API 金鑰 |
+| `x-api-key` | 請求 | 1.6.7，只用在 `/v1/messages` 和 `/v1/messages/count_tokens`：`fyk_…`，你的 API 金鑰，Anthropic 的 SDK 就是這樣送（兩個標頭都有時以 `Authorization` 為準） |
 | `X-Forgeyard-Local-Only` | 請求 | `1`（或 `true`、`yes`、`on`）：這個請求不使用任何雲端供應商。它絕不會放寬金鑰的權限 |
 | `X-Forgeyard-Target` | 回應 | 由誰回答：`local:<deployment>#<replica>` 或 `provider:<provider>/<model>`。絕不包含金鑰 |
 | `X-Forgeyard-Replica` | 回應 | 本機回答時：`<model>#<replica>` |
@@ -741,7 +763,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 
 ### 錯誤
 
-錯誤採用 OpenAI 的格式，每個 OpenAI 用戶端函式庫都讀得懂：
+錯誤採用 OpenAI 的格式，每個 OpenAI 用戶端函式庫都讀得懂（`/v1/messages` 和 `/v1/messages/count_tokens` 用 Anthropic 的格式，`code` 相同：見 [Anthropic 的 Messages API](#anthropics-messages-api)）：
 
 ```json
 {"error": {"message": "This API key was revoked.", "type": "authentication_error", "param": null, "code": "revoked_api_key"}}
@@ -799,6 +821,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | 400 | `tools_not_supported` | 帶 `tools`（且 `tool_choice` 不是 `"none"`）的聊天請求，而這個模型的每個目標都是不能呼叫工具的部署：沒有工具呼叫解析器的 vLLM 模型系列（Gemma 3）。訊息會寫出模型和它的部署。請求不會送到引擎（1.6.7） | 拿掉 `tools`、在路由加一個能呼叫工具的目標，或在部署的額外的推論引擎參數裡給它一個解析器 |
 | 400 | `structured_output_not_supported` | 請求要求結構化輸出（JSON 的 `response_format`、`structured_outputs`、`guided_*`、`grammar`、`json_schema`、strict 工具），但提供這個模型的每個供應商都會拿掉或忽略它。訊息會列出它們和參數 | 拿掉這個參數，或改用接受它的目標（OpenAI 相容伺服器、本機部署） |
 | 400 | `cloud_only_model` | 只有雲端供應商提供這個模型，但請求帶了 `X-Forgeyard-Local-Only`，或路由設為 **僅本機** | 拿掉標頭，或改用本機模型 |
+| 400 | `endpoint_local_only` | 對只有供應商提供的模型呼叫 `/v1/messages` 或 `/v1/messages/count_tokens`（1.6.7）：這兩個端點只送本機部署 | 這個模型改用 `/v1/chat/completions`，或在它的路由加一個部署 |
 | 400 | `unsupported_purpose` | 檔案（1.6.6）：`purpose` 不是 `batch` | 上傳 Batch API 的輸入檔案時用 `purpose=batch` |
 | 400 | `invalid_json_line` | 檔案（1.6.6）：某一行不是 JSON，或不是物件；`error.line` 寫出是哪一行 | 每行寫一個 JSON 物件 |
 | 400 | `invalid_custom_id` | 檔案（1.6.6）：某一行沒有 `custom_id`，或它不是 1 到 512 個字元的字串 | 每一行都給它自己的 `custom_id` |
@@ -813,7 +836,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | 400 | `invalid_completion_window` | 批次（1.6.6）：`completion_window` 不是 `24h`，也不是不超過 `max_window_days` 的更長 `<n>h` / `<n>d` | 用 `24h`，或伺服器允許的期限 |
 | 400 | `invalid_metadata` | 批次（1.6.6）：`metadata` 不是最多 16 組字串（鍵最多 64 個字元，值最多 512 個） | 送少一點或短一點的標籤 |
 | 400 | `invalid_input_file` | 批次（1.6.6）：`input_file_id` 是某個批次的輸出或錯誤檔案 | 用 `purpose=batch` 上傳請求 |
-| 401 | `missing_api_key` | 沒有 `Authorization: Bearer` 標頭 | 送出金鑰 |
+| 401 | `missing_api_key` | 沒有 `Authorization: Bearer` 標頭（在 `/v1/messages*` 上是這個標頭和 `x-api-key` 都沒有） | 送出金鑰 |
 | 401 | `invalid_api_key` | 不是 Forgeyard 金鑰，或沒有這把金鑰 | 檢查金鑰 |
 | 401 | `revoked_api_key` | 金鑰已被撤銷 | 建立新金鑰 |
 | 401 | `expired_api_key` | 金鑰已過期 | 建立新金鑰 |
