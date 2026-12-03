@@ -54,9 +54,9 @@ them where they fit, and every program calls them at `/v1` with an API key.
   `reasoning`, apart from the answer. A model that cannot call tools gets a clear 400 `tools_not_supported`
   ([how](docs/guide/how-to.md#use-tool-calling-and-reasoning)).
 - **Anthropic's Messages API (1.6.7).** `POST /v1/messages` and `/v1/messages/count_tokens` reach the same chat
-  models on vLLM and llama.cpp, which answer them themselves; the key may come as `x-api-key`, and errors have
-  Anthropic's shape. Local deployments only for now
-  ([how](docs/guide/how-to.md#use-the-anthropic-messages-api)).
+  models on vLLM and llama.cpp, which answer them themselves, and Anthropic providers, reached at Anthropic's own
+  Messages API (prompt caching and thinking kept, cache tokens priced); the key may come as `x-api-key`, and errors
+  have Anthropic's shape ([how](docs/guide/how-to.md#use-the-anthropic-messages-api)).
 - **Batches on spare slots (1.6.6).** OpenAI's Batch API (`/v1/files`, `/v1/batches`) works with the official SDKs:
   a batch's lines run on local deployments only, on the slots live requests leave free, and back off while live
   requests wait. An admin can let batches start only at night (a run window on its own time zone) and cap them per

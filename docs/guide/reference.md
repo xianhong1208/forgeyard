@@ -307,8 +307,8 @@ takes no cookies and sends no CORS headers, so a web page cannot use a signed-in
 | `GET /v1/models/{model}` | One model, in the same shape. 404 `model_not_found` for a model that is missing, hidden from this key or stopped; 403 `model_not_allowed` outside the key's model list | — |
 | `POST /v1/chat/completions` | Chat models (vLLM, llama.cpp, provider chat models). `stream: true` streams server-sent events | yes |
 | `POST /v1/completions` | The same models, with a plain `prompt` | yes |
-| `POST /v1/messages` | 1.6.7: Anthropic's Messages API for the same models, passed to a local replica. See [Anthropic's Messages API](#anthropics-messages-api) | no |
-| `POST /v1/messages/count_tokens` | 1.6.7: a Messages request's input tokens, counted by the replica | no |
+| `POST /v1/messages` | 1.6.7: Anthropic's Messages API for the same models, passed to a local replica or an Anthropic provider. See [Anthropic's Messages API](#anthropics-messages-api) | Anthropic only |
+| `POST /v1/messages/count_tokens` | 1.6.7: a Messages request's input tokens, counted by the replica or by Anthropic | Anthropic only |
 | `POST /v1/embeddings` | Embedding models; 1.5.4: images too, as typed items, for CLIP-like models and DINOv2. See [Embeddings](#embeddings) | yes (texts only) |
 | `POST /v1/rerank` | Rerankers (vLLM's rerank API) | no |
 | `POST /v1/score` | Rerankers (vLLM's score API) | no |
@@ -1016,19 +1016,29 @@ output line is written once.
 ### Anthropic's Messages API
 
 `POST /v1/messages` and `POST /v1/messages/count_tokens` (1.6.7) take Anthropic's Messages request for a chat model
-(a route at `/v1/chat/completions`) and pass it to a local replica, which answers it itself: vLLM 0.32 and llama.cpp
-1.0.0 both serve these paths. The body goes as you sent it with only `model` replaced, and the answer or stream comes
-back as the engine sends it. The how-to [Use the Anthropic Messages API](how-to.md#use-the-anthropic-messages-api)
+(a route at `/v1/chat/completions`) and pass it to a local replica, which answers it itself (vLLM 0.32 and llama.cpp
+1.0.0 both serve these paths), or to an Anthropic provider's own Messages API. The body goes as you sent it with only
+`model` replaced, and the answer or stream comes back as the engine or Anthropic sends it. The how-to [Use the Anthropic Messages API](how-to.md#use-the-anthropic-messages-api)
 shows the Anthropic Python SDK.
 
 - **The key:** `x-api-key: fyk_…` (what Anthropic's SDKs send) or `Authorization: Bearer fyk_…`. `x-api-key` is
-  taken on these two paths only. `anthropic-version`, `anthropic-beta` and your other headers are not passed on.
+  taken on these two paths only. Your key never leaves Forgeyard. A local replica gets none of your headers.
 - **As for a chat request:** the key's model list and cloud setting, requests and tokens per minute (`max_tokens`
   counts), the line for a busy deployment, waking a sleeping one, balancing over the replicas, spilling between local
   tiers, and **Spill a long prompt** (the estimate counts `messages`, `system` and `max_tokens`).
-- **Local deployments only:** providers are skipped. A route with a provider tier uses its deployments only, so a
-  request never spills to a provider; a model that only providers serve answers 400 `endpoint_local_only`. Anthropic
-  providers come in a later version.
+- **Providers: Anthropic only.** A provider of kind **Anthropic** gets the request at its own `/v1/messages` (not
+  the OpenAI compatibility endpoint that chat requests use), so prompt caching, thinking and `document` blocks work
+  as Anthropic documents them. It is sent with the provider's key as `x-api-key`, your `anthropic-version` (or
+  `2023-06-01` when you send none) and your `anthropic-beta` (added to the provider's own extra `anthropic-beta`
+  header, if it has one); nothing else of yours. The body goes as you sent it: only `model` is replaced and the
+  provider model's own drop list left out (named in `X-Forgeyard-Dropped-Params`); engine parameters are not removed,
+  since `top_k` is Anthropic's own. The same rules as a chat request to a provider apply: the key's cloud setting
+  (**Off**: never; **Fallback**: only after a local tier; **Allowed**: also models only providers serve),
+  `X-Forgeyard-Local-Only`, **Local only** routes, the order of the tiers and spilling between them, budgets,
+  cooldowns, and no images to providers (a request with an `image` block keeps to local deployments; 400
+  `media_local_only` for a model only providers serve). Other kinds of provider (OpenAI, Azure, Gemini, OpenRouter,
+  OpenAI-compatible servers, also inside your network) are skipped: a model only they serve answers 400
+  `endpoint_local_only`, and a fallback key's request never spills to them.
 - **Tools:** a request with `tools` (and `tool_choice` other than `{"type": "none"}`) goes only to deployments that
   call tools, as at `/v1/chat/completions`; with none, 400 `tools_not_supported`. `count_tokens` too, since vLLM
   checks tools there as well.
@@ -1038,8 +1048,11 @@ shows the Anthropic Python SDK.
   the gateway, never by the engine, and sent as a `data:` URI in the same source. Any other source is 400
   `invalid_content_part`. Each engine decides what else it takes: vLLM 0.32 refuses `document` blocks.
 - **Usage:** a plain answer's `usage`; a stream's input tokens from `message_start` and output tokens from
-  `message_delta`. `cache_read_input_tokens` counts as cached prompt tokens. `count_tokens` is logged and counted as
-  one request with 0 tokens. The [request log](#the-request-log) names the endpoint `messages` or
+  `message_delta`. `cache_read_input_tokens` counts as cached prompt tokens. From Anthropic, the prompt is
+  `input_tokens` plus `cache_read_input_tokens` plus `cache_creation_input_tokens`, and the cost uses the model's input,
+  cache-read, cache-write and output prices (computed, not an estimate: the Messages API reports the cache, the
+  compatibility endpoint does not). `count_tokens` is logged and counted as one request with 0 tokens; at Anthropic it
+  is free, so it reserves no budget and costs 0. The [request log](#the-request-log) names the endpoint `messages` or
   `messages/count_tokens`.
 - **Errors** have Anthropic's shape, with Forgeyard's `code` (and `param`, when there is one) inside `error`:
 
@@ -1135,7 +1148,7 @@ Errors have OpenAI's shape, so every OpenAI client library reads them (on `/v1/m
 | 400 | `tools_not_supported` | A chat request with `tools` (and `tool_choice` not `"none"`) for a model whose every target is a deployment that cannot call tools: a vLLM model of a family with no tool-call parser (Gemma 3). The message names the model and its deployment. Nothing reaches the engine (1.6.7) | Send the request without `tools`, add a target that calls tools to the route, or give the deployment a parser in its extra engine arguments |
 | 400 | `structured_output_not_supported` | The request asks for structured output (`response_format` JSON, `structured_outputs`, `guided_*`, `grammar`, `json_schema`, a strict tool) and every provider that serves the model would drop or ignore it. The message names them and the parameter | Leave the parameter out, or use a target that takes it (an OpenAI-compatible server, a local deployment) |
 | 400 | `cloud_only_model` | Only a cloud provider serves the model, but the request has `X-Forgeyard-Local-Only` or the route is **Local only** | Drop the header, or use a local model |
-| 400 | `endpoint_local_only` | `/v1/messages` or `/v1/messages/count_tokens` (1.6.7) for a model that only providers serve: these endpoints reach local deployments only | Use `/v1/chat/completions` for this model, or add a deployment to its route |
+| 400 | `endpoint_local_only` | `/v1/messages` or `/v1/messages/count_tokens` (1.6.7) for a model that only providers other than Anthropic serve: these endpoints reach local deployments and Anthropic providers only | Use `/v1/chat/completions` for this model, or add a deployment or an Anthropic model to its route |
 | 400 | `unsupported_purpose` | Files (1.6.6): a `purpose` other than `batch` | Upload Batch API input files with `purpose=batch` |
 | 400 | `invalid_json_line` | Files (1.6.6): a line that is not JSON, or not an object; `error.line` names it | Write one JSON object per line |
 | 400 | `invalid_custom_id` | Files (1.6.6): a line without `custom_id`, or one that is not a string of 1 to 512 characters | Give every line its own `custom_id` |

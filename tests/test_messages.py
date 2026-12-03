@@ -1,7 +1,8 @@
 """Anthropic's Messages API at the gateway (1.6.7, #378; forgeyard/gateway/messages.py; FY-MSG-*): /v1/messages and
 /v1/messages/count_tokens passed through to local replicas, the key as `x-api-key` on these paths only, errors in
 Anthropic's shape with Forgeyard's code kept, usage from a plain answer and from message_start + message_delta in a
-stream, count_tokens counted with 0 tokens, providers never reached, tools and images only to deployments that take
+stream, count_tokens counted with 0 tokens, providers other than Anthropic never reached (Anthropic providers:
+tests/test_messages_providers.py), tools and images only to deployments that take
 them, the system prompt in the estimate, a sleeping model woken, batches refusing the endpoints.
 
 The engines are tests/gateway_helpers.py's FakeEngine answering in vLLM 0.32's and llama.cpp 1.0.0's Messages shapes
@@ -233,7 +234,7 @@ def test_fy_msg_006_an_answer_in_anthropics_shape_is_kept():
 
 # ------------------------------------------------------------------ providers
 def test_fy_msg_007_providers_are_never_reached(mixed):  # noqa: F811
-    """FY-MSG-007 (#378): a route whose tier 1 is a provider uses its local deployment only: when that has no ready
+    """FY-MSG-007 (#378): a route whose tier 1 is a provider (OpenAI's kind, not Anthropic's) uses its local deployment only: when that has no ready
     replica the answer is 503 with the reason (a chat request spills to the provider); a model only providers serve is
     400 endpoint_local_only. The provider sees no Messages request."""
     c = keyed(mixed.owner, mixed.key)
@@ -257,7 +258,7 @@ def test_fy_msg_007_providers_are_never_reached(mixed):  # noqa: F811
 
 
 def test_fy_msg_008_an_own_provider_is_skipped_too(mixed):  # noqa: F811
-    """FY-MSG-008: a provider inside your network (not cloud) is skipped as well: a route it alone serves answers
+    """FY-MSG-008: a provider inside your network (not cloud, not Anthropic's kind) is skipped as well: a route it alone serves answers
     endpoint_local_only, and nothing reaches it."""
     own = FakeCloud("own")
     try:
