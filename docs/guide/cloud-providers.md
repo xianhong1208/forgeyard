@@ -233,8 +233,13 @@ for most uses. Through it you lose:
 - **embeddings**: Anthropic has none.
 
 On the newest Claude models, a `temperature` below 1 together with `top_p`, or a forced
-`tool_choice`, may also be refused. System and developer messages are joined into one. A native
-`/v1/messages` passthrough, which keeps caching and thinking, may come later.
+`tool_choice`, may also be refused. System and developer messages are joined into one.
+
+Since 1.6.7, `/v1/messages` (Anthropic's own Messages API) avoids these limits: a request there for a model with an
+Anthropic provider goes to Anthropic's `/v1/messages` as it came, so caching, thinking and PDF input work, and Usage
+shows the cache reads and writes, priced at the model's cache prices. The same route serves both:
+`/v1/chat/completions` goes through the compatibility endpoint, `/v1/messages` through the Messages API. See
+[Anthropic's Messages API](reference.md#anthropics-messages-api).
 
 ### Google Gemini
 

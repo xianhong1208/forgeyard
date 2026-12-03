@@ -123,9 +123,11 @@ def limits_for(caller: Any, provider_id: int, provider: str, provider_budget: Op
 
 
 def prompt_tokens(obj: Optional[dict]) -> int:
-    """A prompt's size in tokens, on the high side: its messages (or prompt or input) and tools."""
+    """A prompt's size in tokens, on the high side: its messages (or prompt or input), tools and (a Messages request,
+    1.6.7) system prompt."""
     obj = obj or {}
-    parts = [obj.get(k) for k in ("messages", "prompt", "input", "tools", "functions") if obj.get(k) is not None]
+    parts = [obj.get(k) for k in ("messages", "prompt", "input", "tools", "functions", "system")
+             if obj.get(k) is not None]
     size = sum(len(json.dumps(p, ensure_ascii=False).encode("utf-8")) for p in parts)
     return max(1, -(-size // BYTES_PER_TOKEN))
 

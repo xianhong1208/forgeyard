@@ -42,7 +42,8 @@ ENDPOINTS: dict[str, tuple[str, str]] = {
     "vision/classify": ("vision-classify", "vision"),   # 1.4.4: image classification (#141)
     # 1.4.4: text classification (forgeyard/gateway/classify.py)
     "classify": ("classify", "json"),
-    # 1.6.7 (#378): Anthropic's Messages API, passed through to local replicas (forgeyard/gateway/messages.py)
+    # 1.6.7 (#378): Anthropic's Messages API, passed through to local replicas and Anthropic providers
+    # (forgeyard/gateway/messages.py)
     "messages": ("openai-chat", "json"),
     "messages/count_tokens": ("openai-chat", "json"),
 }
@@ -50,6 +51,8 @@ ENDPOINTS: dict[str, tuple[str, str]] = {
 UPSTREAM_PATHS = {"classify": classify.UPSTREAM_PATH}
 CLOUD_APIS = ("openai-chat", "openai-embeddings")      # what provider targets serve in 1.2
 CLOUD_ENDPOINTS = ("chat/completions", "completions", "embeddings")
+# 1.6.7 (#378): endpoints only providers of these kinds serve, passed to them as they came; other providers are skipped.
+PROVIDER_KINDS = {"messages": ("anthropic",), "messages/count_tokens": ("anthropic",)}
 LOCAL_ONLY_HEADER = "x-forgeyard-local-only"
 MAX_WAIT_MS = 10_000
 FIRST_ANSWER_DEFAULT = 120     # seconds a replica has to start answering a request it was sent (1.4.5)
@@ -332,17 +335,25 @@ def wants_local_only(request: Request) -> bool:
     return (request.headers.get(LOCAL_ONLY_HEADER) or "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def serves(c: CloudTarget, endpoint: str) -> bool:
+    """Does this provider target serve /v1/<endpoint>? Every kind the OpenAI endpoints, some kinds also others."""
+    if endpoint in CLOUD_ENDPOINTS:
+        return True
+    kinds = PROVIDER_KINDS.get(endpoint)
+    return kinds is not None and c.kind in kinds
+
+
 def allowed_tiers(route: Route, cloud: str, local_only: bool, endpoint: str) -> list[Tier]:
     """The tiers this request may use, with the targets it may not use removed."""
     no_cloud = route.local_only or local_only or cloud not in ("fallback", "on")
     out: list[Tier] = []
     seen_local = False
     for tier in route.tiers:
-        own = [c for c in tier.clouds if not c.external]
-        clouds = [c for c in tier.clouds if c.external]
+        own = [c for c in tier.clouds if not c.external and serves(c, endpoint)]
+        clouds = [c for c in tier.clouds if c.external and serves(c, endpoint)]
         if no_cloud or (cloud == "fallback" and not seen_local):
             clouds = []
-        providers = own + clouds if endpoint in CLOUD_ENDPOINTS else []
+        providers = own + clouds
         if tier.locals or own:
             seen_local = True
         if tier.locals or providers:

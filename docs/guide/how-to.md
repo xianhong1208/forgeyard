@@ -816,9 +816,9 @@ restart the thinking is in `reasoning`: a client that read it from `content` nee
 ## Use the Anthropic Messages API
 
 Since 1.6.7 the gateway also serves Anthropic's Messages API for chat models: `POST /v1/messages` and
-`POST /v1/messages/count_tokens`. vLLM and llama.cpp answer it themselves; the gateway sends the request to a
-deployment's replica with the same rules as a chat request (the key's limits, the route's tiers, waking a sleeping
-model). With the Anthropic Python SDK (`pip install anthropic`), give the server's address without `/v1` (the SDK
+`POST /v1/messages/count_tokens`. vLLM and llama.cpp answer it themselves, and so does Anthropic: the gateway sends
+the request to a deployment's replica, or to an Anthropic provider's own Messages API, with the same rules as a chat
+request (the key's limits and cloud setting, the route's tiers, waking a sleeping model, budgets). With the Anthropic Python SDK (`pip install anthropic`), give the server's address without `/v1` (the SDK
 adds `/v1/messages`) and a Forgeyard API key, which the SDK sends as `x-api-key`:
 
 ```python
@@ -854,8 +854,11 @@ prompt is the sum of the three, and that is what **Usage** and the request log c
 
 What is different from Anthropic's own API:
 
-- **Local deployments only** in 1.6.7: a model that only cloud providers serve answers 400 `endpoint_local_only`,
-  and a route with a provider tier does not spill to it. Use `/v1/chat/completions` for those.
+- **Providers: Anthropic only.** A route's Anthropic provider gets the request at Anthropic's own `/v1/messages`,
+  with your `anthropic-version` and `anthropic-beta`, and keeps prompt caching and thinking; a key with cloud
+  **Fallback** reaches it only after a local tier, as for chat. Other providers are skipped: a model that only they
+  serve answers 400 `endpoint_local_only`; use `/v1/chat/completions` for those. A request with images stays on local
+  deployments.
 - **Errors** have Anthropic's shape, with Forgeyard's own `error.code` (for example `model_not_found`,
   `tools_not_supported`) next to `error.type`.
 - **Not offered:** Message Batches, these endpoints in `/v1/batches`, and the Playground. What the engine does not

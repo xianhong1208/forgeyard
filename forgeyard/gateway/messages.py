@@ -1,5 +1,5 @@
 """Anthropic's Messages API (1.6.7, #378): POST /v1/messages and /v1/messages/count_tokens for chat models, passed
-through to local replicas. vLLM 0.32 (`vllm/entrypoints/anthropic/api_router.py`) and llama.cpp 1.0.0
+through to local replicas and to Anthropic providers. vLLM 0.32 (`vllm/entrypoints/anthropic/api_router.py`) and llama.cpp 1.0.0
 (`tools/server/server.cpp`) serve both paths themselves, so the gateway forwards the body as it came (only `model`
 replaced) and the answer as it comes, through the same steps as a chat request (forgeyard/gateway/proxy.py). What
 differs, and lives here:
@@ -15,9 +15,16 @@ differs, and lives here:
   must never fetch a URL from a request; any other source or scheme is refused (`scan`).
 - A stream's usage is the input tokens of `message_start` (llama.cpp and Anthropic report them only there) and what
   `message_delta` reports at the end; a stream that breaks off ends with an Anthropic `error` event (`MessagesSSE`).
-- Providers are not reached in this version: the route's local targets only (route.CLOUD_ENDPOINTS), and a model only
-  providers serve answers 400 `endpoint_local_only` (`local_only`). Batches do not take these endpoints
-  (batchfiles.URLS).
+- Providers: only those of kind `anthropic` (route.PROVIDER_KINDS), whose base URL is Anthropic's own API, so the
+  request reaches Anthropic's /v1/messages and keeps prompt caching and thinking. It goes as it came (only `model`
+  replaced, and the provider model's own drop list left out) under the same rules as a chat request to a provider:
+  the key's cloud setting, local tiers first, no media to providers (fit.fit_route), budgets, spilling. Its headers
+  (`provider_headers`) are the provider's key as `x-api-key` and the client's `anthropic-version` (2023-06-01 when
+  it sends none) and `anthropic-beta` (added to the provider's own); never the client's Forgeyard key or another of
+  its headers. Its cost comes
+  from Anthropic's usage, cache reads and writes included (quirks.read_usage); `count_tokens` is free at Anthropic,
+  so it reserves nothing and costs nothing. Other kinds of provider are skipped; a model only they serve answers 400
+  `endpoint_local_only` (`local_only`). Batches do not take these endpoints (batchfiles.URLS).
 - `count_tokens` answers `{"input_tokens": n}` without `usage`: it is logged and counted as a request with 0 tokens.
 """
 
@@ -31,9 +38,12 @@ from starlette.responses import JSONResponse, Response
 
 from forgeyard.gateway import media as gmedia
 from forgeyard.gateway.errors import GatewayError
+from forgeyard.gateway.route import serves
 from forgeyard.gateway.streaming import SSEFilter
 
 ENDPOINTS = ("messages", "messages/count_tokens")
+COUNT = "messages/count_tokens"
+VERSION = "2023-06-01"      # anthropic-version to Anthropic when the client sends none
 # HTTP status -> Anthropic's error type (its errors page); anything else of 500 and above is api_error.
 TYPES = {400: "invalid_request_error", 401: "authentication_error", 402: "billing_error", 403: "permission_error",
          404: "not_found_error", 409: "invalid_request_error", 413: "request_too_large", 421: "invalid_request_error",
@@ -75,12 +85,33 @@ def shaped(response: Response) -> Response:
 
 
 def local_only(route, endpoint: str) -> None:
-    """400 endpoint_local_only for a model only providers serve: these endpoints reach local deployments only (the
-    providers of a mixed route are left out by route.allowed_tiers, as CLOUD_ENDPOINTS does not name them)."""
-    if endpoint in ENDPOINTS and not any(t.locals for t in route.tiers) and any(t.clouds for t in route.tiers):
-        raise GatewayError(400, "endpoint_local_only", f"{route.served_name!r} is served here only by providers, and "
-                                                       f"/v1/{endpoint} reaches local deployments only. Use "
+    """400 endpoint_local_only for a model only providers of other kinds than Anthropic serve: these endpoints reach
+    local deployments and Anthropic providers only (the other providers of a route are left out by
+    route.allowed_tiers)."""
+    if endpoint not in ENDPOINTS or any(t.locals for t in route.tiers):
+        return
+    clouds = [c for t in route.tiers for c in t.clouds]
+    if clouds and not any(serves(c, endpoint) for c in clouds):
+        raise GatewayError(400, "endpoint_local_only", f"{route.served_name!r} is served here only by providers that "
+                                                       f"do not take Anthropic's Messages API: /v1/{endpoint} reaches "
+                                                       "local deployments and Anthropic providers only. Use "
                                                        "/v1/chat/completions for this model.")
+
+
+def provider_headers(given: Headers, configured: Optional[dict], api_key: Optional[str]) -> dict[str, str]:
+    """The headers for Anthropic's own /v1/messages: the provider's extra headers, the client's `anthropic-version`
+    (VERSION when it sends none; a provider may not set it), `anthropic-beta` as the client's values added to the
+    provider's, and the provider's key as `x-api-key`. Nothing else of the client's (its Forgeyard key, cookies) is
+    passed on."""
+    out = {k: str(v) for k, v in (configured or {}).items() if k.lower() != "anthropic-beta"}
+    betas = [v for k, v in (configured or {}).items() if k.lower() == "anthropic-beta"] + given.getlist("anthropic-beta")
+    betas = list(dict.fromkeys(b.strip() for v in betas for b in str(v).split(",") if b.strip()))
+    if betas:
+        out["anthropic-beta"] = ",".join(betas)
+    out["anthropic-version"] = (given.get("anthropic-version") or "").strip() or VERSION
+    if api_key:
+        out["x-api-key"] = api_key
+    return out
 
 
 # ------------------------------------------------------------------ images

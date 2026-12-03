@@ -17,10 +17,14 @@ USAGE = {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18,
          "prompt_tokens_details": {"cached_tokens": 4}, "completion_tokens_details": {"reasoning_tokens": 2}}
 ANTHROPIC_USAGE = {"prompt_tokens": 13, "completion_tokens": 5, "total_tokens": 18,
                    "prompt_tokens_details": {}, "completion_tokens_details": {}}
+# 1.6.7: Anthropic's own Messages API (docs.anthropic.com, "Messages" and "Streaming Messages"): input_tokens leaves the
+# cache out; cache reads and writes are apart. A stream reports them in message_start, output_tokens in message_delta.
+MESSAGES_USAGE = {"input_tokens": 9, "cache_creation_input_tokens": 3, "cache_read_input_tokens": 5, "output_tokens": 7}
 
 
 class FakeCloud:
-    """http://127.0.0.1:<port>/v1 answering /models, /chat/completions, /completions and /embeddings.
+    """http://127.0.0.1:<port>/v1 answering /models, /chat/completions, /completions and /embeddings; in the
+    "anthropic" style also Anthropic's own /messages (plain and streamed, `messages_usage`) and /messages/count_tokens.
 
     `statuses`: answers to give first, one per request (e.g. [429, 200]); after them `status` (None:
     a normal answer). `style`: "openai", "anthropic" or "azure" (which auth header it requires, and its
@@ -44,6 +48,7 @@ class FakeCloud:
                        {"id": "text-embed-small", "object": "model", "owned_by": "stub"}]
         self.seen: list[dict] = []
         self.usage: Optional[dict] = None    # the usage to answer with (None: the style's)
+        self.messages_usage = dict(MESSAGES_USAGE)   # Anthropic's /messages (1.6.7)
         self.lock = threading.Lock()
         cloud = self
 
@@ -105,11 +110,20 @@ class FakeCloud:
                                                       "type": "invalid_request_error", "code": "invalid_api_key"}})
                 with cloud.lock:
                     status = cloud.statuses.pop(0) if cloud.statuses else cloud.status
+                native = cloud.style == "anthropic" and "/messages" in self.path
+                if status and status != 200 and native:   # Anthropic's error shape
+                    kind = {429: "rate_limit_error", 529: "overloaded_error"}.get(status, "invalid_request_error")
+                    return self._json(status, {"type": "error", "error": {"type": kind, "message": cloud.error_message}},
+                                      cloud.headers_out)
                 if status and status != 200:
                     return self._json(status, {"error": {"message": cloud.error_message, "type": "upstream",
                                                          "code": f"e{status}", "param": "messages"}},
                                       cloud.headers_out)
                 body = entry["body"] or {}
+                if native and self.path.endswith("/messages/count_tokens"):
+                    return self._json(200, {"input_tokens": 14})
+                if native and self.path.endswith("/messages"):
+                    return self._messages(body)
                 usage = cloud.usage or (ANTHROPIC_USAGE if cloud.style == "anthropic" else USAGE)
                 if self.path.endswith("/chat/completions") and body.get("stream"):
                     return self._stream(body, usage)
@@ -129,6 +143,40 @@ class FakeCloud:
                                             "data": [{"object": "embedding", "index": 0, "embedding": [0.5, 0.25]}],
                                             "usage": {"prompt_tokens": 3, "total_tokens": 3}})
                 self._json(404, {"error": {"message": "not found"}})
+
+            def _messages(self, body):
+                u = cloud.messages_usage
+                text = f"hello from {cloud.name}"
+                if not body.get("stream"):
+                    return self._json(200, {"id": "msg_01", "type": "message", "role": "assistant",
+                                            "model": body.get("model"), "content": [{"type": "text", "text": text}],
+                                            "stop_reason": "end_turn", "stop_sequence": None, "usage": u})
+                start = {k: v for k, v in u.items() if k != "output_tokens"}
+                events = [("message_start", {"type": "message_start", "message": {
+                    "id": "msg_01", "type": "message", "role": "assistant", "model": body.get("model"), "content": [],
+                    "stop_reason": None, "stop_sequence": None, "usage": {**start, "output_tokens": 1}}}),
+                    ("content_block_start", {"type": "content_block_start", "index": 0,
+                                             "content_block": {"type": "text", "text": ""}}),
+                    ("ping", {"type": "ping"})]
+                events += [("content_block_delta", {"type": "content_block_delta", "index": 0,
+                                                    "delta": {"type": "text_delta", "text": f"c{i} "}})
+                           for i in range(cloud.chunks)]
+                events += [("content_block_stop", {"type": "content_block_stop", "index": 0}),
+                           ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn",
+                                                                                 "stop_sequence": None},
+                                              "usage": {"output_tokens": u.get("output_tokens", 0)}}),
+                           ("message_stop", {"type": "message_stop"})]
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                try:
+                    for name, data in events:
+                        self.wfile.write(f"event: {name}\ndata: {json.dumps(data)}\n\n".encode())
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                self.close_connection = True
 
             def _stream(self, body, usage):
                 self.send_response(200)

@@ -537,7 +537,7 @@ print(call.function.name, call.function.arguments)    # get_weather {"city": "Pa
 
 ## 使用 Anthropic Messages API
 
-從 1.6.7 起，閘道也為聊天模型提供 Anthropic 的 Messages API：`POST /v1/messages` 和 `POST /v1/messages/count_tokens`。vLLM 和 llama.cpp 自己就能回答；閘道用和聊天請求一樣的規則把請求送到部署的副本（金鑰的限制、路由的層級、喚醒休眠的模型）。使用 Anthropic Python SDK（`pip install anthropic`）時，伺服器位址不要加 `/v1`（SDK 會自己加上 `/v1/messages`），金鑰用 Forgeyard 的 API 金鑰，SDK 會以 `x-api-key` 送出：
+從 1.6.7 起，閘道也為聊天模型提供 Anthropic 的 Messages API：`POST /v1/messages` 和 `POST /v1/messages/count_tokens`。vLLM 和 llama.cpp 自己就能回答，Anthropic 也可以：閘道用和聊天請求一樣的規則，把請求送到部署的副本，或送到 Anthropic 供應商自己的 Messages API（金鑰的限制和雲端政策、路由的層級、喚醒休眠的模型、預算）。使用 Anthropic Python SDK（`pip install anthropic`）時，伺服器位址不要加 `/v1`（SDK 會自己加上 `/v1/messages`），金鑰用 Forgeyard 的 API 金鑰，SDK 會以 `x-api-key` 送出：
 
 ```python
 import ssl
@@ -566,7 +566,7 @@ Qwen3 的思考內容會放在 `text` 區塊前面的 `thinking` 區塊，所以
 
 和 Anthropic 官方 API 不同的地方：
 
-- 1.6.7 **只送本機部署**：只有雲端供應商提供的模型會回 400 `endpoint_local_only`，有供應商層級的路由也不會溢出到供應商。這些模型請改用 `/v1/chat/completions`。
+- **供應商只有 Anthropic：** 路由裡的 Anthropic 供應商會在 Anthropic 自己的 `/v1/messages` 收到請求，帶著你的 `anthropic-version` 和 `anthropic-beta`，提示快取和 thinking 都保留；雲端政策為 **備援** 的金鑰和聊天一樣，只在本機層級之後才會送到它。其他供應商一律略過：只有它們提供的模型回 400 `endpoint_local_only`，這些模型請改用 `/v1/chat/completions`。帶圖片的請求只送本機部署。
 - **錯誤** 採用 Anthropic 的格式，`error.type` 旁邊另有 Forgeyard 自己的 `error.code`（例如 `model_not_found`、`tools_not_supported`）。
 - **不提供：** Message Batches、在 `/v1/batches` 使用這兩個端點，以及試用區。引擎沒有實作的功能（提示快取、vLLM 上的 `document` 區塊）以引擎的回應為準。
 

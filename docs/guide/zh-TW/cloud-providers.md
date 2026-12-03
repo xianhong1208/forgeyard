@@ -144,7 +144,9 @@ Anthropic 表示它的 OpenAI 相容層並非大多數用途的長期或正式�
 - `json_schema` 加 `strict: true` 以外的 `response_format`（Forgeyard 會拿掉單純的 `{"type": "text"}`，反正它就是預設值）；
 - **embeddings**：Anthropic 沒有提供。
 
-在最新的 Claude 模型上，`temperature` 小於 1 又同時設定 `top_p`，或強制指定 `tool_choice`，也可能被拒絕。system 和 developer 訊息會被合併成一則。之後可能會加入保留快取和 thinking 的原生 `/v1/messages` 直通。
+在最新的 Claude 模型上，`temperature` 小於 1 又同時設定 `top_p`，或強制指定 `tool_choice`，也可能被拒絕。system 和 developer 訊息會被合併成一則。
+
+從 1.6.7 起，用 `/v1/messages`（Anthropic 自己的 Messages API）就沒有這些限制：有 Anthropic 供應商的模型，在這個路徑的請求會照原樣送到 Anthropic 的 `/v1/messages`，所以快取、thinking 和 PDF 輸入都能用，用量也會顯示快取讀取和寫入，並以模型的快取價格計費。同一條路由兩者都能用：`/v1/chat/completions` 走相容端點，`/v1/messages` 走 Messages API。見 [Anthropic 的 Messages API](reference.md#anthropics-messages-api)。
 
 ### Google Gemini
 
