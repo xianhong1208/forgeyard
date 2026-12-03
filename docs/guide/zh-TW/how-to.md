@@ -543,11 +543,10 @@ print(call.function.name, call.function.arguments)    # get_weather {"city": "Pa
 import ssl
 
 import anthropic
-import httpx
 
 ca = ssl.create_default_context(cafile="forgeyard-ca.pem")
 client = anthropic.Anthropic(base_url="https://192.168.1.20:7860", api_key="fyk_…",
-                             http_client=httpx.Client(verify=ca))
+                             http_client=anthropic.DefaultHttpxClient(verify=ca))
 
 msg = client.messages.create(model="qwen3-4b", max_tokens=512, system="Answer in one sentence.",
                              messages=[{"role": "user", "content": "Why is the sky blue?"}])
@@ -562,6 +561,8 @@ print(client.messages.count_tokens(model="qwen3-4b", messages=[{"role": "user", 
 ```
 
 Qwen3 的思考內容會放在 `text` 區塊前面的 `thinking` 區塊，所以答案是最後一個區塊。工具的用法和 `/v1/chat/completions` 一樣（見[使用工具呼叫與推理](#use-tool-calling-and-reasoning)）：傳入 `tools=[{"name": …, "input_schema": {…}}]`，再讀 `tool_use` 區塊。圖片用 `image` 區塊送，來源可以是 `base64` 或 `url`；網址由閘道自己下載。
+
+`usage.input_tokens` 是 Anthropic 定義的「沒有從提示快取讀出的」提示 token 數。引擎重用之前看過的提示時（llama.cpp 和 vLLM 都會），這個數字可能小到 1：其餘的在 `usage.cache_read_input_tokens`（vLLM 剛寫入快取的則在 `cache_creation_input_tokens`）。完整的提示是三者相加，**用量** 和請求紀錄算的提示 token 就是這個總和。
 
 和 Anthropic 官方 API 不同的地方：
 

@@ -1701,6 +1701,19 @@ WEATHER_TOOL_ANTHROPIC = {"name": "get_weather", "description": "The current wea
 NO_THINKING = {"type": "disabled"}   # vLLM maps it to reasoning_effort none; llama.cpp 1.0.0 ignores it
 
 
+def messages_usage(run: Run, usage, headers) -> tuple[int, tuple, str]:
+    """A Messages answer's whole prompt (Anthropic's `input_tokens` leaves the cache out: an engine's prompt cache
+    makes it as small as 1, #378), what the request log counted for it as (prompt, completion), and both in words."""
+    read, written = usage.cache_read_input_tokens or 0, usage.cache_creation_input_tokens or 0
+    prompt = usage.input_tokens + read + written
+    got = wait_row(run.admin, headers.get("x-request-id") or "-")
+    row = got.data["request"] if got.status == 200 else {}
+    logged = (row.get("prompt_tokens"), row.get("completion_tokens"))
+    said = (f"{prompt}+{usage.output_tokens} tokens ({usage.input_tokens} input, {read} cache reads, {written} cache "
+            f"writes), logged {logged[0]}+{logged[1]}")
+    return prompt, logged, said
+
+
 def messages_checks(run: Run, key: str, model: str) -> None:
     """1.6.7 (#378): Anthropic's Messages API with its Python SDK (the key as x-api-key): a plain answer, a stream with
     its events and usage, a tool call as a tool_use block, count_tokens. An error answer fails that check only."""
@@ -1721,10 +1734,12 @@ def messages_checks(run: Run, key: str, model: str) -> None:
                                                         system="Answer in one line.", messages=ask)
         msg = raw_.parse()
         text = "".join(b.text for b in msg.content if b.type == "text").strip()
+        prompt, logged, said = messages_usage(run, msg.usage, raw_.headers)
         run.check(f"{model}: /v1/messages with Anthropic's SDK (x-api-key)", msg.type == "message" and bool(text)
-                  and msg.usage.input_tokens > 0 and msg.usage.output_tokens > 0 and target_of(raw_.headers).startswith("local:"),
-                  f"{time.time() - t0:.1f} s, {msg.usage.input_tokens}+{msg.usage.output_tokens} tokens, "
-                  f"{[b.type for b in msg.content]}, {target_of(raw_.headers)}: {text[:50]!r}")
+                  and prompt > 0 and msg.usage.output_tokens > 0 and target_of(raw_.headers).startswith("local:")
+                  and logged == (prompt, msg.usage.output_tokens),
+                  f"{time.time() - t0:.1f} s, {said}, {[b.type for b in msg.content]}, {target_of(raw_.headers)}: "
+                  f"{text[:50]!r}")
 
     def streamed() -> None:
         kinds = []
@@ -1733,12 +1748,13 @@ def messages_checks(run: Run, key: str, model: str) -> None:
             for event in stream:
                 kinds.append(event.type)
             final = stream.get_final_message()
+            headers = stream.response.headers
         need = ("message_start", "content_block_start", "content_block_delta", "content_block_stop", "message_delta",
                 "message_stop")
+        prompt, logged, said = messages_usage(run, final.usage, headers)
         run.check(f"{model}: a streamed message has Anthropic's events and its usage", all(k in kinds for k in need)
-                  and final.usage.output_tokens > 0 and final.usage.input_tokens > 0,
-                  f"{len(kinds)} events, {final.usage.input_tokens}+{final.usage.output_tokens} tokens, "
-                  f"stop {final.stop_reason}")
+                  and final.usage.output_tokens > 0 and prompt > 0 and logged == (prompt, final.usage.output_tokens),
+                  f"{len(kinds)} events, {said}, stop {final.stop_reason}")
 
     def tool() -> None:
         t0 = time.time()

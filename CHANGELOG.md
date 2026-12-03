@@ -66,6 +66,15 @@ deployment restarts it answers as before. Agents need no update: the server rend
 
 ### Fixed
 
+- **Messages usage, read the way Anthropic defines it** (#378). The acceptance run of the Messages API reported a
+  streamed llama.cpp answer as "1+381 tokens" next to a plain one of 23 input tokens, which looked like an undercount.
+  It was not one: Anthropic's `input_tokens` leaves out the tokens read from the prompt cache, and llama.cpp reused 16
+  of the 17 prompt tokens of a request it had seen (vLLM likewise: 5 input and 16 cache reads). The gateway already
+  counted the whole prompt (input + cache reads + cache writes) in the request log, Usage and budgets, plain and
+  streamed. `scripts/accept_all.py`'s Messages checks now report the whole prompt with its parts and check that the
+  request log counted the same; tests replay the streams captured from llama.cpp 1.0.0 and vLLM 0.32. The how-to
+  explains `usage.input_tokens`, and its Python example passes the CA with `anthropic.DefaultHttpxClient` (Anthropic's
+  SDK 2.x refuses an `httpx.Client`).
 - **The run window's time zone is picked from a list.** The field was a text box with suggestions, which in Chrome
   lists only the zones that match what the box holds, so with `Asia/Taipei` in it no other zone showed. It is a select
   now: this browser's zone, UTC and the current one first, then every zone by region with its offset from UTC. A
