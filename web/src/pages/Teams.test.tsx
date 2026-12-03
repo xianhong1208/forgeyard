@@ -136,6 +136,53 @@ describe("teams", () => {
     expect(screen.getByTestId("where").textContent).toBe("/teams/ml");
   });
 
+  it("FY-WEB-1190 an admin picks the person to add from the accounts (search by name or e-mail, click or keys; members left out); a manager types", async () => {
+    const acct = (id: number, username: string, over: Record<string, unknown> = {}) => ({ ...OWNER, id, username, role: "user", is_owner: false, ...over });
+    const USERS = [acct(1, "owner", { role: "admin", is_owner: true }), acct(2, "mia"), acct(5, "max"), acct(6, "zed", { status: "disabled" }),
+      acct(7, "uwe", { email: "uwe@example.com" }), acct(8, "ivy", { email: "ivy@lab.example" })];
+    const fetch = server(OWNER, (url, init) => {
+      if (url.startsWith("/api/teams/ml/members/") && init?.method === "PUT") return { status: 200, body: {} };
+      if (url === "/api/teams/ml") return { status: 200, body: { team: page({ my_role: null }), month: "2026-11", resets_at: "2026-12-01T00:00:00Z" } };
+      if (url === "/api/users") return { status: 200, body: { users: USERS } };
+      if (url === "/api/advisor") return { status: 200, body: { findings: [], snoozed: [], counts: { error: 0, warning: 0, info: 0 }, badge: 0, snooze_days: 30, checked_at: "" } };
+      return undefined;
+    });
+    mount("/teams/ml");
+    const box = await screen.findByRole("combobox", { name: "Person" });
+    await waitFor(() => expect(fetch.mock.calls.some(([u]) => u === "/api/users")).toBe(true));
+    fireEvent.focus(box);
+    const names = () => within(screen.getByRole("listbox", { name: "Accounts" })).getAllByRole("option").map((o) => o.querySelector(".picker-option-name")!.textContent);
+    expect(names()).toEqual(["ivy", "owner", "uwe", "zed"]);                // active first; mia and max are members already
+    fireEvent.change(box, { target: { value: "lab" } });
+    expect(names()).toEqual(["ivy"]);                                        // by e-mail
+    fireEvent.click(screen.getByRole("option", { name: /ivy/ }));
+    expect((box as HTMLInputElement).value).toBe("ivy");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Add" })));
+    fireEvent.change(box, { target: { value: "w" } });
+    expect(names()).toEqual(["owner", "uwe"]);
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect((box as HTMLInputElement).value).toBe("uwe");
+    fireEvent.change(screen.getByLabelText("Team role"), { target: { value: "manager" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Add" })));
+    fireEvent.change(box, { target: { value: "nobody" } });
+    expect(screen.getByText(/No account matches/)).toBeTruthy();
+    expect(sent(fetch, "PUT")).toEqual([{ url: "/api/teams/ml/members/ivy", body: { role: "member" } },
+      { url: "/api/teams/ml/members/uwe", body: { role: "manager" } }]);
+
+    cleanup();
+    const asManager = server(MIA, (url) => {
+      if (url === "/api/teams/ml") return { status: 200, body: { team: page(), month: "2026-11", resets_at: "2026-12-01T00:00:00Z" } };
+      if (url === "/api/teams") return { status: 200, body: teams([team()]) };
+      return undefined;
+    });
+    mount("/teams/ml");
+    expect(await screen.findByRole("textbox", { name: "Username" })).toBeTruthy();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(asManager.mock.calls.some(([u]) => String(u).startsWith("/api/users"))).toBe(false);   // managers list no accounts
+  });
+
   it("FY-WEB-1039 Teams is in the menu for admins always, for others only once they can see a team", async () => {
     server(MIA, (url) => (url === "/api/teams" ? { status: 200, body: teams([]) } : undefined));
     mount("/machines");

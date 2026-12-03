@@ -1,5 +1,6 @@
 """The Batches page's API (1.6.6 PR 4, #192): who sees which batches, cancel, the result files for their owner only, the
-request log's batch filter and Usage split by source (FY-BATCH-029 to FY-BATCH-032).
+request log's batch filter and Usage split by source (FY-BATCH-029 to FY-BATCH-032), and a batch waiting for the run
+window (FY-BATCH-034).
 
 Who sees what (decided on #192): your own batches (your personal keys'); admins everyone's; a team's managers the
 team's (its keys' batches). The output and error files hold prompts and answers: only the person whose key made the
@@ -160,3 +161,56 @@ def test_fy_batch_032_requests_by_batch_and_usage_by_source(ml):
     recorder.flush()
     s = t.uwe.get("/api/usage/series", params={"split": "source", "periods": 1}).json()
     assert {g["id"]: g["total"] for g in s["series"]} == {"api": 1, "batch": 2}
+
+
+def test_fy_batch_034_a_batch_waiting_for_the_run_window_says_so(ml):
+    """FY-BATCH-034: while the admin's run window is closed, a batch that may still start lines (validating or
+    in_progress) answers on the console's list and detail `waiting_for_window: true`, when the window next opens
+    (`window_opens_at`, Unix seconds: the window's next start on its own clock) and the window's time zone; for its
+    owner who is not an admin and for the team's manager too. Without a window, inside it, and once a batch is over:
+    false and nulls. The OpenAI-shaped /v1/batches answer has none of these fields."""
+    from datetime import datetime, timezone
+
+    from forgeyard.gateway import batchfiles
+    from tests.test_batches import set_window
+
+    at = lambda d, h, m: datetime(2026, 12, d, h, m, tzinfo=timezone.utc)   # noqa: E731
+    opens = batchfiles.window_opens_at
+    night = {"start": "20:00", "end": "08:00", "tz": "UTC"}
+    assert [opens(night, at(2, h, m)) for h, m in ((8, 0), (19, 59), (20, 0), (23, 0), (7, 59))] \
+        == [at(2, 20, 0), at(2, 20, 0), None, None, None]
+    day = {"start": "09:00", "end": "17:00", "tz": "UTC"}
+    assert [opens(day, at(2, h, 0)) for h in (3, 9, 17, 23)] == [at(2, 9, 0), None, at(3, 9, 0), at(3, 9, 0)]
+    taipei = {"start": "09:00", "end": "17:00", "tz": "Asia/Taipei"}             # 01:00 to 09:00 UTC
+    assert opens(taipei, at(2, 10, 0)) == at(3, 1, 0) and opens(taipei, at(2, 0, 30)) == at(2, 1, 0)
+    assert opens(None, at(2, 3, 0)) is None
+
+    t = ml.t
+    soon = (utcnow() + timedelta(hours=2)).replace(second=0, microsecond=0)
+    later = soon + timedelta(hours=1)
+    set_window(t.owner, {"start": f"{soon:%H:%M}", "end": f"{later:%H:%M}", "tz": "UTC"})   # closed now
+    mine = start(ml.uwe_api, 2, "w")["id"]
+    theirs = start(ml.ml_api, 1, "x")["id"]
+    until_status(ml.uwe_api, mine, "in_progress")
+    expect = (True, int(soon.timestamp()), "UTC")
+    fields = lambda b: (b["waiting_for_window"], b["window_opens_at"], b["window_tz"])   # noqa: E731
+    assert fields(t.uwe.get(f"/api/batches/{mine}").json()["batch"]) == expect          # not an admin
+    assert [fields(b) for b in t.uwe.get("/api/batches").json()["batches"]] == [expect]
+    assert fields(t.mia.get(f"/api/batches/{theirs}").json()["batch"]) == expect        # the team's manager
+    assert [fields(b) for b in t.mia.get("/api/batches", params={"team": "ml"}).json()["batches"]] == [expect]
+    assert t.uwe.get(f"/api/batches/{mine}").json()["batch"]["request_counts"]["completed"] == 0
+    assert not {"waiting_for_window", "window_opens_at", "window_tz"} & set(get(ml.uwe_api, mine))
+    assert not {"waiting_for_window", "window_opens_at", "window_tz"} & set(ml.uwe_api.get("/v1/batches").json()["data"][0])
+
+    set_window(t.owner, None)                                                           # no window: they run
+    done = until_status(ml.uwe_api, mine, "completed")
+    assert done["request_counts"]["completed"] == 2
+    assert fields(t.uwe.get(f"/api/batches/{mine}").json()["batch"]) == (False, None, None)
+    set_window(t.owner, {"start": f"{soon:%H:%M}", "end": f"{later:%H:%M}", "tz": "UTC"})   # closed again
+    assert fields(t.uwe.get(f"/api/batches/{mine}").json()["batch"]) == (False, None, None)  # over: not waiting
+    now = utcnow()
+    set_window(t.owner, {"start": f"{now - timedelta(hours=1):%H:%M}", "end": f"{now + timedelta(hours=1):%H:%M}",
+                         "tz": "UTC"})                                                  # open now
+    b = until_status(ml.ml_api, start(ml.ml_api, 1, "y")["id"], "in_progress", "finalizing", "completed")
+    assert fields(t.mia.get(f"/api/batches/{b['id']}").json()["batch"]) == (False, None, None)
+    set_window(t.owner, None)

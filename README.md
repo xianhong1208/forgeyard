@@ -56,7 +56,8 @@ them where they fit, and every program calls them at `/v1` with an API key.
 - **Batches on spare slots (1.6.6).** OpenAI's Batch API (`/v1/files`, `/v1/batches`) works with the official SDKs:
   a batch's lines run on local deployments only, on the slots live requests leave free, and back off while live
   requests wait. An admin can let batches start only at night (a run window on its own time zone) and cap them per
-  deployment. The **Batches** page shows each batch's progress, rate and estimated end; only the person whose key made
+  deployment. The **Batches** page shows each batch's progress, rate and estimated end, and when a batch waits for the run
+  window, when the window opens; only the person whose key made
   a batch downloads its results ([how](docs/guide/how-to.md#send-a-batch)).
 - **Local first, cloud when needed.** A request spills to OpenAI, Anthropic, Gemini, Azure or
   OpenRouter only when local replicas are busy or down, only for keys allowed to, within monthly

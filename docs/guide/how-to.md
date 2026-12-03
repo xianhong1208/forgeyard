@@ -1574,8 +1574,9 @@ when the person who made it leaves. See [Teams](concepts.md#teams).
 
 1. **Make the team** (admins): **Teams** → **New team**, a **Name** (like a username, used in links and the API) and
    a **Display name**.
-2. **Add its people**: on the team's page, **Username** and **Add**. Admins choose **Manager** or **Member**; a
-   team's managers add people as members.
+2. **Add its people**: on the team's page, **Add**. Admins pick the **Person** from the accounts (type part of a
+   username or e-mail address, then click one; people already in the team are not offered) and choose **Manager** or
+   **Member**; a team's managers type the **Username** and add people as members.
 3. **Make a key for the team** (its managers, or an admin): **Make a team key** on the team's page, or **API keys** →
    **New key** with **Belongs to** set to the team. The key's requests count to the team, and it keeps working when
    its maker is disabled or deleted. Revoke it on **API keys**.
@@ -1622,7 +1623,9 @@ the console shows how it goes. See [Batches](reference.md#batches) for every rul
    `client.batches.create(input_file_id=f.id, endpoint="/v1/chat/completions", completion_window="24h")`.
 3. Open **Batches** (next to **Requests**). Each row shows its status, how many lines are done, and while it runs the
    rate (lines a minute over the last 5 minutes) and when it would end at that rate. Open a batch for its lines
-   (answered, failed, not run yet), the problems found in its input file, and its results.
+   (answered, failed, not run yet), the problems found in its input file, and its results. While the admin's run window
+   is closed, a batch that has lines to start says **Waiting for the run window** and when the window opens, on the
+   window's clock and, when it differs, on yours.
 4. When it is over, choose **Download** next to the output file (the answers) and the error file (lines with no
    answer). Only the person whose API key made the batch downloads them: they hold prompts and answers. Admins and a
    team's managers see the batch, not its content. A team key's results are read with that key through `/v1/files`.
@@ -1631,7 +1634,9 @@ the console shows how it goes. See [Batches](reference.md#batches) for every rul
    live and batch requests (group or split by **Source**).
 
 Admins set, under **Batch settings** on the same page: how many days batch files are kept, the storage for them, the
-longest completion window a batch may ask for, and the hours batch lines may start (a time zone of their own). A
+longest completion window a batch may ask for, and the hours batch lines may start (**When batch lines start**: **Any
+time**, or **Set hours** with a quick pick such as **Nights 20:00–08:00**, 24-hour hour and minute lists in 15-minute
+steps, and a time zone of their own; the line under it says the window in words). A
 deployment's **Batch lines at most** (its advanced settings) caps its batch lines; 0 runs none there. The alert
 **Batch expired** (off by default, under **Notifications**) tells admins when a batch ran out of time.
 

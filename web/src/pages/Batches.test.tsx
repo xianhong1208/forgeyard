@@ -44,7 +44,8 @@ const batch = (over: Partial<BatchRow> = {}): BatchRow => ({
   errors: null, request_counts: { total: 200, completed: 120, failed: 3 },
   usage: { input_tokens: 5000, output_tokens: 9000, total_tokens: 14000 }, metadata: { run: "nightly" },
   key: { id: "k1", name: "evals", prefix: "fyk_abcd1234" }, user: { id: 2, username: "mia" }, team: null,
-  progress: { lines_per_minute: 12.5, estimated_end_at: NOW + 370 }, mine: true, output_file: null, error_file: null, ...over,
+  progress: { lines_per_minute: 12.5, estimated_end_at: NOW + 370 }, mine: true, output_file: null, error_file: null,
+  waiting_for_window: false, window_opens_at: null, window_tz: null, ...over,
 });
 const page = (rows: BatchRow[], over: Partial<BatchesResponse> = {}): BatchesResponse => ({
   batches: rows, next_before: null, everyone: false, team: null, teams: [], is_admin: false, ...over,
@@ -168,13 +169,82 @@ describe("the batches page", () => {
     expect(within(box).getByText(/^3 GiB in use now/)).toBeTruthy();
     expect(within(box).getByText("Batch lines may start at any time.")).toBeTruthy();
     fireEvent.change(within(box).getByLabelText("Keep batch files for (days)"), { target: { value: "14" } });
-    fireEvent.click(within(box).getByLabelText(/Start batch lines only between set hours/));
-    fireEvent.change(within(box).getByLabelText("From"), { target: { value: "22:00" } });
-    fireEvent.change(within(box).getByLabelText("Until"), { target: { value: "06:30" } });
+    fireEvent.click(within(box).getByRole("button", { name: "Set hours" }));
+    fireEvent.change(within(box).getByLabelText("From: hour"), { target: { value: "22" } });
+    fireEvent.change(within(box).getByLabelText("Until: hour"), { target: { value: "06" } });
+    fireEvent.change(within(box).getByLabelText("Until: minute"), { target: { value: "30" } });
     fireEvent.change(within(box).getByLabelText("Time zone"), { target: { value: "Asia/Taipei" } });
     await act(async () => fireEvent.click(within(box).getByRole("button", { name: "Save" })));
     await within(box).findByText("Batch settings saved.");
     expect(puts).toEqual([{ retention_days: 14, storage_gb: 20, max_window_days: 7, run_window: { start: "22:00", end: "06:30", tz: "Asia/Taipei" } }]);
+  });
+
+  it("FY-WEB-1188 the run window by click: 24-hour selects in 15-minute steps, presets, Any time, and the window in words", async () => {
+    const puts: unknown[] = [];
+    const saved = { ...SETTINGS, settings: { ...SETTINGS.settings, run_window: { start: "09:00", end: "17:10", tz: "UTC" } } };
+    server(OWNER, (url, init) => {
+      if (url.startsWith("/api/batches?")) return { status: 200, body: page([], { is_admin: true }) };
+      if (url === "/api/batches/settings" && init?.method === "PUT") {
+        puts.push(JSON.parse(String(init.body)));
+        return { status: 200, body: saved };
+      }
+      if (url === "/api/batches/settings") return { status: 200, body: saved };
+      return undefined;
+    });
+    mount("/batches");
+    const box = await screen.findByRole("region", { name: "Batch settings" });
+    expect(within(box).getByText("Batch lines start between 09:00 and 17:10 (UTC): 8.17 h a day.")).toBeTruthy();
+    const hours = within(box).getByLabelText("From: hour") as HTMLSelectElement;
+    expect([...hours.options].map((o) => o.value)).toEqual(Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0")));
+    const minutes = (label: string) => [...(within(box).getByLabelText(label) as HTMLSelectElement).options].map((o) => o.value);
+    expect(minutes("From: minute")).toEqual(["00", "15", "30", "45"]);
+    expect(minutes("Until: minute")).toEqual(["00", "10", "15", "30", "45"]);   // a stored minute off the steps stays
+    expect(within(box).queryByRole("textbox", { name: "From" })).toBeNull();     // nothing to type, no AM/PM
+    fireEvent.click(within(box).getByRole("button", { name: "Nights 20:00–08:00" }));
+    expect(within(box).getByRole("button", { name: "Nights 20:00–08:00" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(box).getByText(/^Batch lines start between 20:00 and 08:00 \(UTC\), overnight: 12 h a day\./)).toBeTruthy();
+    expect(within(box).getByText("Not saved yet.")).toBeTruthy();
+    fireEvent.change(within(box).getByLabelText("Until: minute"), { target: { value: "30" } });
+    expect(within(box).getByRole("button", { name: "Nights 20:00–08:00" }).getAttribute("aria-pressed")).toBe("false");
+    await act(async () => fireEvent.click(within(box).getByRole("button", { name: "Save" })));
+    fireEvent.click(within(box).getByRole("button", { name: "Any time" }));
+    expect(within(box).queryByLabelText("From: hour")).toBeNull();
+    expect(within(box).getByText(/^Batch lines may start at any time\./)).toBeTruthy();
+    await act(async () => fireEvent.click(within(box).getByRole("button", { name: "Save" })));
+    expect(puts).toEqual([
+      { retention_days: 7, storage_gb: 20, max_window_days: 7, run_window: { start: "20:00", end: "08:30", tz: "UTC" } },
+      { retention_days: 7, storage_gb: 20, max_window_days: 7, run_window: null },
+    ]);
+  });
+
+  it("FY-WEB-1189 a batch waiting for the run window says when it opens, on the window's clock and the viewer's, on the list and the detail", async () => {
+    const zone = (tz: string) => {
+      const real = Intl.DateTimeFormat.prototype.resolvedOptions;
+      vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockImplementation(function (this: Intl.DateTimeFormat) {
+        return { ...real.call(this), timeZone: tz };
+      });
+    };
+    const opens = Date.UTC(2026, 11, 3, 12, 0) / 1000;                       // 20:00 in Taipei, 12:00 UTC
+    const waiting = batch({ waiting_for_window: true, window_opens_at: opens, window_tz: "Asia/Taipei", request_counts: { total: 5, completed: 0, failed: 0 }, progress: null });
+    const done = batch({ id: "batch_bbb222", status: "completed", progress: null });
+    server(MIA, (url) => {
+      if (url.startsWith("/api/batches?")) return { status: 200, body: page([waiting, done]) };
+      if (url === "/api/batches/batch_aaa111") return { status: 200, body: { batch: waiting } };
+      return undefined;
+    });
+    zone("UTC");
+    mount("/batches");
+    const table = await screen.findByRole("table");
+    const [, first, second] = within(table).getAllByRole("row");
+    expect(within(first).getByText("Waiting for the run window: it opens at 20:00 (Asia/Taipei), 12:00 your time.")).toBeTruthy();
+    expect(within(second).queryByText(/Waiting for the run window/)).toBeNull();
+    cleanup();
+    vi.restoreAllMocks();
+    zone("Asia/Taipei");
+    mount("/batches/batch_aaa111");
+    await screen.findByRole("heading", { name: "batch_aaa111" });
+    expect(screen.getByText("Waiting for the run window: it opens at 20:00 (Asia/Taipei).")).toBeTruthy();
+    expect(screen.getByText(/this batch starts its lines then/)).toBeTruthy();
   });
 
   it("FY-WEB-1185 in Traditional Chinese", async () => {
@@ -189,6 +259,13 @@ describe("the batches page", () => {
     expect(within(table).getByText("執行中")).toBeTruthy();
     expect(within(table).getByText("123 / 200")).toBeTruthy();
     expect(within(table).getByText(/每分鐘 12.5 行/)).toBeTruthy();
+    cleanup();
+    server(MIA, (url) => {
+      if (url.startsWith("/api/batches?")) return { status: 200, body: page([batch({ waiting_for_window: true, window_opens_at: Date.UTC(2026, 11, 3, 12, 0) / 1000, window_tz: "UTC" })]) };
+      return undefined;
+    });
+    mount("/batches");
+    expect(await screen.findByText(/^等待執行時段：12:00（UTC）開始/)).toBeTruthy();
   });
 
   it("FY-WEB-1186 the request log filters by batch, and a batch line's row links to its batch", async () => {

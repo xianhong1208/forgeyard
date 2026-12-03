@@ -713,7 +713,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 
 | 呼叫 | 作用 |
 |---|---|
-| `GET /api/batches` | 由新到舊列出批次：每一筆是 OpenAI 的批次物件，再加上 `key`（`id`、`name`、`prefix`）、`user`、`team`、`progress`（`lines_per_minute`、`estimated_end_at`；只有正在這台伺服器上執行時才有，否則為 `null`）和 `mine`。`limit`（預設 50，最多 200）和 `before`（最後一列的 `row_id`；回應裡的 `next_before` 就是下一頁要帶的值） |
+| `GET /api/batches` | 由新到舊列出批次：每一筆是 OpenAI 的批次物件，再加上 `key`（`id`、`name`、`prefix`）、`user`、`team`、`progress`（`lines_per_minute`、`estimated_end_at`；只有正在這台伺服器上執行時才有，否則為 `null`）和 `mine`，以及 `waiting_for_window`（批次是 `validating` 或 `in_progress`、而執行時段還沒開始時為 true）、`window_opens_at`（時段下一次開始的時間，Unix 秒數）和 `window_tz`（時段的時區；不在等待時兩者都是 `null`）。`limit`（預設 50，最多 200）和 `before`（最後一列的 `row_id`；回應裡的 `next_before` 就是下一頁要帶的值） |
 | `GET /api/batches/{id}` | 你可以查看的某一個批次（自己的、你管理的團隊的、管理員看所有人的），附上 `output_file` 和 `error_file`（`id`、`bytes`、`lines`、`expires_at`、`kept`）；否則回 404 `batch_not_found`，不論是不存在還是別人的 |
 | `POST /api/batches/{id}/cancel` | 同樣範圍的批次：不再開始新的一行，正在執行的會做完，接著變成 `cancelled`；已經結束的回 409 `batch_not_cancellable`。會記在稽核紀錄（`batch.cancelled`） |
 | `GET /api/batches/{id}/output`、`GET /api/batches/{id}/errors` | 結果檔案（JSONL）。**只有建立批次的個人金鑰的擁有者可以下載**：檔案裡有提示詞和回答，所以看得到這個批次的管理員或團隊管理者會得到 403 `not_batch_owner`。團隊金鑰的結果請用那把金鑰讀取（`GET /v1/files/{id}/content`）。404 `batch_file_not_found`：還沒產生，或已經不再保留 |

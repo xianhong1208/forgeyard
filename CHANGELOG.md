@@ -33,6 +33,23 @@ deployment restarts it answers as before. Agents need no update: the server rend
   `tool_calls` with JSON arguments, a streamed call comes as tool-call deltas, and the thinking comes apart from
   the answer.
 - A how-to, "Use tool calling and reasoning", and the table of flags per family in the reference (en and zh-TW).
+- **Batches: a batch waiting for the run window says so.** On the **Batches** list and a batch's page, a batch that is
+  `validating` or `in_progress` while the admin's run window is closed shows "Waiting for the run window: it opens at
+  20:00 (Asia/Taipei)", plus the time on the viewer's clock when that differs. Before, it sat at 0 lines done with no
+  reason given. `GET /api/batches` and `GET /api/batches/{id}` answer three new fields, `waiting_for_window`,
+  `window_opens_at` and `window_tz`, worked out on the server's clock; `/v1/batches` is unchanged. Non-admins see it
+  too (the batch settings stay admin-only).
+
+### Changed
+
+- **Batch settings: the run window is set by click.** **When batch lines start** is **Any time** or **Set hours**;
+  the hours are 24-hour hour and minute lists (15-minute steps; a stored minute off the steps stays), with quick picks
+  (Nights 20:00–08:00, Small hours 00:00–06:00, Outside office hours 18:00–09:00), time zone suggestions and a "use
+  this browser's" link, and a line that says the window in words ("…, overnight: 12 h a day"). The stored value is
+  still `"HH:MM"`.
+- **Teams: admins pick the person to add.** A team's **Members** section offers admins the accounts to add (search
+  by username or e-mail, click or arrow keys and Enter; people already in the team are left out). A team's managers
+  still type the username: they cannot list accounts, and this change does not widen what they see.
 
 ### Fixed
 
