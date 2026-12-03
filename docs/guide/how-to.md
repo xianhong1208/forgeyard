@@ -1582,7 +1582,9 @@ the console shows how it goes. See [Batches](reference.md#batches) for every rul
    `client.batches.create(input_file_id=f.id, endpoint="/v1/chat/completions", completion_window="24h")`.
 3. Open **Batches** (next to **Requests**). Each row shows its status, how many lines are done, and while it runs the
    rate (lines a minute over the last 5 minutes) and when it would end at that rate. Open a batch for its lines
-   (answered, failed, not run yet), the problems found in its input file, and its results.
+   (answered, failed, not run yet), the problems found in its input file, and its results. While the admin's run window
+   is closed, a batch that has lines to start says **Waiting for the run window** and when the window opens, on the
+   window's clock and, when it differs, on yours.
 4. When it is over, choose **Download** next to the output file (the answers) and the error file (lines with no
    answer). Only the person whose API key made the batch downloads them: they hold prompts and answers. Admins and a
    team's managers see the batch, not its content. A team key's results are read with that key through `/v1/files`.

@@ -86,6 +86,9 @@ export default {
   "batches.cancel": "Cancel batch",
   "batches.cancelQuestion": "Cancel batch {id}? Lines in flight finish; no new line starts. Lines that never ran go to the error file.",
   "batches.cancelled": "Cancelling: lines in flight finish first.",
+  "batches.wait.opens": "Waiting for the run window: it opens at {time} ({tz}).",
+  "batches.wait.opensLocal": "Waiting for the run window: it opens at {time} ({tz}), {local} your time.",
+  "batches.wait.detail": "An admin set the hours in which batch lines start; this batch starts its lines then. It still expires at its own time.",
 
   // Settings (admins)
   "batches.settings.title": "Batch settings",

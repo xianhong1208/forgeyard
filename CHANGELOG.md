@@ -6,6 +6,15 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Added
+
+- **Batches: a batch waiting for the run window says so.** On the **Batches** list and a batch's page, a batch that is
+  `validating` or `in_progress` while the admin's run window is closed shows "Waiting for the run window: it opens at
+  20:00 (Asia/Taipei)", plus the time on the viewer's clock when that differs. Before, it sat at 0 lines done with no
+  reason given. `GET /api/batches` and `GET /api/batches/{id}` answer three new fields, `waiting_for_window`,
+  `window_opens_at` and `window_tz`, worked out on the server's clock; `/v1/batches` is unchanged. Non-admins see it
+  too (the batch settings stay admin-only).
+
 ### Fixed
 
 - `scripts/accept_all.py`: the snippet that names what widens a page held `\s` in a plain Python string, so every run

@@ -2189,3 +2189,5 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .batch-window { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0 14px; }
 .batch-window .field { min-width: 0; }
 .batch-window input, .batch-settings input[type="number"] { min-width: 0; max-width: 100%; }
+.batch-wait { display: flex; align-items: flex-start; gap: 4px; margin-top: 4px; color: var(--heat-ink); max-width: 260px; }
+.batch-wait svg { flex: none; margin-top: 1px; }

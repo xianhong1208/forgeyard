@@ -1,7 +1,7 @@
 // Batches (1.6.6, #192): the batches sent through /v1/batches, newest first, and one batch's detail (its lines, rate
 // and estimated end, the problems found in its input file, its results for the person whose key made it, cancel).
 // Who sees which batches follows the request log (the server decides); admins also change the batch settings here.
-import { IconArrowLeft, IconDownload, IconRefresh } from "@tabler/icons-react";
+import { IconArrowLeft, IconClockPause, IconDownload, IconRefresh } from "@tabler/icons-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 
@@ -46,6 +46,25 @@ function rate(t: Translator, b: BatchRow): string {
   if (!b.progress.lines_per_minute) return t("batches.noRate");
   const per = t("batches.perMinute", { rate: num(b.progress.lines_per_minute) });
   return b.progress.estimated_end_at ? `${per} · ${t("batches.endsAround", { at: exact(iso(b.progress.estimated_end_at)) })}` : per;
+}
+
+// "20:00" for a Unix time on a time zone's clock (24-hour), as the run window is set.
+function clockAt(at: number, tz: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: tz }).format(new Date(at * 1000));
+  } catch {
+    return new Date(at * 1000).toISOString().slice(11, 16);
+  }
+}
+
+// Why a batch that may still start lines does not: the run window is closed. When it opens on the window's clock,
+// and on the viewer's when that shows another time.
+export function windowWait(t: Translator, b: BatchRow): string | null {
+  if (!b.window_opens_at || !b.window_tz) return null;   // set only while waiting_for_window
+  const there = clockAt(b.window_opens_at, b.window_tz);
+  const here = clockAt(b.window_opens_at, localZone());
+  return here === there ? t("batches.wait.opens", { time: there, tz: b.window_tz })
+    : t("batches.wait.opensLocal", { time: there, tz: b.window_tz, local: here });
 }
 
 // ---------------------------------------------------------------- the list
@@ -135,13 +154,16 @@ function Rows({ path, first }: { path: string; first: BatchesResponse }) {
           <tbody>
             {rows.map((b) => {
               const w = who(t, b);
+              const wait = windowWait(t, b);
               return (
                 <tr key={b.id}>
                   <td data-label={t("batches.col.batch")}>
                     <div><Link to={`/batches/${b.id}`} className="mono batch-id">{b.id}</Link><div className="muted small mono">{b.model}</div></div>
                   </td>
                   <td data-label={t("batches.col.who")}><div>{w.main}{w.sub && <div className="muted small">{w.sub}</div>}</div></td>
-                  <td data-label={t("batches.col.status")}><StatusChip status={b.status} /></td>
+                  <td data-label={t("batches.col.status")}>
+                    <div><StatusChip status={b.status} />{wait && <div className="batch-wait small"><IconClockPause size={14} aria-hidden="true" /> {wait}</div>}</div>
+                  </td>
                   <td data-label={t("batches.col.progress")}>
                     <div className="batch-lines">
                       <span className="num">{t("batches.done", { done: num(b.request_counts.completed + b.request_counts.failed), total: num(b.request_counts.total) })}</span>
@@ -201,6 +223,7 @@ export function BatchDetailPage() {
     );
   }
   const w = who(t, b);
+  const wait = windowWait(t, b);
   const { total, completed, failed } = b.request_counts;
   const over = !RUNNING.includes(b.status);
   const facts: [string, ReactNode][] = [
@@ -227,6 +250,7 @@ export function BatchDetailPage() {
           <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void cancel()}>{t("batches.cancel")}</button>
         ) : undefined} />
       {message && <Notice tone={message.tone}>{message.text}</Notice>}
+      {wait && <Notice><strong>{wait}</strong> {t("batches.wait.detail")}</Notice>}
 
       <section className="panel">
         <dl className="facts batch-facts">

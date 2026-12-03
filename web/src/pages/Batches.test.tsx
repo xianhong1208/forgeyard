@@ -44,7 +44,8 @@ const batch = (over: Partial<BatchRow> = {}): BatchRow => ({
   errors: null, request_counts: { total: 200, completed: 120, failed: 3 },
   usage: { input_tokens: 5000, output_tokens: 9000, total_tokens: 14000 }, metadata: { run: "nightly" },
   key: { id: "k1", name: "evals", prefix: "fyk_abcd1234" }, user: { id: 2, username: "mia" }, team: null,
-  progress: { lines_per_minute: 12.5, estimated_end_at: NOW + 370 }, mine: true, output_file: null, error_file: null, ...over,
+  progress: { lines_per_minute: 12.5, estimated_end_at: NOW + 370 }, mine: true, output_file: null, error_file: null,
+  waiting_for_window: false, window_opens_at: null, window_tz: null, ...over,
 });
 const page = (rows: BatchRow[], over: Partial<BatchesResponse> = {}): BatchesResponse => ({
   batches: rows, next_before: null, everyone: false, team: null, teams: [], is_admin: false, ...over,
@@ -177,6 +178,36 @@ describe("the batches page", () => {
     expect(puts).toEqual([{ retention_days: 14, storage_gb: 20, max_window_days: 7, run_window: { start: "22:00", end: "06:30", tz: "Asia/Taipei" } }]);
   });
 
+  it("FY-WEB-1189 a batch waiting for the run window says when it opens, on the window's clock and the viewer's, on the list and the detail", async () => {
+    const zone = (tz: string) => {
+      const real = Intl.DateTimeFormat.prototype.resolvedOptions;
+      vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockImplementation(function (this: Intl.DateTimeFormat) {
+        return { ...real.call(this), timeZone: tz };
+      });
+    };
+    const opens = Date.UTC(2026, 11, 3, 12, 0) / 1000;                       // 20:00 in Taipei, 12:00 UTC
+    const waiting = batch({ waiting_for_window: true, window_opens_at: opens, window_tz: "Asia/Taipei", request_counts: { total: 5, completed: 0, failed: 0 }, progress: null });
+    const done = batch({ id: "batch_bbb222", status: "completed", progress: null });
+    server(MIA, (url) => {
+      if (url.startsWith("/api/batches?")) return { status: 200, body: page([waiting, done]) };
+      if (url === "/api/batches/batch_aaa111") return { status: 200, body: { batch: waiting } };
+      return undefined;
+    });
+    zone("UTC");
+    mount("/batches");
+    const table = await screen.findByRole("table");
+    const [, first, second] = within(table).getAllByRole("row");
+    expect(within(first).getByText("Waiting for the run window: it opens at 20:00 (Asia/Taipei), 12:00 your time.")).toBeTruthy();
+    expect(within(second).queryByText(/Waiting for the run window/)).toBeNull();
+    cleanup();
+    vi.restoreAllMocks();
+    zone("Asia/Taipei");
+    mount("/batches/batch_aaa111");
+    await screen.findByRole("heading", { name: "batch_aaa111" });
+    expect(screen.getByText("Waiting for the run window: it opens at 20:00 (Asia/Taipei).")).toBeTruthy();
+    expect(screen.getByText(/this batch starts its lines then/)).toBeTruthy();
+  });
+
   it("FY-WEB-1185 in Traditional Chinese", async () => {
     localStorage.setItem(LANG_KEY, "zh-TW");
     server(MIA, (url) => {
@@ -189,6 +220,13 @@ describe("the batches page", () => {
     expect(within(table).getByText("執行中")).toBeTruthy();
     expect(within(table).getByText("123 / 200")).toBeTruthy();
     expect(within(table).getByText(/每分鐘 12.5 行/)).toBeTruthy();
+    cleanup();
+    server(MIA, (url) => {
+      if (url.startsWith("/api/batches?")) return { status: 200, body: page([batch({ waiting_for_window: true, window_opens_at: Date.UTC(2026, 11, 3, 12, 0) / 1000, window_tz: "UTC" })]) };
+      return undefined;
+    });
+    mount("/batches");
+    expect(await screen.findByText(/^等待執行時段：12:00（UTC）開始/)).toBeTruthy();
   });
 
   it("FY-WEB-1186 the request log filters by batch, and a batch line's row links to its batch", async () => {

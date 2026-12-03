@@ -85,6 +85,9 @@ export default {
   "batches.cancel": "取消批次",
   "batches.cancelQuestion": "要取消批次 {id} 嗎？正在執行的行會跑完，之後不會再開始新的一行。沒有執行的行會寫進錯誤檔。",
   "batches.cancelled": "取消中：正在執行的行會先跑完。",
+  "batches.wait.opens": "等待執行時段：{time}（{tz}）開始。",
+  "batches.wait.opensLocal": "等待執行時段：{time}（{tz}）開始，也就是你這邊的 {local}。",
+  "batches.wait.detail": "管理員設定了批次只在指定時段開始執行，這個批次會等時段開始後才執行。它仍然依自己的到期時間結束。",
 
   "batches.settings.title": "批次設定",
   "batches.settings.lead": "套用到這台伺服器上的所有批次。新的保留天數只會套用到變更後產生的檔案。",
