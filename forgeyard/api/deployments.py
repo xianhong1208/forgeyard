@@ -1070,7 +1070,9 @@ def summarise(api: str, answer) -> str:
         if api == "openai-chat":
             msg = answer["choices"][0]["message"]
             text = (msg.get("content") or "").strip()
-            return text[:1000] if text else "(reasoning) " + (msg.get("reasoning_content") or "").strip()[:600]
+            # 1.6.7 (#378): vLLM's reasoning parser answers `reasoning`, llama.cpp `reasoning_content`.
+            thought = msg.get("reasoning") or msg.get("reasoning_content") or ""
+            return text[:1000] if text else "(reasoning) " + str(thought).strip()[:600]
         if api == "openai-embeddings":
             data = answer["data"]
             vec = data[0]["embedding"]

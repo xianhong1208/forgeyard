@@ -12,7 +12,7 @@ from __future__ import annotations
 import posixpath
 
 from forgeyard.db import Accelerator
-from forgeyard.models import modalities
+from forgeyard.models import families, modalities
 from forgeyard.models.catalog import Context
 from forgeyard.models.estimate import (CODEC_LABEL, GIB, gpu_memory_utilization, image_caps, image_side,
                                        vllm_batch_tokens)
@@ -124,11 +124,15 @@ def model_has(ctx: Context, feature: str) -> bool:
 def args_for(ctx: Context, variant: Variant, vals: dict) -> list[str]:
     base = list(variant.args if variant.args is not None else ctx.recipe.args)
     for oa in ctx.recipe.optional_args:
+        if oa.if_family:
+            continue
         if all(str(ctx.params.get(k)) == str(v) for k, v in oa.if_.items()) and \
                 (oa.if_model is None or model_has(ctx, oa.if_model)):
             base += oa.args
-    base += engine_args_for(ctx.model.engine_args, ctx.recipe)
-    base += list(ctx.params.get("extra_args") or [])
+    own = engine_args_for(ctx.model.engine_args, ctx.recipe) + [str(a) for a in ctx.params.get("extra_args") or []]
+    # 1.6.7 (#378): the model family's arguments (vLLM's tool-call and reasoning parsers), unless its own name the flag.
+    base += families.family_args(ctx.recipe, ctx.model.meta, own)
+    base += own
     return [render_text(a, vals) for a in base]
 
 

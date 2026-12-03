@@ -321,7 +321,8 @@ def judge(api: str, status: int, answer: Any) -> tuple[bool, str]:
     try:
         if api == "openai-chat":
             msg = answer["choices"][0]["message"]
-            text = (msg.get("content") or msg.get("reasoning_content") or "").strip()
+            # 1.6.7 (#378): vLLM's reasoning parser answers `reasoning`, llama.cpp `reasoning_content`.
+            text = (msg.get("content") or msg.get("reasoning") or msg.get("reasoning_content") or "").strip()
             return bool(text), _first(text) or "(empty answer)"
         if api == "openai-embeddings":
             vec = answer["data"][0]["embedding"]

@@ -796,6 +796,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | 400 | `input_reference_required` | 影片（1.5.5）：圖片轉影片的模型沒有收到 `input_reference` | 附上起始圖片 |
 | 400 | `variant_not_supported` | 影片：`variant=thumbnail` 或 `spritesheet`；推論引擎只做影片 | 改用 `variant=video` |
 | 4xx/5xx | `engine_error` | 圖片與影片：推論引擎拒絕了請求或處理失敗；會轉送它的狀態碼和訊息 | 看訊息；記憶體不足的錯誤代表要用小一點的尺寸或少幾張圖片 |
+| 400 | `tools_not_supported` | 帶 `tools`（且 `tool_choice` 不是 `"none"`）的聊天請求，而這個模型的每個目標都是不能呼叫工具的部署：沒有工具呼叫解析器的 vLLM 模型系列（Gemma 3）。訊息會寫出模型和它的部署。請求不會送到引擎（1.6.7） | 拿掉 `tools`、在路由加一個能呼叫工具的目標，或在部署的額外的推論引擎參數裡給它一個解析器 |
 | 400 | `structured_output_not_supported` | 請求要求結構化輸出（JSON 的 `response_format`、`structured_outputs`、`guided_*`、`grammar`、`json_schema`、strict 工具），但提供這個模型的每個供應商都會拿掉或忽略它。訊息會列出它們和參數 | 拿掉這個參數，或改用接受它的目標（OpenAI 相容伺服器、本機部署） |
 | 400 | `cloud_only_model` | 只有雲端供應商提供這個模型，但請求帶了 `X-Forgeyard-Local-Only`，或路由設為 **僅本機** | 拿掉標頭，或改用本機模型 |
 | 400 | `unsupported_purpose` | 檔案（1.6.6）：`purpose` 不是 `batch` | 上傳 Batch API 的輸入檔案時用 `purpose=batch` |
@@ -1674,6 +1675,19 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 當作文字分類模型時（1.4.4，#144），`vllm-pooling` 接受 vLLM 0.32.0 原生支援、附分類頭的架構：`BertForSequenceClassification`、`RobertaForSequenceClassification`、`XLMRobertaForSequenceClassification`、`ModernBertForSequenceClassification`、`GteNewForSequenceClassification`、`GPT2ForSequenceClassification`、`JambaForSequenceClassification`、`LlamaBidirectionalForSequenceClassification`。vLLM 的 pooling runner 會自己為它們選 classify 任務（不需要參數）。加入時會被拒絕並說明原因（422 `cannot_inspect`）的有：只有一個輸出（reranker）和迴歸頭。1.5.4 起，零樣本（NLI）模型（標籤像 entailment、contradiction）和其他架構（DeBERTa、DistilBERT、BART）可以加入，只由 `transformers` 配方提供（不會提供 `vllm-pooling` 給它們，部署到它上面回 422 `incompatible`）。沒有 `config.json` 可讀的儲存庫（GGUF、ONNX）回 422 `not_a_text_classifier`。以其他種類加入的模型不能改成文字分類模型（它的標籤沒有被讀取：請重新加入），文字分類模型也不能改成 reranker。
 
 部署沒有指定 context 時，如果模型本身的最大長度比配方的預設短，就從模型的最大值開始（1.4.4）：512 個 token 的 BERT 分類模型會得到 `--max-model-len 512`，而不是 8192。RoBERTa 和 XLM-RoBERTa 模型的位置從 padding index 之後開始算，所以 514 個位置嵌入只放得下 512 個 token（BGE-M3：8192）。
+
+`vllm` 啟動聊天模型時會加上工具呼叫解析器，會思考的模型再加上推理解析器，依模型的系列決定（1.6.7，#378）。系列從模型 `config.json` 裡的 `model_type` 判斷（Llama 另外看 128,256 個 token 的詞彙表），所以從 Hugging Face 加入的模型和推薦清單裡同系列的模型會拿到一樣的旗標：
+
+| 系列（`model_type`） | `vllm` 加上的旗標 |
+|---|---|
+| Qwen3（`qwen3`、`qwen3_moe`） | `--enable-auto-tool-choice --tool-call-parser hermes --reasoning-parser qwen3` |
+| Qwen3-VL（`qwen3_vl`、`qwen3_vl_moe`） | `--enable-auto-tool-choice --tool-call-parser hermes` |
+| gpt-oss（`gpt_oss`） | `--enable-auto-tool-choice --tool-call-parser openai` |
+| Gemma 4（`gemma4`、`gemma4_unified`） | `--enable-auto-tool-choice --tool-call-parser gemma4 --reasoning-parser gemma4` |
+| Llama 3.x（`llama`，詞彙表 128,256） | `--enable-auto-tool-choice --tool-call-parser llama3_json` |
+| 其他（Gemma 3、Mistral、Llama 2…） | 不加 |
+
+部署的「額外的推論引擎參數」或模型的引擎參數裡有表中某個旗標時，以它們為準（例如 `--tool-call-parser qwen3_coder` 或 `--reasoning-parser=deepseek_r1`），表中其他旗標照加。這些旗標在副本啟動時套用：執行中的部署要到下次啟動才會有。有推理解析器時，vLLM 把思考內容放在 `reasoning`（`message.reasoning`、`delta.reasoning`），不放在 `content`；llama.cpp 則放在 `reasoning_content`。自訂配方可以用同樣的機制：`optional_args` 裡的 `if_family`，以及 `tools_arg`（沒有這個旗標的部署，閘道不會把帶 `tools` 的請求送過去）。
 
 `vllm` 會傳 `--max-num-batched-tokens`，也就是 vLLM 一個步驟處理的 token 數（1.4.5，#201）：2,048，最多 *Concurrent requests* × *Context length*；Gemma 4 12B、26B-A4B 和 31B 在部署接受圖片、音訊或影片時是 2,496（vLLM 不會把它們的一張圖片或一段影片拆到兩個步驟，最長的是 32 格的影片，2,496 個 token）。這就是 vLLM 0.32.0 在 A100 和 70 GB 以下的卡上自己會選的值。讓它自己選的話，在 H100、H200 上會是 8,192，160 GB 以上是 16,384，而估算是在選卡之前做的，無從得知：滑動視窗層（Gemma、gpt-oss）每個請求除了視窗，還要存兩個這樣的步驟，所以 Gemma 4 12B 在 16,384 × 1 時估了 5.25 GiB 的 KV cache，vLLM 實際只用了 2.09 GiB。現在兩者在每張卡上都一致。在 H100、H200 上，長的提示詞會分成比 vLLM 自己選的更多、更小的步驟讀完。
 

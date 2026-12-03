@@ -1000,3 +1000,25 @@ def test_fy_acc_035_the_batch_group(acc, batch):
     assert ("k1", "POST", "batches/batch_1/cancel") in calls and ("k1", "POST", "batches/batch_2/cancel") not in calls
     assert [c for c in calls if c[1] == "DELETE"] == [("k1", "DELETE", "files/file-a"), ("k1", "DELETE", "files/file-b")]
     assert calls.index(("k1", "DELETE", "files/file-a")) > max(i for i, c in enumerate(calls) if c[2] == "batches/batch_1")
+
+
+def test_fy_acc_036_tool_calls_and_reasoning_as_the_gateway_group_reads_them(acc):
+    """FY-ACC-036 (1.6.7, #378): a tool call passes only when it calls get_weather with a JSON object naming a city;
+    a stream's tool-call deltas add up to the same call; thinking is read from vLLM's `reasoning` or llama.cpp's
+    `reasoning_content`."""
+    call = {"function": {"name": "get_weather", "arguments": '{"city": "Paris"}'}}
+    assert acc.tool_call_check([call]) == (True, 'get_weather({"city": "Paris"})')
+    assert acc.tool_call_check(None)[0] is False and acc.tool_call_check([])[0] is False
+    assert acc.tool_call_check([{"function": {"name": "get_weather", "arguments": "{city: Paris"}}])[0] is False
+    assert acc.tool_call_check([{"function": {"name": "get_weather", "arguments": "{}"}}])[0] is False
+    assert acc.tool_call_check([{"function": {"name": "search", "arguments": '{"city": "Paris"}'}}])[0] is False
+    deltas = [[{"index": 0, "id": "c1", "type": "function", "function": {"name": "get_weather"}}],
+              [{"index": 0, "function": {"arguments": '{"'}}], [{"index": 0, "function": {"arguments": 'city": "Pa'}}],
+              [{"index": 0, "function": {"arguments": 'ris"}'}}]]
+    assert acc.tool_call_check(acc.streamed_tool_calls(deltas)) == (True, 'get_weather({"city": "Paris"})')
+    assert acc.streamed_tool_calls([]) == []
+    two = acc.streamed_tool_calls([[{"index": 1, "function": {"name": "b", "arguments": "{}"}}],
+                                   [{"index": 0, "function": {"name": "a", "arguments": "{}"}}]])
+    assert [c["function"]["name"] for c in two] == ["a", "b"]
+    assert acc.reasoning_of({"reasoning": "hm"}) == "hm" == acc.reasoning_of({"reasoning_content": "hm"})
+    assert acc.reasoning_of({"content": "391"}) == ""

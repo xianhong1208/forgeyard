@@ -121,6 +121,7 @@ async def handle(request: Request, endpoint: str, caller: KeyCaller) -> JSONResp
         # media URLs fetched by the gateway, and the size checked again with them inlined.
         media = proxy.scan_media(parsed, endpoint)
         route = proxy.fit_route(route, parsed, parsed.size)
+        route = proxy.fit_tools(route, parsed, endpoint)  # 1.6.7: `tools` only to deployments that call tools
         if media is not None and media.fetch:
             await gmedia.fetch_all(media)
             parsed.size = proxy.body_size(parsed)

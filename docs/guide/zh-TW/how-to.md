@@ -508,6 +508,33 @@ optional_args:
 media: {inputs: [image, audio, video], files: false}
 ```
 
+## 使用工具呼叫與推理
+
+代理工具（Open WebUI、Continue、Cline、n8n、LangChain…）送出的聊天請求會帶 `tools`。從 1.6.7 起，推薦清單裡的聊天模型在兩種引擎上都能回應：
+
+- **vLLM** 啟動 Qwen3、Qwen3-VL、gpt-oss、Gemma 4 和 Llama 3.x 時，會依系列加上工具呼叫解析器；Qwen3 和 Gemma 4 另外加上推理解析器（[對照表](reference.md#built-in-recipes)）。從 Hugging Face 加入的模型，只要 `config.json` 寫的是這些系列，也會拿到一樣的旗標。
+- **llama.cpp** 用模型自己的聊天範本處理工具和思考，不用設定。
+
+```python
+tools = [{"type": "function", "function": {
+    "name": "get_weather", "description": "The current weather in a city.",
+    "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]
+out = client.chat.completions.create(model="qwen3-4b", tools=tools, messages=[
+    {"role": "user", "content": "What is the weather in Paris right now?"}])
+call = out.choices[0].message.tool_calls[0]
+print(call.function.name, call.function.arguments)    # get_weather {"city": "Paris"}
+```
+
+串流時，呼叫會分成好幾段 `delta.tool_calls`：第一段是函式名稱，後面幾段是它的參數。
+
+**思考內容**（Qwen3；Gemma 4 要用 `reasoning_effort` 或 `chat_template_kwargs: {"enable_thinking": true}` 要求）和答案分開：vLLM 放在 `reasoning`，llama.cpp 放在 `reasoning_content`，`content` 只有答案。不要 Qwen3 思考的話，送 `chat_template_kwargs: {"enable_thinking": false}`。試用區兩個欄位都會顯示。
+
+**不能呼叫工具的模型。** vLLM 沒有 Gemma 3 的解析器（表上沒有的其他模型也一樣）。帶 `tools` 的請求送給這種模型時，閘道會回 400 `tools_not_supported` 並寫出模型名稱；如果路由還有能呼叫工具的目標，請求會改送過去。沒帶 `tools` 的請求照常處理。
+
+**換別的解析器。** 把旗標寫在部署的「額外的推論引擎參數」（例如 Qwen3-Coder 用 `--tool-call-parser` 和 `qwen3_coder`）：寫在那裡的旗標會取代 Forgeyard 原本要加的同一個旗標，其他照加。重新啟動後生效。
+
+**升級到 1.6.7 之後，** 這些系列的 vLLM 部署要到下次啟動才會有這些旗標。在那之前，帶 `tools` 的請求仍然會得到 400，Qwen3 的思考內容也仍然以 `<think>` 標記夾在 `content` 裡。重新啟動後思考內容改放在 `reasoning`：原本從 `content` 讀思考內容的程式要改讀 `reasoning`。
+
 ## 把文字轉成語音
 
 1. **加入語音模型。** 在 **模型 → 加入模型 → 推薦** 的 **文字轉語音** 群組裡有：

@@ -58,7 +58,9 @@ cloud provider.
 10. Images, audio and video in chat (1.3, forgeyard/gateway/media.py): their parts are rebuilt, media
    URLs fetched by the gateway and inlined, and the route narrowed to the deployments that take
    what the request carries (`fit_route`). Such requests never go to a provider. Every deployment
-   may also take larger bodies than GATEWAY_MAX_BODY_MB (its `max_body_mb`).
+   may also take larger bodies than GATEWAY_MAX_BODY_MB (its `max_body_mb`). Tools (1.6.7, #378): a chat request
+   with `tools` goes only to deployments that call tools (`fit_tools`: a vLLM model with a tool-call parser) and
+   providers; with none, 400 `tools_not_supported`.
 11. Text to speech (1.3, forgeyard/gateway/speech.py): /v1/audio/speech is checked and counted by the
    gateway (characters before, audio milliseconds after), voice cloning is refused, each deployment
    gets its own body (its default format, voice, language and frame cap), and the audio streams
@@ -116,7 +118,8 @@ from forgeyard.gateway.cloud import (DROPPED_HEADER, RETRY_AFTER_CAP, CloudSendi
                                      provider_error, retry_after, rng)
 from forgeyard.gateway.errors import GatewayError
 from forgeyard.gateway.fit import (BYTES_PER_TOKEN, KIND_WORDS, MEDIA_ENDPOINTS, _takes, body_size, fit_classify,
-                                   fit_edits, fit_embeddings, fit_images, fit_route, fit_speech, prompt_estimate, scan_media)
+                                   fit_edits, fit_embeddings, fit_images, fit_route, fit_speech, fit_tools, prompt_estimate,
+                                   scan_media)
 from forgeyard.gateway.keys import KeyCaller
 from forgeyard.gateway.limits import Admission, Refusal, key_limiter
 from forgeyard.gateway.replicas import LOCAL_BUSY_RETRY_AFTER, ReplicaSending
@@ -145,7 +148,7 @@ __all__ = [
     "parse_vision", "read_body", "streams", "upstream_body",
     # fit.py
     "BYTES_PER_TOKEN", "KIND_WORDS", "MEDIA_ENDPOINTS", "_takes", "body_size", "fit_classify", "fit_embeddings",
-    "fit_edits", "fit_images", "fit_route", "fit_speech", "prompt_estimate", "scan_media",
+    "fit_edits", "fit_images", "fit_route", "fit_speech", "fit_tools", "prompt_estimate", "scan_media",
     # upstream.py
     "CLIENT_CLOSED", "NOT_TAKEN_HEADER", "RETRYABLE", "SENT_BROKE", "ClientGone", "EngineUnreachable", "Failed",
     "_clients", "_empty", "_until_disconnect", "client", "close_client", "not_taken", "unless_gone",

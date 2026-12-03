@@ -6,6 +6,34 @@ version until 1.0.
 
 ## [Unreleased]
 
+**Upgrade note (#378).** vLLM deployments of Qwen3, Qwen3-VL, gpt-oss, Gemma 4 and Llama 3.x models get a tool-call
+parser at their next start, and Qwen3 and Gemma 4 a reasoning parser. From that start Qwen3's thinking comes in the
+answer's `reasoning` field (`message.reasoning`, `delta.reasoning`) instead of inside `content` between `<think>`
+tags, so a client that read the thinking from `content` must read `reasoning`; `content` keeps the answer. Until a
+deployment restarts it answers as before. Agents need no update: the server renders the engine's flags.
+
+### Added
+
+- **Tool calling and reasoning on vLLM** (#378, D1, D2). The `vllm` recipe adds `--enable-auto-tool-choice` and a
+  `--tool-call-parser` chosen from the model's family, read from the `model_type` of its `config.json` (for Llama also
+  its 128,256-token vocabulary): Qwen3 `hermes`, Qwen3-VL `hermes`, gpt-oss `openai`, Gemma 4 `gemma4`, Llama 3.x
+  `llama3_json`; and `--reasoning-parser` `qwen3` or `gemma4` for Qwen3 and Gemma 4. A model added from Hugging Face
+  gets the flags of its family; one of another family (Gemma 3, for which vLLM has no parser) renders exactly the
+  arguments it had. A flag in a deployment's extra engine arguments or a model's engine arguments replaces the one
+  it names, and the setup health check no longer warns about these flags there. Recipes gain `if_family` in
+  `optional_args` and `tools_arg`. Before, vLLM answered 400 to every chat request with `tools`. The Playground, a
+  trial run and **Try it** read the thinking from vLLM's `reasoning` as well as llama.cpp's `reasoning_content`; the
+  gateway passes both unchanged.
+- **400 `tools_not_supported`** (#378). A chat request with `tools` (and `tool_choice` other than `"none"`) goes only
+  to deployments that can call tools, and to providers; when the route has none, the gateway answers 400
+  `tools_not_supported` naming the model and its deployment instead of vLLM's message about its flags, and the engine
+  never sees the request.
+- The recommended Gemma 3 models say in their note that they have no tool calling.
+- `scripts/accept_all.py`'s gateway group checks, on the vLLM and the llama.cpp Qwen3 models: `tools` gives
+  `tool_calls` with JSON arguments, a streamed call comes as tool-call deltas, and the thinking comes apart from
+  the answer.
+- A how-to, "Use tool calling and reasoning", and the table of flags per family in the reference (en and zh-TW).
+
 ### Fixed
 
 - `scripts/accept_all.py`: the snippet that names what widens a page held `\s` in a plain Python string, so every run

@@ -12,7 +12,7 @@ import { notifyUnauthorized } from "../lib/api";
 import { SPEECH_MIME, chatContent, ms, pcmRate, pcmToWav, readEvents, readImage,
   type Attached, type Voice } from "../lib/gateway";
 import { MODEL_KIND, type ModelKind } from "../lib/fleet";
-import { SENT_EVENT, failure, firstVision, imageProblem, pickerDetail, pickerGroups, post, routeReady, routeSleep } from "../lib/playground";
+import { SENT_EVENT, type ChatDelta, deltaText, failure, firstVision, imageProblem, pickerDetail, pickerGroups, post, routeReady, routeSleep } from "../lib/playground";
 import { api, errorText } from "../lib/api";
 import { elapsed, seconds, sleepState, wakeSeconds } from "../lib/sleep";
 import { usePoll } from "../lib/poll";
@@ -347,15 +347,14 @@ function Chat({ model }: { model: string }) {
       const who = target && !target.startsWith("local:") ? targetHeader(target) : replica ? t("playground.meta.replica", { n: replica.split("#")[1] }) : null;
       await readEvents(res.body, (d) => {
         if (d === "[DONE]") return;
-        let chunk: { choices?: { delta?: { content?: string; reasoning_content?: string } }[]; usage?: typeof usage; error?: { message?: string } };
+        let chunk: { choices?: { delta?: ChatDelta }[]; usage?: typeof usage; error?: { message?: string } };
         try { chunk = JSON.parse(d); } catch { return; }
         if (chunk.error) {
           update((m) => ({ ...m, content: `${m.content}\n[${chunk.error?.message ?? t("playground.chat.error")}]`, error: true }));
           return;
         }
         if (chunk.usage) usage = chunk.usage;
-        const delta = chunk.choices?.[0]?.delta;
-        const piece = (delta?.content ?? "") || (delta?.reasoning_content ?? "");
+        const piece = deltaText(chunk.choices?.[0]?.delta);
         if (piece) {
           if (first === null) first = performance.now();
           update((m) => ({ ...m, content: m.content + piece }));

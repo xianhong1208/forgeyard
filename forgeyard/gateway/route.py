@@ -18,7 +18,7 @@ from forgeyard.gateway.errors import GatewayError
 from forgeyard.gateway.keys import KeyCaller
 from forgeyard.machines import replica_address
 from forgeyard.machines.protocol import FEATURE_REPLICA_KEYS
-from forgeyard.models import modalities
+from forgeyard.models import families, modalities
 from forgeyard.security import replica_tls
 from forgeyard.workloads import offline, sleep
 
@@ -77,6 +77,7 @@ class LocalGroup:
     classifies: Optional[classify.Classifies] = None  # text classification: zero-shot or fixed labels (1.5.4)
     busy_usage: bool = False                        # usage counts the replica's busy time (the transformers server)
     batch_max: Optional[int] = None                 # 1.6.6: batch lines in flight at most, the whole deployment
+    tools: bool = True                              # 1.6.7: takes chat requests with `tools` (families.calls_tools)
 
 
 @dataclass
@@ -209,6 +210,7 @@ def local_group(t: RouteTarget, d: Deployment, recipes: Optional[dict] = None) -
     from forgeyard.models import encoders
 
     busy = found is not None and encoders.is_server(found[0], task)
+    tools = families.calls_tools(found[0], model, params) if found is not None and model is not None else True
     return LocalGroup(target_id=t.id, deployment_id=d.id, name=d.name, upstream_model=t.upstream_model or d.served_name,
                       replicas=replicas, reason=None if replicas else not_ready_reason(w),
                       concurrency=draws.concurrency if draws else _int(params.get("concurrency")),
@@ -218,7 +220,7 @@ def local_group(t: RouteTarget, d: Deployment, recipes: Optional[dict] = None) -
                       speaks=speaks, draws=draws, films=films,
                       first_answer=float(_int(params.get("first_answer_timeout")) or FIRST_ANSWER_DEFAULT),
                       wake_wait=sleep.wake_wait_of(params), embeds=embeds, classifies=classifies, busy_usage=busy,
-                      batch_max=_count(params.get("batch_max_inflight")))
+                      batch_max=_count(params.get("batch_max_inflight")), tools=tools)
 
 
 def cloud_target(t: RouteTarget, pm: ProviderModel) -> CloudTarget:
