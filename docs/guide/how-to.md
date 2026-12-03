@@ -1534,8 +1534,9 @@ when the person who made it leaves. See [Teams](concepts.md#teams).
 
 1. **Make the team** (admins): **Teams** → **New team**, a **Name** (like a username, used in links and the API) and
    a **Display name**.
-2. **Add its people**: on the team's page, **Username** and **Add**. Admins choose **Manager** or **Member**; a
-   team's managers add people as members.
+2. **Add its people**: on the team's page, **Add**. Admins pick the **Person** from the accounts (type part of a
+   username or e-mail address, then click one; people already in the team are not offered) and choose **Manager** or
+   **Member**; a team's managers type the **Username** and add people as members.
 3. **Make a key for the team** (its managers, or an admin): **Make a team key** on the team's page, or **API keys** →
    **New key** with **Belongs to** set to the team. The key's requests count to the team, and it keeps working when
    its maker is disabled or deleted. Revoke it on **API keys**.

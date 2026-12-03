@@ -2059,6 +2059,10 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .team-add { display: grid; grid-template-columns: minmax(0, 1fr) 180px auto; gap: 14px; align-items: start; margin-top: 14px; }
 .team-add-button { align-self: end; padding-bottom: 22px; }
 .team-add .field { margin: 0; }
+.user-pick-box { position: relative; }
+.user-pick-panel { top: calc(100% + 4px); max-height: min(50vh, 340px); }
+.user-pick-panel .picker-option { padding: 8px 12px; cursor: pointer; }
+.user-pick-panel .picker-more { padding: 8px 12px; }
 @media (max-width: 760px) {
   .team-add { grid-template-columns: minmax(0, 1fr); }
   .team-add-button { padding-bottom: 0; }

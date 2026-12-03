@@ -22,6 +22,10 @@ version until 1.0.
   (Nights 20:00–08:00, Small hours 00:00–06:00, Outside office hours 18:00–09:00), time zone suggestions and a "use
   this browser's" link, and a line that says the window in words ("…, overnight: 12 h a day"). The stored value is
   still `"HH:MM"`.
+- **Teams: admins pick the person to add.** A team's **Members** section offers admins the accounts to add (search
+  by username or e-mail, click or arrow keys and Enter; people already in the team are left out). A team's managers
+  still type the username: they cannot list accounts, and this change does not widen what they see.
+
 ### Fixed
 
 - `scripts/accept_all.py`: the snippet that names what widens a page held `\s` in a plain Python string, so every run
