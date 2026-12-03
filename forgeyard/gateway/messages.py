@@ -16,7 +16,7 @@ differs, and lives here:
 - A stream's usage is the input tokens of `message_start` (llama.cpp and Anthropic report them only there) and what
   `message_delta` reports at the end; a stream that breaks off ends with an Anthropic `error` event (`MessagesSSE`).
 - Providers are not reached in this version: the route's local targets only (route.CLOUD_ENDPOINTS), and a model only
-  providers serve answers 400 `endpoint_local_only` (proxy.forward). Batches do not take these endpoints
+  providers serve answers 400 `endpoint_local_only` (`local_only`). Batches do not take these endpoints
   (batchfiles.URLS).
 - `count_tokens` answers `{"input_tokens": n}` without `usage`: it is logged and counted as a request with 0 tokens.
 """
@@ -72,6 +72,15 @@ def shaped(response: Response) -> Response:
                                       "message": str(inner.pop("message", "")), **inner}}
     headers = {k: v for k, v in response.headers.items() if k.lower() not in ("content-length", "content-type")}
     return JSONResponse(out, status_code=response.status_code, headers=headers or None)
+
+
+def local_only(route, endpoint: str) -> None:
+    """400 endpoint_local_only for a model only providers serve: these endpoints reach local deployments only (the
+    providers of a mixed route are left out by route.allowed_tiers, as CLOUD_ENDPOINTS does not name them)."""
+    if endpoint in ENDPOINTS and not any(t.locals for t in route.tiers) and any(t.clouds for t in route.tiers):
+        raise GatewayError(400, "endpoint_local_only", f"{route.served_name!r} is served here only by providers, and "
+                                                       f"/v1/{endpoint} reaches local deployments only. Use "
+                                                       "/v1/chat/completions for this model.")
 
 
 # ------------------------------------------------------------------ images

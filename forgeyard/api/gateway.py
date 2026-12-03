@@ -102,6 +102,7 @@ async def handle(request: Request, endpoint: str, caller: KeyCaller) -> JSONResp
             parsed.vision = endpoint.split("/", 1)[1]   # 1.4: detect, segment or depth; 1.4.4: classify
         route = await run_in_threadpool(_route, parsed.model)
         route = proxy.check_access(caller, route, parsed.model, endpoint)
+        gmessages.local_only(route, endpoint)   # 1.6.7: /v1/messages to a model only providers serve
         if endpoint == speech.ENDPOINT:
             route = proxy.fit_speech(route, parsed)  # 1.3: checked, voice cloning refused, counted
         elif endpoint == imagegen.ENDPOINT:
