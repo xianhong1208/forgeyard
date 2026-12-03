@@ -1012,6 +1012,9 @@ export type BatchRow = {
   team: TeamBrief | null;
   progress: { lines_per_minute: number; estimated_end_at: number | null } | null;
   mine: boolean;
+  // While it may still start lines and the admin's run window is closed: when the window opens (Unix seconds) and
+  // its time zone; false and nulls otherwise.
+  waiting_for_window: boolean; window_opens_at: number | null; window_tz: string | null;
   // The detail only.
   output_file?: BatchFileInfo | null; error_file?: BatchFileInfo | null;
 };

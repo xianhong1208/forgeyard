@@ -208,6 +208,16 @@ def window_opened(window: Optional[dict], now: datetime) -> Optional[datetime]:
     return start if start <= local else start - timedelta(days=1)
 
 
+def window_opens_at(window: Optional[dict], now: datetime) -> Optional[datetime]:
+    """When the run window next opens (aware, on the window's clock) while it is closed at `now`; None without a
+    window and inside it. The console's Batches page says a waiting batch waits for it (forgeyard/api/batches.py)."""
+    if window is None or window_open(window, now):
+        return None
+    local = now.astimezone(ZoneInfo(window["tz"]))
+    start = local.replace(hour=int(window["start"][:2]), minute=int(window["start"][3:]), second=0, microsecond=0)
+    return start if start > local else start + timedelta(days=1)
+
+
 def save_settings(db: DbSession, new: FileSettings, by: str) -> None:
     """Store the settings (the caller commits and audits)."""
     for key, value in ((RETENTION_KEY, new.retention_days), (STORAGE_KEY, new.storage_gb),
