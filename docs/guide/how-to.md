@@ -867,6 +867,75 @@ What is different from Anthropic's own API:
 Claude Code gets its own page in a later version; the details of the endpoints are in the reference
 ([Anthropic's Messages API](reference.md#anthropics-messages-api)).
 
+## Use the Responses API
+
+Since 1.6.7 the gateway also serves OpenAI's Responses API for chat models: `POST /v1/responses`. vLLM and llama.cpp
+answer it themselves; the gateway sends the request to a deployment's replica with the same rules as a chat request
+(the key's limits, the route's tiers, waking a sleeping model). With the OpenAI Python SDK, the base URL and key are
+the ones you use for chat:
+
+```python
+import httpx
+from openai import OpenAI
+
+client = OpenAI(base_url="https://192.168.1.20:7860/v1", api_key="fyk_…",
+                http_client=httpx.Client(verify="forgeyard-ca.pem"))
+
+r = client.responses.create(model="qwen3-4b", instructions="Answer in one sentence.", input="Why is the sky blue?",
+                            max_output_tokens=512)
+print(r.output_text, r.usage.input_tokens, r.usage.output_tokens)
+
+stream = client.responses.create(model="qwen3-4b", input="Count to five.", stream=True)
+for event in stream:
+    if event.type == "response.output_text.delta":
+        print(event.delta, end="", flush=True)
+```
+
+**Forgeyard stores no response.** Each request carries the whole conversation in `input`: append the previous
+answer's `output` items, then your next message. `previous_response_id` is refused with 400
+`response_state_not_supported`, and `GET /v1/responses/{id}` answers 404 `response_not_stored`. `store` may be sent
+and is ignored.
+
+```python
+history = [{"role": "user", "content": "My name is Ann."}]
+r = client.responses.create(model="qwen3-4b", input=history)
+history += [item.model_dump(exclude_none=True) for item in r.output]
+history.append({"role": "user", "content": "What is my name?"})
+print(client.responses.create(model="qwen3-4b", input=history).output_text)
+```
+
+**Tools** are your own functions (`"type": "function"`), on a model that calls tools (see
+[Use tool calling and reasoning](#use-tool-calling-and-reasoning)). The model's call comes as a `function_call` output
+item; run it and send the result back as a `function_call_output`:
+
+```python
+import json
+
+tools = [{"type": "function", "name": "get_weather", "description": "The weather in a city",
+          "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}]
+history = [{"role": "user", "content": "What is the weather in Taipei?"}]
+r = client.responses.create(model="qwen3-4b", input=history, tools=tools)
+call = next(item for item in r.output if item.type == "function_call")
+args = json.loads(call.arguments)
+history += [item.model_dump(exclude_none=True) for item in r.output]
+history.append({"type": "function_call_output", "call_id": call.call_id, "output": f"Sunny in {args['city']}"})
+print(client.responses.create(model="qwen3-4b", input=history, tools=tools).output_text)
+```
+
+What is different from OpenAI's own API:
+
+- **Built-in tools** (`web_search`, `file_search`, `code_interpreter`, `computer_use_preview`, `image_generation`,
+  `mcp`) run at OpenAI; here they answer 400 `tool_type_not_supported`.
+- **Images** go as `input_image` parts with a `data:` URI or an http(s) URL, which the gateway fetches itself; file
+  ids are not taken. Qwen3's thinking comes as a `reasoning` output item before the message, so read `output_text`
+  rather than the first item.
+- **Providers are not reached** in this version: a model that only providers serve answers 400
+  `endpoint_local_only`; use `/v1/chat/completions` for those.
+- **Not offered:** background responses, conversations, this endpoint in `/v1/batches`, and the Playground.
+
+Codex CLI gets its section in a later version; the details are in the reference
+([OpenAI's Responses API](reference.md#openais-responses-api)).
+
 ## Turn text into speech
 
 1. **Add a speech model.** On **Models → Add a model → Recommended**, the **Text to speech** group
