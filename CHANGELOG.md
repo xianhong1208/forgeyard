@@ -58,6 +58,22 @@ deployment restarts it answers as before. Agents need no update: the server rend
   counted as computed rather than estimated. `count_tokens` at Anthropic reserves no budget and costs 0. Other kinds of
   provider stay skipped; `endpoint_local_only` now says these paths reach local deployments and Anthropic providers.
   A budget's estimate counts a Messages request's `system` prompt.
+- **OpenAI's Responses API to local replicas, stateless** (#378, D3, plan item 5). `POST /v1/responses` takes
+  OpenAI's Responses request for a chat model and passes it to a local replica, which answers it itself (vLLM 0.32
+  serves the path; llama.cpp 1.0.0 turns it into a chat completion); before, it answered 404 `unknown_endpoint`.
+  Forgeyard stores nothing: `previous_response_id`, `conversation`, `background: true` and `item_reference` input
+  items answer 400 `response_state_not_supported` (send the whole conversation as `input`), `store` is accepted and
+  sent to the engine as `false`, and `GET`/`DELETE /v1/responses/{id}`, `/cancel` and `/input_items` answer 404
+  `response_not_stored`. Built-in tools (`web_search`, `file_search`, `code_interpreter`, `mcp`, …) answer 400
+  `tool_type_not_supported`; `function` tools go only to deployments that call tools (`tools_not_supported`). A
+  request goes through the same steps as a chat request: the key's model list and limits (`max_output_tokens`
+  counts), the line, waking, balancing, spilling between local tiers (the estimate counts `instructions` and
+  `max_output_tokens`), and the media rules for `input_image` (a URL is fetched by the gateway) and `input_file`
+  parts. Usage comes from the answer's `usage` or the stream's `response.completed`, with cached and reasoning tokens
+  from the details; a stream that breaks off ends with an `error` and a `response.failed` event. Providers are
+  skipped (a model only they serve answers 400 `endpoint_local_only`). Not in batches, not in the Playground. A
+  how-to "Use the Responses API" and a reference section (en and zh-TW). `scripts/accept_all.py`'s gateway group
+  checks the endpoint with the OpenAI Python SDK: plain, streamed, a function call, and the two refusals.
 - **Batches: a batch waiting for the run window says so.** On the **Batches** list and a batch's page, a batch that is
   `validating` or `in_progress` while the admin's run window is closed shows "Waiting for the run window: it opens at
   20:00 (Asia/Taipei)", plus the time on the viewer's clock when that differs. Before, it sat at 0 lines done with no

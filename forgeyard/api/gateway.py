@@ -17,7 +17,7 @@ are the same, for the signed-in person's own jobs.
 
 Anthropic's Messages API (1.6.7, #378, /v1/messages and /v1/messages/count_tokens; forgeyard/gateway/messages.py) also
 takes the key as `x-api-key`, on those paths only, and answers errors in Anthropic's shape. The Playground does not
-offer it.
+offer it, nor OpenAI's Responses API (1.6.7, /v1/responses, stateless; forgeyard/gateway/responses.py).
 
 Files (1.6.6, #192, /v1/files) are the Batch API's input files (forgeyard/gateway/batchfiles.py): uploaded, listed,
 read and deleted by the API key that made them. API keys only: the Playground has no files. Batches (/v1/batches:
@@ -37,7 +37,8 @@ from starlette.concurrency import run_in_threadpool
 from forgeyard import removed
 from forgeyard.db import new_session
 from forgeyard.gateway import (batches, batchfiles, classify, embeddings as gembeddings, imageedit, imagegen, keys, media as gmedia,
-                               messages as gmessages, proxy, requestlog, speech, videogen, videojobs, vision)
+                               messages as gmessages, proxy, requestlog, responses as gresponses, speech, videogen,
+                               videojobs, vision)
 from forgeyard.gateway.balancer import balancer
 from forgeyard.gateway.errors import GatewayError
 from forgeyard.gateway.keys import KeyCaller
@@ -103,6 +104,7 @@ async def handle(request: Request, endpoint: str, caller: KeyCaller) -> JSONResp
         route = await run_in_threadpool(_route, parsed.model)
         route = proxy.check_access(caller, route, parsed.model, endpoint)
         gmessages.local_only(route, endpoint)   # 1.6.7: /v1/messages to a model only providers serve
+        gresponses.local_only(route, endpoint)  # 1.6.7: /v1/responses too (local deployments only)
         if endpoint == speech.ENDPOINT:
             route = proxy.fit_speech(route, parsed)  # 1.3: checked, voice cloning refused, counted
         elif endpoint == imagegen.ENDPOINT:
@@ -122,6 +124,8 @@ async def handle(request: Request, endpoint: str, caller: KeyCaller) -> JSONResp
             route = proxy.fit_classify(route, parsed)
         elif endpoint == gembeddings.ENDPOINT:
             route = proxy.fit_embeddings(route, parsed)  # 1.5.4: typed items, images to models that embed them
+        elif endpoint == gresponses.ENDPOINT:
+            gresponses.check(parsed)   # 1.6.7: stateless, function tools only, store off, max_output_tokens
         # Images, audio and video (1.3): parts rebuilt, the route narrowed to what can take them,
         # media URLs fetched by the gateway, and the size checked again with them inlined.
         media = proxy.scan_media(parsed, endpoint)
@@ -184,6 +188,18 @@ async def messages_other(rest: str):
                                                                   "serves POST /v1/messages and "
                                                                   "/v1/messages/count_tokens; Message Batches are not "
                                                                   "offered.").response())
+
+
+@router.post("/responses")
+async def responses_create(request: Request):
+    """OpenAI's Responses API (1.6.7): a chat model's local replicas answer it themselves; nothing is stored."""
+    return await _api(request, "responses")
+
+
+@router.api_route("/responses/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
+async def responses_other(rest: str, request: Request):
+    """A stored response's paths (retrieve, delete, cancel, input items): 404, as Forgeyard stores none."""
+    return gresponses.elsewhere(request.method, rest).response()
 
 
 @router.post("/chat/completions")
@@ -519,7 +535,7 @@ async def get_model(model: str, request: Request):
 async def unknown(rest: str):
     return GatewayError(404, "unknown_endpoint", f"Forgeyard's gateway has no /v1/{rest}. It serves /v1/models, "
                                                  "/v1/chat/completions, /v1/completions, /v1/embeddings, /v1/rerank, "
-                                                 "/v1/messages, /v1/messages/count_tokens, "
+                                                 "/v1/messages, /v1/messages/count_tokens, /v1/responses, "
                                                  "/v1/score, /v1/audio/transcriptions, /v1/audio/speech, "
                                                  "/v1/audio/voices, /v1/images/generations, /v1/images/edits, "
                                                  "/v1/videos, /v1/files, /v1/batches and "
@@ -700,7 +716,7 @@ async def playground_vision(workload: str, task: str):
 async def playground(endpoint: str, request: Request):
     """The playground's requests: the same routing as /v1, as the signed-in user, without an API
     key (none is created or shown). Errors keep the gateway's shape; 401 sends the UI to sign-in."""
-    if endpoint not in proxy.ENDPOINTS or endpoint in gmessages.ENDPOINTS:
+    if endpoint not in proxy.ENDPOINTS or endpoint in gmessages.ENDPOINTS or endpoint == gresponses.ENDPOINT:
         return JSONResponse({"detail": {"code": "not_found", "message": "No such playground endpoint."}}, status_code=404)
     caller, reason = await run_in_threadpool(_console_caller, request.cookies.get(sessions.COOKIE))
     if caller is None:

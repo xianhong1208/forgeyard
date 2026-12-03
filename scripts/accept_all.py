@@ -1514,6 +1514,7 @@ def group_gateway(run: Run) -> None:
         run.check(f"{model}: /v1/completions", bool(comp.choices and comp.choices[0].text), repr(comp.choices[0].text[:40]))
         tool_checks(run, sdk, model)
         messages_checks(run, k_all["key"], model)
+        responses_checks(run, sdk, model)
     if chats:
         messages_key_checks(run, k_all["key"], served[chats[0]])
     if "embed" in deps:
@@ -1776,6 +1777,96 @@ def messages_checks(run: Run, key: str, model: str) -> None:
     attempt(f"{model}: a streamed message has Anthropic's events and its usage", streamed)
     attempt(f"{model}: a tool call through /v1/messages comes as a tool_use block", tool)
     attempt(f"{model}: /v1/messages/count_tokens", counted)
+
+
+def responses_checks(run: Run, sdk, model: str) -> None:
+    """1.6.7 (#378): OpenAI's Responses API with the OpenAI Python SDK (`client.responses.create`): a plain answer and a
+    stream with their usage as the request log counted it, a function call as a `function_call` output item, and the
+    stateless refusals (previous_response_id: 400 response_state_not_supported; a built-in tool: 400
+    tool_type_not_supported; retrieving a response: 404 response_not_stored). An error answer fails that check only."""
+    import openai
+
+    ask = "Name three primary colours."
+
+    def attempt(name: str, fn) -> None:
+        try:
+            fn()
+        except openai.APIStatusError as e:
+            run.check(name, False, f"{e.status_code}: {str(e.message)[:120]}")
+
+    def logged(headers, usage) -> tuple[bool, str]:
+        got = wait_row(run.admin, headers.get("x-request-id") or "-")
+        row = got.data["request"] if got.status == 200 else {}
+        cached = usage.input_tokens_details.cached_tokens if usage.input_tokens_details else 0
+        said = (f"{usage.input_tokens}+{usage.output_tokens} tokens ({cached} cached), logged "
+                f"{row.get('prompt_tokens')}+{row.get('completion_tokens')} ({row.get('cached_tokens')} cached), "
+                f"endpoint {row.get('endpoint')}")
+        ok = (row.get("endpoint"), row.get("prompt_tokens"), row.get("completion_tokens"), row.get("cached_tokens")) \
+            == ("responses", usage.input_tokens, usage.output_tokens, cached)
+        return ok, said
+
+    def plain() -> None:
+        t0 = time.time()
+        raw_ = sdk.responses.with_raw_response.create(model=model, instructions="Answer in one line.", input=ask,
+                                                      max_output_tokens=256, extra_body=NO_THINK)
+        r = raw_.parse()
+        ok, said = logged(raw_.headers, r.usage)
+        run.check(f"{model}: /v1/responses with OpenAI's SDK", r.status == "completed" and bool(r.output_text.strip())
+                  and r.usage.input_tokens > 0 and r.usage.output_tokens > 0 and ok
+                  and target_of(raw_.headers).startswith("local:"),
+                  f"{time.time() - t0:.1f} s, {said}, {[i.type for i in r.output]}, {target_of(raw_.headers)}: "
+                  f"{r.output_text.strip()[:50]!r}")
+
+    def streamed() -> None:
+        kinds, pieces, done = [], [], None
+        with sdk.responses.with_streaming_response.create(model=model, input="Count from 1 to 10.", stream=True,
+                                                          max_output_tokens=256, extra_body=NO_THINK) as raw_:
+            for event in raw_.parse():
+                kinds.append(event.type)
+                if event.type == "response.output_text.delta":
+                    pieces.append(event.delta)
+                elif event.type == "response.completed":
+                    done = event.response
+            headers = raw_.headers
+        ok, said = logged(headers, done.usage) if done is not None and done.usage else (False, "no usage")
+        run.check(f"{model}: a streamed response has the Responses events and its usage",
+                  kinds[:1] == ["response.created"] and kinds[-1:] == ["response.completed"] and len(pieces) > 1 and ok,
+                  f"{len(kinds)} events, {len(pieces)} text deltas, {said}: {''.join(pieces).strip()[:40]!r}")
+
+    def tool() -> None:
+        t0 = time.time()
+        fn = WEATHER_TOOL["function"]
+        r = sdk.responses.create(model=model, input=WEATHER_ASK, max_output_tokens=512, extra_body=NO_THINK,
+                                 tools=[{"type": "function", "name": fn["name"], "description": fn["description"],
+                                         "parameters": fn["parameters"]}])
+        calls = [i for i in r.output if i.type == "function_call"]
+        try:
+            args = json.loads(calls[0].arguments) if calls else None
+        except ValueError:
+            args = None
+        run.check(f"{model}: a function call through /v1/responses comes as a function_call item", bool(calls)
+                  and calls[0].name == "get_weather" and isinstance(args, dict) and isinstance(args.get("city"), str)
+                  and bool(calls[0].call_id),
+                  f"{time.time() - t0:.1f} s: {[i.type for i in r.output]} "
+                  f"{json.dumps(args, ensure_ascii=False)[:60] if args is not None else ''}")
+
+    attempt(f"{model}: /v1/responses with OpenAI's SDK", plain)
+    attempt(f"{model}: a streamed response has the Responses events and its usage", streamed)
+    attempt(f"{model}: a function call through /v1/responses comes as a function_call item", tool)
+    for name, call, want in (
+            (f"{model}: previous_response_id is 400 response_state_not_supported",
+             lambda: sdk.responses.create(model=model, input="Hi", previous_response_id="resp_1"),
+             (400, "response_state_not_supported")),
+            (f"{model}: a built-in tool is 400 tool_type_not_supported",
+             lambda: sdk.responses.create(model=model, input="Hi", tools=[{"type": "web_search"}]),
+             (400, "tool_type_not_supported")),
+            (f"{model}: retrieving a response is 404 response_not_stored",
+             lambda: sdk.responses.retrieve("resp_1"), (404, "response_not_stored"))):
+        try:
+            call()
+            run.check(name, False, "200")
+        except openai.APIStatusError as e:
+            run.check(name, (e.status_code, e.code) == want, f"{e.status_code} {e.code}")
 
 
 def messages_key_checks(run: Run, key: str, model: str) -> None:
