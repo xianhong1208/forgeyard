@@ -1637,30 +1637,48 @@ def group_gateway(run: Run) -> None:
 
 def tool_checks(run: Run, sdk, model: str) -> None:
     """1.6.7 (#378): `tools` gives `tool_calls` with JSON arguments, streamed as tool-call deltas; a Qwen3 model's thinking
-    comes in `reasoning` (vLLM) or `reasoning_content` (llama.cpp), and its answer still in `content`."""
-    t0 = time.time()
-    out = sdk.chat.completions.create(model=model, max_tokens=256, extra_body=NO_THINK, messages=WEATHER_ASK,
-                                      tools=[WEATHER_TOOL])
-    msg = out.choices[0].message.model_dump()
-    ok, said = tool_call_check(msg.get("tool_calls"))
-    run.check(f"{model}: tools give tool_calls with JSON arguments", ok and out.choices[0].finish_reason == "tool_calls",
-              f"{time.time() - t0:.1f} s, finish {out.choices[0].finish_reason}: {said}")
-    deltas = []
-    for ch in sdk.chat.completions.create(model=model, max_tokens=256, extra_body=NO_THINK, messages=WEATHER_ASK,
-                                          tools=[WEATHER_TOOL], stream=True):
-        if ch.choices and ch.choices[0].delta.tool_calls:
-            deltas.append([c.model_dump() for c in ch.choices[0].delta.tool_calls])
-    ok, said = tool_call_check(streamed_tool_calls(deltas))
-    run.check(f"{model}: a streamed tool call comes as tool-call deltas", ok and len(deltas) >= 2,
-              f"{len(deltas)} deltas: {said}")
-    t0 = time.time()
-    out = sdk.chat.completions.create(model=model, max_tokens=1024,
-                                      messages=[{"role": "user", "content": "What is 17 * 23? Answer with the number."}])
-    msg = out.choices[0].message.model_dump()
-    thought, text = reasoning_of({**msg, **(out.choices[0].message.model_extra or {})}), msg.get("content") or ""
-    run.check(f"{model}: Qwen3's thinking comes apart from the answer", bool(thought.strip()) and "391" in text
-              and "<think>" not in text, f"{time.time() - t0:.1f} s, {len(thought)} characters of thinking, "
-              f"answer {text.strip()[-40:]!r}")
+    comes in `reasoning` (vLLM) or `reasoning_content` (llama.cpp), and its answer still in `content`. An error answer
+    fails that check only (a vLLM replica started without a tool-call parser answers 400), not the group."""
+    import openai
+
+    def attempt(name: str, fn) -> None:
+        try:
+            fn()
+        except openai.APIStatusError as e:
+            run.check(name, False, f"{e.status_code}: {str(e.message)[:120]}")
+
+    def plain() -> None:
+        t0 = time.time()
+        out = sdk.chat.completions.create(model=model, max_tokens=256, extra_body=NO_THINK, messages=WEATHER_ASK,
+                                          tools=[WEATHER_TOOL])
+        ok, said = tool_call_check(out.choices[0].message.model_dump().get("tool_calls"))
+        run.check(f"{model}: tools give tool_calls with JSON arguments",
+                  ok and out.choices[0].finish_reason == "tool_calls",
+                  f"{time.time() - t0:.1f} s, finish {out.choices[0].finish_reason}: {said}")
+
+    def streamed() -> None:
+        deltas = []
+        for ch in sdk.chat.completions.create(model=model, max_tokens=256, extra_body=NO_THINK, messages=WEATHER_ASK,
+                                              tools=[WEATHER_TOOL], stream=True):
+            if ch.choices and ch.choices[0].delta.tool_calls:
+                deltas.append([c.model_dump() for c in ch.choices[0].delta.tool_calls])
+        ok, said = tool_call_check(streamed_tool_calls(deltas))
+        run.check(f"{model}: a streamed tool call comes as tool-call deltas", ok and len(deltas) >= 2,
+                  f"{len(deltas)} deltas: {said}")
+
+    def thinking() -> None:
+        t0 = time.time()
+        out = sdk.chat.completions.create(model=model, max_tokens=1024, messages=[
+            {"role": "user", "content": "What is 17 * 23? Answer with the number."}])
+        msg = out.choices[0].message.model_dump()
+        thought, text = reasoning_of({**msg, **(out.choices[0].message.model_extra or {})}), msg.get("content") or ""
+        run.check(f"{model}: Qwen3's thinking comes apart from the answer", bool(thought.strip()) and "391" in text
+                  and "<think>" not in text, f"{time.time() - t0:.1f} s, {len(thought)} characters of thinking, "
+                  f"answer {text.strip()[-40:]!r}")
+
+    attempt(f"{model}: tools give tool_calls with JSON arguments", plain)
+    attempt(f"{model}: a streamed tool call comes as tool-call deltas", streamed)
+    attempt(f"{model}: Qwen3's thinking comes apart from the answer", thinking)
 
 
 def guard_checks(run: Run, api_key: str) -> None:
