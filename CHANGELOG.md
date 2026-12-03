@@ -41,11 +41,23 @@ deployment restarts it answers as before. Agents need no update: the server rend
   between local tiers (the estimate counts `system` and `max_tokens`), `tools_not_supported`, and the media rules for
   `image` blocks (a `url` source is fetched by the gateway). Errors have Anthropic's shape with Forgeyard's `code` in
   `error`, also an engine's error and a stream that breaks off (`event: error`). A stream's tokens come from
-  `message_start` and `message_delta`. `count_tokens` is logged with 0 tokens. Providers are skipped: a model only
-  providers serve answers 400 `endpoint_local_only` (Anthropic providers come in a later PR). Not in batches, not in
+  `message_start` and `message_delta`. `count_tokens` is logged with 0 tokens. Providers other than Anthropic are skipped:
+  a model only they serve answers 400 `endpoint_local_only` (Anthropic providers: the next entry). Not in batches, not in
   the Playground; `/v1/messages/batches` is 404. A how-to "Use the Anthropic Messages API" and a reference section (en
   and zh-TW). `scripts/accept_all.py`'s gateway group checks messages plain, streamed, with a tool, `count_tokens` and
   `x-api-key` with the Anthropic Python SDK, which the acceptance scripts now install.
+- **Anthropic's Messages API to Anthropic providers** (#378, D4, plan item 4). `/v1/messages` and
+  `/v1/messages/count_tokens` now also reach a route's providers of kind Anthropic, at Anthropic's own
+  `/v1/messages` (not the OpenAI compatibility endpoint chat requests use), so prompt caching, thinking and PDF input
+  work there. The body goes as it came (only `model` replaced, the provider model's drop list left out); the headers
+  are the provider's key as `x-api-key`, the client's `anthropic-version` (`2023-06-01` when it sends none) and its
+  `anthropic-beta` added to the provider's own, never the client's key. The rules of a chat request to a provider
+  apply: the key's cloud setting, local tiers first for `fallback`, `X-Forgeyard-Local-Only`, no images to providers,
+  budgets, cooldowns, spilling between tiers. Usage and cost come from Anthropic's usage, plain or streamed
+  (`message_start` and `message_delta`): the prompt is input plus cache reads plus cache writes, each at its price,
+  counted as computed rather than estimated. `count_tokens` at Anthropic reserves no budget and costs 0. Other kinds of
+  provider stay skipped; `endpoint_local_only` now says these paths reach local deployments and Anthropic providers.
+  A budget's estimate counts a Messages request's `system` prompt.
 - **Batches: a batch waiting for the run window says so.** On the **Batches** list and a batch's page, a batch that is
   `validating` or `in_progress` while the admin's run window is closed shows "Waiting for the run window: it opens at
   20:00 (Asia/Taipei)", plus the time on the viewer's clock when that differs. Before, it sat at 0 lines done with no

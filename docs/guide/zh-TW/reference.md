@@ -246,8 +246,8 @@ local_dirs = ["/data/models"]
 | `POST /v1/embeddings` | 嵌入模型；1.5.4 起也接受圖片，以帶型別的項目送給 CLIP 類模型和 DINOv2。見[嵌入](#embeddings) | 是（只有文字） |
 | `POST /v1/rerank` | 重排序模型（vLLM 的 rerank API） | 否 |
 | `POST /v1/score` | 重排序模型（vLLM 的 score API） | 否 |
-| `POST /v1/messages` | 1.6.7：給同一批聊天模型的 Anthropic Messages API，轉給本機副本。見 [Anthropic 的 Messages API](#anthropics-messages-api) | 否 |
-| `POST /v1/messages/count_tokens` | 1.6.7：Messages 請求的輸入 token 數，由副本計算 | 否 |
+| `POST /v1/messages` | 1.6.7：給同一批聊天模型的 Anthropic Messages API，轉給本機副本或 Anthropic 供應商。見 [Anthropic 的 Messages API](#anthropics-messages-api) | 只有 Anthropic |
+| `POST /v1/messages/count_tokens` | 1.6.7：Messages 請求的輸入 token 數，由副本或 Anthropic 計算 | 只有 Anthropic |
 | `POST /v1/audio/transcriptions` | 語音轉文字（faster-whisper），以 `multipart/form-data` 送出，含 `model` 欄位 | 否 |
 | `POST /v1/audio/translations` | 語音轉成英文文字，格式同上 | 否 |
 | `POST /v1/audio/speech` | 文字轉語音（1.3）：OpenAI 的請求格式，音訊一邊產生一邊傳回。見[文字轉語音](#text-to-speech) | 否 |
@@ -728,14 +728,14 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 
 ### Anthropic 的 Messages API
 
-`POST /v1/messages` 和 `POST /v1/messages/count_tokens`（1.6.7）接受送給聊天模型（在 `/v1/chat/completions` 提供的路由）的 Anthropic Messages 請求，轉給本機副本，由引擎自己回答：vLLM 0.32 和 llama.cpp 1.0.0 都提供這兩個路徑。請求內容照你送出的樣子轉過去，只換掉 `model`；回應或串流也照引擎送回的樣子傳回來。做法 [使用 Anthropic Messages API](how-to.md#use-the-anthropic-messages-api) 有 Anthropic Python SDK 的範例。
+`POST /v1/messages` 和 `POST /v1/messages/count_tokens`（1.6.7）接受送給聊天模型（在 `/v1/chat/completions` 提供的路由）的 Anthropic Messages 請求，轉給本機副本由引擎自己回答（vLLM 0.32 和 llama.cpp 1.0.0 都提供這兩個路徑），或轉給 Anthropic 供應商自己的 Messages API。請求內容照你送出的樣子轉過去，只換掉 `model`；回應或串流也照引擎或 Anthropic 送回的樣子傳回來。做法 [使用 Anthropic Messages API](how-to.md#use-the-anthropic-messages-api) 有 Anthropic Python SDK 的範例。
 
-- **金鑰：** `x-api-key: fyk_…`（Anthropic 的 SDK 送的就是這個）或 `Authorization: Bearer fyk_…`。只有這兩個路徑接受 `x-api-key`。`anthropic-version`、`anthropic-beta` 和你的其他標頭都不會轉送。
+- **金鑰：** `x-api-key: fyk_…`（Anthropic 的 SDK 送的就是這個）或 `Authorization: Bearer fyk_…`。只有這兩個路徑接受 `x-api-key`。你的金鑰絕不會送出 Forgeyard。本機副本不會收到你的任何標頭。
 - **和聊天請求一樣：** 金鑰的模型清單和雲端政策、每分鐘的請求數和 token 數（計入 `max_tokens`）、部署忙碌時排隊、喚醒休眠的部署、在副本間分配、在本機層級間溢出，以及 **提示詞太長時溢出**（估算計入 `messages`、`system` 和 `max_tokens`）。
-- **只送本機部署：** 會略過供應商。有供應商層級的路由只用它的部署，所以請求絕不會溢出到供應商；只有供應商提供的模型回 400 `endpoint_local_only`。Anthropic 供應商之後的版本才會支援。
+- **供應商只有 Anthropic：** 類型為 **Anthropic** 的供應商會在它自己的 `/v1/messages` 收到請求（不是聊天請求用的 OpenAI 相容端點），所以提示快取、thinking 和 `document` 區塊都照 Anthropic 文件的說明運作。送出時帶的是供應商的金鑰（放在 `x-api-key`）、你的 `anthropic-version`（沒送就用 `2023-06-01`）和你的 `anthropic-beta`（加在供應商額外標頭設定的 `anthropic-beta` 之後，如果有設定的話）；你的其他東西都不送。請求內容照你送出的樣子：只換掉 `model`，並拿掉這個供應商模型自己的排除參數（列在 `X-Forgeyard-Dropped-Params`）；引擎參數不會移除，因為 `top_k` 本來就是 Anthropic 的參數。規則和送到供應商的聊天請求一樣：金鑰的雲端政策（**關閉**：絕不送；**備援**：只在本機層級之後；**允許**：只有供應商提供的模型也可以）、`X-Forgeyard-Local-Only`、**只用本機** 的路由、層級順序與層級間溢出、預算、冷卻，以及圖片不送供應商（帶 `image` 區塊的請求只送本機部署；只有供應商提供的模型回 400 `media_local_only`）。其他類型的供應商（OpenAI、Azure、Gemini、OpenRouter、OpenAI 相容伺服器，包括你網路內的）一律略過：只有它們提供的模型回 400 `endpoint_local_only`，備援金鑰的請求也不會溢出到它們。
 - **工具：** 帶 `tools`（且 `tool_choice` 不是 `{"type": "none"}`）的請求只送給能呼叫工具的部署，和 `/v1/chat/completions` 一樣；沒有的話回 400 `tools_not_supported`。`count_tokens` 也一樣，因為 vLLM 在那裡同樣會檢查工具。
 - **圖片：** `image` 區塊（也包括 `tool_result` 裡的）依照[媒體規則](#images-audio-and-video-in-chat)處理：只有能接受這麼多張圖片的部署會收到請求（否則回 400 `media_not_supported`、`too_many_media_items`）。`base64` 來源照原樣送出（`media_type` 必須是圖片類型）；`url` 來源由閘道下載，絕不由引擎下載，再以 `data:` URI 放回同一個來源。其他來源回 400 `invalid_content_part`。其餘內容由引擎決定：vLLM 0.32 不接受 `document` 區塊。
-- **用量：** 一般回應看它的 `usage`；串流的輸入 token 來自 `message_start`，輸出 token 來自 `message_delta`。`cache_read_input_tokens` 算成快取的提示 token。`count_tokens` 會記錄並計為一個請求，token 數為 0。[請求紀錄](#the-request-log)的端點欄位是 `messages` 或 `messages/count_tokens`。
+- **用量：** 一般回應看它的 `usage`；串流的輸入 token 來自 `message_start`，輸出 token 來自 `message_delta`。`cache_read_input_tokens` 算成快取的提示 token。來自 Anthropic 的回應，提示 token 是 `input_tokens` 加 `cache_read_input_tokens` 加 `cache_creation_input_tokens`，費用用模型的輸入、快取讀取、快取寫入和輸出價格計算（是算出來的，不是估計：Messages API 會回報快取，相容端點不會）。`count_tokens` 會記錄並計為一個請求，token 數為 0；在 Anthropic 那邊它是免費的，所以不預留預算，費用為 0。[請求紀錄](#the-request-log)的端點欄位是 `messages` 或 `messages/count_tokens`。
 - **錯誤** 採用 Anthropic 的格式，Forgeyard 的 `code`（有的話還有 `param`）放在 `error` 裡：
 
   ```json
@@ -821,7 +821,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | 400 | `tools_not_supported` | 帶 `tools`（且 `tool_choice` 不是 `"none"`）的聊天請求，而這個模型的每個目標都是不能呼叫工具的部署：沒有工具呼叫解析器的 vLLM 模型系列（Gemma 3）。訊息會寫出模型和它的部署。請求不會送到引擎（1.6.7） | 拿掉 `tools`、在路由加一個能呼叫工具的目標，或在部署的額外的推論引擎參數裡給它一個解析器 |
 | 400 | `structured_output_not_supported` | 請求要求結構化輸出（JSON 的 `response_format`、`structured_outputs`、`guided_*`、`grammar`、`json_schema`、strict 工具），但提供這個模型的每個供應商都會拿掉或忽略它。訊息會列出它們和參數 | 拿掉這個參數，或改用接受它的目標（OpenAI 相容伺服器、本機部署） |
 | 400 | `cloud_only_model` | 只有雲端供應商提供這個模型，但請求帶了 `X-Forgeyard-Local-Only`，或路由設為 **僅本機** | 拿掉標頭，或改用本機模型 |
-| 400 | `endpoint_local_only` | 對只有供應商提供的模型呼叫 `/v1/messages` 或 `/v1/messages/count_tokens`（1.6.7）：這兩個端點只送本機部署 | 這個模型改用 `/v1/chat/completions`，或在它的路由加一個部署 |
+| 400 | `endpoint_local_only` | 對只有 Anthropic 以外的供應商提供的模型呼叫 `/v1/messages` 或 `/v1/messages/count_tokens`（1.6.7）：這兩個端點只送本機部署和 Anthropic 供應商 | 這個模型改用 `/v1/chat/completions`，或在它的路由加一個部署或 Anthropic 模型 |
 | 400 | `unsupported_purpose` | 檔案（1.6.6）：`purpose` 不是 `batch` | 上傳 Batch API 的輸入檔案時用 `purpose=batch` |
 | 400 | `invalid_json_line` | 檔案（1.6.6）：某一行不是 JSON，或不是物件；`error.line` 寫出是哪一行 | 每行寫一個 JSON 物件 |
 | 400 | `invalid_custom_id` | 檔案（1.6.6）：某一行沒有 `custom_id`，或它不是 1 到 512 個字元的字串 | 每一行都給它自己的 `custom_id` |

@@ -15,7 +15,7 @@ from typing import Optional, Union
 import httpx
 from starlette.responses import Response
 
-from forgeyard.gateway import budgets, egress, quirks
+from forgeyard.gateway import budgets, egress, messages, quirks
 from forgeyard.gateway.balancer import PROVIDER_COOLDOWN, PROVIDER_COOLDOWN_MAX, balancer
 from forgeyard.gateway.body import USAGE_ENDPOINTS
 from forgeyard.gateway.errors import GatewayError
@@ -103,7 +103,7 @@ class CloudSending:
     def reserve(self, c: CloudTarget) -> Optional[Failed]:
         """Reserve the request's estimated cost against the budgets that apply at `c`, or why not."""
         self.release()
-        if not c.external:
+        if not c.external or self.endpoint == messages.COUNT:   # 1.6.7: Anthropic counts tokens for free
             return None
         limits = budgets.limits_for(self.caller, c.provider_id, c.provider, c.budget_micros)
         if not limits:
@@ -177,7 +177,13 @@ class CloudSending:
                 options["include_usage"] = True
                 obj["stream_options"] = options
                 strip = True
-        obj, self.dropped = quirks.outgoing(c.kind, obj, endpoint, c.drop_params)
+        native = endpoint in messages.ENDPOINTS   # 1.6.7: Anthropic's own Messages API, the body as it came
+        if native:
+            self.dropped = sorted(name for name in obj if name in set(c.drop_params or []))
+            for name in self.dropped:
+                obj.pop(name)
+        else:
+            obj, self.dropped = quirks.outgoing(c.kind, obj, endpoint, c.drop_params)
         if self.dropped:
             log.info("Left out for %s (%s): %s.", c.provider, c.upstream_model, ", ".join(self.dropped))
         body = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -189,11 +195,15 @@ class CloudSending:
             log.warning("Provider %s: the request was not sent (%s).", c.provider, e)
             balancer.cool_down(c.key, cooldown)
             return Failed("unavailable", GatewayError(502, "provider_blocked", f"{c.provider}: {e}."))
-        headers = {k: str(v) for k, v in (c.headers or {}).items()}
+        if native:
+            headers = messages.provider_headers(self.request.headers, c.headers, c.api_key)
+        else:
+            headers = {k: str(v) for k, v in (c.headers or {}).items()}
         headers.update({"Content-Type": "application/json", "Accept": self.request.headers.get("accept") or "*/*",
                         "Accept-Encoding": "identity", "User-Agent": "forgeyard-gateway"})
         headers.update(host_headers)
-        headers.update(quirks.auth_headers(c.kind, c.api_key))
+        if not native:
+            headers.update(quirks.auth_headers(c.kind, c.api_key))
         http = egress.client()
         balancer.acquire(c.key)
         try:

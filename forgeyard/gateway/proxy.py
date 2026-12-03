@@ -86,7 +86,7 @@ cloud provider.
    of texts) for a text classification model; the body is checked and rebuilt with the fields Forgeyard knows,
    sent to the engine's /classify (vLLM serves it without /v1), and the answer passed back, counted in prompt
    tokens. Local only.
-16. Anthropic's Messages API (1.6.7, #378): local deployments only, through these steps (forgeyard/gateway/messages.py).
+16. Anthropic's Messages API (1.6.7, #378): local deployments and Anthropic providers (forgeyard/gateway/messages.py).
 
 The parts (1.4.5, #173): forgeyard/gateway/route.py (a route and its targets, steps 1 and 4), body.py (the
 request body), fit.py (the targets that can take it), upstream.py (the client to the replicas, what may be
@@ -110,7 +110,7 @@ from starlette.responses import Response
 
 from forgeyard import extensions, metrics
 from forgeyard.config import get_settings
-from forgeyard.gateway import budgets, imagegen, pricing, quirks, requestlog, speech, waiting
+from forgeyard.gateway import budgets, imagegen, messages, pricing, quirks, requestlog, speech, waiting
 from forgeyard.gateway.answer import Answering
 from forgeyard.gateway.balancer import balancer
 from forgeyard.gateway.body import (CEILING_TTL, USAGE_ENDPOINTS, Parsed, _ceiling, body_ceiling, forget_ceiling,
@@ -236,8 +236,9 @@ class Job(ReplicaSending, CloudSending, Answering):
             key_limiter.settle(self.admission, tts.characters if tts is not None else u.prompt + u.completion)
         c = self.sent_to
         served = status < 400 or status == CLIENT_CLOSED
-        self.cost = pricing.cost_of(u, c.prices if c else None, cloud=c is not None and c.external,
-                                    served=served, reports_cached=quirks.get(c.kind).reports_cached if c else True)
+        cached = quirks.get(c.kind).reports_cached or self.endpoint in messages.ENDPOINTS if c else True  # messages.py
+        self.cost = pricing.Cost(0, pricing.NONE) if self.endpoint == messages.COUNT else pricing.cost_of(
+            u, c.prices if c else None, cloud=c is not None and c.external, served=served, reports_cached=cached)
 
         where = self.answering[1] if self.answering is not None and c is None else None
 
