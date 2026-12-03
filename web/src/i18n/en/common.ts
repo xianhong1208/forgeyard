@@ -13,6 +13,8 @@ export default {
   "common.help": "Help",
   "common.timeHour": "{label}: hour",
   "common.timeMinute": "{label}: minute",
+  "common.tz.common": "Common",
+  "common.tz.other": "Other",
   "common.trustHint":
     "This server's HTTPS certificate comes from its own certificate authority: programs need its file, {file}, from <link>Trust this server</link>. The examples use it.",
   "common.role.admin": "admin",

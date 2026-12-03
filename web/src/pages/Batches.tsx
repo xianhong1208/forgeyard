@@ -7,6 +7,7 @@ import { Link, useParams, useSearchParams } from "react-router";
 
 import { HelpLink, HelpLinks } from "../components/HelpLink";
 import { TimeOfDay } from "../components/TimeOfDay";
+import { TimeZonePick, browserZone } from "../components/TimeZonePick";
 import { Notice, PageHeader } from "../components/ui";
 import { useT, type Translator } from "../i18n/react";
 import { api, errorText } from "../lib/api";
@@ -63,7 +64,7 @@ function clockAt(at: number, tz: string): string {
 export function windowWait(t: Translator, b: BatchRow): string | null {
   if (!b.window_opens_at || !b.window_tz) return null;   // set only while waiting_for_window
   const there = clockAt(b.window_opens_at, b.window_tz);
-  const here = clockAt(b.window_opens_at, localZone());
+  const here = clockAt(b.window_opens_at, browserZone());
   return here === there ? t("batches.wait.opens", { time: there, tz: b.window_tz })
     : t("batches.wait.opensLocal", { time: there, tz: b.window_tz, local: here });
 }
@@ -337,13 +338,6 @@ function FileLine({ b, f, which, none }: { b: BatchRow; f: BatchFileInfo | null 
 }
 
 // ---------------------------------------------------------------- the batch settings (admins)
-function localZone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  } catch {
-    return "UTC";
-  }
-}
 
 // One click for the usual run windows (the "Any time" choice is no window).
 type PresetKey = "batches.settings.preset.nights" | "batches.settings.preset.smallHours" | "batches.settings.preset.offHours";
@@ -352,15 +346,6 @@ const PRESETS: [PresetKey, string, string][] = [
   ["batches.settings.preset.smallHours", "00:00", "06:00"],
   ["batches.settings.preset.offHours", "18:00", "09:00"],
 ];
-
-// Every time zone name the browser knows, for the time zone field's suggestions (none where it cannot list them).
-function zones(): string[] {
-  try {
-    return (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.("timeZone") ?? [];
-  } catch {
-    return [];
-  }
-}
 
 // The run window in words: when lines start, over midnight or not, and how many hours a day.
 function windowWords(t: Translator, win: BatchSettings["run_window"]): string {
@@ -382,7 +367,7 @@ function Settings() {
   const changed = draft !== null && JSON.stringify(draft) !== JSON.stringify(data.settings);
   const win = s.run_window;
   const setWin = (w: Partial<NonNullable<BatchSettings["run_window"]>>) =>
-    setDraft({ ...s, run_window: { start: "20:00", end: "08:00", tz: localZone(), ...win, ...w } });
+    setDraft({ ...s, run_window: { start: "20:00", end: "08:00", tz: browserZone(), ...win, ...w } });
   const save = async (e: FormEvent) => {
     e.preventDefault();
     if (!draft) return;
@@ -445,11 +430,8 @@ function Settings() {
               <TimeOfDay id="batch-until" label={t("batches.settings.until")} value={win.end} onChange={(end) => setWin({ end })} />
               <div className="field batch-tz">
                 <label htmlFor="batch-tz">{t("batches.settings.tz")}</label>
-                <input id="batch-tz" list="batch-tz-list" value={win.tz} onChange={(e) => setWin({ tz: e.target.value })} autoComplete="off" spellCheck={false} />
-                <datalist id="batch-tz-list">{zones().map((z) => <option key={z} value={z} />)}</datalist>
-                <p className="field-hint">{t("batches.settings.tzHint")}
-                  {win.tz !== localZone() && <> <button type="button" className="linkish" onClick={() => setWin({ tz: localZone() })}>{t("batches.settings.tzMine", { tz: localZone() })}</button></>}
-                </p>
+                <TimeZonePick id="batch-tz" value={win.tz} onChange={(tz) => setWin({ tz })} />
+                <p className="field-hint">{t("batches.settings.tzHint")}</p>
               </div>
             </div>
           </>

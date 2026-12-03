@@ -1636,7 +1636,8 @@ the console shows how it goes. See [Batches](reference.md#batches) for every rul
 Admins set, under **Batch settings** on the same page: how many days batch files are kept, the storage for them, the
 longest completion window a batch may ask for, and the hours batch lines may start (**When batch lines start**: **Any
 time**, or **Set hours** with a quick pick such as **Nights 20:00–08:00**, 24-hour hour and minute lists in 15-minute
-steps, and a time zone of their own; the line under it says the window in words). A
+steps, and a time zone picked from a list (this browser's zone and UTC first, the rest by region with their offset
+from UTC); the line under it says the window in words). A
 deployment's **Batch lines at most** (its advanced settings) caps its batch lines; 0 runs none there. The alert
 **Batch expired** (off by default, under **Notifications**) tells admins when a batch ran out of time.
 

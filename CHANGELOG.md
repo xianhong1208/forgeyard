@@ -53,6 +53,10 @@ deployment restarts it answers as before. Agents need no update: the server rend
 
 ### Fixed
 
+- **The run window's time zone is picked from a list.** The field was a text box with suggestions, which in Chrome
+  lists only the zones that match what the box holds, so with `Asia/Taipei` in it no other zone showed. It is a select
+  now: this browser's zone, UTC and the current one first, then every zone by region with its offset from UTC. A
+  browser that cannot list zones keeps the text box. The stored value is unchanged.
 - `scripts/accept_all.py`: the snippet that names what widens a page held `\s` in a plain Python string, so every run
   printed a `SyntaxWarning`; it is a raw string now. Ruff's W605 (invalid escape sequence) is on, so CI refuses the next
   one.
