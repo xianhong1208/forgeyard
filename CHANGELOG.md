@@ -15,6 +15,13 @@ version until 1.0.
   `window_opens_at` and `window_tz`, worked out on the server's clock; `/v1/batches` is unchanged. Non-admins see it
   too (the batch settings stay admin-only).
 
+### Changed
+
+- **Batch settings: the run window is set by click.** **When batch lines start** is **Any time** or **Set hours**;
+  the hours are 24-hour hour and minute lists (15-minute steps; a stored minute off the steps stays), with quick picks
+  (Nights 20:00–08:00, Small hours 00:00–06:00, Outside office hours 18:00–09:00), time zone suggestions and a "use
+  this browser's" link, and a line that says the window in words ("…, overnight: 12 h a day"). The stored value is
+  still `"HH:MM"`.
 ### Fixed
 
 - `scripts/accept_all.py`: the snippet that names what widens a page held `\s` in a plain Python string, so every run

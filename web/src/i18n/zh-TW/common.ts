@@ -12,6 +12,8 @@ export default {
   "common.open": "開啟",
   "common.advanced": "進階",
   "common.help": "說明",
+  "common.timeHour": "{label}：時",
+  "common.timeMinute": "{label}：分",
   "common.trustHint":
     "這台伺服器的 HTTPS 憑證來自它自己的憑證授權單位：程式需要它的檔案 {file}，可從<link>信任這台伺服器</link>取得。下面的範例會用到它。",
   "common.role.admin": "管理員",

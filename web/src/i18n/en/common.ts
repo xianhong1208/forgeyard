@@ -11,6 +11,8 @@ export default {
   "common.open": "Open",
   "common.advanced": "Advanced",
   "common.help": "Help",
+  "common.timeHour": "{label}: hour",
+  "common.timeMinute": "{label}: minute",
   "common.trustHint":
     "This server's HTTPS certificate comes from its own certificate authority: programs need its file, {file}, from <link>Trust this server</link>. The examples use it.",
   "common.role.admin": "admin",

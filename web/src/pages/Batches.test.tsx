@@ -169,13 +169,52 @@ describe("the batches page", () => {
     expect(within(box).getByText(/^3 GiB in use now/)).toBeTruthy();
     expect(within(box).getByText("Batch lines may start at any time.")).toBeTruthy();
     fireEvent.change(within(box).getByLabelText("Keep batch files for (days)"), { target: { value: "14" } });
-    fireEvent.click(within(box).getByLabelText(/Start batch lines only between set hours/));
-    fireEvent.change(within(box).getByLabelText("From"), { target: { value: "22:00" } });
-    fireEvent.change(within(box).getByLabelText("Until"), { target: { value: "06:30" } });
+    fireEvent.click(within(box).getByRole("button", { name: "Set hours" }));
+    fireEvent.change(within(box).getByLabelText("From: hour"), { target: { value: "22" } });
+    fireEvent.change(within(box).getByLabelText("Until: hour"), { target: { value: "06" } });
+    fireEvent.change(within(box).getByLabelText("Until: minute"), { target: { value: "30" } });
     fireEvent.change(within(box).getByLabelText("Time zone"), { target: { value: "Asia/Taipei" } });
     await act(async () => fireEvent.click(within(box).getByRole("button", { name: "Save" })));
     await within(box).findByText("Batch settings saved.");
     expect(puts).toEqual([{ retention_days: 14, storage_gb: 20, max_window_days: 7, run_window: { start: "22:00", end: "06:30", tz: "Asia/Taipei" } }]);
+  });
+
+  it("FY-WEB-1188 the run window by click: 24-hour selects in 15-minute steps, presets, Any time, and the window in words", async () => {
+    const puts: unknown[] = [];
+    const saved = { ...SETTINGS, settings: { ...SETTINGS.settings, run_window: { start: "09:00", end: "17:10", tz: "UTC" } } };
+    server(OWNER, (url, init) => {
+      if (url.startsWith("/api/batches?")) return { status: 200, body: page([], { is_admin: true }) };
+      if (url === "/api/batches/settings" && init?.method === "PUT") {
+        puts.push(JSON.parse(String(init.body)));
+        return { status: 200, body: saved };
+      }
+      if (url === "/api/batches/settings") return { status: 200, body: saved };
+      return undefined;
+    });
+    mount("/batches");
+    const box = await screen.findByRole("region", { name: "Batch settings" });
+    expect(within(box).getByText("Batch lines start between 09:00 and 17:10 (UTC): 8.17 h a day.")).toBeTruthy();
+    const hours = within(box).getByLabelText("From: hour") as HTMLSelectElement;
+    expect([...hours.options].map((o) => o.value)).toEqual(Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0")));
+    const minutes = (label: string) => [...(within(box).getByLabelText(label) as HTMLSelectElement).options].map((o) => o.value);
+    expect(minutes("From: minute")).toEqual(["00", "15", "30", "45"]);
+    expect(minutes("Until: minute")).toEqual(["00", "10", "15", "30", "45"]);   // a stored minute off the steps stays
+    expect(within(box).queryByRole("textbox", { name: "From" })).toBeNull();     // nothing to type, no AM/PM
+    fireEvent.click(within(box).getByRole("button", { name: "Nights 20:00–08:00" }));
+    expect(within(box).getByRole("button", { name: "Nights 20:00–08:00" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(box).getByText(/^Batch lines start between 20:00 and 08:00 \(UTC\), overnight: 12 h a day\./)).toBeTruthy();
+    expect(within(box).getByText("Not saved yet.")).toBeTruthy();
+    fireEvent.change(within(box).getByLabelText("Until: minute"), { target: { value: "30" } });
+    expect(within(box).getByRole("button", { name: "Nights 20:00–08:00" }).getAttribute("aria-pressed")).toBe("false");
+    await act(async () => fireEvent.click(within(box).getByRole("button", { name: "Save" })));
+    fireEvent.click(within(box).getByRole("button", { name: "Any time" }));
+    expect(within(box).queryByLabelText("From: hour")).toBeNull();
+    expect(within(box).getByText(/^Batch lines may start at any time\./)).toBeTruthy();
+    await act(async () => fireEvent.click(within(box).getByRole("button", { name: "Save" })));
+    expect(puts).toEqual([
+      { retention_days: 7, storage_gb: 20, max_window_days: 7, run_window: { start: "20:00", end: "08:30", tz: "UTC" } },
+      { retention_days: 7, storage_gb: 20, max_window_days: 7, run_window: null },
+    ]);
   });
 
   it("FY-WEB-1189 a batch waiting for the run window says when it opens, on the window's clock and the viewer's, on the list and the detail", async () => {

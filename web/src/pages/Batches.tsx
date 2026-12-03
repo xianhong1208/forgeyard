@@ -6,6 +6,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 
 import { HelpLink, HelpLinks } from "../components/HelpLink";
+import { TimeOfDay } from "../components/TimeOfDay";
 import { Notice, PageHeader } from "../components/ui";
 import { useT, type Translator } from "../i18n/react";
 import { api, errorText } from "../lib/api";
@@ -344,6 +345,32 @@ function localZone(): string {
   }
 }
 
+// One click for the usual run windows (the "Any time" choice is no window).
+type PresetKey = "batches.settings.preset.nights" | "batches.settings.preset.smallHours" | "batches.settings.preset.offHours";
+const PRESETS: [PresetKey, string, string][] = [
+  ["batches.settings.preset.nights", "20:00", "08:00"],
+  ["batches.settings.preset.smallHours", "00:00", "06:00"],
+  ["batches.settings.preset.offHours", "18:00", "09:00"],
+];
+
+// Every time zone name the browser knows, for the time zone field's suggestions (none where it cannot list them).
+function zones(): string[] {
+  try {
+    return (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.("timeZone") ?? [];
+  } catch {
+    return [];
+  }
+}
+
+// The run window in words: when lines start, over midnight or not, and how many hours a day.
+function windowWords(t: Translator, win: BatchSettings["run_window"]): string {
+  if (!win) return t("batches.settings.anyTime");
+  const mins = (x: string) => Number(x.slice(0, 2)) * 60 + Number(x.slice(3));
+  const [a, b] = [mins(win.start), mins(win.end)];
+  const hours = t.num(((b - a + 1440) % 1440) / 60, { maximumFractionDigits: 2 });
+  return t(b < a ? "batches.settings.overnight" : "batches.settings.sameDay", { start: win.start, end: win.end, tz: win.tz, hours });
+}
+
 function Settings() {
   const t = useT();
   const { data, reload } = useApi<BatchSettingsResponse>("/batches/settings");
@@ -394,30 +421,40 @@ function Settings() {
           <input id="batch-window" type="number" min={1} max={30} value={s.max_window_days} onChange={number("max_window_days")} />
           <p className="field-hint">{t("batches.settings.windowHint")}</p>
         </div>
-        <label className="check">
-          <input type="checkbox" checked={win !== null} onChange={(e) => (e.target.checked ? setWin({}) : setDraft({ ...s, run_window: null }))} />
-          <span>{t("batches.settings.runWindow")}<span className="field-hint">{t("batches.settings.runWindowHint")}</span></span>
-        </label>
-        {win && (
-          <div className="batch-window">
-            <div className="field">
-              <label htmlFor="batch-from">{t("batches.settings.from")}</label>
-              <input id="batch-from" type="time" value={win.start} onChange={(e) => setWin({ start: e.target.value })} />
-            </div>
-            <div className="field">
-              <label htmlFor="batch-until">{t("batches.settings.until")}</label>
-              <input id="batch-until" type="time" value={win.end} onChange={(e) => setWin({ end: e.target.value })} />
-            </div>
-            <div className="field">
-              <label htmlFor="batch-tz">{t("batches.settings.tz")}</label>
-              <input id="batch-tz" value={win.tz} onChange={(e) => setWin({ tz: e.target.value })} autoComplete="off" spellCheck={false} />
-              <p className="field-hint">{t("batches.settings.tzHint")}</p>
-            </div>
+        <div className="field">
+          <span className="field-label" id="batch-run-label">{t("batches.settings.runWindow")}</span>
+          <div className="segmented" role="group" aria-labelledby="batch-run-label">
+            <button type="button" className={win ? "" : "on"} aria-pressed={!win} onClick={() => setDraft({ ...s, run_window: null })}>{t("batches.settings.anyTimeChoice")}</button>
+            <button type="button" className={win ? "on" : ""} aria-pressed={!!win} onClick={() => setWin({})}>{t("batches.settings.setHours")}</button>
           </div>
+          <p className="field-hint">{t("batches.settings.runWindowHint")}</p>
+        </div>
+        {win && (
+          <>
+            <div className="batch-presets" role="group" aria-label={t("batches.settings.presets")}>
+              <span className="muted small">{t("batches.settings.presets")}</span>
+              {PRESETS.map(([key, start, end]) => (
+                <button key={key} type="button" className="btn btn-small" aria-pressed={win.start === start && win.end === end}
+                  onClick={() => setWin({ start, end })}>
+                  {t(key, { start, end })}
+                </button>
+              ))}
+            </div>
+            <div className="batch-window">
+              <TimeOfDay id="batch-from" label={t("batches.settings.from")} value={win.start} onChange={(start) => setWin({ start })} />
+              <TimeOfDay id="batch-until" label={t("batches.settings.until")} value={win.end} onChange={(end) => setWin({ end })} />
+              <div className="field batch-tz">
+                <label htmlFor="batch-tz">{t("batches.settings.tz")}</label>
+                <input id="batch-tz" list="batch-tz-list" value={win.tz} onChange={(e) => setWin({ tz: e.target.value })} autoComplete="off" spellCheck={false} />
+                <datalist id="batch-tz-list">{zones().map((z) => <option key={z} value={z} />)}</datalist>
+                <p className="field-hint">{t("batches.settings.tzHint")}
+                  {win.tz !== localZone() && <> <button type="button" className="linkish" onClick={() => setWin({ tz: localZone() })}>{t("batches.settings.tzMine", { tz: localZone() })}</button></>}
+                </p>
+              </div>
+            </div>
+          </>
         )}
-        <p className="muted small">{data.settings.run_window
-          ? t("batches.settings.between", { start: data.settings.run_window.start, end: data.settings.run_window.end, tz: data.settings.run_window.tz })
-          : t("batches.settings.anyTime")}</p>
+        <p className="batch-window-says" aria-live="polite">{windowWords(t, win)}{changed && <span className="muted"> {t("batches.settings.notSaved")}</span>}</p>
         <div className="row-gap">
           <button type="submit" className="btn btn-primary btn-small" disabled={!changed || saving}>{t("batches.settings.save")}</button>
           {changed && <button type="button" className="btn btn-quiet btn-small" onClick={() => setDraft(null)}>{t("common.cancel")}</button>}
