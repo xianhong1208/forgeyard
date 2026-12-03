@@ -1085,6 +1085,7 @@ Errors have OpenAI's shape, so every OpenAI client library reads them:
 | 400 | `input_reference_required` | Videos (1.5.5): no `input_reference` for an image-to-video model | Send the start image |
 | 400 | `variant_not_supported` | Videos: `variant=thumbnail` or `spritesheet`; the engine makes the video only | Ask for `variant=video` |
 | 4xx/5xx | `engine_error` | Images and videos: the engine refused or failed the request; its status and message are passed on | Read the message; an out-of-memory error means a smaller size or fewer images |
+| 400 | `tools_not_supported` | A chat request with `tools` (and `tool_choice` not `"none"`) for a model whose every target is a deployment that cannot call tools: a vLLM model of a family with no tool-call parser (Gemma 3). The message names the model and its deployment. Nothing reaches the engine (1.6.7) | Send the request without `tools`, add a target that calls tools to the route, or give the deployment a parser in its extra engine arguments |
 | 400 | `structured_output_not_supported` | The request asks for structured output (`response_format` JSON, `structured_outputs`, `guided_*`, `grammar`, `json_schema`, a strict tool) and every provider that serves the model would drop or ignore it. The message names them and the parameter | Leave the parameter out, or use a target that takes it (an OpenAI-compatible server, a local deployment) |
 | 400 | `cloud_only_model` | Only a cloud provider serves the model, but the request has `X-Forgeyard-Local-Only` or the route is **Local only** | Drop the header, or use a local model |
 | 400 | `unsupported_purpose` | Files (1.6.6): a `purpose` other than `batch` | Upload Batch API input files with `purpose=batch` |
@@ -2334,6 +2335,26 @@ Left to itself it would choose 8,192 on an H100 or H200 and 16,384 from 160 GB, 
 card is chosen, could not know which: a sliding-window layer (Gemma, gpt-oss) keeps its window plus two such steps
 per request, so Gemma 4 12B at 16,384 x 1 was estimated at 5.25 GiB of KV cache where vLLM used 2.09. Now the two
 agree on every card. On an H100 or H200 a long prompt is read in more, smaller steps than vLLM would choose there.
+
+`vllm` starts a chat model with a tool-call parser, and a reasoning parser for the models that think, chosen by
+the model's family (1.6.7, #378). The family is read from the `model_type` in the model's `config.json` (for Llama
+also its 128,256-token vocabulary), so a model added from Hugging Face gets the same flags as the recommended one:
+
+| Family (`model_type`) | Flags `vllm` adds |
+|---|---|
+| Qwen3 (`qwen3`, `qwen3_moe`) | `--enable-auto-tool-choice --tool-call-parser hermes --reasoning-parser qwen3` |
+| Qwen3-VL (`qwen3_vl`, `qwen3_vl_moe`) | `--enable-auto-tool-choice --tool-call-parser hermes` |
+| gpt-oss (`gpt_oss`) | `--enable-auto-tool-choice --tool-call-parser openai` |
+| Gemma 4 (`gemma4`, `gemma4_unified`) | `--enable-auto-tool-choice --tool-call-parser gemma4 --reasoning-parser gemma4` |
+| Llama 3.x (`llama`, vocabulary 128,256) | `--enable-auto-tool-choice --tool-call-parser llama3_json` |
+| any other (Gemma 3, Mistral, Llama 2…) | none |
+
+A flag in the deployment's *Extra engine arguments* or the model's engine arguments replaces the one of the
+table it names (`--tool-call-parser qwen3_coder`, or `--reasoning-parser=deepseek_r1`); the others stay. These
+flags are applied when a replica starts: a running deployment gets them at its next start. With a reasoning
+parser vLLM returns the thinking in `reasoning` (`message.reasoning`, `delta.reasoning`), not in `content`;
+llama.cpp returns it in `reasoning_content`. A custom recipe uses the same mechanism with `if_family` in
+`optional_args` and `tools_arg` (the flag without which the gateway does not send it requests with `tools`).
 
 `llama-cpp` serves text to speech too, with a TTS GGUF and its projector, on every variant above.
 

@@ -1374,6 +1374,45 @@ def chat_once(sdk, model: str, max_tokens: int = 4, text: str = "Hi") -> tuple[o
     return raw_.parse(), target_of(raw_.headers)
 
 
+# Tool calling and reasoning (1.6.7, #378): one tool, a question that needs it, and what a right answer looks like.
+WEATHER_TOOL = {"type": "function", "function": {
+    "name": "get_weather", "description": "The current weather in a city.",
+    "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}
+WEATHER_ASK = [{"role": "user", "content": "What is the weather in Paris right now? Use the tool."}]
+
+
+def tool_call_check(calls) -> tuple[bool, str]:
+    """(a call of get_weather whose arguments are a JSON object naming a city, what was called): from a message's
+    `tool_calls` (dicts, as the JSON or the SDK's model_dump() gives them)."""
+    if not calls:
+        return False, "no tool_calls"
+    fn = (calls[0] or {}).get("function") or {}
+    try:
+        got = json.loads(fn.get("arguments") or "")
+    except ValueError:
+        return False, f"{fn.get('name')}: arguments are not JSON: {str(fn.get('arguments'))[:60]!r}"
+    ok = fn.get("name") == "get_weather" and isinstance(got, dict) and isinstance(got.get("city"), str) and got["city"]
+    return bool(ok), f"{fn.get('name')}({json.dumps(got, ensure_ascii=False)[:60]})"
+
+
+def streamed_tool_calls(deltas) -> list[dict]:
+    """The tool calls a stream's `delta.tool_calls` pieces add up to (by index: the first piece names the function,
+    the next ones carry pieces of its arguments), as non-streamed `tool_calls` would be."""
+    out: dict[int, dict] = {}
+    for d in deltas:
+        for piece in d or []:
+            c = out.setdefault(int(piece.get("index") or 0), {"function": {"name": "", "arguments": ""}})
+            fn = piece.get("function") or {}
+            c["function"]["name"] += fn.get("name") or ""
+            c["function"]["arguments"] += fn.get("arguments") or ""
+    return [out[i] for i in sorted(out)]
+
+
+def reasoning_of(message: dict) -> str:
+    """The thinking of a chat answer: vLLM's reasoning parser names it `reasoning`, llama.cpp `reasoning_content`."""
+    return str(message.get("reasoning") or message.get("reasoning_content") or "")
+
+
 def gw_status(fn) -> str:
     """'200' or '<status> <code>' of one SDK call."""
     import openai
@@ -1471,6 +1510,7 @@ def group_gateway(run: Run) -> None:
                   f"{chunks} chunks, usage {usage.prompt_tokens}+{usage.completion_tokens}" if usage else f"{chunks} chunks, no usage")
         comp = sdk.completions.create(model=model, prompt="The capital of France is", max_tokens=8)
         run.check(f"{model}: /v1/completions", bool(comp.choices and comp.choices[0].text), repr(comp.choices[0].text[:40]))
+        tool_checks(run, sdk, model)
     if "embed" in deps:
         e = sdk.embeddings.create(model=served["embed"], input=["Forgeyard runs models on your machines.", "GPUs."])
         run.check(f"{served['embed']}: embeddings", len(e.data) == 2 and len(e.data[0].embedding) > 8,
@@ -1593,6 +1633,53 @@ def group_gateway(run: Run) -> None:
               ", ".join(f"{v['name']} {v['requests']}" for v in src.values()))
 
     stopped_leaves_list(run, sdk)
+
+
+def tool_checks(run: Run, sdk, model: str) -> None:
+    """1.6.7 (#378): `tools` gives `tool_calls` with JSON arguments, streamed as tool-call deltas; a Qwen3 model's thinking
+    comes in `reasoning` (vLLM) or `reasoning_content` (llama.cpp), and its answer still in `content`. An error answer
+    fails that check only (a vLLM replica started without a tool-call parser answers 400), not the group."""
+    import openai
+
+    def attempt(name: str, fn) -> None:
+        try:
+            fn()
+        except openai.APIStatusError as e:
+            run.check(name, False, f"{e.status_code}: {str(e.message)[:120]}")
+
+    def plain() -> None:
+        t0 = time.time()
+        out = sdk.chat.completions.create(model=model, max_tokens=256, extra_body=NO_THINK, messages=WEATHER_ASK,
+                                          tools=[WEATHER_TOOL])
+        ok, said = tool_call_check(out.choices[0].message.model_dump().get("tool_calls"))
+        run.check(f"{model}: tools give tool_calls with JSON arguments",
+                  ok and out.choices[0].finish_reason == "tool_calls",
+                  f"{time.time() - t0:.1f} s, finish {out.choices[0].finish_reason}: {said}")
+
+    def streamed() -> None:
+        deltas = []
+        for ch in sdk.chat.completions.create(model=model, max_tokens=256, extra_body=NO_THINK, messages=WEATHER_ASK,
+                                              tools=[WEATHER_TOOL], stream=True):
+            if ch.choices and ch.choices[0].delta.tool_calls:
+                deltas.append([c.model_dump() for c in ch.choices[0].delta.tool_calls])
+        ok, said = tool_call_check(streamed_tool_calls(deltas))
+        run.check(f"{model}: a streamed tool call comes as tool-call deltas", ok and len(deltas) >= 2,
+                  f"{len(deltas)} deltas: {said}")
+
+    def thinking() -> None:
+        t0 = time.time()
+        out = sdk.chat.completions.create(model=model, max_tokens=1024, messages=[
+            {"role": "user", "content": "What is 17 * 23? Answer with the number."}])
+        msg = out.choices[0].message.model_dump()
+        thought, text = reasoning_of({**msg, **(out.choices[0].message.model_extra or {})}), msg.get("content") or ""
+        # The answer itself is not required: a small model may think past max_tokens (llama.cpp's 1.7B GGUF did).
+        run.check(f"{model}: Qwen3's thinking comes apart from the answer", bool(thought.strip())
+                  and "<think>" not in text and "</think>" not in text,
+                  f"{time.time() - t0:.1f} s, {len(thought)} characters of thinking, answer {text.strip()[-40:]!r}")
+
+    attempt(f"{model}: tools give tool_calls with JSON arguments", plain)
+    attempt(f"{model}: a streamed tool call comes as tool-call deltas", streamed)
+    attempt(f"{model}: Qwen3's thinking comes apart from the answer", thinking)
 
 
 def guard_checks(run: Run, api_key: str) -> None:

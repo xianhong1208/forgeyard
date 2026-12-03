@@ -773,6 +773,46 @@ optional_args:
 media: {inputs: [image, audio, video], files: false}
 ```
 
+## Use tool calling and reasoning
+
+Agent tools (Open WebUI, Continue, Cline, n8n, LangChain…) send chat requests with `tools`. Since 1.6.7 the
+recommended chat models answer them on both engines:
+
+- **vLLM** starts Qwen3, Qwen3-VL, gpt-oss, Gemma 4 and Llama 3.x with a tool-call parser for their family, and
+  Qwen3 and Gemma 4 with a reasoning parser ([the table](reference.md#built-in-recipes)). A model you add from
+  Hugging Face gets the same flags when its `config.json` names one of these families.
+- **llama.cpp** reads tools and thinking with the model's own chat template; nothing to set.
+
+```python
+tools = [{"type": "function", "function": {
+    "name": "get_weather", "description": "The current weather in a city.",
+    "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]
+out = client.chat.completions.create(model="qwen3-4b", tools=tools, messages=[
+    {"role": "user", "content": "What is the weather in Paris right now?"}])
+call = out.choices[0].message.tool_calls[0]
+print(call.function.name, call.function.arguments)    # get_weather {"city": "Paris"}
+```
+
+Streamed, the call comes as `delta.tool_calls` pieces: the first names the function, the next ones carry its
+arguments.
+
+**Thinking** (Qwen3; Gemma 4 when asked with `reasoning_effort` or `chat_template_kwargs: {"enable_thinking":
+true}`) comes apart from the answer: in `reasoning` on vLLM and `reasoning_content` on llama.cpp. `content` holds
+only the answer. To leave Qwen3's thinking out, send `chat_template_kwargs: {"enable_thinking": false}`. The
+Playground shows the thinking from either field.
+
+**A model that cannot call tools.** vLLM has no parser for Gemma 3 (and others not in the table). A request with
+`tools` to such a model gets 400 `tools_not_supported` from the gateway, naming the model; if the route has
+another target that calls tools, the request goes there instead. A request without `tools` is served as before.
+
+**Another parser.** Put the flags in the deployment's **Extra engine arguments** (for example
+`--tool-call-parser` and `qwen3_coder` for Qwen3-Coder): a flag there replaces the one Forgeyard would add, and
+the others stay. Apply it with a restart.
+
+**After upgrading to 1.6.7,** a vLLM deployment of these families gets the flags at its next start. Until then
+it still answers 400 to `tools` and keeps Qwen3's thinking inside `content` between `<think>` tags. After the
+restart the thinking is in `reasoning`: a client that read it from `content` needs to read `reasoning`.
+
 ## Turn text into speech
 
 1. **Add a speech model.** On **Models → Add a model → Recommended**, the **Text to speech** group

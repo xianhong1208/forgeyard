@@ -1092,10 +1092,12 @@ def _flag(token: str) -> Optional[str]:
 
 
 def managed_flags(recipe) -> set[str]:
-    """The flags a recipe sets itself (and --api-key, which carries the replica's key)."""
+    """The flags a recipe sets itself (and --api-key, which carries the replica's key). Not a model family's
+    (1.6.7, `if_family`: vLLM's tool-call and reasoning parsers), which a deployment's own arguments replace."""
     tokens = list(recipe.args)
     for o in recipe.optional_args:
-        tokens += o.args
+        if not o.if_family:
+            tokens += o.args
     for v in recipe.variants:
         tokens += v.args or []
     return {f for f in (_flag(t) for t in tokens) if f} | {"--api-key"}

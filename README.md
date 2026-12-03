@@ -48,6 +48,11 @@ them where they fit, and every program calls them at `/v1` with an API key.
   engine), and a starting replica is checked every second, so it serves as soon as it is ready.
   With automatic replicas (1.5.0) a deployment adds a replica when the gateway sees it busy, where
   one fits, and drains one after quiet minutes.
+- **Tool calling and reasoning (1.6.7).** Chat requests with `tools` get `tool_calls` from the recommended chat
+  models on vLLM and llama.cpp: vLLM starts each model with the tool-call parser of its family (Qwen3, Qwen3-VL,
+  gpt-oss, Gemma 4, Llama 3.x), chosen from its `config.json`, and the thinking of Qwen3 and Gemma 4 comes in
+  `reasoning`, apart from the answer. A model that cannot call tools gets a clear 400 `tools_not_supported`
+  ([how](docs/guide/how-to.md#use-tool-calling-and-reasoning)).
 - **Batches on spare slots (1.6.6).** OpenAI's Batch API (`/v1/files`, `/v1/batches`) works with the official SDKs:
   a batch's lines run on local deployments only, on the slots live requests leave free, and back off while live
   requests wait. An admin can let batches start only at night (a run window on its own time zone) and cap them per

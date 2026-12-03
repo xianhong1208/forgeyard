@@ -114,6 +114,34 @@ def fit_route(route: Route, parsed: "Parsed", size: int) -> Route:
                                                  f"{most // 1024**2} MiB.")
 
 
+# ------------------------------------------------------------------ tools (1.6.7, #378)
+def wants_tools(parsed: "Parsed", endpoint: str) -> bool:
+    """A chat request that may call tools: `tools` given, and `tool_choice` not "none" (vLLM takes that one anyway)."""
+    obj = parsed.obj
+    return endpoint == "chat/completions" and isinstance(obj, dict) and bool(obj.get("tools")) \
+        and obj.get("tool_choice") != "none"
+
+
+def fit_tools(route: Route, parsed: "Parsed", endpoint: str) -> Route:
+    """A chat request with `tools`: the route without the deployments that refuse it (a vLLM model with no tool-call
+    parser, `LocalGroup.tools`), so it goes to a target that can; 400 tools_not_supported, naming the model, when none
+    can (instead of the engine's message about its flags). Providers keep it."""
+    if not route.tiers or not wants_tools(parsed, endpoint):
+        return route
+    tiers = []
+    for tier in route.tiers:
+        locals_ = [g for g in tier.locals if g.tools]
+        if locals_ or tier.clouds:
+            tiers.append(Tier(tier.index, locals_, list(tier.clouds)))
+    if tiers:
+        return replace(route, tiers=tiers)
+    names = ", ".join(sorted({g.name for tier in route.tiers for g in tier.locals}))
+    raise GatewayError(400, "tools_not_supported", f"{route.served_name!r} cannot call tools: its deployment ({names}) "
+                                                   "runs a model for which Forgeyard starts the engine without a "
+                                                   "tool-call parser. Send the request without `tools`, or use a model "
+                                                   "that calls tools.", param="tools")
+
+
 def fit_speech(route: Route, parsed: "Parsed") -> Route:
     """Text to speech (1.3): check the body (voice cloning refused) and keep the deployments that can
     take it (input length, format, streaming, script). Raises the most telling error when none can."""
