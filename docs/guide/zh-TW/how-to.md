@@ -535,6 +535,42 @@ print(call.function.name, call.function.arguments)    # get_weather {"city": "Pa
 
 **升級到 1.6.7 之後，** 這些系列的 vLLM 部署要到下次啟動才會有這些旗標。在那之前，帶 `tools` 的請求仍然會得到 400，Qwen3 的思考內容也仍然以 `<think>` 標記夾在 `content` 裡。重新啟動後思考內容改放在 `reasoning`：原本從 `content` 讀思考內容的程式要改讀 `reasoning`。
 
+## 使用 Anthropic Messages API
+
+從 1.6.7 起，閘道也為聊天模型提供 Anthropic 的 Messages API：`POST /v1/messages` 和 `POST /v1/messages/count_tokens`。vLLM 和 llama.cpp 自己就能回答；閘道用和聊天請求一樣的規則把請求送到部署的副本（金鑰的限制、路由的層級、喚醒休眠的模型）。使用 Anthropic Python SDK（`pip install anthropic`）時，伺服器位址不要加 `/v1`（SDK 會自己加上 `/v1/messages`），金鑰用 Forgeyard 的 API 金鑰，SDK 會以 `x-api-key` 送出：
+
+```python
+import ssl
+
+import anthropic
+import httpx
+
+ca = ssl.create_default_context(cafile="forgeyard-ca.pem")
+client = anthropic.Anthropic(base_url="https://192.168.1.20:7860", api_key="fyk_…",
+                             http_client=httpx.Client(verify=ca))
+
+msg = client.messages.create(model="qwen3-4b", max_tokens=512, system="Answer in one sentence.",
+                             messages=[{"role": "user", "content": "Why is the sky blue?"}])
+print(msg.content[-1].text, msg.usage.input_tokens, msg.usage.output_tokens)
+
+with client.messages.stream(model="qwen3-4b", max_tokens=512,
+                            messages=[{"role": "user", "content": "Count to five."}]) as stream:
+    for text in stream.text_stream:
+        print(text, end="", flush=True)
+
+print(client.messages.count_tokens(model="qwen3-4b", messages=[{"role": "user", "content": "Hi"}]).input_tokens)
+```
+
+Qwen3 的思考內容會放在 `text` 區塊前面的 `thinking` 區塊，所以答案是最後一個區塊。工具的用法和 `/v1/chat/completions` 一樣（見[使用工具呼叫與推理](#use-tool-calling-and-reasoning)）：傳入 `tools=[{"name": …, "input_schema": {…}}]`，再讀 `tool_use` 區塊。圖片用 `image` 區塊送，來源可以是 `base64` 或 `url`；網址由閘道自己下載。
+
+和 Anthropic 官方 API 不同的地方：
+
+- 1.6.7 **只送本機部署**：只有雲端供應商提供的模型會回 400 `endpoint_local_only`，有供應商層級的路由也不會溢出到供應商。這些模型請改用 `/v1/chat/completions`。
+- **錯誤** 採用 Anthropic 的格式，`error.type` 旁邊另有 Forgeyard 自己的 `error.code`（例如 `model_not_found`、`tools_not_supported`）。
+- **不提供：** Message Batches、在 `/v1/batches` 使用這兩個端點，以及試用區。引擎沒有實作的功能（提示快取、vLLM 上的 `document` 區塊）以引擎的回應為準。
+
+Claude Code 會在之後的版本有自己的說明頁；端點的細節見參考資料（[Anthropic 的 Messages API](reference.md#anthropics-messages-api)）。
+
 ## 把文字轉成語音
 
 1. **加入語音模型。** 在 **模型 → 加入模型 → 推薦** 的 **文字轉語音** 群組裡有：

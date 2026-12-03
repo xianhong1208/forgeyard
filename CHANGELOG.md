@@ -33,6 +33,19 @@ deployment restarts it answers as before. Agents need no update: the server rend
   `tool_calls` with JSON arguments, a streamed call comes as tool-call deltas, and the thinking comes apart from
   the answer.
 - A how-to, "Use tool calling and reasoning", and the table of flags per family in the reference (en and zh-TW).
+- **Anthropic's Messages API to local replicas** (#378, D4, plan item 3). `POST /v1/messages` and
+  `POST /v1/messages/count_tokens` take Anthropic's request for a chat model and pass it to a local replica, which
+  answers it itself (vLLM 0.32 and llama.cpp 1.0.0 serve both paths); before, both answered 404 `unknown_endpoint`.
+  The key may come as `x-api-key` (what Anthropic's SDKs send), on these two paths only. A message goes through the
+  same steps as a chat request: the key's model list, limits and cloud setting, the line, waking, balancing, spilling
+  between local tiers (the estimate counts `system` and `max_tokens`), `tools_not_supported`, and the media rules for
+  `image` blocks (a `url` source is fetched by the gateway). Errors have Anthropic's shape with Forgeyard's `code` in
+  `error`, also an engine's error and a stream that breaks off (`event: error`). A stream's tokens come from
+  `message_start` and `message_delta`. `count_tokens` is logged with 0 tokens. Providers are skipped: a model only
+  providers serve answers 400 `endpoint_local_only` (Anthropic providers come in a later PR). Not in batches, not in
+  the Playground; `/v1/messages/batches` is 404. A how-to "Use the Anthropic Messages API" and a reference section (en
+  and zh-TW). `scripts/accept_all.py`'s gateway group checks messages plain, streamed, with a tool, `count_tokens` and
+  `x-api-key` with the Anthropic Python SDK, which the acceptance scripts now install.
 - **Batches: a batch waiting for the run window says so.** On the **Batches** list and a batch's page, a batch that is
   `validating` or `in_progress` while the admin's run window is closed shows "Waiting for the run window: it opens at
   20:00 (Asia/Taipei)", plus the time on the viewer's clock when that differs. Before, it sat at 0 lines done with no

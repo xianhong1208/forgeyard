@@ -813,6 +813,53 @@ the others stay. Apply it with a restart.
 it still answers 400 to `tools` and keeps Qwen3's thinking inside `content` between `<think>` tags. After the
 restart the thinking is in `reasoning`: a client that read it from `content` needs to read `reasoning`.
 
+## Use the Anthropic Messages API
+
+Since 1.6.7 the gateway also serves Anthropic's Messages API for chat models: `POST /v1/messages` and
+`POST /v1/messages/count_tokens`. vLLM and llama.cpp answer it themselves; the gateway sends the request to a
+deployment's replica with the same rules as a chat request (the key's limits, the route's tiers, waking a sleeping
+model). With the Anthropic Python SDK (`pip install anthropic`), give the server's address without `/v1` (the SDK
+adds `/v1/messages`) and a Forgeyard API key, which the SDK sends as `x-api-key`:
+
+```python
+import ssl
+
+import anthropic
+import httpx
+
+ca = ssl.create_default_context(cafile="forgeyard-ca.pem")
+client = anthropic.Anthropic(base_url="https://192.168.1.20:7860", api_key="fyk_…",
+                             http_client=httpx.Client(verify=ca))
+
+msg = client.messages.create(model="qwen3-4b", max_tokens=512, system="Answer in one sentence.",
+                             messages=[{"role": "user", "content": "Why is the sky blue?"}])
+print(msg.content[-1].text, msg.usage.input_tokens, msg.usage.output_tokens)
+
+with client.messages.stream(model="qwen3-4b", max_tokens=512,
+                            messages=[{"role": "user", "content": "Count to five."}]) as stream:
+    for text in stream.text_stream:
+        print(text, end="", flush=True)
+
+print(client.messages.count_tokens(model="qwen3-4b", messages=[{"role": "user", "content": "Hi"}]).input_tokens)
+```
+
+Qwen3's thinking comes as a `thinking` block before the `text` block, so the answer is the last block. Tools work
+as at `/v1/chat/completions` (see [Use tool calling and reasoning](#use-tool-calling-and-reasoning)): give
+`tools=[{"name": …, "input_schema": {…}}]` and read the `tool_use` block. Images go as `image` blocks with a
+`base64` or `url` source; the gateway fetches a URL itself.
+
+What is different from Anthropic's own API:
+
+- **Local deployments only** in 1.6.7: a model that only cloud providers serve answers 400 `endpoint_local_only`,
+  and a route with a provider tier does not spill to it. Use `/v1/chat/completions` for those.
+- **Errors** have Anthropic's shape, with Forgeyard's own `error.code` (for example `model_not_found`,
+  `tools_not_supported`) next to `error.type`.
+- **Not offered:** Message Batches, these endpoints in `/v1/batches`, and the Playground. What the engine does not
+  implement (prompt caching, `document` blocks on vLLM) is the engine's answer.
+
+Claude Code gets its own page in a later version; the details of the endpoints are in the reference
+([Anthropic's Messages API](reference.md#anthropics-messages-api)).
+
 ## Turn text into speech
 
 1. **Add a speech model.** On **Models → Add a model → Recommended**, the **Text to speech** group

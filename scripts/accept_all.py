@@ -150,7 +150,8 @@ to what it was. Nothing it did not create is changed, except that one budget for
 rows and audit events of the run stay, like those of any request. Objects left by an earlier run
 that was killed are listed at the start, never touched.
 
-The official SDK (and, with --install-playwright, Playwright): when they cannot be imported, the
+The official SDK (OpenAI's; for the gateway group also Anthropic's, 1.6.7, #378; with --install-playwright,
+Playwright): when they cannot be imported, the
 script makes its own virtual environment (--venv; with uv when it is installed, else python -m venv
 and pip), installs them there and runs itself again with it. Nothing else is installed anywhere.
 
@@ -210,6 +211,7 @@ PLACE_TIMEOUT = 300
 GPU_GROUPS = ("teams", "batch", "tts", "img", "video", "vision", "transformers", "scale")
 FREE_WAIT = 120
 SDK_SPEC = "openai>=2,<4"
+ANTHROPIC_SPEC = "anthropic>=0.40,<1"     # 1.6.7 (#378): /v1/messages the way Anthropic's SDK calls it
 PLAYWRIGHT_SPEC = "playwright>=1.48,<2"
 REEXEC = "FORGEYARD_ACCEPT_ALL_REEXEC"
 NO_THINK = {"chat_template_kwargs": {"enable_thinking": False}}
@@ -1511,6 +1513,9 @@ def group_gateway(run: Run) -> None:
         comp = sdk.completions.create(model=model, prompt="The capital of France is", max_tokens=8)
         run.check(f"{model}: /v1/completions", bool(comp.choices and comp.choices[0].text), repr(comp.choices[0].text[:40]))
         tool_checks(run, sdk, model)
+        messages_checks(run, k_all["key"], model)
+    if chats:
+        messages_key_checks(run, k_all["key"], served[chats[0]])
     if "embed" in deps:
         e = sdk.embeddings.create(model=served["embed"], input=["Forgeyard runs models on your machines.", "GPUs."])
         run.check(f"{served['embed']}: embeddings", len(e.data) == 2 and len(e.data[0].embedding) > 8,
@@ -1680,6 +1685,117 @@ def tool_checks(run: Run, sdk, model: str) -> None:
     attempt(f"{model}: tools give tool_calls with JSON arguments", plain)
     attempt(f"{model}: a streamed tool call comes as tool-call deltas", streamed)
     attempt(f"{model}: Qwen3's thinking comes apart from the answer", thinking)
+
+
+def anthropic_sdk(run: Run, **auth):
+    """Anthropic's Python SDK on the gateway: the server's address without /v1 (the SDK adds /v1/messages); `api_key`
+    goes as x-api-key, `auth_token` as Authorization: Bearer."""
+    import anthropic
+
+    http = anthropic.DefaultHttpxClient(verify=run.tls, timeout=300) if run.tls else None
+    return anthropic.Anthropic(base_url=run.args.server, max_retries=0, timeout=300, http_client=http, **auth)
+
+
+WEATHER_TOOL_ANTHROPIC = {"name": "get_weather", "description": "The current weather in a city.",
+                          "input_schema": WEATHER_TOOL["function"]["parameters"]}
+NO_THINKING = {"type": "disabled"}   # vLLM maps it to reasoning_effort none; llama.cpp 1.0.0 ignores it
+
+
+def messages_checks(run: Run, key: str, model: str) -> None:
+    """1.6.7 (#378): Anthropic's Messages API with its Python SDK (the key as x-api-key): a plain answer, a stream with
+    its events and usage, a tool call as a tool_use block, count_tokens. An error answer fails that check only."""
+    import anthropic
+
+    client = anthropic_sdk(run, api_key=key)
+    ask = [{"role": "user", "content": "Name three primary colours."}]
+
+    def attempt(name: str, fn) -> None:
+        try:
+            fn()
+        except anthropic.APIStatusError as e:
+            run.check(name, False, f"{e.status_code}: {str(e.message)[:120]}")
+
+    def plain() -> None:
+        t0 = time.time()
+        raw_ = client.messages.with_raw_response.create(model=model, max_tokens=1024, thinking=NO_THINKING,
+                                                        system="Answer in one line.", messages=ask)
+        msg = raw_.parse()
+        text = "".join(b.text for b in msg.content if b.type == "text").strip()
+        run.check(f"{model}: /v1/messages with Anthropic's SDK (x-api-key)", msg.type == "message" and bool(text)
+                  and msg.usage.input_tokens > 0 and msg.usage.output_tokens > 0 and target_of(raw_.headers).startswith("local:"),
+                  f"{time.time() - t0:.1f} s, {msg.usage.input_tokens}+{msg.usage.output_tokens} tokens, "
+                  f"{[b.type for b in msg.content]}, {target_of(raw_.headers)}: {text[:50]!r}")
+
+    def streamed() -> None:
+        kinds = []
+        with client.messages.stream(model=model, max_tokens=1024, thinking=NO_THINKING,
+                                    messages=[{"role": "user", "content": "Count from 1 to 10."}]) as stream:
+            for event in stream:
+                kinds.append(event.type)
+            final = stream.get_final_message()
+        need = ("message_start", "content_block_start", "content_block_delta", "content_block_stop", "message_delta",
+                "message_stop")
+        run.check(f"{model}: a streamed message has Anthropic's events and its usage", all(k in kinds for k in need)
+                  and final.usage.output_tokens > 0 and final.usage.input_tokens > 0,
+                  f"{len(kinds)} events, {final.usage.input_tokens}+{final.usage.output_tokens} tokens, "
+                  f"stop {final.stop_reason}")
+
+    def tool() -> None:
+        t0 = time.time()
+        msg = client.messages.create(model=model, max_tokens=1024, thinking=NO_THINKING, tools=[WEATHER_TOOL_ANTHROPIC],
+                                     messages=WEATHER_ASK)
+        uses = [b for b in msg.content if b.type == "tool_use"]
+        got = uses[0].input if uses else None
+        run.check(f"{model}: a tool call through /v1/messages comes as a tool_use block", bool(uses)
+                  and uses[0].name == "get_weather" and isinstance(got, dict) and isinstance(got.get("city"), str)
+                  and msg.stop_reason == "tool_use",
+                  f"{time.time() - t0:.1f} s, stop {msg.stop_reason}: {[b.type for b in msg.content]} "
+                  f"{json.dumps(got, ensure_ascii=False)[:60] if got is not None else ''}")
+
+    def counted() -> None:
+        n = client.messages.count_tokens(model=model, messages=ask, system="Answer in one line.")
+        run.check(f"{model}: /v1/messages/count_tokens", n.input_tokens > 0, f"{n.input_tokens} input tokens")
+
+    attempt(f"{model}: /v1/messages with Anthropic's SDK (x-api-key)", plain)
+    attempt(f"{model}: a streamed message has Anthropic's events and its usage", streamed)
+    attempt(f"{model}: a tool call through /v1/messages comes as a tool_use block", tool)
+    attempt(f"{model}: /v1/messages/count_tokens", counted)
+
+
+def messages_key_checks(run: Run, key: str, model: str) -> None:
+    """1.6.7 (#378): the key as Authorization: Bearer on /v1/messages too; x-api-key is taken on /v1/messages only;
+    a wrong key and an unknown model answer in Anthropic's shape, with Forgeyard's code."""
+    import anthropic
+
+    try:
+        msg = anthropic_sdk(run, auth_token=key).messages.create(
+            model=model, max_tokens=16, thinking=NO_THINKING, messages=[{"role": "user", "content": "Hi"}])
+        run.check("/v1/messages takes the key as Authorization: Bearer too", msg.type == "message", msg.stop_reason)
+    except anthropic.APIStatusError as e:
+        run.check("/v1/messages takes the key as Authorization: Bearer too", False, f"{e.status_code}: {e.message}")
+    r = raw(run.args.server + "/v1/chat/completions", "POST",
+            json.dumps({"model": model, "max_tokens": 2, "messages": [{"role": "user", "content": "x"}]}).encode(),
+            {"x-api-key": key, "Content-Type": "application/json"}, run.tls, 60)
+    run.check("x-api-key does not open /v1/chat/completions (401 missing_api_key)",
+              r.status == 401 and "missing_api_key" in r.text, f"{r.status} {r.text[:80]}")
+
+    def shape(e) -> str:
+        body = e.body if isinstance(e.body, dict) else {}
+        err = body.get("error") if isinstance(body.get("error"), dict) else {}
+        return f"{e.status_code} {body.get('type')}/{err.get('type')}/{err.get('code')}"
+
+    for name, call, want in (
+            ("a wrong x-api-key: 401 in Anthropic's shape", lambda: anthropic_sdk(run, api_key="fyk_" + "x" * 43)
+             .messages.create(model=model, max_tokens=4, messages=[{"role": "user", "content": "x"}]),
+             "401 error/authentication_error/invalid_api_key"),
+            ("an unknown model on /v1/messages: 404 in Anthropic's shape", lambda: anthropic_sdk(run, api_key=key)
+             .messages.create(model=run.name("nope"), max_tokens=4, messages=[{"role": "user", "content": "x"}]),
+             "404 error/not_found_error/model_not_found")):
+        try:
+            call()
+            run.check(name, False, "200")
+        except anthropic.APIStatusError as e:
+            run.check(name, shape(e) == want, shape(e))
 
 
 def guard_checks(run: Run, api_key: str) -> None:
@@ -3447,6 +3563,8 @@ def ensure_deps(args) -> None:
     want = {}
     if planned(args, "gateway") or planned(args, "cloud") or planned(args, "batch"):
         want["openai"] = SDK_SPEC
+    if planned(args, "gateway"):
+        want["anthropic"] = ANTHROPIC_SPEC
     if args.install_playwright and (planned(args, "console") or planned(args, "teams") or planned(args, "batch")):
         want["playwright"] = PLAYWRIGHT_SPEC
     missing = [m for m in want if importlib.util.find_spec(m) is None]

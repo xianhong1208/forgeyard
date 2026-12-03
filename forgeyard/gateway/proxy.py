@@ -86,6 +86,9 @@ cloud provider.
    of texts) for a text classification model; the body is checked and rebuilt with the fields Forgeyard knows,
    sent to the engine's /classify (vLLM serves it without /v1), and the answer passed back, counted in prompt
    tokens. Local only.
+16. Anthropic's Messages API (1.6.7, #378, forgeyard/gateway/messages.py): /v1/messages and /v1/messages/count_tokens
+   for chat models, through the same steps as a chat request, to local deployments only; its own key header
+   (`x-api-key`), error shape, image blocks, stream usage and error event.
 
 The parts (1.4.5, #173): forgeyard/gateway/route.py (a route and its targets, steps 1 and 4), body.py (the
 request body), fit.py (the targets that can take it), upstream.py (the client to the replicas, what may be
@@ -429,6 +432,11 @@ async def forward(request: Request, *, caller: KeyCaller, route: Route, endpoint
             if route.has_cloud and (local_only or route.local_only):
                 raise GatewayError(400, "cloud_only_model", f"{route.served_name!r} is served only by cloud providers, "
                                                             "and this request may not leave your network.")
+            if endpoint not in CLOUD_ENDPOINTS and any(t.clouds for t in route.tiers):
+                # 1.6.7 (#378): /v1/messages reaches local deployments only (providers come in a later version).
+                raise GatewayError(400, "endpoint_local_only", f"{route.served_name!r} is served here only by providers, "
+                                                               f"and /v1/{endpoint} reaches local deployments only. Use "
+                                                               "/v1/chat/completions for this model.")
             raise GatewayError(503, "no_target", f"{route.served_name!r} has no target that can take this request "
                                                  "(every target is disabled, or none serves this endpoint).")
         clouds = [c for t in tiers for c in t.clouds if c.external]
