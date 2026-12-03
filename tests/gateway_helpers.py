@@ -50,6 +50,9 @@ class FakeEngine:
         # /v1/messages (1.6.7, #378): answer in vLLM 0.32's shapes ("vllm": message_delta repeats the input tokens) or
         # llama.cpp 1.0.0's ("llama": input tokens only in message_start, cache reads apart), from their source.
         self.anthropic = "vllm"
+        # Set: /v1/messages answers these bytes as they are, a stream (`stream: true`) the first, a plain answer the
+        # second (the shapes an engine was captured sending, tests/data/messages_usage).
+        self.messages_replay: Optional[tuple[bytes, bytes]] = None
         self.seen: list[dict] = []
         self.refused = 0
         self.disconnects = 0
@@ -112,6 +115,8 @@ class FakeEngine:
                                                          "message": {"role": "assistant",
                                                                      "content": f"hello from {engine.name}"}}],
                                             "usage": engine.usage})
+                if self.path == "/v1/messages" and engine.messages_replay is not None:
+                    return self._json(200, json.loads(engine.messages_replay[1]))
                 if self.path == "/v1/messages":
                     return self._json(200, {"id": "msg-1", "type": "message", "role": "assistant",
                                             "content": engine.blocks(body), "model": body.get("model"),
@@ -188,6 +193,12 @@ class FakeEngine:
                 block when the request has tools), message_delta with the usage, message_stop."""
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
+                if engine.messages_replay is not None:
+                    self.end_headers()
+                    self.wfile.write(engine.messages_replay[0])
+                    self.wfile.flush()
+                    self.close_connection = True
+                    return
                 if engine.cut_after is not None:
                     self.send_header("Content-Length", "1000000")
                 self.end_headers()

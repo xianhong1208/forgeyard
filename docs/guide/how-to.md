@@ -825,11 +825,10 @@ adds `/v1/messages`) and a Forgeyard API key, which the SDK sends as `x-api-key`
 import ssl
 
 import anthropic
-import httpx
 
 ca = ssl.create_default_context(cafile="forgeyard-ca.pem")
 client = anthropic.Anthropic(base_url="https://192.168.1.20:7860", api_key="fyk_…",
-                             http_client=httpx.Client(verify=ca))
+                             http_client=anthropic.DefaultHttpxClient(verify=ca))
 
 msg = client.messages.create(model="qwen3-4b", max_tokens=512, system="Answer in one sentence.",
                              messages=[{"role": "user", "content": "Why is the sky blue?"}])
@@ -847,6 +846,11 @@ Qwen3's thinking comes as a `thinking` block before the `text` block, so the ans
 as at `/v1/chat/completions` (see [Use tool calling and reasoning](#use-tool-calling-and-reasoning)): give
 `tools=[{"name": …, "input_schema": {…}}]` and read the `tool_use` block. Images go as `image` blocks with a
 `base64` or `url` source; the gateway fetches a URL itself.
+
+`usage.input_tokens` is Anthropic's count of the prompt tokens that were not read from the prompt cache. When the
+engine reuses a prompt it saw before (llama.cpp and vLLM both do), it can be as small as 1: the rest is in
+`usage.cache_read_input_tokens` (and, on vLLM, `cache_creation_input_tokens` for tokens it just cached). The whole
+prompt is the sum of the three, and that is what **Usage** and the request log count as prompt tokens.
 
 What is different from Anthropic's own API:
 

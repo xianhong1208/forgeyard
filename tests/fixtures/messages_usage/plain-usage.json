@@ -1,0 +1,7 @@
+{
+ "_about": "The usage of plain /v1/messages answers captured through the gateway (2026-12-03), the same 'Count from 1 to 10.' prompt sent twice: cold, then with 16 tokens in the engine's prompt cache. The streams (*-stream.sse) are the second and third sends, trimmed to their first and last events.",
+ "llamacpp": [{"cache_read_input_tokens": 0, "input_tokens": 17, "output_tokens": 200},
+              {"cache_read_input_tokens": 16, "input_tokens": 1, "output_tokens": 200}],
+ "vllm": [{"input_tokens": 5, "output_tokens": 40, "cache_creation_input_tokens": 16, "cache_read_input_tokens": 0},
+          {"input_tokens": 5, "output_tokens": 41, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 16}]
+}

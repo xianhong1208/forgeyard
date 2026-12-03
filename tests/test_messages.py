@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import json
+from pathlib import Path
 
 import pytest
 
@@ -424,3 +425,44 @@ def test_fy_msg_016_ready_replicas_only_and_balanced(gw):  # noqa: F811
     for _ in range(3):
         assert msg(c).headers["x-forgeyard-replica"] == "chat#0"
     assert len(gw.e2.posts()) == n
+
+
+# ------------------------------------------------------------------ usage as the engines report it (captured)
+CAPTURED = Path(__file__).parent / "fixtures" / "messages_usage"
+
+
+@pytest.mark.parametrize("engine, completion", [("llamacpp", 200), ("vllm", 42)])
+def test_fy_msg_026_a_captured_streams_whole_prompt_is_counted(gw, engine, completion):  # noqa: F811
+    """FY-MSG-026 (#378): streams captured from llama.cpp 1.0.0 (Qwen3-1.7B GGUF) and vLLM 0.32 (Qwen3-0.6B) for a
+    prompt of 17 and 21 tokens, 16 of them read from the engine's prompt cache. Anthropic's `input_tokens` leaves cache
+    reads out: llama.cpp says 1 in message_start and nothing in message_delta; vLLM says its total 21 in message_start,
+    then 5 and the 16 cache reads in message_delta. The stream passes byte for byte, and the request log counts the
+    whole prompt (input + cache reads: 17, 21) with 16 cached, never only the uncached part."""
+    raw = (CAPTURED / f"{engine}-stream.sse").read_bytes()
+    for e in (gw.e1, gw.e2):
+        e.messages_replay = (raw, b"{}")
+    r = msg(keyed(gw.owner, gw.key), stream=True)
+    assert r.status_code == 200 and r.content == raw, r.text
+    row = row_of(gw.owner, r)
+    prompt = {"llamacpp": 17, "vllm": 21}[engine]
+    assert (row["stream"], row["prompt_tokens"], row["completion_tokens"], row["cached_tokens"]) == \
+        (True, prompt, completion, 16)
+
+
+def test_fy_msg_027_a_captured_plain_answers_whole_prompt_is_counted(gw):  # noqa: F811
+    """FY-MSG-027 (#378): the usage of plain answers captured from the same engines, cold and then with 16 prompt
+    tokens cached: the request log counts input + cache reads + cache writes as the prompt (17 for llama.cpp, 21 for
+    vLLM, whose cold answer reports its 16 cached tokens as written), and the cache reads as cached."""
+    plain = json.loads((CAPTURED / "plain-usage.json").read_text())
+    expected = {"llamacpp": [(17, 200, 0), (17, 200, 16)], "vllm": [(21, 40, 0), (21, 41, 16)]}
+    c = keyed(gw.owner, gw.key)
+    for engine, usages in expected.items():
+        for usage, want in zip(plain[engine], usages):
+            answer = {"id": "msg-1", "type": "message", "role": "assistant", "model": "chat", "stop_reason": "end_turn",
+                      "stop_sequence": None, "content": [{"type": "text", "text": "1, 2, 3"}], "usage": usage}
+            for e in (gw.e1, gw.e2):
+                e.messages_replay = (b"", json.dumps(answer).encode())
+            r = msg(c)
+            assert r.status_code == 200 and r.json()["usage"] == usage, r.text
+            row = row_of(gw.owner, r)
+            assert (row["prompt_tokens"], row["completion_tokens"], row["cached_tokens"]) == want, (engine, usage)
