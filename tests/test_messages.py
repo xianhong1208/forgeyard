@@ -81,7 +81,10 @@ def test_fy_msg_001_a_message_reaches_a_replica_with_x_api_key(gw):  # noqa: F81
     """FY-MSG-001: POST /v1/messages with the key in x-api-key reaches /v1/messages of a replica with the replica's
     internal key (never the client's key or its Anthropic headers), the body as it came with only `model` replaced, and
     the answer comes back unchanged; Authorization: Bearer works too. The request log row says endpoint `messages`, the
-    answer's tokens and not streamed; usage and /metrics count it."""
+    answer's tokens and not streamed; usage and /metrics count it (/metrics' counter belongs to the process, so the
+    test checks how much it grew: requests of tests that ran before do not matter)."""
+    counted = dict(endpoint="messages", model="chat", status="200", source="api", target="local")
+    before = value(scrape(gw.owner), "forgeyard_gateway_requests_total", **counted)
     r = msg(keyed(gw.owner, gw.key), system="Be brief.", temperature=0.2)
     assert r.status_code == 200, r.text
     assert r.json() == {"id": "msg-1", "type": "message", "role": "assistant",
@@ -101,9 +104,7 @@ def test_fy_msg_001_a_message_reaches_a_replica_with_x_api_key(gw):  # noqa: F81
     recorder.flush()
     total = gw.owner.get("/api/usage?group=model").json()["total"]
     assert total["requests"] == 2 and total["prompt_tokens"] == 20 and total["completion_tokens"] == 40
-    text = scrape(gw.owner)
-    assert value(text, "forgeyard_gateway_requests_total", endpoint="messages", model="chat", status="200",
-                 source="api", target="local") == 2
+    assert value(scrape(gw.owner), "forgeyard_gateway_requests_total", **counted) == before + 2
 
 
 @pytest.mark.parametrize("style, cached", [("vllm", 0), ("llama", 4)])
