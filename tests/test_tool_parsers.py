@@ -3,7 +3,7 @@ recipe adds for it, a deployment's own flags winning, and the readers of reasoni
 
 Fixtures: config.json files of real repositories. tests/fixtures/models/families/: meta-llama's Llama-3.2-3B-Instruct
 and Llama-3.1-8B-Instruct (unsloth's copies: the originals are gated), Llama-2-7b-chat (NousResearch's copy),
-Qwen/Qwen3-VL-8B-Instruct and Qwen/Qwen3-30B-A3B; the others are the KV-layout fixtures (tests/test_kv_layout.py).
+Qwen/Qwen3-VL-8B-Instruct, Qwen/Qwen3-30B-A3B and Qwen/Qwen3-Coder-30B-A3B-Instruct; the others are the KV-layout fixtures (tests/test_kv_layout.py).
 """
 
 import json
@@ -136,6 +136,29 @@ def test_fy_tool_007_readers_of_reasoning():
     both = {"choices": [{"message": {"content": "391", "reasoning": "17 x 23"}}]}
     assert trials.judge("openai-chat", 200, both) == (True, "391") and summarise("openai-chat", both) == "391"
     assert trials.judge("openai-chat", 200, {"choices": [{"message": {"content": ""}}]})[0] is False
+
+
+def test_fy_tool_011_qwen3_coder_entries_name_its_own_parser():
+    """FY-TOOL-011 (#378, D6): Qwen3-Coder is a qwen3_moe model, so its family alone would give it hermes; its vLLM
+    catalog entries (bf16 and FP8) carry Qwen's own parser for its XML tool calls, qwen3_coder, and the command they
+    render names it once, with --enable-auto-tool-choice once and no hermes. The GGUF entry runs on llama.cpp, which
+    takes tools without a parser flag."""
+    from forgeyard.models.recommended import recommended
+
+    meta = meta_of("qwen3-coder-30b-a3b-instruct")
+    assert families.family_of(meta) == "qwen3"
+    assert args(meta)[args(meta).index("--tool-call-parser") + 1] == "hermes"     # without the entry's arguments
+    coder = [e for e in recommended().models if e.source.startswith("hf://") and "/Qwen3-Coder-" in e.source]
+    vllm = [e for e in coder if e.recipe == "vllm"]
+    assert sorted(e.source for e in vllm) == ["hf://Qwen/Qwen3-Coder-30B-A3B-Instruct",
+                                              "hf://Qwen/Qwen3-Coder-30B-A3B-Instruct-FP8"]
+    for e in vllm:
+        a = args(meta, engine_args=dict(e.engine_args))
+        assert a.count("--tool-call-parser") == 1 and a[a.index("--tool-call-parser") + 1] == "qwen3_coder", e.name
+        assert "hermes" not in a and a.count("--enable-auto-tool-choice") == 1, e.name
+        assert families.calls_tools(R, SimpleNamespace(meta=meta, engine_args=dict(e.engine_args)), {}), e.name
+    assert [(e.format, e.recipe) for e in coder if e not in vllm] == [("gguf", "llama-cpp")]
+    assert all(e.task == "chat" and e.license == "apache-2.0" for e in coder)
 
 
 # ------------------------------------------------------------------ the gateway (1.6.7, #378: tools_not_supported)

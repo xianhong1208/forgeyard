@@ -2478,7 +2478,9 @@ also its 128,256-token vocabulary), so a model added from Hugging Face gets the 
 | any other (Gemma 3, Mistral, Llama 2…) | none |
 
 A flag in the deployment's *Extra engine arguments* or the model's engine arguments replaces the one of the
-table it names (`--tool-call-parser qwen3_coder`, or `--reasoning-parser=deepseek_r1`); the others stay. These
+table it names (`--tool-call-parser qwen3_coder`, or `--reasoning-parser=deepseek_r1`); the others stay. The
+recommended Qwen3-Coder entries (a `qwen3_moe` model) carry `--tool-call-parser qwen3_coder` as their engine
+arguments, so they get Qwen's parser for their XML tool calls instead of `hermes`. These
 flags are applied when a replica starts: a running deployment gets them at its next start. With a reasoning
 parser vLLM returns the thinking in `reasoning` (`message.reasoning`, `delta.reasoning`), not in `content`;
 llama.cpp returns it in `reasoning_content`. A custom recipe uses the same mechanism with `if_family` in

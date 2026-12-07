@@ -531,7 +531,7 @@ print(call.function.name, call.function.arguments)    # get_weather {"city": "Pa
 
 **不能呼叫工具的模型。** vLLM 沒有 Gemma 3 的解析器（表上沒有的其他模型也一樣）。帶 `tools` 的請求送給這種模型時，閘道會回 400 `tools_not_supported` 並寫出模型名稱；如果路由還有能呼叫工具的目標，請求會改送過去。沒帶 `tools` 的請求照常處理。
 
-**換別的解析器。** 把旗標寫在部署的「額外的推論引擎參數」（例如 Qwen3-Coder 用 `--tool-call-parser` 和 `qwen3_coder`）：寫在那裡的旗標會取代 Forgeyard 原本要加的同一個旗標，其他照加。重新啟動後生效。
+**換別的解析器。** 把旗標寫在部署的「額外的推論引擎參數」（例如 Qwen3-Coder 用 `--tool-call-parser` 和 `qwen3_coder`）：寫在那裡的旗標會取代 Forgeyard 原本要加的同一個旗標，其他照加。重新啟動後生效。推薦清單裡的 Qwen3-Coder 項目已經在引擎參數裡帶了這個解析器；要選哪一個，請見[連接工具](connect-a-tool.md#before-you-start)。
 
 **升級到 1.6.7 之後，** 這些系列的 vLLM 部署要到下次啟動才會有這些旗標。在那之前，帶 `tools` 的請求仍然會得到 400，Qwen3 的思考內容也仍然以 `<think>` 標記夾在 `content` 裡。重新啟動後思考內容改放在 `reasoning`：原本從 `content` 讀思考內容的程式要改讀 `reasoning`。
 

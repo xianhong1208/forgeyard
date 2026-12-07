@@ -64,7 +64,8 @@ them where they fit, and every program calls them at `/v1` with an API key.
 - **Connect a tool (1.6.7).** Settings for Open WebUI, Continue, Cline and Roo Code, n8n, LangChain, LlamaIndex and the
   OpenAI Agents SDK, Codex CLI, Claude Code and Aider: a guide page, and a panel on **API keys** that fills them with
   the server's address and a model, with the CA file and a warning when the model's context is too small for the tool
-  ([guide](docs/guide/connect-a-tool.md)).
+  ([guide](docs/guide/connect-a-tool.md)). For coding agents the recommended list has Qwen3-Coder 30B-A3B, for vLLM
+  (bf16 or FP8, with Qwen's own tool-call parser) and llama.cpp (4-bit GGUF).
 - **Batches on spare slots (1.6.6).** OpenAI's Batch API (`/v1/files`, `/v1/batches`) works with the official SDKs:
   a batch's lines run on local deployments only, on the slots live requests leave free, and back off while live
   requests wait. An admin can let batches start only at night (a run window on its own time zone) and cap them per

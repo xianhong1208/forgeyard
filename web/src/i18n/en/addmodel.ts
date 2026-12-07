@@ -27,7 +27,7 @@ export default {
   // The recommended list's groups (the server's English, translated while it is sent unchanged).
   "addmodel.group.qwen3.title": "Qwen3",
   "addmodel.group.qwen3.description":
-    "Open models from Alibaba's Qwen team in many sizes, with embedding and reranker models made to go with them.",
+    "Open models from Alibaba's Qwen team in many sizes, with embedding and reranker models made to go with them, and Qwen3-Coder for coding agents.",
   "addmodel.group.llm.title": "Other open chat models",
   "addmodel.group.llm.description": "Well-known open models from OpenAI, Google (Gemma 4 needs no token, Gemma 3 does) and Meta.",
   "addmodel.group.vision.title": "Vision (images in chat)",

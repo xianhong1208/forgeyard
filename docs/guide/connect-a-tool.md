@@ -33,6 +33,22 @@ You need:
 | [Claude Code](#claude-code) | `/v1/messages` | 100,000 | `NODE_EXTRA_CA_CERTS` |
 | [Aider](#aider) | `/v1/chat/completions` | 16,384 | `SSL_CERT_FILE` |
 
+**Which model.** For coding agents (Codex CLI, Claude Code, Cline and Roo Code, Continue, Aider), the recommended
+list on **Models → Add a model** has **Qwen3-Coder 30B-A3B**, Qwen's model for code and agents: a mixture of experts
+with 3B of its 30.5B parameters active per token. It does not think: the answer starts at once.
+Its vLLM entries start it with Qwen's own tool-call parser (`qwen3_coder`); llama.cpp reads its tool calls with the
+model's chat template. Deploy it with the context of the table above; what one replica needs, by Forgeyard's
+estimate:
+
+| Recommended entry | Engine | Download | Context 32,768 x 4 requests | Context 100,000 x 1 request |
+|---|---|---|---|---|
+| Qwen3-Coder 30B-A3B | vLLM | 56.9 GiB | 71.3 GiB (an 80 GB card) | 68.4 GiB |
+| Qwen3-Coder 30B-A3B (FP8) | vLLM | 29.1 GiB | 43.4 GiB (a 48 GB card) | 40.6 GiB |
+| Qwen3-Coder 30B-A3B (GGUF) | llama.cpp, 4-bit | 17.3 GiB | 30.1 GiB of RAM (with 1 request: 21.3 GiB on a 24 GB card) | 27.2 GiB of RAM |
+
+The memory is Forgeyard's estimate (weights, KV cache for that context, engine overhead), shown again when you
+deploy. For chat and tools in general, the Qwen3, gpt-oss and Gemma 4 models of the list call tools too.
+
 **The context numbers.** Claude Code's comes from its documentation: it does not compact a conversation before
 100,000 tokens, so a smaller context fills up before it compacts. The others are Forgeyard's advice for a session of
 some length, **not measured**: the tools' own prompts and tool lists take several thousand tokens before your first
