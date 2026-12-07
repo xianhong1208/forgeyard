@@ -24,6 +24,16 @@
 | [Claude Code](#claude-code) | `/v1/messages` | 100,000 | `NODE_EXTRA_CA_CERTS` |
 | [Aider](#aider) | `/v1/chat/completions` | 16,384 | `SSL_CERT_FILE` |
 
+**選哪個模型。** 給寫程式的代理工具（Codex CLI、Claude Code、Cline 與 Roo Code、Continue、Aider）用，**模型 → 新增模型** 的推薦清單有 **Qwen3-Coder 30B-A3B**，是 Qwen 為程式碼和代理工具做的模型：混合專家架構，30.5B 個參數中每個 token 只用到 3B。它不思考，回答直接開始。它的 vLLM 項目會用 Qwen 自己的工具呼叫解析器（`qwen3_coder`）啟動；llama.cpp 則用模型的對話範本讀取工具呼叫。部署時把上下文設成上表的數字；依 Forgeyard 的估算，一個副本需要：
+
+| 推薦項目 | 引擎 | 下載 | 上下文 32,768 x 4 個請求 | 上下文 100,000 x 1 個請求 |
+|---|---|---|---|---|
+| Qwen3-Coder 30B-A3B | vLLM | 56.9 GiB | 71.3 GiB（80 GB 的卡） | 68.4 GiB |
+| Qwen3-Coder 30B-A3B (FP8) | vLLM | 29.1 GiB | 43.4 GiB（48 GB 的卡） | 40.6 GiB |
+| Qwen3-Coder 30B-A3B (GGUF) | llama.cpp，4 位元 | 17.3 GiB | 30.1 GiB 記憶體（1 個請求時 21.3 GiB，放得進 24 GB 的卡） | 27.2 GiB 記憶體 |
+
+記憶體是 Forgeyard 的估算（權重、該上下文的 KV 快取、引擎額外用量），部署時會再顯示一次。一般的對話和工具呼叫，清單裡的 Qwen3、gpt-oss 和 Gemma 4 模型也都會呼叫工具。
+
 **這些上下文數字的來源。** Claude Code 的數字來自它的文件：它最早要到 100,000 個 token 才會壓縮對話，上下文比這小，會在壓縮之前就塞滿。其他的數字是 Forgeyard 針對一段有點長度的工作階段給的建議，**沒有實際量測**：工具自己的提示詞和工具清單，在你的第一則訊息之前就占了好幾千個 token。提示詞放不下時，模型會回 400；主控台的面板會在部署的上下文低於表中數字時提出警告。
 
 ## 檢查連線

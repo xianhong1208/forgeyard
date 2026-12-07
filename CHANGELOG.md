@@ -37,6 +37,13 @@ deployment restarts it answers as before. Agents need no update: the server rend
   `tools_not_supported` naming the model and its deployment instead of vLLM's message about its flags, and the engine
   never sees the request.
 - The recommended Gemma 3 models say in their note that they have no tool calling.
+- **Qwen3-Coder 30B-A3B in the recommended list** (#378, D6), for coding agents: `qwen3-coder-30b-a3b` (vLLM, bf16,
+  56.9 GiB download, 62.3 GiB with the defaults), `qwen3-coder-30b-a3b-fp8` (vLLM, Qwen's FP8 weights, 29.1 / 34.4 GiB)
+  and `qwen3-coder-30b-a3b-gguf` (llama.cpp, Unsloth's Q4_K_M, 17.3 / 18.8 GiB of RAM), all Apache-2.0; sizes and
+  licences from `scripts/check_recommended.py`. Its `model_type` is `qwen3_moe`, so the Qwen3 family alone would give
+  it `hermes`: the two vLLM entries carry `--tool-call-parser qwen3_coder` as engine arguments, which replaces it.
+  Default contexts are unchanged. Connect a tool (en and zh-TW) says which entry to pick, with the memory each needs
+  at the contexts the tools want.
 - `scripts/accept_all.py`'s gateway group checks, on the vLLM and the llama.cpp Qwen3 models: `tools` gives
   `tool_calls` with JSON arguments, a streamed call comes as tool-call deltas, and the thinking comes apart from
   the answer.
