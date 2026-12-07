@@ -14,6 +14,14 @@ deployment restarts it answers as before. Agents need no update: the server rend
 
 ### Added
 
+- **Connect a tool** (#378, D5). A guide page, `docs/guide/connect-a-tool.md` (and zh-TW), with the settings for
+  Open WebUI, Continue, Cline and Roo Code, n8n, LangChain, LlamaIndex and the OpenAI Agents SDK, Codex CLI, Claude
+  Code (with Anthropic's statement that it does not support non-Claude models through a gateway) and Aider: the
+  endpoint each calls, its address, key, model and CA settings, the context to give the model, and a check. On
+  **API keys**, a **Connect a tool** panel fills the same settings with the server's address and a chat model, with a
+  download link to the server's CA and a warning when the model's known context is below the tool's minimum. The key
+  is a placeholder, except right after a key is created, when the panel shows that key until **Done**. The panel reads
+  `/api/keys` and `/api/routes`, as the console already did; no API changes.
 - **Tool calling and reasoning on vLLM** (#378, D1, D2). The `vllm` recipe adds `--enable-auto-tool-choice` and a
   `--tool-call-parser` chosen from the model's family, read from the `model_type` of its `config.json` (for Llama also
   its 128,256-token vocabulary): Qwen3 `hermes`, Qwen3-VL `hermes`, gpt-oss `openai`, Gemma 4 `gemma4`, Llama 3.x

@@ -775,8 +775,8 @@ media: {inputs: [image, audio, video], files: false}
 
 ## Use tool calling and reasoning
 
-Agent tools (Open WebUI, Continue, Cline, n8n, LangChain…) send chat requests with `tools`. Since 1.6.7 the
-recommended chat models answer them on both engines:
+Agent tools (Open WebUI, Continue, Cline, n8n, LangChain…) send chat requests with `tools`; their settings are on
+[Connect a tool](connect-a-tool.md). Since 1.6.7 the recommended chat models answer them on both engines:
 
 - **vLLM** starts Qwen3, Qwen3-VL, gpt-oss, Gemma 4 and Llama 3.x with a tool-call parser for their family, and
   Qwen3 and Gemma 4 with a reasoning parser ([the table](reference.md#built-in-recipes)). A model you add from
@@ -864,8 +864,8 @@ What is different from Anthropic's own API:
 - **Not offered:** Message Batches, these endpoints in `/v1/batches`, and the Playground. What the engine does not
   implement (prompt caching, `document` blocks on vLLM) is the engine's answer.
 
-Claude Code gets its own page in a later version; the details of the endpoints are in the reference
-([Anthropic's Messages API](reference.md#anthropics-messages-api)).
+To use Claude Code with it, see [Connect a tool](connect-a-tool.md#claude-code); the details of the endpoints are in
+the reference ([Anthropic's Messages API](reference.md#anthropics-messages-api)).
 
 ## Use the Responses API
 
@@ -951,7 +951,7 @@ serves, and with **Never** (`off`) or `X-Forgeyard-Local-Only: 1` it never does.
   tokens as output. Budgets reserve the estimate (`input`, `instructions`, `max_output_tokens`) before the request
   leaves, as for chat.
 
-Codex CLI gets its section in a later version; the details are in the reference
+To use Codex CLI with it, see [Connect a tool](connect-a-tool.md#codex-cli); the details are in the reference
 ([OpenAI's Responses API](reference.md#openais-responses-api)).
 
 ## Turn text into speech
