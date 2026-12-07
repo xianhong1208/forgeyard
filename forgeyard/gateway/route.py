@@ -46,7 +46,8 @@ ENDPOINTS: dict[str, tuple[str, str]] = {
     # (forgeyard/gateway/messages.py)
     "messages": ("openai-chat", "json"),
     "messages/count_tokens": ("openai-chat", "json"),
-    # 1.6.7 (#378): OpenAI's Responses API, passed through to local replicas, stateless (forgeyard/gateway/responses.py)
+    # 1.6.7 (#378): OpenAI's Responses API, passed through to local replicas and OpenAI and Azure OpenAI providers,
+    # stateless (forgeyard/gateway/responses.py)
     "responses": ("openai-chat", "json"),
 }
 # Where an engine serves an endpoint when it is not /v1/<endpoint>: vLLM's /classify has no /v1.
@@ -54,7 +55,8 @@ UPSTREAM_PATHS = {"classify": classify.UPSTREAM_PATH}
 CLOUD_APIS = ("openai-chat", "openai-embeddings")      # what provider targets serve in 1.2
 CLOUD_ENDPOINTS = ("chat/completions", "completions", "embeddings")
 # 1.6.7 (#378): endpoints only providers of these kinds serve, passed to them as they came; other providers are skipped.
-PROVIDER_KINDS = {"messages": ("anthropic",), "messages/count_tokens": ("anthropic",)}
+PROVIDER_KINDS = {"messages": ("anthropic",), "messages/count_tokens": ("anthropic",),
+                  "responses": ("openai", "azure")}
 LOCAL_ONLY_HEADER = "x-forgeyard-local-only"
 MAX_WAIT_MS = 10_000
 FIRST_ANSWER_DEFAULT = 120     # seconds a replica has to start answering a request it was sent (1.4.5)
@@ -343,6 +345,15 @@ def serves(c: CloudTarget, endpoint: str) -> bool:
         return True
     kinds = PROVIDER_KINDS.get(endpoint)
     return kinds is not None and c.kind in kinds
+
+
+def none_serve(route: Route, endpoint: str) -> bool:
+    """A route without local deployments whose providers all leave /v1/<endpoint> out (1.6.7: `serves`), so nothing
+    can take it there."""
+    if any(t.locals for t in route.tiers):
+        return False
+    clouds = [c for t in route.tiers for c in t.clouds]
+    return bool(clouds) and not any(serves(c, endpoint) for c in clouds)
 
 
 def allowed_tiers(route: Route, cloud: str, local_only: bool, endpoint: str) -> list[Tier]:

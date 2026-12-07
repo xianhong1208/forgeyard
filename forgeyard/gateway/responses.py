@@ -1,4 +1,5 @@
-"""OpenAI's Responses API (1.6.7, #378): POST /v1/responses for chat models, passed through to local replicas, stateless.
+"""OpenAI's Responses API (1.6.7, #378): POST /v1/responses for chat models, passed through to local replicas and to
+OpenAI and Azure OpenAI providers, stateless.
 vLLM 0.32 (`vllm/entrypoints/openai/responses/api_router.py`) and llama.cpp 1.0.0 (`tools/server/server.cpp`, which
 turns the request into a chat completion) serve the path themselves, so the gateway forwards the body as it came (only
 `model` replaced, `store` set to false) and the answer as it comes, through the same steps as a chat request
@@ -6,12 +7,13 @@ turns the request into a chat completion) serve the path themselves, so the gate
 
 - Stateless (`check`): Forgeyard keeps no response, so `previous_response_id`, `conversation`, `background: true` and
   `item_reference` input items are refused (400 `response_state_not_supported`; the client sends the whole
-  conversation as `input` each time, as Codex does). `store` is accepted and ignored: the engine gets `store: false`,
-  so a vLLM started with VLLM_ENABLE_RESPONSES_API_STORE keeps nothing either. `GET`/`DELETE /v1/responses/{id}`,
+  conversation as `input` each time, as Codex does). `store` is accepted and ignored: the engine or provider gets
+  `store: false`, so a vLLM started with VLLM_ENABLE_RESPONSES_API_STORE keeps nothing either. `GET`/`DELETE /v1/responses/{id}`,
   `/cancel` and `/input_items` answer 404 `response_not_stored` (`elsewhere`).
 - Tools: only `function` tools (400 `tool_type_not_supported` for built-in ones such as `web_search`, `file_search`,
   `code_interpreter`, `computer_use_preview`, `image_generation`, `mcp`: no local engine runs them, and llama.cpp
-  would drop them without a word). A request with function tools goes only to deployments that call tools
+  would drop them without a word; OpenAI would run them on its side and bill for them, so they are refused for
+  providers too). A request with function tools goes only to deployments that call tools
   (fit.fit_tools).
 - `max_output_tokens` is the request's max_tokens (the key's tpm, the long-prompt estimate), and `instructions` count
   toward the estimate (fit.prompt_estimate).
@@ -22,8 +24,15 @@ turns the request into a chat completion) serve the path themselves, so the gate
 - A stream's usage is the `response` of its last event, `response.completed` (or `.incomplete`, `.failed`): input,
   output, `input_tokens_details.cached_tokens`, `output_tokens_details.reasoning_tokens` (quirks.read_usage). A stream
   that breaks off ends with an `error` event and a `response.failed` event (`ResponsesSSE`).
-- Providers are not reached in this version (route.serves: no kind of provider serves it): a model only providers serve answers 400
-  `endpoint_local_only` (`local_only`). Batches do not take the endpoint (batchfiles.URLS), nor does the Playground.
+- Providers: only those of kind `openai` and `azure` (route.PROVIDER_KINDS), at their own `{base_url}/responses`
+  (Azure OpenAI's v1 API: `https://<resource>.openai.azure.com/openai/v1/responses`, no api-version). The body goes as
+  a chat request's does (quirks.outgoing: `model` replaced, engine extras and the provider model's drop list left out,
+  `store: false` from `check`, so the provider keeps nothing either), with the provider's key as the kind sends it
+  (quirks.auth_headers: Bearer, Azure's `api-key`), under the same rules as a chat request to a provider: the key's
+  cloud setting, local tiers first, no images or files to providers (fit.fit_route), budgets, spilling. Its cost comes
+  from the Responses usage (quirks.read_usage). Other kinds of provider are skipped; a model only they serve answers
+  400 `endpoint_local_only` (`local_only`). Batches do not take the endpoint (batchfiles.URLS), nor does the
+  Playground.
 """
 
 from __future__ import annotations
@@ -34,6 +43,7 @@ from typing import Optional
 
 from forgeyard.gateway import media as gmedia
 from forgeyard.gateway.errors import GatewayError
+from forgeyard.gateway.route import none_serve
 from forgeyard.gateway.streaming import SSEFilter
 
 ENDPOINT = "responses"
@@ -69,9 +79,9 @@ def check(parsed) -> None:
         other = sorted({str(t.get("type"))[:40] for t in tools if isinstance(t, dict) and t.get("type") not in TOOL_TYPES})
         if other:
             raise GatewayError(400, "tool_type_not_supported", f"Tools of type {', '.join(other)} are built-in tools "
-                                                               "that run at OpenAI; Forgeyard's local models take "
-                                                               "`function` tools only (your program runs them).",
-                               param="tools")
+                                                               "that run at OpenAI; Forgeyard takes `function` tools "
+                                                               "only (your program runs them), for local models and "
+                                                               "providers alike.", param="tools")
     obj["store"] = False      # also when not sent: vLLM's default is true (a store it keeps only when told to)
     limit = obj.get("max_output_tokens")
     if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0:
@@ -79,12 +89,14 @@ def check(parsed) -> None:
 
 
 def local_only(route, endpoint: str) -> None:
-    """400 endpoint_local_only for a model only providers serve: /v1/responses reaches local deployments only in this
-    version (the providers of a mixed route are left out by route.allowed_tiers)."""
-    if endpoint == ENDPOINT and not any(t.locals for t in route.tiers) and any(t.clouds for t in route.tiers):
-        raise GatewayError(400, "endpoint_local_only", f"{route.served_name!r} is served here only by providers, and "
-                                                       "/v1/responses reaches local deployments only. Use "
-                                                       "/v1/chat/completions for this model.")
+    """400 endpoint_local_only for a model only providers of other kinds than OpenAI and Azure OpenAI serve:
+    /v1/responses reaches local deployments and those providers only (the other providers of a route are left out by
+    route.allowed_tiers)."""
+    if endpoint == ENDPOINT and none_serve(route, endpoint):
+        raise GatewayError(400, "endpoint_local_only", f"{route.served_name!r} is served here only by providers that "
+                                                       "do not take OpenAI's Responses API: /v1/responses reaches "
+                                                       "local deployments and OpenAI and Azure OpenAI providers only. "
+                                                       "Use /v1/chat/completions for this model.")
 
 
 def elsewhere(method: str, rest: str) -> GatewayError:

@@ -574,7 +574,7 @@ Qwen3 的思考內容會放在 `text` 區塊前面的 `thinking` 區塊，所以
 
 ## 使用 Responses API
 
-從 1.6.7 起，閘道也為聊天模型提供 OpenAI 的 Responses API：`POST /v1/responses`。vLLM 和 llama.cpp 會自己回答；閘道把請求送到部署的副本，規則和聊天請求一樣（金鑰的限制、路由的層級、喚醒休眠的模型）。使用 OpenAI Python SDK 時，base URL 和金鑰就是聊天用的那組：
+從 1.6.7 起，閘道也為聊天模型提供 OpenAI 的 Responses API：`POST /v1/responses`。vLLM 和 llama.cpp 會自己回答，OpenAI 和 Azure OpenAI 供應商也是（見下方的[透過 OpenAI 或 Azure 供應商](#through-an-openai-or-azure-provider)）；閘道送出請求的規則和聊天請求一樣（金鑰的限制和雲端設定、路由的層級、喚醒休眠的模型）。使用 OpenAI Python SDK 時，base URL 和金鑰就是聊天用的那組：
 
 ```python
 import httpx
@@ -623,8 +623,17 @@ print(client.responses.create(model="qwen3-4b", input=history, tools=tools).outp
 
 - **內建工具**（`web_search`、`file_search`、`code_interpreter`、`computer_use_preview`、`image_generation`、`mcp`）在 OpenAI 那邊執行；這裡會回 400 `tool_type_not_supported`。
 - **圖片** 以 `input_image` 部分送出，用 `data:` URI 或 http(s) URL，URL 由閘道自己下載；不接受檔案 id。Qwen3 的思考內容會以 `reasoning` 輸出項目出現在訊息前面，所以請讀 `output_text`，不要只讀第一個項目。
-- **這個版本不送供應商：** 只有供應商提供的模型回 400 `endpoint_local_only`；這種模型請改用 `/v1/chat/completions`。
+- **其他類型的供應商**（Anthropic、Gemini、OpenRouter、其他 OpenAI 相容伺服器）不會收到：只有它們提供的模型回 400 `endpoint_local_only`；這種模型請改用 `/v1/chat/completions`。
 - **不提供：** 背景回應、對話（conversation）、在 `/v1/batches` 使用這個端點，以及試用區。
+
+### 透過 OpenAI 或 Azure 供應商
+
+路由裡有 OpenAI 或 Azure OpenAI 供應商的模型（見[雲端供應商](cloud-providers.md)），也接受同樣的請求：閘道用供應商的金鑰把請求送到供應商自己的 `/v1/responses`，絕不會送出你的金鑰。由哪個目標回答，和聊天一樣看金鑰的雲端設定：**僅溢出時**（`fallback`）只有在前面的本機層級無法回答時才由供應商回答（`X-Forgeyard-Target` 會寫出是誰），**允許**（`on`）可以讓供應商回答只有它提供的模型，**永不**（`off`）或帶 `X-Forgeyard-Local-Only: 1` 則一律不送供應商。上面的程式碼不用改。
+
+- Forgeyard 仍然什麼都不儲存，供應商也不會：`store` 一律送 `false`。請和上面一樣每次送出完整對話；OpenAI 回應的 `id` 不能拿來當 `previous_response_id`。
+- 內建工具仍然拒絕（400 `tool_type_not_supported`）：OpenAI 會在 Forgeyard 的預算之外執行並計費。請用 `function` 工具。
+- 圖片和檔案不會送給供應商（只有供應商提供的模型回 400 `media_local_only`），和聊天一樣。
+- 用量和費用來自供應商的 `usage`：快取的輸入 token 以模型的快取讀取價格計，推理 token 算在輸出。請求送出前，預算會先保留估算值（`input`、`instructions`、`max_output_tokens`），和聊天一樣。
 
 要搭配 Codex CLI 使用，請見[連接工具](connect-a-tool.md#codex-cli)；細節見參考資料（[OpenAI 的 Responses API](reference.md#openais-responses-api)）。
 

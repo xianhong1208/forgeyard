@@ -104,7 +104,7 @@ async def handle(request: Request, endpoint: str, caller: KeyCaller) -> JSONResp
         route = await run_in_threadpool(_route, parsed.model)
         route = proxy.check_access(caller, route, parsed.model, endpoint)
         gmessages.local_only(route, endpoint)   # 1.6.7: /v1/messages to a model only providers serve
-        gresponses.local_only(route, endpoint)  # 1.6.7: /v1/responses too (local deployments only)
+        gresponses.local_only(route, endpoint)  # 1.6.7: /v1/responses to a model only other providers serve
         if endpoint == speech.ENDPOINT:
             route = proxy.fit_speech(route, parsed)  # 1.3: checked, voice cloning refused, counted
         elif endpoint == imagegen.ENDPOINT:

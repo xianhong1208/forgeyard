@@ -870,8 +870,9 @@ the reference ([Anthropic's Messages API](reference.md#anthropics-messages-api))
 ## Use the Responses API
 
 Since 1.6.7 the gateway also serves OpenAI's Responses API for chat models: `POST /v1/responses`. vLLM and llama.cpp
-answer it themselves; the gateway sends the request to a deployment's replica with the same rules as a chat request
-(the key's limits, the route's tiers, waking a sleeping model). With the OpenAI Python SDK, the base URL and key are
+answer it themselves, and so do OpenAI and Azure OpenAI providers (see [Through an OpenAI or Azure
+provider](#through-an-openai-or-azure-provider) below); the gateway sends the request with the same rules as a chat
+request (the key's limits and cloud setting, the route's tiers, waking a sleeping model). With the OpenAI Python SDK, the base URL and key are
 the ones you use for chat:
 
 ```python
@@ -929,9 +930,26 @@ What is different from OpenAI's own API:
 - **Images** go as `input_image` parts with a `data:` URI or an http(s) URL, which the gateway fetches itself; file
   ids are not taken. Qwen3's thinking comes as a `reasoning` output item before the message, so read `output_text`
   rather than the first item.
-- **Providers are not reached** in this version: a model that only providers serve answers 400
-  `endpoint_local_only`; use `/v1/chat/completions` for those.
+- **Providers of other kinds** (Anthropic, Gemini, OpenRouter, other OpenAI-compatible servers) are not reached: a
+  model only they serve answers 400 `endpoint_local_only`; use `/v1/chat/completions` for those.
 - **Not offered:** background responses, conversations, this endpoint in `/v1/batches`, and the Playground.
+
+### Through an OpenAI or Azure provider
+
+A model whose route has an OpenAI or Azure OpenAI provider (see [Cloud providers](cloud-providers.md)) takes the same
+requests: the gateway sends them to the provider's own `/v1/responses` with the provider's key, never yours. Which
+target answers follows the key's cloud setting, as for chat: with **Only to spill** (`fallback`) the provider answers only when the
+local tiers before it cannot (`X-Forgeyard-Target` names it), with **Allowed** (`on`) it may answer a model only the provider
+serves, and with **Never** (`off`) or `X-Forgeyard-Local-Only: 1` it never does. The code above does not change.
+
+- Forgeyard still stores nothing, and the provider does not either: `store` is always sent as `false`. Send the whole
+  conversation each time, as above; the response's `id` from OpenAI cannot be used with `previous_response_id`.
+- Built-in tools stay refused (400 `tool_type_not_supported`): OpenAI would run them and bill them outside the
+  budgets Forgeyard keeps. Use `function` tools.
+- Images and files are not sent to providers (400 `media_local_only` for a model only a provider serves), as for chat.
+- Usage and cost come from the provider's `usage`: cached input tokens at the model's cache-read price, reasoning
+  tokens as output. Budgets reserve the estimate (`input`, `instructions`, `max_output_tokens`) before the request
+  leaves, as for chat.
 
 To use Codex CLI with it, see [Connect a tool](connect-a-tool.md#codex-cli); the details are in the reference
 ([OpenAI's Responses API](reference.md#openais-responses-api)).

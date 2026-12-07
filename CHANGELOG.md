@@ -82,6 +82,20 @@ deployment restarts it answers as before. Agents need no update: the server rend
   skipped (a model only they serve answers 400 `endpoint_local_only`). Not in batches, not in the Playground. A
   how-to "Use the Responses API" and a reference section (en and zh-TW). `scripts/accept_all.py`'s gateway group
   checks the endpoint with the OpenAI Python SDK: plain, streamed, a function call, and the two refusals.
+- **OpenAI's Responses API to OpenAI and Azure OpenAI providers** (#378, D3, plan item 6). `POST /v1/responses` now
+  also reaches a route's providers of kind OpenAI and Azure OpenAI, at their own `{base URL}/responses` (Azure's v1
+  API, `https://<resource>.openai.azure.com/openai/v1/responses`, needs no `api-version`). Still stateless: the
+  provider always gets `store: false`, and the stateful fields and paths answer as for local targets. The body goes as
+  a chat request to that provider does (only `model` replaced; engine-only parameters and the provider model's drop
+  list left out, named in `X-Forgeyard-Dropped-Params`); the provider's key goes as `Authorization: Bearer` (OpenAI)
+  or `api-key` (Azure), never the client's key. The rules of a chat request to a provider apply: the key's cloud
+  setting, local tiers first for `fallback`, `X-Forgeyard-Local-Only` and local-only routes, no images or files to
+  providers, budgets, cooldowns, spilling between tiers. Usage and cost come from the Responses usage, plain or
+  streamed (`response.completed`): cached input at the cache-read price, reasoning tokens as output. Built-in tools
+  stay refused for providers too (OpenAI would run and bill them outside Forgeyard's budgets). Other kinds of provider
+  (Anthropic, Gemini, OpenRouter, other OpenAI-compatible servers) stay skipped; `endpoint_local_only` now says
+  `/v1/responses` reaches local deployments and OpenAI and Azure OpenAI providers. A budget's estimate counts a
+  Responses request's `instructions`.
 - **Batches: a batch waiting for the run window says so.** On the **Batches** list and a batch's page, a batch that is
   `validating` or `in_progress` while the admin's run window is closed shows "Waiting for the run window: it opens at
   20:00 (Asia/Taipei)", plus the time on the viewer's clock when that differs. Before, it sat at 0 lines done with no
