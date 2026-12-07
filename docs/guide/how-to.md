@@ -807,7 +807,8 @@ another target that calls tools, the request goes there instead. A request witho
 
 **Another parser.** Put the flags in the deployment's **Extra engine arguments** (for example
 `--tool-call-parser` and `qwen3_coder` for Qwen3-Coder): a flag there replaces the one Forgeyard would add, and
-the others stay. Apply it with a restart.
+the others stay. Apply it with a restart. The recommended Qwen3-Coder entries already carry that parser in their
+engine arguments; see [Connect a tool](connect-a-tool.md#before-you-start) for which one to pick.
 
 **After upgrading to 1.6.7,** a vLLM deployment of these families gets the flags at its next start. Until then
 it still answers 400 to `tools` and keeps Qwen3's thinking inside `content` between `<think>` tags. After the

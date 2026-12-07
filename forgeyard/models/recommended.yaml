@@ -44,7 +44,7 @@
 groups:
   - id: qwen3
     title: Qwen3
-    description: Open models from Alibaba's Qwen team in many sizes, with embedding and reranker models made to go with them.
+    description: Open models from Alibaba's Qwen team in many sizes, with embedding and reranker models made to go with them, and Qwen3-Coder for coding agents.
   - id: llm
     title: Other open chat models
     description: Well-known open models from OpenAI, Google (Gemma 4 needs no token, Gemma 3 does) and Meta.
@@ -173,6 +173,48 @@ models:
     download_gib: 4.7
     memory_gib: 6.6
     note: A bigger CPU model (4-bit). Better answers than 1.7B, a few words per second on a desktop CPU.
+  # Qwen3-Coder (1.6.7, #378): Qwen's own vLLM parser for its XML tool calls (qwen3_coder, an alias of qwen3_xml in
+  # vLLM 0.32.0), which replaces the Qwen3 family's hermes; the family's --enable-auto-tool-choice and qwen3 reasoning
+  # parser stay (the model does not think, so its answers stay in content).
+  - name: qwen3-coder-30b-a3b
+    title: Qwen3-Coder 30B-A3B
+    source: hf://Qwen/Qwen3-Coder-30B-A3B-Instruct
+    license: apache-2.0
+    group: qwen3
+    task: chat
+    format: safetensors
+    recipe: vllm
+    download_gib: 56.9
+    memory_gib: 62.3
+    engine_args:
+      vllm: ["--tool-call-parser", "qwen3_coder"]
+    note: "Qwen's coding model for agents such as Claude Code, Codex and Cline (guide: Connect a tool). Mixture of experts, 3B active; an 80 GB card. Give agents a context of 32,768 or more."
+  - name: qwen3-coder-30b-a3b-fp8
+    title: Qwen3-Coder 30B-A3B (FP8)
+    source: hf://Qwen/Qwen3-Coder-30B-A3B-Instruct-FP8
+    license: apache-2.0
+    group: qwen3
+    task: chat
+    format: safetensors
+    recipe: vllm
+    download_gib: 29.1
+    memory_gib: 34.4
+    engine_args:
+      vllm: ["--tool-call-parser", "qwen3_coder"]
+    note: "Qwen3-Coder with FP8 weights: about half the memory of the full one, so a 48 GB card holds it with a 32,768 context. For coding agents (guide: Connect a tool)."
+  - name: qwen3-coder-30b-a3b-gguf
+    title: Qwen3-Coder 30B-A3B (GGUF)
+    source: hf://unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF
+    license: apache-2.0
+    file: Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf
+    group: qwen3
+    task: chat
+    format: gguf
+    recipe: llama-cpp
+    device: cpu
+    download_gib: 17.3
+    memory_gib: 18.8
+    note: "Qwen3-Coder for llama.cpp (4-bit, Unsloth's conversion), on the CPU, or a 24 GB card with a 32,768 context and 1 request at a time. For coding agents (guide: Connect a tool)."
   - name: qwen3-embedding-0.6b
     title: Qwen3 Embedding 0.6B
     source: hf://Qwen/Qwen3-Embedding-0.6B

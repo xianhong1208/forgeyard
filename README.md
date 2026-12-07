@@ -64,7 +64,8 @@ them where they fit, and every program calls them at `/v1` with an API key.
 - **Connect a tool (1.6.7).** Settings for Open WebUI, Continue, Cline and Roo Code, n8n, LangChain, LlamaIndex and the
   OpenAI Agents SDK, Codex CLI, Claude Code and Aider: a guide page, and a panel on **API keys** that fills them with
   the server's address and a model, with the CA file and a warning when the model's context is too small for the tool
-  ([guide](docs/guide/connect-a-tool.md)).
+  ([guide](docs/guide/connect-a-tool.md)). For coding agents the recommended list has Qwen3-Coder 30B-A3B, for vLLM
+  (bf16 or FP8, with Qwen's own tool-call parser) and llama.cpp (4-bit GGUF).
 - **Single-host install (1.6.7).** On one Linux host with Docker, `sudo sh install.sh` next to `compose/compose.yaml`
   starts the server and an agent for that machine, joined with a one-time token from a generated `.env`, with HTTPS
   from the server's own CA, and prints the setup link ([quick start](docs/guide/quick-start.md#on-one-host-with-docker)).
