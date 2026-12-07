@@ -130,7 +130,7 @@ Forgeyard 以 OpenAI 的格式，把請求送到各供應商的 OpenAI 相容端
 
 ### OpenAI
 
-在 Chat Completions 和 embeddings 上沒有損失。較新的功能會先（或只會）出現在 Responses API，而 Forgeyard 不提供這個 API。
+在 Chat Completions 和 embeddings 上沒有損失。較新的功能會先（或只會）出現在 Responses API。從 1.6.7 起，有 OpenAI 供應商的模型，`/v1/responses` 的請求會送到 OpenAI 自己的 `/v1/responses`，而且無狀態：`store` 一律送 `false`，`previous_response_id` 會被拒絕，內建工具（`web_search`、`file_search`、`code_interpreter` 等）也會被拒絕，因為 OpenAI 會在 Forgeyard 的預算之外執行並計費。用量會顯示快取的輸入和推理 token。見 [OpenAI 的 Responses API](reference.md#openais-responses-api)。
 
 ### Anthropic
 
@@ -159,6 +159,7 @@ Anthropic 表示它的 OpenAI 相容層並非大多數用途的長期或正式�
 
 - 模型名稱是你的**部署名稱**，不是模型本身的名稱。
 - Microsoft 建議使用 Responses API。v1 API 的第一個版本只包含 Azure 部分的功能，而它的內容過濾錯誤是 Azure 自己的格式。
+- 從 1.6.7 起，`/v1/responses` 會送到 Azure 的 `<base URL>/responses`（v1 API 不需要 `api-version`），供應商金鑰放在 `api-key`，規則和上面的 OpenAI 一樣。
 
 ### OpenRouter 和其他伺服器
 

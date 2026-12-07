@@ -20,11 +20,17 @@ ANTHROPIC_USAGE = {"prompt_tokens": 13, "completion_tokens": 5, "total_tokens": 
 # 1.6.7: Anthropic's own Messages API (docs.anthropic.com, "Messages" and "Streaming Messages"): input_tokens leaves the
 # cache out; cache reads and writes are apart. A stream reports them in message_start, output_tokens in message_delta.
 MESSAGES_USAGE = {"input_tokens": 9, "cache_creation_input_tokens": 3, "cache_read_input_tokens": 5, "output_tokens": 7}
+# 1.6.7: OpenAI's Responses API (platform.openai.com API reference, "Responses" and "Streaming events"): input_tokens is
+# the whole prompt, cached tokens a part of it; reasoning tokens a part of output_tokens. A stream reports them in the
+# `response` of response.completed only.
+RESPONSES_USAGE = {"input_tokens": 12, "input_tokens_details": {"cached_tokens": 8}, "output_tokens": 9,
+                   "output_tokens_details": {"reasoning_tokens": 3}, "total_tokens": 21}
 
 
 class FakeCloud:
     """http://127.0.0.1:<port>/v1 answering /models, /chat/completions, /completions and /embeddings; in the
-    "anthropic" style also Anthropic's own /messages (plain and streamed, `messages_usage`) and /messages/count_tokens.
+    "anthropic" style also Anthropic's own /messages (plain and streamed, `messages_usage`) and /messages/count_tokens;
+    in the "openai" and "azure" styles also OpenAI's /responses (plain and streamed, `responses_usage`, 1.6.7).
 
     `statuses`: answers to give first, one per request (e.g. [429, 200]); after them `status` (None:
     a normal answer). `style`: "openai", "anthropic" or "azure" (which auth header it requires, and its
@@ -49,6 +55,7 @@ class FakeCloud:
         self.seen: list[dict] = []
         self.usage: Optional[dict] = None    # the usage to answer with (None: the style's)
         self.messages_usage = dict(MESSAGES_USAGE)   # Anthropic's /messages (1.6.7)
+        self.responses_usage = dict(RESPONSES_USAGE)   # OpenAI's /responses (1.6.7)
         self.lock = threading.Lock()
         cloud = self
 
@@ -124,6 +131,8 @@ class FakeCloud:
                     return self._json(200, {"input_tokens": 14})
                 if native and self.path.endswith("/messages"):
                     return self._messages(body)
+                if cloud.style != "anthropic" and self.path.endswith("/responses"):
+                    return self._responses(body)
                 usage = cloud.usage or (ANTHROPIC_USAGE if cloud.style == "anthropic" else USAGE)
                 if self.path.endswith("/chat/completions") and body.get("stream"):
                     return self._stream(body, usage)
@@ -173,6 +182,43 @@ class FakeCloud:
                 try:
                     for name, data in events:
                         self.wfile.write(f"event: {name}\ndata: {json.dumps(data)}\n\n".encode())
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                self.close_connection = True
+
+            def _responses(self, body):
+                text = "".join(f"r{i} " for i in range(cloud.chunks))
+                item = {"id": "msg_1", "type": "message", "status": "completed", "role": "assistant",
+                        "content": [{"type": "output_text", "text": text, "annotations": []}]}
+                done = {"id": "resp_1", "object": "response", "created_at": 1, "status": "completed",
+                        "model": body.get("model"), "output": [item], "store": body.get("store"),
+                        "usage": cloud.responses_usage}
+                if not body.get("stream"):
+                    return self._json(200, done)
+                started = {**done, "status": "in_progress", "output": [], "usage": None}
+                part = {"type": "output_text", "text": "", "annotations": []}
+                events = [("response.created", {"response": started}), ("response.in_progress", {"response": started}),
+                          ("response.output_item.added", {"output_index": 0, "item": {**item, "status": "in_progress",
+                                                                                      "content": []}}),
+                          ("response.content_part.added", {"item_id": "msg_1", "output_index": 0, "content_index": 0,
+                                                           "part": part})]
+                events += [("response.output_text.delta", {"item_id": "msg_1", "output_index": 0, "content_index": 0,
+                                                           "delta": f"r{i} "}) for i in range(cloud.chunks)]
+                events += [("response.output_text.done", {"item_id": "msg_1", "output_index": 0, "content_index": 0,
+                                                          "text": text}),
+                           ("response.content_part.done", {"item_id": "msg_1", "output_index": 0, "content_index": 0,
+                                                           "part": item["content"][0]}),
+                           ("response.output_item.done", {"output_index": 0, "item": item}),
+                           ("response.completed", {"response": done})]
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                try:
+                    for seq, (name, data) in enumerate(events):
+                        event = {"type": name, "sequence_number": seq, **data}
+                        self.wfile.write(f"event: {name}\ndata: {json.dumps(event)}\n\n".encode())
                         self.wfile.flush()
                 except (BrokenPipeError, ConnectionResetError):
                     pass

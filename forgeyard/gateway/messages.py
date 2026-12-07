@@ -38,7 +38,7 @@ from starlette.responses import JSONResponse, Response
 
 from forgeyard.gateway import media as gmedia
 from forgeyard.gateway.errors import GatewayError
-from forgeyard.gateway.route import serves
+from forgeyard.gateway.route import none_serve
 from forgeyard.gateway.streaming import SSEFilter
 
 ENDPOINTS = ("messages", "messages/count_tokens")
@@ -88,10 +88,7 @@ def local_only(route, endpoint: str) -> None:
     """400 endpoint_local_only for a model only providers of other kinds than Anthropic serve: these endpoints reach
     local deployments and Anthropic providers only (the other providers of a route are left out by
     route.allowed_tiers)."""
-    if endpoint not in ENDPOINTS or any(t.locals for t in route.tiers):
-        return
-    clouds = [c for t in route.tiers for c in t.clouds]
-    if clouds and not any(serves(c, endpoint) for c in clouds):
+    if endpoint in ENDPOINTS and none_serve(route, endpoint):
         raise GatewayError(400, "endpoint_local_only", f"{route.served_name!r} is served here only by providers that "
                                                        f"do not take Anthropic's Messages API: /v1/{endpoint} reaches "
                                                        "local deployments and Anthropic providers only. Use "
