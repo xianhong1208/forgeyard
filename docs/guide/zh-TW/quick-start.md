@@ -1,6 +1,11 @@
 # 快速入門
 
-從零開始到第一次呼叫 API，大約十分鐘，另加模型下載的時間。你需要：
+從零開始到第一次呼叫 API，另加模型下載的時間。有兩種開始方式：
+
+- **一台有 Docker 的 Linux 主機**：伺服器和這台機器自己的 agent，兩個指令裝好（[在一台主機上用 Docker](#on-one-host-with-docker)）。之後還是可以再加入其他機器。
+- **一台伺服器加上另外的機器**：從 [1. 安裝伺服器](#1-install-the-server) 開始。
+
+你需要：
 
 - **一台伺服器**：任何一台其他機器連得到的 Linux、macOS 或 Windows（WSL）電腦，裝好 [uv](https://docs.astral.sh/uv/)（需要時它會自己取得 Python 3.13），以及用來建置網頁介面的 Node 22.12 或更新版本；或者只要有 Docker。伺服器不需要 GPU。
 - **一台用來跑模型的機器**：x86_64 或 aarch64 的 Linux，搭配 NVIDIA GPU（驅動程式 575 或更新版本，以及裝好 NVIDIA Container Toolkit 的 Docker）、AMD GPU（ROCm 和 Docker），或只有 CPU。它也可以和伺服器是同一台電腦。
@@ -8,9 +13,82 @@
 
 範例中伺服器的位址是 `192.168.1.20`，請換成你自己的。
 
+## 在一台主機上用 Docker
+
+需要一台 Linux 主機，裝好 Docker 25 或更新版本，以及 Docker Compose 外掛（`docker compose version` 能執行）。用 NVIDIA GPU 還要裝 NVIDIA Container Toolkit；用 AMD GPU 要有 ROCm。把這個版本的兩個檔案下載到一個空資料夾，再執行安裝程式：
+
+```bash
+mkdir forgeyard && cd forgeyard
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.6/compose/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.6/compose/install.sh
+sudo sh install.sh
+```
+
+會印出（還有其他幾行）：
+
+```text
+==> Starting Forgeyard (agent-nvidia) at https://192.168.1.20:7860
+==> Waiting for the server
+==> Waiting for this machine to join
+
+Forgeyard is running, and this machine has joined it.
+
+  Console:         https://192.168.1.20:7860
+  CA fingerprint:  sha256:3f9a…
+  Create the owner: https://192.168.1.20:7860/setup with the setup token
+
+      3xQ…
+```
+
+它做了這些事：
+
+1. 找出這台主機的位址（`--address` 可以改成別的名稱或位址）、它的 GPU（`--gpu nvidia`、`amd` 或 `cpu`；預設是 `nvidia-smi` 看得到顯示卡就用 NVIDIA，有 `/dev/kfd` 就用 AMD，否則只用 CPU），以及模型目錄（`--model-dir`，預設 `/srv/forgeyard-models`）。
+2. 把這些值和一組隨機的**加入權杖**寫進 `.env`（權限 0600）。伺服器把這組權杖當成 [`BOOTSTRAP_JOIN_TOKEN`](reference.md#machines)，agent 把它當成自己的加入權杖：agent 不用任何人複製權杖或指紋就能加入。
+3. 執行 `docker compose up -d`：先啟動伺服器，用它自己的 CA 提供 HTTPS；伺服器健康之後，一個短暫的容器把 CA 憑證（只有憑證）複製給 agent；接著 agent 啟動，只信任這個 CA，並透過 `https://127.0.0.1:7860` 加入。
+4. 等這台機器連上之後，印出主控台位址、CA 指紋，以及一次性的設定權杖（setup token）。
+
+接著照 [2. 建立擁有者並信任 CA](#2-create-the-owner-and-trust-the-ca) 繼續。第 3 步可以跳過：這台主機已經在**機器**頁面上了。之後要加入其他機器，做法和第 3 步一樣。
+
+`.env` 裡的權杖只能讓**一台**機器加入**一次**，而且只在伺服器還沒有任何機器時有效。在 agent 用掉之前，伺服器每次啟動後 15 分鐘內有效。它不會寫進任何紀錄；機器頁面只在它還沒用掉時列出它，而且不顯示權杖本身。
+
+### 日常操作
+
+在放著 `compose.yaml` 和 `.env` 的資料夾裡：
+
+```bash
+sudo docker compose ps
+sudo docker compose logs -f server
+sudo docker compose down
+sudo docker compose up -d
+```
+
+`down` 和 `up -d` 會保留所有東西：伺服器的資料、機器的憑證（credential）和模型。`.env` 裡的 `FORGEYARD_JOIN_TOKEN` 保持原樣就好，也可以清空（`FORGEYARD_JOIN_TOKEN=`）：加入之後它就沒有作用了。改成別的值會讓伺服器無法啟動（紀錄裡會說明原因）。要升級時，把 `compose.yaml` 裡兩行 `image:` 的版本改掉（或改用新版本的檔案），再執行 `sudo docker compose up -d`。伺服器的 volume 和備份方式請看[用 Docker 執行伺服器](how-to.md#run-the-server-in-docker)；這裡的 volume 名稱是 `forgeyard_server-data`。
+
+### 少了其中一份資料時
+
+這種安裝把狀態放在三個地方：`.env`、伺服器的 volume 和 agent 的 volume。只有其中一份不見或被改掉時：
+
+| 發生什麼事 | 你會看到 | 怎麼處理 |
+|---|---|---|
+| 又執行了一次 `install.sh` | 它會停下來：`.env already exists` | 不用處理：用 `docker compose up -d` 啟動 |
+| 加入之後改了 `FORGEYARD_JOIN_TOKEN` | 伺服器無法啟動：`BOOTSTRAP_JOIN_TOKEN is not the one this server took…` | 改回原來的值，或清空：`FORGEYARD_JOIN_TOKEN=` |
+| `.env` 不見了，volume 還在 | `install.sh` 會停下來：`the server volume … exists, but .env does not` | 照它列出的項目重新寫一份 `.env`，`FORGEYARD_JOIN_TOKEN=` 留空 |
+| agent 的 volume 不見了 | agent 停止：`The server refused to join (HTTP 403)` | 見下方 |
+| 伺服器的 volume 不見了 | agent 顯示 `… is not the server this agent trusts` | 重新安裝：`sudo docker compose down -v`、`rm .env`、`sudo sh install.sh` |
+
+agent volume 不見的機器，要用機器頁面的加入權杖重新加入（**加入機器** → **建立加入指令**，只複製其中的 `fyj_…` 權杖）：
+
+```bash
+sudo docker compose stop agent-nvidia
+sudo docker compose run --rm --no-deps -e FORGEYARD_JOIN_TOKEN=fyj_… agent-nvidia join
+sudo docker compose up -d
+```
+
+請換成你的 agent 服務：`agent-nvidia`、`agent-amd` 或 `agent-cpu`（安裝程式印過）。完成後，到**機器**頁面把這台機器舊的那一筆（已離線）移除。
+
 ## 1. 安裝伺服器
 
-在伺服器上執行：
+適用於一台伺服器加上另外的機器（或伺服器上沒有 Docker）。在伺服器上執行：
 
 ```bash
 git clone https://github.com/xianhong1208/forgeyard.git
@@ -66,6 +144,8 @@ sudo docker logs forgeyard
 Forgeyard 接著會顯示 **開始使用**：一份接下來步驟的檢查清單，完成的項目會自動打勾。
 
 ## 3. 加入一台機器
+
+用單機安裝的話，這台主機已經在列表上了：可以直接跳到第 4 步，或再加入另一台機器。
 
 1. 開啟 **機器** → **加入機器** → **建立加入指令**。
 2. 保持選取 **一行安裝**，然後複製指令。它長得像這樣：

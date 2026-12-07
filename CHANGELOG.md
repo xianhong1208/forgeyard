@@ -110,6 +110,24 @@ deployment restarts it answers as before. Agents need no update: the server rend
   `window_opens_at` and `window_tz`, worked out on the server's clock; `/v1/batches` is unchanged. Non-admins see it
   too (the batch settings stay admin-only).
 
+- **Single-host install** (#378, D7, plan item 8). `compose/compose.yaml` and `compose/install.sh` put the server and
+  an agent for the same machine on one Linux host with Docker: `sudo sh install.sh` writes `.env` (mode 0600) with a
+  random join token, this host's address and its GPUs (compose profiles `cpu`, `nvidia`, `amd`), runs
+  `docker compose up -d`, waits until the machine has joined and prints the console's address, the CA's fingerprint
+  and the setup token. TLS stays on: the agent trusts the server's own CA, copied from the server's volume (the
+  certificate only) by a container that runs once the server is healthy. The quick start (en and zh-TW) starts with
+  this path; the multi-machine path follows unchanged. CI runs the install with both images and Docker
+  (`scripts/single_host_smoke.sh`), and `scripts/time_single_host_install.sh` times it three times.
+- **`BOOTSTRAP_JOIN_TOKEN`** (#378). A server setting: a join token from the environment, which the single-host
+  install hands to the server and to its agent. It is an ordinary join token row (hash only, **created by**
+  `BOOTSTRAP_JOIN_TOKEN`), so it is single use, cancellable and audited like the others. It is taken only on a server
+  without machines, is valid for 15 minutes after each start until used, and is never logged. The server does not
+  start when it is malformed, when it is first set on a server that already has machines, or when it differs from the
+  value a machine already used or an admin cancelled; empty, it is off.
+
+**Upgrade note (single-host install).** Nothing changes for existing installs: without `BOOTSTRAP_JOIN_TOKEN` the server
+behaves as before, and the Machines page's join tokens work as they did. No migration; agents need no update.
+
 ### Changed
 
 - **Batch settings: the run window is set by click.** **When batch lines start** is **Any time** or **Set hours**;
