@@ -93,6 +93,17 @@ def test_fy_guide_004_every_help_link_in_the_ui_lands_on_a_section():
                 assert anchor in _anchors(lang, page), (lang, page, anchor)
 
 
+def test_fy_guide_012_connect_a_tool_links_land_on_each_tools_section():
+    """FY-GUIDE-012: the "Connect a tool" panel (web/src/lib/connect.ts) links each tool to its section of
+    connect-a-tool.md; every one of those sections exists in both languages, one per tool."""
+    anchors = re.findall(r'anchor: "([a-z0-9-]+)"', (WEB / "lib" / "connect.ts").read_text())
+    assert len(anchors) == 8 and len(set(anchors)) == 8, anchors
+    for lang in guide.LANGUAGES:
+        found = _anchors(lang, "connect-a-tool")
+        for anchor in anchors:
+            assert anchor in found, (lang, anchor)
+
+
 @pytest.mark.parametrize("path", ["/api/guide/en/..%2F..%2Fpyproject", "/api/guide/en/../../pyproject.toml",
                                   "/api/guide/..%2Fdocs/index", "/api/guide/fr/index", "/api/guide/en/README",
                                   "/api/guide/en/README.md", "/api/guide/zh-TW/..%2F..", "/api/guide/en/https-and-trust",

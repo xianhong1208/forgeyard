@@ -632,6 +632,12 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
 .list-head { margin: 4px 0 12px; flex-wrap: wrap; }
 .gw-base .copybox { max-width: 560px; }
 .gw-base p { margin: 0 0 8px; }
+/* "Connect a tool" (1.6.7): the same fields, copy boxes and blocks as the rest of the page. */
+.connect-tool .grid-2 { margin: 0 0 12px; max-width: 760px; }
+.connect-tool p { margin: 0 0 8px; }
+.connect-tool .copybox { max-width: 760px; }
+.connect-field > span { display: block; margin-bottom: 3px; }
+.connect-ca a { display: inline-flex; align-items: center; gap: 4px; }
 .model-names { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
 .empty-keys { display: flex; align-items: center; gap: 12px; color: var(--ink-2); }
 .empty-keys p { margin: 0; }

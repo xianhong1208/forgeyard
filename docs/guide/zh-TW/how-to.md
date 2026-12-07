@@ -510,7 +510,7 @@ media: {inputs: [image, audio, video], files: false}
 
 ## 使用工具呼叫與推理
 
-代理工具（Open WebUI、Continue、Cline、n8n、LangChain…）送出的聊天請求會帶 `tools`。從 1.6.7 起，推薦清單裡的聊天模型在兩種引擎上都能回應：
+代理工具（Open WebUI、Continue、Cline、n8n、LangChain…）送出的聊天請求會帶 `tools`；它們的設定請見[連接工具](connect-a-tool.md)。從 1.6.7 起，推薦清單裡的聊天模型在兩種引擎上都能回應：
 
 - **vLLM** 啟動 Qwen3、Qwen3-VL、gpt-oss、Gemma 4 和 Llama 3.x 時，會依系列加上工具呼叫解析器；Qwen3 和 Gemma 4 另外加上推理解析器（[對照表](reference.md#built-in-recipes)）。從 Hugging Face 加入的模型，只要 `config.json` 寫的是這些系列，也會拿到一樣的旗標。
 - **llama.cpp** 用模型自己的聊天範本處理工具和思考，不用設定。
@@ -570,7 +570,7 @@ Qwen3 的思考內容會放在 `text` 區塊前面的 `thinking` 區塊，所以
 - **錯誤** 採用 Anthropic 的格式，`error.type` 旁邊另有 Forgeyard 自己的 `error.code`（例如 `model_not_found`、`tools_not_supported`）。
 - **不提供：** Message Batches、在 `/v1/batches` 使用這兩個端點，以及試用區。引擎沒有實作的功能（提示快取、vLLM 上的 `document` 區塊）以引擎的回應為準。
 
-Claude Code 會在之後的版本有自己的說明頁；端點的細節見參考資料（[Anthropic 的 Messages API](reference.md#anthropics-messages-api)）。
+要搭配 Claude Code 使用，請見[連接工具](connect-a-tool.md#claude-code)；端點的細節見參考資料（[Anthropic 的 Messages API](reference.md#anthropics-messages-api)）。
 
 ## 使用 Responses API
 
@@ -626,7 +626,7 @@ print(client.responses.create(model="qwen3-4b", input=history, tools=tools).outp
 - **這個版本不送供應商：** 只有供應商提供的模型回 400 `endpoint_local_only`；這種模型請改用 `/v1/chat/completions`。
 - **不提供：** 背景回應、對話（conversation）、在 `/v1/batches` 使用這個端點，以及試用區。
 
-Codex CLI 會在之後的版本有自己的說明；細節見參考資料（[OpenAI 的 Responses API](reference.md#openais-responses-api)）。
+要搭配 Codex CLI 使用，請見[連接工具](connect-a-tool.md#codex-cli)；細節見參考資料（[OpenAI 的 Responses API](reference.md#openais-responses-api)）。
 
 ## 把文字轉成語音
 
