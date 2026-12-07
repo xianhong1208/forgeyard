@@ -25,6 +25,10 @@ PASSWORD="amber-harbor-7316"
 
 cleanup() {
     (cd "$WORK" && docker compose down -v --remove-orphans >/dev/null 2>&1) || true
+    # The agent runs as root and makes the model folder's contents root's: emptied from a container.
+    if [ -d "$WORK/models" ]; then
+        docker run --rm --entrypoint sh -v "$WORK/models:/models" "$FORGEYARD_AGENT_IMAGE" -c 'rm -rf /models/* /models/.[!.]*'
+    fi
     rm -rf "$WORK"
 }
 trap cleanup EXIT

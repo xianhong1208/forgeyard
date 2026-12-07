@@ -63,6 +63,8 @@ for n in $(seq 1 "$RUNS"); do
     printf '%s\t%s\t%s\t%s\n' "$n" "$up" "$healthy" "$connected" | tee -a "$OUT/runs.tsv"
     [ -n "$connected" ] || echo "run $n did not finish: see $dir/install.log"
     (cd "$dir" && docker compose down -v >/dev/null 2>&1) || true
+    # The agent made the model folder's contents as root; nothing was downloaded, so this only removes empty folders.
+    [ "$(id -u)" = 0 ] && rm -rf "$dir/models"
 done
 unset COMPOSE_PROJECT_NAME
 
