@@ -141,6 +141,12 @@ behaves as before, and the Machines page's join tokens work as they did. No migr
 
 ### Fixed
 
+- **The single-host install on Docker 24.** The quick start asked for Docker 25, but the install also works on
+  Docker 24 (measured on 24.0.5: 36.7 s mean over 3 runs, images already pulled); Docker 24 only checks the starting
+  server every 30 s instead of every 2 s. The quick start says so, and `install.sh` prints one line about it on Docker
+  24 and older. `scripts/time_single_host_install.sh` skips the pull when the images are already on the host (an image
+  built there is on no registry, so the pull could only fail) and names the Docker version in its summary.
+
 - **Messages usage, read the way Anthropic defines it** (#378). The acceptance run of the Messages API reported a
   streamed llama.cpp answer as "1+381 tokens" next to a plain one of 23 input tokens, which looked like an undercount.
   It was not one: Anthropic's `input_tokens` leaves out the tokens read from the prompt cache, and llama.cpp reused 16

@@ -8,8 +8,8 @@
 # 7860 is not disturbed) and a model folder under its own temporary folder; `docker compose down -v` removes it
 # afterwards. Nothing else on the host is touched, and no image is removed.
 #
-# Pull time is measured once, before the runs, with `docker compose pull`, and only means something when the
-# images were not on the host yet: the summary says whether they were. "Pull included" is that pull plus each
+# Pull time is measured once, before the runs, with `docker compose pull`, only when the images are not on the host
+# yet (images built here, such as forgeyard:timing, are on no registry: then the pull is skipped). "Pull included" is that pull plus each
 # run's install time; the runs themselves start with the images present.
 #
 # Images: the release's (compose.yaml's defaults), or local builds of this checkout:
@@ -29,6 +29,9 @@ echo "Results in $OUT"
 now() { date +%s.%N; }
 elapsed() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1f", b - a }'; }
 
+# The Docker version decides the health check's pace (2 s on 25+, 30 s before), so it goes into the summary.
+DOCKER_VERSION="$(docker version --format '{{.Server.Version}}' 2>/dev/null)" || DOCKER_VERSION=unknown
+
 # -------------------------------------------------------------- pull, once
 PULL_DIR="$OUT/pull"
 mkdir -p "$PULL_DIR"
@@ -40,11 +43,17 @@ present=yes
 for image in $images; do
     docker image inspect "$image" >/dev/null 2>&1 || present=no
 done
-start=$(now)
-(cd "$PULL_DIR" && PUBLIC_URL=https://127.0.0.1 FORGEYARD_JOIN_TOKEN=x COMPOSE_PROFILES=cpu \
-    docker compose pull --ignore-buildable 2>&1 | tail -n 3) || echo "pull failed (local images only?)"
-PULL=$(elapsed "$start" "$(now)")
-echo "pull: ${PULL} s (images already present before: $present)"
+PULL=""
+if [ "$present" = yes ]; then
+    # Images built here (forgeyard:timing) exist on no registry: a pull would only fail. Nothing to measure.
+    echo "pull: skipped (the images are already on this host)"
+else
+    start=$(now)
+    (cd "$PULL_DIR" && PUBLIC_URL=https://127.0.0.1 FORGEYARD_JOIN_TOKEN=x COMPOSE_PROFILES=cpu \
+        docker compose pull --ignore-buildable 2>&1 | tail -n 3) || echo "pull failed"
+    PULL=$(elapsed "$start" "$(now)")
+    echo "pull: ${PULL} s (images already present before: $present)"
+fi
 
 # -------------------------------------------------------------- the runs
 printf 'run\tup_returned_s\tserver_healthy_s\tmachine_connected_s\n' > "$OUT/runs.tsv"
@@ -69,12 +78,13 @@ done
 unset COMPOSE_PROJECT_NAME
 
 # -------------------------------------------------------------- summary
-awk -F'\t' -v pull="$PULL" -v present="$present" 'NR > 1 && $4 != "" {
+awk -F'\t' -v pull="$PULL" -v present="$present" -v docker="$DOCKER_VERSION" 'NR > 1 && $4 != "" {
         n++; s += $4; if (min == "" || $4 < min) min = $4; if ($4 > max) max = $4 }
     END {
         if (!n) { print "no run finished"; exit 1 }
+        printf "Docker %s\n", docker
         printf "install (pull excluded): %d runs, mean %.1f s, min %.1f s, max %.1f s, spread %.1f s\n", n, s / n, min, max, max - min
-        printf "pull: %.1f s (images present before: %s)\n", pull, present
-        if (present == "no") printf "install (pull included): mean %.1f s\n", pull + s / n
+        if (pull != "") printf "pull: %.1f s (images present before: %s)\n", pull, present
+        if (present == "no" && pull != "") printf "install (pull included): mean %.1f s\n", pull + s / n
         else print "install (pull included): not measured (the images were already on this host)"
     }' "$OUT/runs.tsv" | tee "$OUT/summary.txt"
