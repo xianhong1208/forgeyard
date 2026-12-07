@@ -130,6 +130,7 @@ FAKE_DOCKER = r"""#!/bin/sh
 echo "$*" >> "$FAKE_LOG"
 case "$*" in
   "info --format"*) echo "${FAKE_RUNTIMES:-{\"runc\":{}}}" ;;
+  "version --format"*) echo "${FAKE_DOCKER_VERSION:-27.3.1}" ;;
   info*|"compose version"*|"compose up -d") ;;
   "volume inspect "*) [ -n "${FAKE_VOLUME:-}" ] && [ "$3" = "$FAKE_VOLUME" ] || exit 1 ;;
   "compose ps -q server") echo c0ffee ;;
@@ -189,6 +190,17 @@ def test_fy_onehost_025_install_writes_a_private_env_the_server_accepts(folder):
     shutil.copytree(folder, other, ignore=shutil.ignore_patterns(".env"))
     assert run(other, "--address", "192.0.2.10", "--gpu", "cpu").returncode == 0
     assert dotenv(other)["FORGEYARD_JOIN_TOKEN"] != env["FORGEYARD_JOIN_TOKEN"]
+
+
+@pytest.mark.parametrize("version, note", [("24.0.5", True), ("20.10.24", True), ("25.0.0", False), ("27.3.1", False),
+                                           ("", False)])
+def test_fy_onehost_031_install_says_why_docker_24_is_slower(folder, version, note):
+    """FY-ONEHOST-031: Docker 24 and older run the install (measured on 24.0.5), but check the starting server every
+    30 s: install.sh says so in one line and goes on; on Docker 25+ (or an unknown version) it says nothing."""
+    r = run(folder, "--address", "192.0.2.10", "--gpu", "cpu", FAKE_DOCKER_VERSION=version)
+    assert r.returncode == 0, r.stderr
+    assert ("every 30 s" in r.stdout) is note
+    assert (folder / ".env").exists()
 
 
 def test_fy_onehost_026_install_never_overwrites_env(folder):

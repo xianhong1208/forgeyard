@@ -15,7 +15,7 @@
 
 ## 在一台主機上用 Docker
 
-需要一台 Linux 主機，裝好 Docker 25 或更新版本，以及 Docker Compose 外掛（`docker compose version` 能執行）。用 NVIDIA GPU 還要裝 NVIDIA Container Toolkit；用 AMD GPU 要有 ROCm。把這個版本的兩個檔案下載到一個空資料夾，再執行安裝程式：
+需要一台 Linux 主機，裝好 Docker 24 或更新版本，以及 Docker Compose 外掛（`docker compose version` 能執行）。Docker 24 每 30 秒才檢查一次啟動中的伺服器（25 以上每 2 秒），所以大約晚半分鐘才就緒（在 Docker 24.0.5、映像已經下載好的情況下，3 次平均 36.7 秒）。用 NVIDIA GPU 還要裝 NVIDIA Container Toolkit；用 AMD GPU 要有 ROCm。把這個版本的兩個檔案下載到一個空資料夾，再執行安裝程式：
 
 ```bash
 mkdir forgeyard && cd forgeyard

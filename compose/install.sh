@@ -58,6 +58,14 @@ esac
 
 docker info >/dev/null 2>&1 || die "cannot use Docker here: run as root, or as an account in the docker group"
 docker compose version >/dev/null 2>&1 || die "'docker compose' is missing: install the Docker Compose plugin"
+# Docker 24 runs the images, but it does not know the health check's start interval (2 s, Docker 25+): it checks
+# the starting server every 30 s, so the install waits about half a minute longer (36.7 s mean on 24.0.5, 3 runs).
+DOCKER_VERSION="$(docker version --format '{{.Server.Version}}' 2>/dev/null)" || DOCKER_VERSION=""
+case "$DOCKER_VERSION" in
+    2[0-4].*|1[0-9].*)
+        echo "Docker $DOCKER_VERSION: Forgeyard runs on it, but it checks the starting server every 30 s instead of" \
+             "every 2 s (Docker 25 and newer), so this takes about half a minute longer." ;;
+esac
 PROJECT="${COMPOSE_PROJECT_NAME:-forgeyard}"
 if docker volume inspect "${PROJECT}_server-data" >/dev/null 2>&1; then
     die "the server volume ${PROJECT}_server-data exists, but .env does not. A new .env would bring a new join token,

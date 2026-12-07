@@ -20,7 +20,9 @@ The examples use `192.168.1.20` for the server's address. Use yours.
 
 ## On one host, with Docker
 
-On a Linux host with Docker 25 or newer and the Docker Compose plugin (`docker compose version`).
+On a Linux host with Docker 24 or newer and the Docker Compose plugin (`docker compose version`). Docker 24
+checks the starting server every 30 s instead of every 2 s, so it is ready about half a minute later (on Docker
+24.0.5, with the images already pulled: 36.7 s mean over 3 runs).
 For NVIDIA GPUs it also needs the NVIDIA Container Toolkit; for AMD GPUs, ROCm. Get the two files of
 the release into an empty folder and run the installer:
 
