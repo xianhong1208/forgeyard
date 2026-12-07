@@ -58,7 +58,8 @@ them where they fit, and every program calls them at `/v1` with an API key.
   Messages API (prompt caching and thinking kept, cache tokens priced); the key may come as `x-api-key`, and errors
   have Anthropic's shape ([how](docs/guide/how-to.md#use-the-anthropic-messages-api)).
 - **OpenAI's Responses API (1.6.7).** `POST /v1/responses` reaches the same chat models on vLLM and llama.cpp, which
-  answer it themselves. Forgeyard stores nothing: clients send the whole conversation each time, and
+  answer it themselves, and OpenAI and Azure OpenAI providers, reached at their own Responses API (cached and
+  reasoning tokens priced). Forgeyard stores nothing, and tells providers not to (`store: false`): clients send the whole conversation each time, and
   `previous_response_id` gets a clear 400 ([how](docs/guide/how-to.md#use-the-responses-api)).
 - **Batches on spare slots (1.6.6).** OpenAI's Batch API (`/v1/files`, `/v1/batches`) works with the official SDKs:
   a batch's lines run on local deployments only, on the slots live requests leave free, and back off while live

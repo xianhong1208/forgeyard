@@ -215,7 +215,10 @@ document them (November 2026).
 ### OpenAI
 
 Nothing on Chat Completions and embeddings. Newer features arrive first, or only, in the Responses
-API, which Forgeyard does not serve.
+API. Since 1.6.7, `/v1/responses` for a model with an OpenAI provider goes to OpenAI's own `/v1/responses`, stateless:
+`store` is always sent as `false`, `previous_response_id` is refused, and built-in tools (`web_search`,
+`file_search`, `code_interpreter`, …) are refused, since OpenAI would run and bill them outside Forgeyard's budgets.
+Usage shows the cached input and reasoning tokens. See [OpenAI's Responses API](reference.md#openais-responses-api).
 
 ### Anthropic
 
@@ -258,6 +261,8 @@ shows the cache reads and writes, priced at the model's cache prices. The same r
 - The model name is your **deployment name**, not the model's.
 - Microsoft recommends the Responses API. Only part of Azure's features were in the first release
   of the v1 API, and its content-filter errors are Azure's own.
+- Since 1.6.7, `/v1/responses` reaches Azure's `<base URL>/responses` (the v1 API needs no `api-version`), with the
+  provider's key as `api-key`, under the same rules as for OpenAI above.
 
 ### OpenRouter and other servers
 

@@ -3,7 +3,7 @@ passed through to local replicas, stateless (previous_response_id, conversation,
 refused; `store` sent as false; the stored-response paths 404), built-in tools refused and function tools only to
 deployments that call tools, images and files under the media rules, `instructions` and `max_output_tokens` in the
 estimate and the key's limits, usage from a plain answer and from response.completed (cached and reasoning tokens
-included), a broken stream ending in OpenAI's Responses error events, providers never reached, not in batches or the
+included), a broken stream ending in OpenAI's Responses error events, providers of other kinds never reached, not in batches or the
 Playground.
 
 The engines are tests/gateway_helpers.py's FakeEngine answering in vLLM 0.32's and llama.cpp 1.0.0's Responses shapes
@@ -263,37 +263,45 @@ def test_fy_rsp_010_instructions_and_max_output_tokens_count(tl, owner):  # noqa
 
 
 # ------------------------------------------------------------------ providers
-def test_fy_rsp_011_providers_are_never_reached(mixed):  # noqa: F811
-    """FY-RSP-011 (#378): a route whose tier 1 is a provider uses its local deployment only: when that has no ready
-    replica the answer is 503 with the reason (a chat request spills to the provider); a model only providers serve,
-    in the cloud or inside your network, is 400 endpoint_local_only. No provider sees a Responses request."""
-    assert rsp(mixed.api).status_code == 200
-    set_state("chat", 0, "starting", "loading")
-    r = rsp(mixed.api)
-    assert r.status_code == 503 and err(r)["code"] == "no_ready_replica", r.text
-    r = mixed.api.post("/v1/chat/completions", json={"model": "chat", "messages": [{"role": "user", "content": "hi"}]})
-    assert r.status_code == 200 and r.headers["x-forgeyard-target"] == "provider:cloudy/gpt-mini"
-    r = mixed.owner.post("/api/routes", json={"served_name": "gpt", "api": "openai-chat",
-                                              "targets": [{"kind": "provider", "provider_model_id": mixed.pm}]})
-    assert r.status_code == 201, r.text
-    from tests.gateway_helpers import api_client
-
-    on = api_client(mixed.owner, cloud_key(mixed.owner, "on-key", "on"))
-    r = rsp(on, model="gpt")
-    e = err(r)
-    assert r.status_code == 400 and e["code"] == "endpoint_local_only" and "'gpt'" in e["message"], r.text
+def test_fy_rsp_011_providers_of_other_kinds_are_never_reached(mixed):  # noqa: F811
+    """FY-RSP-011 (#378): a route whose tier 1 is a provider of a kind that does not take the Responses API (here
+    Anthropic) uses its local deployment only: when that has no ready replica the answer is 503 with the reason (a chat
+    request spills to the provider); a model only such providers serve, in the cloud or inside your network, is 400
+    endpoint_local_only. No such provider sees a Responses request (OpenAI and Azure OpenAI providers do:
+    tests/test_responses_providers.py)."""
+    anth = FakeCloud("anth", style="anthropic")
     own = FakeCloud("own")
     try:
-        p = add_provider(mixed.owner, own, name="inhouse", external=False)
+        p = add_provider(mixed.owner, anth, name="anth", kind="anthropic")
+        apm = model_id(p, "gpt-mini")
+        set_tiers(mixed.owner, "chat", [[("local", mixed.dep)], [("provider", apm)]])
+        assert rsp(mixed.api).status_code == 200
+        set_state("chat", 0, "starting", "loading")
+        r = rsp(mixed.api)
+        assert r.status_code == 503 and err(r)["code"] == "no_ready_replica", r.text
+        r = mixed.api.post("/v1/chat/completions", json={"model": "chat", "messages": [{"role": "user",
+                                                                                       "content": "hi"}]})
+        assert r.status_code == 200 and r.headers["x-forgeyard-target"] == "provider:anth/gpt-mini"
+        r = mixed.owner.post("/api/routes", json={"served_name": "claude", "api": "openai-chat",
+                                                  "targets": [{"kind": "provider", "provider_model_id": apm}]})
+        assert r.status_code == 201, r.text
+        from tests.gateway_helpers import api_client
+
+        on = api_client(mixed.owner, cloud_key(mixed.owner, "on-key", "on"))
+        r = rsp(on, model="claude")
+        e = err(r)
+        assert r.status_code == 400 and e["code"] == "endpoint_local_only" and "'claude'" in e["message"], r.text
+        p = add_provider(mixed.owner, own, name="inhouse", kind="openai_compatible", external=False, allow_http=True)
         r = mixed.owner.post("/api/routes", json={"served_name": "house", "api": "openai-chat", "targets": [
             {"kind": "provider", "provider_model_id": model_id(p, "gpt-mini")}]})
         assert r.status_code == 201, r.text
         r = rsp(api_client(mixed.owner, new_key(mixed.owner, "plain")["key"]), model="house")
         assert r.status_code == 400 and err(r)["code"] == "endpoint_local_only", r.text
         assert own.posts() == []
+        assert [p for p in anth.posts() if "responses" in p["path"]] == []
     finally:
+        anth.close()
         own.close()
-    assert [p for p in mixed.cloud.posts() if "responses" in p["path"]] == []
 
 
 # ------------------------------------------------------------------ streams that break, sleep, batches, Playground
