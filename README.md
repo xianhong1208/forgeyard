@@ -65,6 +65,9 @@ them where they fit, and every program calls them at `/v1` with an API key.
   OpenAI Agents SDK, Codex CLI, Claude Code and Aider: a guide page, and a panel on **API keys** that fills them with
   the server's address and a model, with the CA file and a warning when the model's context is too small for the tool
   ([guide](docs/guide/connect-a-tool.md)).
+- **Single-host install (1.6.7).** On one Linux host with Docker, `sudo sh install.sh` next to `compose/compose.yaml`
+  starts the server and an agent for that machine, joined with a one-time token from a generated `.env`, with HTTPS
+  from the server's own CA, and prints the setup link ([quick start](docs/guide/quick-start.md#on-one-host-with-docker)).
 - **Batches on spare slots (1.6.6).** OpenAI's Batch API (`/v1/files`, `/v1/batches`) works with the official SDKs:
   a batch's lines run on local deployments only, on the slots live requests leave free, and back off while live
   requests wait. An admin can let batches start only at night (a run window on its own time zone) and cap them per
@@ -263,6 +266,20 @@ in the [CHANGELOG](CHANGELOG.md).
 
 ## 🚀 Installation
 
+### One host, with Docker
+
+The server and an agent for the same Linux host, joined automatically (CPU, NVIDIA or AMD):
+
+```bash
+mkdir forgeyard && cd forgeyard
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.6/compose/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.6/compose/install.sh
+sudo sh install.sh
+```
+
+It prints the console's address and the setup token: [On one host, with Docker](docs/guide/quick-start.md#on-one-host-with-docker).
+For a server and separate machines, read on.
+
 ### The server
 
 It needs no GPU. With Docker (linux/amd64 and linux/arm64, nothing to build):
@@ -381,7 +398,7 @@ Forgeyard itself at `/guide`:
 
 | Page | What it covers |
 |---|---|
-| [Quick start](docs/guide/quick-start.md) | from nothing to your first `/v1` call in about ten minutes |
+| [Quick start](docs/guide/quick-start.md) | from nothing to your first `/v1` call: one host with Docker, or a server and separate machines |
 | [Concepts](docs/guide/concepts.md) | machines and agents, GPU access, models, engines and estimates, deployments and the gateway, keys, roles |
 | [How-to](docs/guide/how-to.md) | AMD and CPU-only machines, the server and the agent in Docker, shared GPUs, your own certificate, upgrades, backups |
 | [Cloud providers](docs/guide/cloud-providers.md) | OpenAI, Anthropic, Gemini, Azure, OpenRouter or your own server behind `/v1`; when a request spills; which keys may use the cloud |

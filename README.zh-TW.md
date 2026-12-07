@@ -26,6 +26,7 @@
 - **Anthropic 的 Messages API（1.6.7）。** `POST /v1/messages` 和 `/v1/messages/count_tokens` 可以呼叫 vLLM 和 llama.cpp 上同一批聊天模型，由引擎自己回答，也可以送到 Anthropic 供應商自己的 Messages API（保留提示快取和 thinking，快取 token 照價計費）；金鑰可以用 `x-api-key` 送，錯誤採用 Anthropic 的格式（[做法](docs/guide/zh-TW/how-to.md#use-the-anthropic-messages-api)）。
 - **OpenAI 的 Responses API（1.6.7）。** `POST /v1/responses` 可以呼叫 vLLM 和 llama.cpp 上同一批聊天模型，由引擎自己回答，也可以送到 OpenAI 和 Azure OpenAI 供應商自己的 Responses API（快取和推理 token 都會計價）。Forgeyard 不儲存任何東西，也要求供應商不要儲存（`store: false`）：用戶端每次都送出完整對話，帶 `previous_response_id` 會得到清楚的 400（[做法](docs/guide/zh-TW/how-to.md#use-the-responses-api)）。
 - **連接工具（1.6.7）。** Open WebUI、Continue、Cline 與 Roo Code、n8n、LangChain、LlamaIndex 與 OpenAI Agents SDK、Codex CLI、Claude Code 和 Aider 的設定：一頁說明，加上 **API 金鑰** 頁面上的面板，會填好伺服器位址和模型，附上 CA 檔，並在模型的上下文對工具來說太短時提出警告（[說明](docs/guide/zh-TW/connect-a-tool.md)）。
+- **單機安裝（1.6.7）。** 在一台有 Docker 的 Linux 主機上，於 `compose/compose.yaml` 旁執行 `sudo sh install.sh`，就會啟動伺服器和這台機器的 agent：agent 用自動產生的 `.env` 裡的一次性權杖加入，HTTPS 使用伺服器自己的 CA，最後印出設定連結（[快速入門](docs/guide/zh-TW/quick-start.md#on-one-host-with-docker)）。
 - **用空出來的位置跑批次（1.6.6）。** 支援 OpenAI 的 Batch API（`/v1/files`、`/v1/batches`），官方 SDK 可以直接使用：批次的每一行只在本機部署上執行，只用即時請求空出來的位置，即時請求在等的時候會自動退讓。管理員可以讓批次只在夜間開始執行（執行時段可以指定時區），也可以限制每個部署的批次數量。**批次**頁面會顯示每個批次的進度、速度和預計完成時間，批次在等執行時段時也會顯示時段何時開始；只有建立批次的金鑰的擁有者可以下載結果（[做法](docs/guide/zh-TW/how-to.md#send-a-batch)）。
 - **本機優先，必要時才用雲端。** 只有本機副本忙碌或停擺時，而且只限允許的金鑰，請求才會在每月預算內溢出到
   OpenAI、Anthropic、Gemini、Azure 或 OpenRouter。
@@ -92,6 +93,19 @@ API 已標為淘汰（1.5.3 移除）。1.4.1 讓這種機器可以從另一台�
 **1.4 是長期支援版本線，支援到 2027-06-30：** 提供安全性修正與嚴重錯誤的修正（[支援中的版本](SECURITY.md#supported-versions)，英文）。
 
 ## 🚀 安裝
+
+### 一台主機，用 Docker
+
+在同一台 Linux 主機上啟動伺服器和它的 agent，自動加入（CPU、NVIDIA 或 AMD）：
+
+```bash
+mkdir forgeyard && cd forgeyard
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.6/compose/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.6/compose/install.sh
+sudo sh install.sh
+```
+
+它會印出主控台位址和設定權杖：見[在一台主機上用 Docker](docs/guide/zh-TW/quick-start.md#on-one-host-with-docker)。伺服器和機器分開的話，請看下面。
 
 ### 伺服器
 
@@ -204,7 +218,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
 
 | 頁面 | 內容 |
 |---|---|
-| [快速入門](docs/guide/zh-TW/quick-start.md) | 從零開始，大約十分鐘完成第一次 `/v1` 呼叫 |
+| [快速入門](docs/guide/zh-TW/quick-start.md) | 從零開始完成第一次 `/v1` 呼叫：一台有 Docker 的主機，或伺服器加上另外的機器 |
 | [概念](docs/guide/zh-TW/concepts.md) | 機器與 agent、GPU 存取、模型、推論引擎與估算、部署與閘道、金鑰、角色 |
 | [操作指南](docs/guide/zh-TW/how-to.md) | AMD 與純 CPU 機器、用 Docker 跑伺服器與 agent、共用 GPU、自己的憑證、升級、備份 |
 | [雲端供應商](docs/guide/zh-TW/cloud-providers.md) | 把 OpenAI、Anthropic、Gemini、Azure、OpenRouter 或你自己的伺服器放到 `/v1` 後面；請求何時溢出；哪些金鑰可以使用雲端 |

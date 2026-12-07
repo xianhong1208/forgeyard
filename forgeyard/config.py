@@ -142,6 +142,10 @@ class Settings(BaseSettings):
     # published. Without :TAG or @sha256:DIGEST the tag is this server's version. A mirror or a
     # private registry goes here, e.g. registry.example.org/forgeyard/forgeyard-agent.
     agent_image: str = ""
+    # 1.6.7 (#378): a join token from the environment, for the single-host install (compose/compose.yaml), which
+    # hands the same value to the server and to its agent. It admits one machine, once, and only on a server that
+    # had no machine yet; the rules and their refusals are in forgeyard/machines/store.py (arm_bootstrap_token).
+    bootstrap_join_token: str = ""
 
     # Models (M3).
     # Where Hugging Face models are inspected and downloaded from (a mirror can be set here).
