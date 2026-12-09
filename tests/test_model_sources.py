@@ -178,3 +178,47 @@ def test_fy_src_008_cache_layout_is_keyed_by_source_and_revision():
                                             "file": "/models/local/q.gguf", "hub": "/models/hub"}
     with pytest.raises(SourceError, match="pinned"):
         sources.layout({**m, "revision": "main"})
+
+
+class _Staller(http.server.BaseHTTPRequestHandler):
+    """Sends its headers and a few bytes, then nothing (a source that stalls mid-body)."""
+    release = threading.Event()
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        self.send_response(206 if "Range" in self.headers else 200)
+        self.send_header("Content-Length", "4096")
+        self.end_headers()
+        self.wfile.write(b"GGUF")
+        self.wfile.flush()
+        self.release.wait(10)
+
+
+@pytest.fixture()
+def staller(monkeypatch):
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Staller)
+    _Staller.release = threading.Event()
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    real = fetch.address_problem
+    monkeypatch.setattr(fetch, "address_problem", lambda a: None if a == "127.0.0.1" else real(a))
+    yield srv.server_address[1]
+    _Staller.release.set()
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_fy_src_010_a_source_that_stalls_mid_body_is_a_fetch_error(staller):
+    """FY-SRC-010: a read timeout after the headers arrived is reported like a failed connection (FetchError, and
+    InspectError when adding a model), not an unhandled TimeoutError (a 500 on POST /api/models)."""
+    from forgeyard.models import inspect as inspector
+    # timing: 0.5 s read timeout; the server holds the body for 10 s, so only the timeout can end the read.
+    pol = fetch.Policy(allow_http=True, timeout=0.5, resolver=_resolver({"slow.test": ["127.0.0.1"]}))
+    url = f"http://slow.test:{staller}/model.gguf"
+    with pytest.raises(fetch.FetchError, match="slow.test"):
+        fetch.get_bytes(url, pol)
+    with pytest.raises(fetch.FetchError, match="slow.test"):
+        fetch.get_range(url, pol, 0, 4095)
+    with pytest.raises(inspector.InspectError, match="slow.test"):
+        inspector.inspect_url(url, policy=pol)

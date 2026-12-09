@@ -272,7 +272,7 @@ def get_bytes(url: str, policy: Policy, *, headers: Optional[dict] = None, limit
     with open_url(url, policy, headers=headers) as resp:
         if resp.status >= 400:
             raise FetchError(f"{urlsplit(url).hostname} answered {resp.status}: {_error_text(resp)}", resp.status)
-        data = resp.read(limit + 1)
+        data = _read_body(resp, limit + 1)
     if len(data) > limit:
         raise FetchError(f"the answer from {urlsplit(url).hostname} is larger than {limit} bytes")
     return data
@@ -286,4 +286,12 @@ def get_range(url: str, policy: Policy, start: int, end: int, *, headers: Option
             raise FetchError(f"{urlsplit(url).hostname} answered {resp.status}: {_error_text(resp)}", resp.status)
         if resp.status == 200 and start > 0:
             raise FetchError(f"{urlsplit(url).hostname} does not support range requests")
-        return resp.read(want)
+        return _read_body(resp, want)
+
+
+def _read_body(resp: Response, n: int) -> bytes:
+    """A failure while the body arrives (a read timeout, a reset) is a FetchError, as one while connecting is."""
+    try:
+        return resp.read(n)
+    except (OSError, http.client.HTTPException) as e:
+        raise FetchError(f"{urlsplit(resp.url).hostname}: {getattr(e, 'strerror', None) or e or type(e).__name__}") from None
