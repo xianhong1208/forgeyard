@@ -1087,3 +1087,30 @@ def test_fy_acc_037_the_mm_group(acc, monkeypatch):
     ]
     # Only the catalog entry this run added (gemma) is removed at the end; qwen3-vl-8b was already there.
     assert [i["label"] for i in run.cleanup.items() if i["label"].startswith("catalog")] == ["catalog entry gemma-4-12b-it"]
+
+
+def test_fy_acc_038_the_cleanup_signs_a_user_in_again_when_its_session_ended(acc):
+    """FY-ACC-038: a throwaway user whose session ended while the run went on (idle sign-out) is still removed: the
+    cleanup signs it in again, revokes its active keys and deletes it."""
+    run = acc.Run(acc.parse_args(["--server", "https://127.0.0.1:9"]), None)
+    keys = {"keys": [{"id": "k1", "status": "active"}, {"id": "k2", "status": "revoked"}]}
+
+    class Member(FakeAdmin):
+        signed_in = False
+
+        def login(self, username, password):
+            self.calls.append(("login", username, password))
+            self.signed_in = True
+
+        def request(self, method, path, body=None, **kw):
+            if not self.signed_in:
+                self.calls.append((method, path, body))
+                return self.acc.Resp(401, {}, json.dumps({"detail": {"code": "session_ended"}}).encode())
+            return super().request(method, path, body)
+
+    member = Member(acc, {("GET", "/api/keys"): (200, keys), ("DELETE", "/api/keys/k1"): (200, {"ok": True})})
+    run.admin = FakeAdmin(acc, {("DELETE", "/api/users/5"): (200, {"ok": True})})
+    run._delete_user(5, {"id": 5, "name": "accept-ab12-member", "password": "pw", "client": member})
+    assert ("login", "accept-ab12-member", "pw") in member.calls
+    assert ("DELETE", "/api/keys/k1", None) in member.calls and ("DELETE", "/api/keys/k2", None) not in member.calls
+    assert ("DELETE", "/api/users/5", None) in run.admin.calls

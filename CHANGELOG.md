@@ -153,6 +153,9 @@ behaves as before, and the Machines page's join tokens work as they did. No migr
 
 ### Fixed
 
+- **`accept_all.py` removes every throwaway user after a long run.** A user whose idle sign-in ended during the run
+  (about two hours) made the cleanup fail with 401 `session_ended`, and the user stayed on the server. The cleanup now
+  signs it in again before it revokes its keys and deletes it.
 - **Adding a model from a source that stalls answers 422, not 500.** When Hugging Face (or a model URL) sent its
   headers and then stalled for longer than the read timeout (30 s), the read's `TimeoutError` was not caught and
   **Add model** got an Internal Server Error. A failure while the body arrives is now refused like one while
