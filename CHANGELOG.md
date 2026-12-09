@@ -153,6 +153,11 @@ behaves as before, and the Machines page's join tokens work as they did. No migr
 
 ### Fixed
 
+- **Adding a model from a source that stalls answers 422, not 500.** When Hugging Face (or a model URL) sent its
+  headers and then stalled for longer than the read timeout (30 s), the read's `TimeoutError` was not caught and
+  **Add model** got an Internal Server Error. A failure while the body arrives is now refused like one while
+  connecting (422 `cannot_inspect`, with the source's host and the reason). Present since 1.0; found by the 1.6.7
+  regression on a slow link.
 - **The single-host install on Docker 24.** The quick start asked for Docker 25, but the install also works on
   Docker 24 (measured on 24.0.5: 36.7 s mean over 3 runs, images already pulled); Docker 24 only checks the starting
   server every 30 s instead of every 2 s. The quick start says so, and `install.sh` prints one line about it on Docker
