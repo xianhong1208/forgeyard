@@ -162,6 +162,14 @@ behaves as before, and the Machines page's join tokens work as they did. No migr
 
 ### Fixed
 
+- **A machine stays connected when a deployment is deleted while its agent reports.** The server read the machine's
+  replicas and their workloads in separate statements; a deployment deleted in between left a replica without its
+  workload, the report failed with `AttributeError`, and the server closed the agent's connection (4003
+  `bad_message`), so the machine showed as offline for about 2 s and reconnected. When the deletion landed after the
+  read, the write failed instead (`StaleDataError`, or a foreign key error on the replica's event). Replicas are now
+  read with their workloads in one statement, and a report that loses that race is applied once more on what is left.
+  A message the server refuses is now logged with its type and cause; before, only the agent's log said why. Found by
+  the 1.6.7 regression.
 - **`accept_all.py` removes every throwaway user after a long run.** A user whose idle sign-in ended during the run
   (about two hours) made the cleanup fail with 401 `session_ended`, and the user stayed on the server. The cleanup now
   signs it in again before it revokes its keys and deletes it.
