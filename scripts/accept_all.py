@@ -861,9 +861,13 @@ class Run:
 
     def _delete_user(self, uid: int, who: Optional[dict] = None) -> None:
         if who and who.get("client"):
-            for k in (who["client"].ok("GET", "/api/keys").get("keys") or []):
+            c = who["client"]
+            # A run of two hours outlives the account's idle sign-in (2026-12-09: the cleanup left a user behind).
+            if c.request("GET", "/api/keys").status == 401:
+                c.login(who["name"], who["password"])
+            for k in (c.ok("GET", "/api/keys").get("keys") or []):
                 if k["status"] == "active":
-                    who["client"].request("DELETE", f"/api/keys/{k['id']}")
+                    c.request("DELETE", f"/api/keys/{k['id']}")
         r = self.admin.request("DELETE", f"/api/users/{uid}")
         if r.status not in (200, 404):
             raise Fail(f"{r.status} {r.code()}")
