@@ -10,7 +10,8 @@ Through Forgeyard's API only (an admin session), for each model of --only, on --
      estimate;
   2. creates an API key and sends, with the SDK: a generated PNG as a data: URI (a red square: the
      answer should say red); --image-url, fetched by the gateway (default: a JPEG on Hugging Face's
-     CDN, behind a redirect); with --audio a generated WAV as input_audio (models that take audio);
+     CDN, behind a redirect); with --audio a recording of speech as input_audio (models that take audio:
+     the answer should hold its words);
      with --video-url a short video (the deployment then has videos 1);
   3. shows the refusals: 127.0.0.1 (the server itself), 169.254.169.254, a name that resolves to a
      private address (10.0.0.1.nip.io), a public redirect to 127.0.0.1 (postman-echo.com), file://,
@@ -42,7 +43,6 @@ import argparse
 import base64
 import getpass
 import json
-import math
 import os
 import struct
 import sys
@@ -81,6 +81,10 @@ MODELS = {
 DEFAULT_IMAGE_URL = "https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/bee.jpg"
 # A 6.5 MB tennis clip (under MEDIA_FETCH_MAX_MB) for --video-url.
 SAMPLE_VIDEO_URL = "https://huggingface.co/datasets/hf-internal-testing/fixtures_videos/resolve/main/tennis.mp4"
+# Speech for --audio (1.6.7): the public-domain recording Forgeyard ships for Try it ("ask not what your country
+# can do for you ..."). A model that hears it writes some of its words; a tone could only be described.
+SPEECH = HERE.parent / "forgeyard" / "models" / "assets" / "jfk-ask-not.mp3"
+SPEECH_WORD = "country"
 PRIVATE_REDIRECT = "https://postman-echo.com/redirect-to?url={target}"
 
 
@@ -99,13 +103,6 @@ def png_square(size: int = 256, square: int = 128, rgb=(220, 30, 30)) -> bytes:
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b""))
-
-
-def wav_tone(seconds: float = 1.5, hz: float = 440.0, rate: int = 16000) -> bytes:
-    n = int(seconds * rate)
-    pcm = b"".join(struct.pack("<h", int(12000 * math.sin(2 * math.pi * hz * i / rate))) for i in range(n))
-    return (b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16)
-            + b"data" + struct.pack("<I", len(pcm)) + pcm)
 
 
 def data_uri(mime: str, data: bytes) -> str:
@@ -275,8 +272,10 @@ def main() -> int:
     return 1 if failed else 0
 
 
-def exercise(c: Client, d: dict, model: str, args, check, httpx, openai, report: dict) -> None:
-    k = c.ok("POST", "/api/keys", {"name": f"{PREFIX}key"})
+def exercise(c: Client, d: dict, model: str, args, check, httpx, openai, report: dict, key: dict | None = None) -> None:
+    """Every check on one ready deployment `d` served as `model`. `key`: an API key to use (as POST /api/keys
+    answers it); without one a key named accept-mm-key is created (removed by cleanup)."""
+    k = key or c.ok("POST", "/api/keys", {"name": f"{PREFIX}key"})
     gw = k["gateway_url"]
     http = httpx.Client(verify=accept_m3.TLS, timeout=600) if accept_m3.TLS else None
     sdk = openai.OpenAI(base_url=gw, api_key=k["key"], max_retries=0, timeout=600, http_client=http)
@@ -326,12 +325,13 @@ def exercise(c: Client, d: dict, model: str, args, check, httpx, openai, report:
     # ---- audio and video, when asked
     if args.audio:
         try:
-            out = sdk.chat.completions.create(model=model, max_tokens=40, temperature=0, extra_body=no_think, messages=[
-                {"role": "user", "content": [{"type": "text", "text": "Describe this sound in a few words."},
+            out = sdk.chat.completions.create(model=model, max_tokens=60, temperature=0, extra_body=no_think, messages=[
+                {"role": "user", "content": [{"type": "text", "text": "Write down the words spoken in this recording."},
                                              {"type": "input_audio", "input_audio": {
-                                                 "data": base64.b64encode(wav_tone()).decode(), "format": "wav"}}]}])
-            check(f"{model}: audio (input_audio)", bool(out.choices[0].message.content),
-                  f"{out.usage.prompt_tokens} prompt tokens: {(out.choices[0].message.content or '')[:80]!r}")
+                                                 "data": base64.b64encode(SPEECH.read_bytes()).decode(), "format": "mp3"}}]}])
+            heard = out.choices[0].message.content or ""
+            check(f"{model}: speech (input_audio) is understood", SPEECH_WORD in heard.lower(),
+                  f"{out.usage.prompt_tokens} prompt tokens: {heard[:100]!r}")
         except openai.APIStatusError as e:
             check(f"{model}: audio (input_audio)", False, f"{e.status_code}: {str(e)[:200]}")
     if args.video_url:

@@ -145,6 +145,11 @@ behaves as before, and the Machines page's join tokens work as they did. No migr
 - **Teams: admins pick the person to add.** A team's **Members** section offers admins the accounts to add (search
   by username or e-mail, click or arrow keys and Enter; people already in the team are left out). A team's managers
   still type the username: they cannot list accounts, and this change does not widen what they see.
+- **The full regression checks media in chat.** `scripts/accept_all.py` has an `mm` group (after `batch`, on the
+  GPU machine) with `scripts/accept_mm.py`'s checks: Qwen3-VL-8B with an image and a video, then Gemma 4 12B with an
+  image and speech. Before, images, audio and video sent to a chat model were only checked by running
+  `accept_mm.py` alone. `accept_mm.py --audio` now sends a recording of speech (the one **Try it** uses) and checks
+  that the answer holds its words; it sent a 440 Hz tone and only checked that an answer came back.
 
 ### Fixed
 

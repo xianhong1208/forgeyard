@@ -59,6 +59,10 @@ Groups, in the order they run (`--only` and `--skip` take comma-separated names)
              a closed run window runs no line, an open one does; another person's key gets 404, a team key's results
              are read only with that key (the console says 403 not_batch_owner); output_expires_after within the
              retention; an embeddings batch on the CPU machine when one can be placed; the Batches pages in a browser
+  mm         images, audio and video in chat (1.6.7, scripts/accept_mm.py's checks): Qwen3-VL-8B on vLLM on the GPU
+             machine with an image and a video, then Gemma 4 12B there with an image and a recording of speech (the
+             answer must hold its words): the SDK's chat calls, an image by address fetched by the gateway, the
+             refused addresses and parts, the item and body caps, image tokens in prompt_tokens, usage, the key guard
   tts        text to speech (1.3, scripts/accept_tts.py's checks): Qwen3-TTS 0.6B on vLLM-Omni on the GPU
              machine and Chatterbox Turbo GGUF on llama.cpp on the CPU machine: the SDK's speech calls,
              every format, streaming, voices, voice cloning refused, the input cap, usage (characters and
@@ -208,7 +212,7 @@ PLACE_TIMEOUT = 300
 # no group still to run needs is stopped, and then removed (the models group's deployments only stopped: the
 # console shows one), so that a card shared with other people's work has room for the next group's models. The
 # models group's speech-to-text deployment stays while the tts group (--tts-asr) may still use it.
-GPU_GROUPS = ("teams", "batch", "tts", "img", "video", "vision", "transformers", "scale")
+GPU_GROUPS = ("teams", "batch", "mm", "tts", "img", "video", "vision", "transformers", "scale")
 FREE_WAIT = 120
 SDK_SPEC = "openai>=2,<4"
 ANTHROPIC_SPEC = "anthropic>=0.40,<1"     # 1.6.7 (#378): /v1/messages the way Anthropic's SDK calls it
@@ -910,6 +914,17 @@ class Run:
         if not chosen:
             return []
         log(f"freeing the GPU for {group}: " + ", ".join(i["label"] for i in chosen))
+        self.stop_gpu_items(chosen)
+        for item in chosen:
+            if item["group"] != "models":
+                self.cleanup.now(item)
+        freed = [i["label"] for i in chosen]
+        self.report.notes.append(f"before {group}, freed the GPU of: {', '.join(freed)}")
+        return freed
+
+    def stop_gpu_items(self, chosen: list[dict]) -> None:
+        """Stop the deployments of these cleanup items, wait until their machine confirms and then for the GPU
+        machine's next report (its free memory), so that what is deployed next is placed on what is really free."""
         for item in chosen:
             self.admin.request("POST", item["path"] + "/stop")
             item["stopped"] = True
@@ -929,18 +944,12 @@ class Run:
         m = self.machine("gpu")
         seen = (self.machine_by_id(m["id"]) or {}).get("last_heartbeat_at") if m else None
         try:
-            self.wait("stopping what the next group does not need", stopped, FREE_WAIT, every=2)
+            self.wait("stopping what is no longer needed", stopped, FREE_WAIT, every=2)
             if m:
                 self.wait(f"{m['name']}'s next report of its free memory", lambda: (
                     (self.machine_by_id(m["id"]) or {}).get("last_heartbeat_at") != seen, "waiting"), FREE_WAIT)
         except Fail as e:
             log(f"  {e}: going on")
-        for item in chosen:
-            if item["group"] != "models":
-                self.cleanup.now(item)
-        freed = [i["label"] for i in chosen]
-        self.report.notes.append(f"before {group}, freed the GPU of: {', '.join(freed)}")
-        return freed
 
     def not_ready(self, name: str, e: Fail) -> None:
         """What a wait that ended without the object ready records: SKIP naming the shortage when the server found
@@ -2715,6 +2724,72 @@ def group_batch(run: Run) -> None:
     import accept_batch
 
     accept_batch.exercise(run)
+
+
+# ------------------------------------------------------------------ group: mm (1.6.7)
+# Media in chat: scripts/accept_mm.py's checks on one model that takes video and one that takes audio, one after the
+# other on the GPU machine (the first is removed before the second is deployed: a shared card may not hold both).
+MM_MODELS = (("gpu", "qwen3-vl-8b", "video"), ("gpu", "gemma-4-12b-it", "audio"))
+
+
+@group("mm", "images, audio and video in chat: the official SDK, fetched images, refusals, caps, usage")
+def group_mm(run: Run) -> None:
+    import types
+
+    import openai
+
+    sys.path.insert(0, str(HERE))
+    import accept_m3
+    httpx = accept_m3.sdk_httpx()
+    import accept_mm
+
+    accept_m3.TLS = run.tls
+    c = run.admin
+    for role, name, medium in MM_MODELS:
+        if run.machine(role) is None:
+            run.skip(f"{name}: media in chat", f"no --{role}-machine given")
+            continue
+        m = run.fresh_machine(role)
+        spec = dict(accept_mm.MODELS[name])
+        if accept_mm.ensure(c, name, spec):
+            run.cleanup.add(f"catalog entry {name}", _remove_model, c, name)
+        params = dict(spec["params"]) | {"gpus": 1} | ({"videos": 1} if medium == "video" else {})
+        got = deploy(run, f"mm-{name}", {"model": name, "recipe": spec["recipe"], "params": params, "device": role}, m)
+        if not got:
+            continue
+        d0 = got["deployment"]
+        try:
+            def poll(dep_id=d0["id"]):
+                ready, text, d = deployment_state(run, dep_id)
+                return ready, text, unplaced(d["workload"])
+
+            try:
+                run.wait(d0["name"], poll, run.args.timeout, every=5)
+            except Fail as e:
+                run.not_ready(f"{d0['name']}: ready on {got['where']}", e)
+                continue
+            run.check(f"{d0['name']}: ready on {got['where']}", True,
+                      f"after {fmt_seconds(time.monotonic() - got['t0'])}")
+            d = c.ok("GET", f"/api/deployments/{d0['id']}")["deployment"]
+
+            def check(label: str, ok, detail="", info: bool = False, skip: bool = False) -> None:
+                if skip or info:
+                    run.skip(label, ("information: " if info else "") + str(detail))
+                else:
+                    run.check(label, ok, detail)
+
+            report = {"deployments": {d["name"]: {}}}
+            args = types.SimpleNamespace(server=run.args.server, image_url=accept_mm.DEFAULT_IMAGE_URL,
+                                         audio=medium == "audio",
+                                         video_url=accept_mm.SAMPLE_VIDEO_URL if medium == "video" else None)
+            accept_mm.exercise(c, d, d["name"], args, check, httpx, openai, report, key=run.new_key(f"mm-{name}"))
+            run.report.info.setdefault("mm", {})[d["name"]] = report["deployments"][d["name"]]
+        finally:
+            mine = [i for i in run.cleanup.items() if i.get("dep_id") == d0["id"] and not i["done"]]
+            if mine:
+                run.stop_gpu_items(mine)
+            for item in mine:
+                run.cleanup.now(item)
 
 
 # ------------------------------------------------------------------ group: tts (1.3)
