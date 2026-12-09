@@ -651,7 +651,8 @@ One migration (`0027_batches`); agents on machines with AMD cards need an update
 7. ✅ **Acceptance** (#394): the release regression checks images, video and speech in chat.
 
 Also: the Batches page says when a batch waits for its run window (#379, #382); adding a model from a source that
-stalls answers 422, not 500 (#396). No migration; agents need no update.
+stalls answers 422, not 500 (#396); a machine stays connected when a deployment is deleted while its agent reports
+(#399). No migration; agents need no update.
 
 ## Community and enterprise editions
 
