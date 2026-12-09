@@ -7,10 +7,13 @@ version until 1.0.
 ## [Unreleased]
 
 **Upgrade note (#378).** vLLM deployments of Qwen3, Qwen3-VL, gpt-oss, Gemma 4 and Llama 3.x models get a tool-call
-parser at their next start, and Qwen3 and Gemma 4 a reasoning parser. From that start Qwen3's thinking comes in the
-answer's `reasoning` field (`message.reasoning`, `delta.reasoning`) instead of inside `content` between `<think>`
-tags, so a client that read the thinking from `content` must read `reasoning`; `content` keeps the answer. Until a
-deployment restarts it answers as before. Agents need no update: the server renders the engine's flags.
+parser at their next start. Qwen3 and Gemma 4 models that think (their chat template has a thinking block) and that
+are added to the catalog in 1.6.7 also get a reasoning parser: their thinking comes in the answer's `reasoning` field
+(`message.reasoning`, `delta.reasoning`) instead of inside `content` between `<think>` tags, so a client that read the
+thinking from `content` must read `reasoning`; `content` keeps the answer. A model already in the catalog before the
+upgrade gets no reasoning parser (it answers as in 1.6.6) until it is removed and added again; Forgeyard reads the
+chat template when a model is added. Until a deployment restarts it answers as before. Agents need no update: the
+server renders the engine's flags.
 
 ### Added
 
@@ -25,7 +28,11 @@ deployment restarts it answers as before. Agents need no update: the server rend
 - **Tool calling and reasoning on vLLM** (#378, D1, D2). The `vllm` recipe adds `--enable-auto-tool-choice` and a
   `--tool-call-parser` chosen from the model's family, read from the `model_type` of its `config.json` (for Llama also
   its 128,256-token vocabulary): Qwen3 `hermes`, Qwen3-VL `hermes`, gpt-oss `openai`, Gemma 4 `gemma4`, Llama 3.x
-  `llama3_json`; and `--reasoning-parser` `qwen3` or `gemma4` for Qwen3 and Gemma 4. A model added from Hugging Face
+  `llama3_json`; and `--reasoning-parser` `qwen3` or `gemma4` for Qwen3 and Gemma 4 models whose chat template thinks
+  (it has `</think>` or `<|think|>`: read from `chat_template.jinja` or `tokenizer_config.json` when the model is
+  added, kept in the catalog as `thinks`). Qwen3-Coder and Qwen3-*-Instruct-2507 are `qwen3_moe`/`qwen3` models that
+  never think: with the parser vLLM put their whole answer in `reasoning` and `content` was null (found on Qwen3-Coder
+  30B-A3B FP8 before the release). Recipes gain `if_model: thinks`. A model added from Hugging Face
   gets the flags of its family; one of another family (Gemma 3, for which vLLM has no parser) renders exactly the
   arguments it had. A flag in a deployment's extra engine arguments or a model's engine arguments replaces the one
   it names, and the setup health check no longer warns about these flags there. Recipes gain `if_family` in

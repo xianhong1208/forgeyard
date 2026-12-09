@@ -11,13 +11,28 @@ names a flag one of them names is left out, so the flag is never passed twice.
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Callable, Optional
 
 from forgeyard.models.estimate import GEMMA4_TYPES
 from forgeyard.models.recipes import FAMILIES, engine_args_for  # noqa: F401  (FAMILIES: named here, kept with the schema)
 
 # Llama 3, 3.1, 3.2 and 3.3 share one tokenizer of 128,256 tokens; Llama 2 and other `llama` models have others.
 LLAMA3_VOCAB = 128256
+# What the chat template of a model that thinks has: Qwen3's </think> (Qwen3, Qwen3-*-Thinking-2507), Gemma 4's
+# <|think|>. Qwen3-Coder and Qwen3-*-Instruct-2507 are qwen3 models too, but their templates have neither: they never
+# think, and vLLM's qwen3 reasoning parser would put their whole answer in `reasoning` (content null).
+THINK_MARKERS = ("</think>", "<|think|>")
+
+
+def template_thinks(template: str) -> bool:
+    """Whether a chat template is a thinking model's."""
+    return any(m in template for m in THINK_MARKERS)
+
+
+def thinks(meta: Optional[dict]) -> bool:
+    """For `if_model: thinks`: the catalog read the model's chat template and it thinks. A model added before 1.6.7
+    (or whose template could not be read) is not known to think, and gets no reasoning parser, as before 1.6.7."""
+    return (meta or {}).get("thinks") is True
 
 
 def family_of(meta: Optional[dict]) -> Optional[str]:
@@ -46,15 +61,19 @@ def names_flag(flag: str, args: list[str]) -> bool:
     return any(a == flag or a.startswith(flag + "=") for a in args)
 
 
-def family_args(recipe, meta: Optional[dict], own: list[str]) -> list[str]:
-    """The arguments of the recipe's `if_family` entries for this model, without an entry that names a flag the
-    deployment's or the catalog entry's own arguments (`own`) name."""
+def family_args(recipe, meta: Optional[dict], own: list[str], has: Optional[Callable[[str], bool]] = None) -> list[str]:
+    """The arguments of the recipe's `if_family` entries for this model, without an entry whose `if_model` the model
+    does not have (`has`; without it only `thinks` is known) or that names a flag the deployment's or the catalog
+    entry's own arguments (`own`) name."""
     family = family_of(meta)
     out: list[str] = []
     if family is None:
         return out
+    has = has or (lambda feature: feature == "thinks" and thinks(meta))
     for oa in recipe.optional_args:
         if not oa.if_family or family not in oa.if_family:
+            continue
+        if oa.if_model is not None and not has(oa.if_model):
             continue
         if any(names_flag(a, own) for a in oa.args if a.startswith("--")):
             continue

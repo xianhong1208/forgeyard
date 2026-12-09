@@ -512,7 +512,7 @@ media: {inputs: [image, audio, video], files: false}
 
 代理工具（Open WebUI、Continue、Cline、n8n、LangChain…）送出的聊天請求會帶 `tools`；它們的設定請見[連接工具](connect-a-tool.md)。從 1.6.7 起，推薦清單裡的聊天模型在兩種引擎上都能回應：
 
-- **vLLM** 啟動 Qwen3、Qwen3-VL、gpt-oss、Gemma 4 和 Llama 3.x 時，會依系列加上工具呼叫解析器；Qwen3 和 Gemma 4 另外加上推理解析器（[對照表](reference.md#built-in-recipes)）。從 Hugging Face 加入的模型，只要 `config.json` 寫的是這些系列，也會拿到一樣的旗標。
+- **vLLM** 啟動 Qwen3、Qwen3-VL、gpt-oss、Gemma 4 和 Llama 3.x 時，會依系列加上工具呼叫解析器；會思考的 Qwen3 和 Gemma 4 模型另外加上推理解析器（[對照表](reference.md#built-in-recipes)）。從 Hugging Face 加入的模型，只要 `config.json` 寫的是這些系列，也會拿到一樣的旗標；會不會思考則從 chat template 判斷（Qwen3-Coder 和 Qwen3-*-Instruct-2507 不會）。
 - **llama.cpp** 用模型自己的聊天範本處理工具和思考，不用設定。
 
 ```python
@@ -533,7 +533,7 @@ print(call.function.name, call.function.arguments)    # get_weather {"city": "Pa
 
 **換別的解析器。** 把旗標寫在部署的「額外的推論引擎參數」（例如 Qwen3-Coder 用 `--tool-call-parser` 和 `qwen3_coder`）：寫在那裡的旗標會取代 Forgeyard 原本要加的同一個旗標，其他照加。重新啟動後生效。推薦清單裡的 Qwen3-Coder 項目已經在引擎參數裡帶了這個解析器；要選哪一個，請見[連接工具](connect-a-tool.md#before-you-start)。
 
-**升級到 1.6.7 之後，** 這些系列的 vLLM 部署要到下次啟動才會有這些旗標。在那之前，帶 `tools` 的請求仍然會得到 400，Qwen3 的思考內容也仍然以 `<think>` 標記夾在 `content` 裡。重新啟動後思考內容改放在 `reasoning`：原本從 `content` 讀思考內容的程式要改讀 `reasoning`。
+**升級到 1.6.7 之後，** 這些系列的 vLLM 部署要到下次啟動才會有這些旗標。在那之前，帶 `tools` 的請求仍然會得到 400，Qwen3 的思考內容也仍然以 `<think>` 標記夾在 `content` 裡。重新啟動後思考內容改放在 `reasoning`：原本從 `content` 讀思考內容的程式要改讀 `reasoning`。前提是模型在 1.6.7 才加入目錄：升級前就在目錄裡的模型不會加推理解析器（回答和 1.6.6 一樣），要把它從目錄移除再重新加入才會有。
 
 ## 使用 Anthropic Messages API
 

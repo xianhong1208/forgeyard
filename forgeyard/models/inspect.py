@@ -11,7 +11,7 @@ import re
 from typing import Optional
 from urllib.parse import quote
 
-from forgeyard.models import (editing, encoders, fetch, gguf, kvlayout, modalities, safetensors, sources, textcls,
+from forgeyard.models import (editing, encoders, families, fetch, gguf, kvlayout, modalities, safetensors, sources, textcls,
                              videoinput, vision)
 from forgeyard.models.estimate import vllm_mm_item_tokens
 from forgeyard.models.sources import Source, SourceError
@@ -25,6 +25,23 @@ class InspectError(Exception):
 
 def _auth(token: Optional[str]) -> dict:
     return {"Authorization": f"Bearer {token}"} if token else {}
+
+
+def _chat_template(paths: list[str], url, policy, token) -> Optional[str]:
+    """The model's chat template: chat_template.jinja, else tokenizer_config.json's chat_template (a string, or named
+    templates, all joined); None when it has none or it cannot be read (the model is then not known to think)."""
+    try:
+        if "chat_template.jinja" in paths:
+            return fetch.get_bytes(url("chat_template.jinja"), policy, headers=_auth(token), limit=4 * 1024**2).decode()
+        if "tokenizer_config.json" in paths:
+            tc = json.loads(fetch.get_bytes(url("tokenizer_config.json"), policy, headers=_auth(token), limit=16 * 1024**2))
+            t = tc.get("chat_template") if isinstance(tc, dict) else None
+            if isinstance(t, list):
+                t = "\n".join(str(x.get("template") or "") for x in t if isinstance(x, dict))
+            return t if isinstance(t, str) and t else None
+    except (fetch.FetchError, ValueError, UnicodeDecodeError):
+        return None
+    return None
 
 
 def _hf_error(e: fetch.FetchError, repo: str) -> InspectError:
@@ -351,6 +368,9 @@ def inspect_hf(repo: str, ref: Optional[str], file: Optional[str], *, endpoint: 
         elif fmt == "safetensors":
             config = json.loads(fetch.get_bytes(url("config.json"), policy, headers=_auth(token), limit=4 * 1024**2))
             out["config"] = config_summary(config)
+            if (template := _chat_template(paths, url, policy, token)) is not None:
+                # 1.6.7: whether it thinks, for the vLLM recipe's reasoning parser (families.THINK_MARKERS).
+                out["thinks"] = families.template_thinks(template)
             labelled = textcls.summary(config) if isinstance(config, dict) else None
             if out["task_hint"] in ("rerank", "classify", None) and labelled is not None:
                 # 1.4.4 (#144): vLLM's rule on a sequence classifier, whatever Hugging Face tags it: one output

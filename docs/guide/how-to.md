@@ -779,8 +779,9 @@ Agent tools (Open WebUI, Continue, Cline, n8n, LangChain…) send chat requests 
 [Connect a tool](connect-a-tool.md). Since 1.6.7 the recommended chat models answer them on both engines:
 
 - **vLLM** starts Qwen3, Qwen3-VL, gpt-oss, Gemma 4 and Llama 3.x with a tool-call parser for their family, and
-  Qwen3 and Gemma 4 with a reasoning parser ([the table](reference.md#built-in-recipes)). A model you add from
-  Hugging Face gets the same flags when its `config.json` names one of these families.
+  Qwen3 and Gemma 4 models that think with a reasoning parser ([the table](reference.md#built-in-recipes)). A
+  model you add from Hugging Face gets the same flags when its `config.json` names one of these families; whether
+  it thinks is read from its chat template (Qwen3-Coder and Qwen3-*-Instruct-2507 do not).
 - **llama.cpp** reads tools and thinking with the model's own chat template; nothing to set.
 
 ```python
@@ -812,7 +813,9 @@ engine arguments; see [Connect a tool](connect-a-tool.md#before-you-start) for w
 
 **After upgrading to 1.6.7,** a vLLM deployment of these families gets the flags at its next start. Until then
 it still answers 400 to `tools` and keeps Qwen3's thinking inside `content` between `<think>` tags. After the
-restart the thinking is in `reasoning`: a client that read it from `content` needs to read `reasoning`.
+restart the thinking is in `reasoning`: a client that read it from `content` needs to read `reasoning`. That needs
+a model added in 1.6.7: one that was in the catalog before the upgrade gets no reasoning parser (it answers as in
+1.6.6) until you remove it from the catalog and add it again.
 
 ## Use the Anthropic Messages API
 

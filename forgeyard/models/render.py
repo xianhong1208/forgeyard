@@ -106,7 +106,7 @@ def mmproj_path(meta: dict) -> str:
 
 
 def model_has(ctx: Context, feature: str) -> bool:
-    """For `if_model`: the model has a projector file, or takes that medium."""
+    """For `if_model`: the model has a projector file, takes that medium, or thinks (1.6.7)."""
     meta = ctx.model.meta or {}
     if feature == "mmproj":
         return bool(mmproj_path(meta))
@@ -118,6 +118,8 @@ def model_has(ctx: Context, feature: str) -> bool:
         return single if feature == "image_single" else not single
     if feature in IMAGE_COMPONENTS:
         return feature in image_components(meta)
+    if feature == "thinks":
+        return families.thinks(meta)
     return feature in (modalities.of_model(meta, ctx.model.format) or [])
 
 
@@ -131,7 +133,7 @@ def args_for(ctx: Context, variant: Variant, vals: dict) -> list[str]:
             base += oa.args
     own = engine_args_for(ctx.model.engine_args, ctx.recipe) + [str(a) for a in ctx.params.get("extra_args") or []]
     # 1.6.7 (#378): the model family's arguments (vLLM's tool-call and reasoning parsers), unless its own name the flag.
-    base += families.family_args(ctx.recipe, ctx.model.meta, own)
+    base += families.family_args(ctx.recipe, ctx.model.meta, own, lambda f: model_has(ctx, f))
     base += own
     return [render_text(a, vals) for a in base]
 

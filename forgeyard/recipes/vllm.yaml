@@ -112,9 +112,13 @@ optional_args:
     args: [--tool-call-parser, gemma4]
   - if_family: [llama3]
     args: [--tool-call-parser, llama3_json]
+  # Only for a model whose chat template thinks: Qwen3-Coder and Qwen3-*-Instruct-2507 are qwen3 models that never
+  # think, and the parser would put their whole answer in `reasoning`.
   - if_family: [qwen3]
+    if_model: thinks
     args: [--reasoning-parser, qwen3]
   - if_family: [gemma4]
+    if_model: thinks
     args: [--reasoning-parser, gemma4]
 env:
   VLLM_MEDIA_URL_ALLOW_REDIRECTS: "0"

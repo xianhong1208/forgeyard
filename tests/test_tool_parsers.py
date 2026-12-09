@@ -4,6 +4,8 @@ recipe adds for it, a deployment's own flags winning, and the readers of reasoni
 Fixtures: config.json files of real repositories. tests/fixtures/models/families/: meta-llama's Llama-3.2-3B-Instruct
 and Llama-3.1-8B-Instruct (unsloth's copies: the originals are gated), Llama-2-7b-chat (NousResearch's copy),
 Qwen/Qwen3-VL-8B-Instruct, Qwen/Qwen3-30B-A3B and Qwen/Qwen3-Coder-30B-A3B-Instruct; the others are the KV-layout fixtures (tests/test_kv_layout.py).
+The chat templates (*.chat_template.jinja) are those repositories' own: Qwen/Qwen3-4B, Qwen3-4B-Thinking-2507,
+Qwen3-4B-Instruct-2507, Qwen3-Coder-30B-A3B-Instruct (its chat_template.jinja) and google/gemma-4-12B-it.
 """
 
 import json
@@ -18,7 +20,7 @@ R = recipes.builtin_recipes()["vllm"][0]
 CONFIGS = sorted([*FIX.glob("*.config.json"), *(FIX / "kv").glob("*.config.json"), *(FIX / "kinds").glob("*.config.json"),
                   *(FIX / "families").glob("*.config.json")])
 
-# The requirement (#378, D1): the parsers per family; a family that is not here gets no flag at all.
+# The requirement (#378, D1): the parsers per family, for a model that thinks; a family that is not here gets no flag.
 TOOLS = ["--enable-auto-tool-choice"]
 EXPECTED = {
     "qwen3": TOOLS + ["--tool-call-parser", "hermes", "--reasoning-parser", "qwen3"],
@@ -27,11 +29,25 @@ EXPECTED = {
     "gemma4": TOOLS + ["--tool-call-parser", "gemma4", "--reasoning-parser", "gemma4"],
     "llama3": TOOLS + ["--tool-call-parser", "llama3_json"],
 }
+# A model that does not think, or is not known to (added before 1.6.7): no reasoning parser (it would put the whole
+# answer of Qwen3-Coder or Qwen3-*-Instruct-2507 in `reasoning`, content null).
+NOT_THINKING = {
+    "qwen3": TOOLS + ["--tool-call-parser", "hermes"],
+    "qwen3-vl": TOOLS + ["--tool-call-parser", "hermes"],
+    "gpt-oss": TOOLS + ["--tool-call-parser", "openai"],
+    "gemma4": TOOLS + ["--tool-call-parser", "gemma4"],
+    "llama3": TOOLS + ["--tool-call-parser", "llama3_json"],
+}
 
 
-def meta_of(path_or_name) -> dict:
+def meta_of(path_or_name, thinks=None) -> dict:
+    """A catalog meta from a config.json fixture; `thinks` as inspection records it (None: not recorded, as for a
+    model added before 1.6.7)."""
     path = path_or_name if not isinstance(path_or_name, str) else next(p for p in CONFIGS if p.name == f"{path_or_name}.config.json")
-    return {"config": inspect.config_summary(json.loads(path.read_text()))}
+    meta = {"config": inspect.config_summary(json.loads(path.read_text()))}
+    if thinks is not None:
+        meta["thinks"] = thinks
+    return meta
 
 
 def args(meta: dict, recipe=R, extra_args=None, engine_args=None) -> list[str]:
@@ -64,12 +80,17 @@ def test_fy_tool_001_family_from_config():
 @pytest.mark.parametrize("name,family", [("qwen3-4b", "qwen3"), ("qwen3-vl-8b-instruct", "qwen3-vl"), ("gpt-oss-20b", "gpt-oss"), ("gemma-4-12b-it", "gemma4"),
                                          ("gemma-4-e2b-it", "gemma4"), ("llama-3.2-3b-instruct", "llama3")])
 def test_fy_tool_002_parsers_per_family(name, family):
-    """FY-TOOL-002: the vllm recipe's command for a model of a listed family ends with that family's flags (D1): Qwen3
-    hermes + qwen3, Qwen3-VL Instruct hermes (it does not think), gpt-oss openai, Gemma 4 gemma4 + gemma4, Llama 3.x llama3_json; each flag once."""
-    a = args(meta_of(name))
+    """FY-TOOL-002: the vllm recipe's command for a model of a listed family that thinks ends with that family's flags
+    (D1): Qwen3 hermes + qwen3, Qwen3-VL Instruct hermes (no reasoning parser for its family), gpt-oss openai, Gemma 4
+    gemma4 + gemma4, Llama 3.x llama3_json; each flag once. Not thinking, or not known to: the same without
+    --reasoning-parser."""
+    a = args(meta_of(name, thinks=True))
     assert a[-len(EXPECTED[family]):] == EXPECTED[family]
     flags = [x for x in a if x.startswith("--")]
     assert len(flags) == len(set(flags))
+    for meta in (meta_of(name, thinks=False), meta_of(name)):
+        a = args(meta)
+        assert a[-len(NOT_THINKING[family]):] == NOT_THINKING[family] and "--reasoning-parser" not in a
 
 
 def test_fy_tool_003_no_family_renders_todays_arguments():
@@ -80,17 +101,18 @@ def test_fy_tool_003_no_family_renders_todays_arguments():
     assert len(before.optional_args) == 2       # fp8 and the image-pixel cap, as before 1.6.7
     seen = set()
     for path in CONFIGS:
-        meta = meta_of(path)
-        fam = families.family_of(meta)
+        fam = families.family_of(meta_of(path))
         seen.add(fam)
-        assert args(meta) == args(meta, before) + EXPECTED.get(fam, []), path.name
+        assert args(meta_of(path, thinks=True)) == args(meta_of(path), before) + EXPECTED.get(fam, []), path.name
+        for meta in (meta_of(path), meta_of(path, thinks=False)):
+            assert args(meta) == args(meta, before) + NOT_THINKING.get(fam, []), path.name
     assert {"qwen3", "gpt-oss", "gemma4", "llama3", "gemma3", "qwen3-vl", None} <= seen
 
 
 def test_fy_tool_004_own_flags_win():
     """FY-TOOL-004: a flag in the deployment's extra_args or the model's engine_args replaces the family's entry that
     names it (--flag value or --flag=value), never passed twice; the family's other entries stay."""
-    q = meta_of("qwen3-30b-a3b")
+    q = meta_of("qwen3-30b-a3b", thinks=True)
     a = args(q, extra_args=["--tool-call-parser", "qwen3_coder"])
     assert a.count("--tool-call-parser") == 1 and a[-2:] == ["--tool-call-parser", "qwen3_coder"]
     assert "--enable-auto-tool-choice" in a and a[a.index("--reasoning-parser") + 1] == "qwen3"
@@ -238,11 +260,74 @@ def test_fy_tool_009_tools_go_to_a_target_that_calls_them(tl):
 
 
 def test_fy_tool_010_the_replica_runs_the_family_flags(tl):
-    """FY-TOOL-010: the spec a replica runs (rendered by the server for its machine) carries the family's parsers for
-    Qwen3, the deployment's own for Gemma 3 with extra_args, and none for Gemma 3 or llama.cpp."""
+    """FY-TOOL-010: the spec a replica runs (rendered by the server for its machine) carries the family's tool parser for
+    Qwen3 (a catalog entry with no `thinks`, as one added before 1.6.7: no reasoning parser), the deployment's own for
+    Gemma 3 with extra_args, and none for Gemma 3 or llama.cpp."""
     from tests.test_scheduler import replica_row
 
     q, g3, own, cpu = (replica_row(n).spec["runtime"]["args"] for n in ("q", "g3", "g3own", "cpu"))
-    assert q[-len(EXPECTED["qwen3"]):] == EXPECTED["qwen3"]
+    assert q[-len(NOT_THINKING["qwen3"]):] == NOT_THINKING["qwen3"] and "--reasoning-parser" not in q
     assert not {"--tool-call-parser", "--reasoning-parser", "--enable-auto-tool-choice"} & set(g3 + cpu)
     assert own[-3:] == ["--enable-auto-tool-choice", "--tool-call-parser", "pythonic"] and own.count("--tool-call-parser") == 1
+
+
+TEMPLATES = FIX / "families"
+
+
+def test_fy_tool_012_reasoning_parser_only_for_a_model_that_thinks():
+    """FY-TOOL-012 (#378): on the real chat templates, Qwen3-4B, Qwen3-4B-Thinking-2507 and Gemma 4 12B think;
+    Qwen3-Coder and Qwen3-4B-Instruct-2507 (qwen3 models too) do not. So Qwen3-Coder's catalog entries render Qwen's
+    tool parser and no --reasoning-parser (with it vLLM put the whole answer in `reasoning`, content null, on the A100
+    host), while Qwen3-4B renders qwen3's."""
+    from forgeyard.models.recommended import recommended
+
+    def thinks(name: str) -> bool:
+        return families.template_thinks((TEMPLATES / f"{name}.chat_template.jinja").read_text())
+
+    assert {n: thinks(n) for n in ("qwen3-4b", "qwen3-4b-thinking-2507", "gemma-4-12b-it", "qwen3-coder-30b-a3b-instruct",
+                                   "qwen3-4b-instruct-2507")} == {
+        "qwen3-4b": True, "qwen3-4b-thinking-2507": True, "gemma-4-12b-it": True,
+        "qwen3-coder-30b-a3b-instruct": False, "qwen3-4b-instruct-2507": False}
+    coder = meta_of("qwen3-coder-30b-a3b-instruct", thinks=thinks("qwen3-coder-30b-a3b-instruct"))
+    for e in recommended().models:
+        if e.recipe == "vllm" and "/Qwen3-Coder-" in e.source:
+            a = args(coder, engine_args=dict(e.engine_args))
+            assert "--reasoning-parser" not in a and a[a.index("--tool-call-parser") + 1] == "qwen3_coder", e.name
+    a = args(meta_of("qwen3-4b", thinks=thinks("qwen3-4b")))
+    assert a[a.index("--reasoning-parser") + 1] == "qwen3"
+
+
+def test_fy_tool_013_inspection_records_whether_it_thinks():
+    """FY-TOOL-013: adding a model from Hugging Face records `thinks` from its chat_template.jinja (preferred, as vLLM
+    reads it) or else tokenizer_config.json's chat_template (a string or named templates); a repository with neither,
+    or whose template cannot be read, records nothing (not known to think) and is still inspected."""
+    from forgeyard.models import fetch
+    from tests.model_helpers import FakeHF, Repo, qwen4b_repo
+
+    cfg = (FIX / "families" / "qwen3-coder-30b-a3b-instruct.config.json").read_bytes()
+    coder_t = (TEMPLATES / "qwen3-coder-30b-a3b-instruct.chat_template.jinja").read_bytes()
+    q4_t = (TEMPLATES / "qwen3-4b.chat_template.jinja").read_text()
+    base = qwen4b_repo()
+    weights = {k: v for k, v in base.files.items() if k.endswith(".safetensors")}
+
+    def repo(name, extra):
+        return Repo(f"acme/{name}", "d" * 40, {"config.json": cfg, **weights, **extra})
+
+    hf = FakeHF(
+        # Qwen3-Coder: both files; the .jinja (no thinking) wins over a tokenizer_config that would say it thinks.
+        repo("coder", {"chat_template.jinja": coder_t,
+                       "tokenizer_config.json": json.dumps({"chat_template": q4_t}).encode()}),
+        repo("str", {"tokenizer_config.json": json.dumps({"chat_template": q4_t}).encode()}),
+        repo("named", {"tokenizer_config.json": json.dumps({"chat_template": [
+            {"name": "default", "template": coder_t.decode()}, {"name": "think", "template": q4_t}]}).encode()}),
+        repo("none", {"tokenizer_config.json": b'{"eos_token": "x"}'}),
+        repo("broken", {"tokenizer_config.json": b"{not json"}),
+        repo("bare", {}))
+    try:
+        got = {n: inspect.inspect_hf(f"acme/{n}", None, None, endpoint=hf.url, policy=fetch.Policy(allow_private=True))
+               for n in ("coder", "str", "named", "none", "broken", "bare")}
+    finally:
+        hf.close()
+    assert {n: m.get("thinks") for n, m in got.items()} == {
+        "coder": False, "str": True, "named": True, "none": None, "broken": None, "bare": None}
+    assert all(m["format"] == "safetensors" and m["config"]["model_type"] == "qwen3_moe" for m in got.values())
