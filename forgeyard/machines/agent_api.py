@@ -19,7 +19,9 @@ from fastapi import APIRouter, Depends, Request, WebSocket
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
+from sqlalchemy.orm.exc import StaleDataError
 from starlette.websockets import WebSocketDisconnect
 
 from forgeyard import __version__, audit
@@ -248,8 +250,20 @@ def _status(db: DbSession, node_id: int, msg: StatusIn) -> Optional[bool]:
     node = _live_node(db, node_id)
     if node is None:
         return None
-    changed = wstate.apply_status(db, node, msg)
-    db.commit()
+    try:
+        changed = wstate.apply_status(db, node, msg)
+        db.commit()
+    except (StaleDataError, IntegrityError):
+        # A replica it reports was deleted with its deployment after the report read it (the delete is another
+        # request's commit). Applied again, the report reads what is left and skips what is gone; a second failure
+        # is not that race and is refused as before.
+        db.rollback()
+        db.info.pop("ready_workloads", None)
+        node = _live_node(db, node_id)
+        if node is None:
+            return None
+        changed = wstate.apply_status(db, node, msg)
+        db.commit()
     waking.changed(db.info.pop("ready_workloads", ()))  # 1.5.0: requests waiting for a wake look at once
     if changed:  # a replica finished (its resources are free for what is waiting) or moves elsewhere
         placement.place_and_poke(db)
@@ -284,6 +298,12 @@ async def _error_close(ws: WebSocket, close_code: int, code: str, message: str) 
         await ws.close(code=close_code, reason=code)
     except (WebSocketDisconnect, RuntimeError):
         pass
+
+
+def _refused(node_id: int, kind, e: BaseException) -> None:
+    """The server's own line for a message it refuses (the agent only hears the exception's type)."""
+    log.warning("Refused a %r message from machine %s and closed its connection (bad_message): %s: %s",
+                str(kind)[:40], node_id, type(e).__name__, str(e)[:300], exc_info=e)
 
 
 def _parse(text: str, model):
@@ -411,6 +431,7 @@ async def _serve(ws: WebSocket, conn: Connection, node_id: int, ip: str) -> None
             if text is None or len(text) > MAX_MESSAGE_BYTES:
                 await _error_close(ws, CLOSE_BAD_MESSAGE, "bad_message", "Send JSON text messages under 512 KB.")
                 return
+            kind = None
             try:
                 kind = json.loads(text).get("type")
                 if kind == "heartbeat":
@@ -480,6 +501,7 @@ async def _serve(ws: WebSocket, conn: Connection, node_id: int, ip: str) -> None
                 await _error_close(ws, CLOSE_PROTOCOL, "protocol_unsupported", "Protocol version changed mid-connection.")
                 return
             except (ValueError, ValidationError, AttributeError) as e:
+                _refused(node_id, kind, e)
                 await _error_close(ws, CLOSE_BAD_MESSAGE, "bad_message", f"Message refused ({type(e).__name__}).")
                 return
             if not ok:
