@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 
 from sqlalchemy import delete, func, select
-from sqlalchemy.orm import Session as DbSession
+from sqlalchemy.orm import Session as DbSession, contains_eager
 
 from forgeyard import __version__
 from forgeyard.db import Deployment, Node, Replica, Workload, WorkloadEvent, as_utc, utcnow
@@ -162,7 +162,10 @@ def apply_status(db: DbSession, node: Node, msg: StatusIn) -> bool:
     generation are touched: an agent can never change another machine's replicas. Returns True
     when the desired state of this machine changed (a replica finished, or, 1.4, was taken off this
     machine because it could not fetch what it needs here, or a download ahead of a deployment ended)."""
-    rows = {r.uid: r for r in db.scalars(select(Replica).where(Replica.node_id == node.id)).all()}
+    # Each replica with its workload, in one statement: read apart, a deployment deleted between the two reads left
+    # a replica whose workload was None (2026-12-09: AttributeError, the agent's connection closed as bad_message).
+    rows = {r.uid: r for r in db.scalars(select(Replica).join(Replica.workload).options(contains_eager(Replica.workload))
+                                         .where(Replica.node_id == node.id)).unique().all()}
     now = utcnow()
     from forgeyard.models import prefetch
 
