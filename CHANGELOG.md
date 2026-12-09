@@ -6,6 +6,15 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.6.7] — 2026-12-09
+
+An agent-ready gateway. vLLM deployments of Qwen3, Qwen3-VL, gpt-oss, Gemma 4 and Llama 3.x call tools, and Qwen3 and
+Gemma 4 models whose chat template thinks return their thinking in `reasoning`. The gateway speaks Anthropic's Messages
+API (`/v1/messages`, to local replicas and Anthropic providers) and OpenAI's Responses API (`/v1/responses`, stateless,
+to local replicas and OpenAI and Azure OpenAI providers). Qwen3-Coder 30B-A3B joins the recommended list, a **Connect a
+tool** page and panel give the settings for common agents and coding tools, and `compose/` installs the server and an
+agent on one host. No migration runs. Agents need no update; a vLLM deployment gets the new flags at its next start.
+
 **Upgrade note (#378).** vLLM deployments of Qwen3, Qwen3-VL, gpt-oss, Gemma 4 and Llama 3.x models get a tool-call
 parser at their next start. Qwen3 and Gemma 4 models that think (their chat template has a thinking block) and that
 are added to the catalog in 1.6.7 also get a reasoning parser: their thinking comes in the answer's `reasoning` field

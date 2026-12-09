@@ -191,6 +191,15 @@ requests on local deployments, on the slots live requests leave free, optionally
 sees its AMD card. One migration runs on start; agents on machines with AMD cards need an update
 ([release notes](CHANGELOG.md#166--2026-12-03)).
 
+1.6.7 gets the gateway ready for agents and coding tools. vLLM deployments of Qwen3, Gemma 4, gpt-oss and Llama 3.x
+call tools, and a thinking Qwen3 or Gemma 4 model added to the catalog after the upgrade returns its thinking apart
+from its answer. The gateway speaks Anthropic's Messages API (`/v1/messages`, to local replicas and Anthropic
+providers) and OpenAI's Responses API (`/v1/responses`, to local replicas and OpenAI and Azure OpenAI providers). The
+recommended list adds Qwen3-Coder 30B-A3B, **API keys** shows the settings for common tools
+([guide](docs/guide/connect-a-tool.md)), and one script installs the server and an agent on one host ([quick
+start](docs/guide/quick-start.md#on-one-host-with-docker)). No migration runs, and agents need no update; vLLM
+deployments get the new flags at their next start ([release notes](CHANGELOG.md#167--2026-12-09)).
+
 ## What's new in 1.5
 
 1.5.0 uses GPUs only while they are needed. A deployment can **sleep when idle** and give its memory back; the
@@ -273,8 +282,8 @@ The server and an agent for the same Linux host, joined automatically (CPU, NVID
 
 ```bash
 mkdir forgeyard && cd forgeyard
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.6/compose/compose.yaml
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.6/compose/install.sh
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.7/compose/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.7/compose/install.sh
 sudo sh install.sh
 ```
 
@@ -290,7 +299,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.6
+  docker.io/tonyhuang1101/forgeyard:1.6.7
 sudo docker logs forgeyard
 ```
 
@@ -336,7 +345,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.6
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.7
 ```
 
 The join token works once, within 15 minutes. AMD, CPU-only and Windows machines:

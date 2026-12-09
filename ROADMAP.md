@@ -636,6 +636,23 @@ The same security fixes are in **1.4.6** for the 1.4 long-term support line. No 
 Also: a ROCm engine in a container now sees its AMD card (#366); vLLM's ROCm image is checked on a Ryzen AI MAX+ 395.
 One migration (`0027_batches`); agents on machines with AMD cards need an update.
 
+## Shipped: 1.6.7 (2026-12-09), an agent-ready gateway
+
+1. ✅ **Tool calling and reasoning on vLLM** (#380, #395): a tool-call parser for Qwen3, Qwen3-VL, gpt-oss, Gemma 4 and
+   Llama 3.x, and a reasoning parser only for Qwen3 and Gemma 4 models whose chat template thinks.
+2. ✅ **Anthropic's Messages API** (#383, #384, #385): `/v1/messages` to local replicas and to Anthropic providers.
+3. ✅ **OpenAI's Responses API** (#387, #389): `/v1/responses`, stateless, to local replicas and to OpenAI and Azure
+   OpenAI providers.
+4. ✅ **Connect a tool** (#390): a guide page and a panel on **API keys** with the settings for common agents and
+   coding tools.
+5. ✅ **Qwen3-Coder 30B-A3B** (#392) in the recommended list.
+6. ✅ **Single-host install** (#391, #393): `compose/compose.yaml` and `install.sh` start the server and an agent on
+   one host with Docker 24 or later.
+7. ✅ **Acceptance** (#394): the release regression checks images, video and speech in chat.
+
+Also: the Batches page says when a batch waits for its run window (#379, #382); adding a model from a source that
+stalls answers 422, not 500 (#396). No migration; agents need no update.
+
 ## Community and enterprise editions
 
 Forgeyard is open source under the Apache License 2.0, and this repository is its **community edition**.
@@ -668,7 +685,6 @@ the rest one release at a time.
 
 | Version | What you get |
 |---|---|
-| **1.6.7: an agent-ready gateway** | Tool calling and reasoning on the recommended models, `/v1/responses` and `/v1/messages`, a page that shows how to connect common tools, and a single-host install in about five minutes. |
 | **1.6.8: directory sync** *(enterprise edition)* | **SCIM provisioning**: the identity provider creates, updates and deactivates accounts, and a deactivated account's personal API keys stop working. Identity-provider **groups map to teams**. Sign-in through SSO only, and more than one identity provider. SAML when a customer needs it (#336). |
 | **1.7.0: PII masking** *(enterprise edition)* | Personal data is masked in requests that go to a cloud tier, by a built-in filter or your own DLP hook. An optional, encrypted audit of request content (#193). |
 | **1.7.1: machines behind NAT** *(enterprise edition)* | A machine with no inbound ports serves through a **reverse tunnel**: requests travel over the agent's own outbound connection, so machines at other sites can join. Machines on the server's network keep being reached directly, as today, in the community edition (#194). |
