@@ -13,8 +13,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "accept_all.py"
-ORDER = ["server", "machines", "models", "gateway", "cloud", "requests", "teams", "batch", "tts", "img", "video", "vision", "transformers", "relay", "images",
-         "notify", "scale", "console"]
+ORDER = ["server", "machines", "models", "gateway", "cloud", "requests", "teams", "batch", "mm", "tts", "img", "video", "vision", "transformers", "relay",
+         "images", "notify", "scale", "console"]
 
 
 @pytest.fixture(scope="module")
@@ -28,14 +28,14 @@ def acc():
 
 
 def test_fy_acc_001_groups_in_order_and_their_needs(acc):
-    """FY-ACC-001: the eighteen groups run in this order (1.3 adds tts, img and video, 1.4 vision, relay and images,
-    1.5 scale, 1.5.4 transformers, 1.6.3 requests, 1.6.4 notify, teams for 1.6.1's teams, 1.6.6 batch; the workloads and passthrough
+    """FY-ACC-001: the nineteen groups run in this order (1.3 adds tts, img and video, 1.4 vision, relay and images,
+    1.5 scale, 1.5.4 transformers, 1.6.3 requests, 1.6.4 notify, teams for 1.6.1's teams, 1.6.6 batch, 1.6.7 mm; the workloads and passthrough
     groups went with apps in 1.5.3, #89);
     gateway, cloud and requests need the models group, the others make their own."""
     assert list(acc.GROUPS) == ORDER
     assert acc.GROUPS["gateway"].needs == ("models",) and acc.GROUPS["cloud"].needs == ("models",)
     assert acc.GROUPS["requests"].needs == ("models",)
-    assert all(not acc.GROUPS[g].needs for g in ("server", "machines", "models", "teams", "batch", "tts", "img", "video", "vision", "transformers",
+    assert all(not acc.GROUPS[g].needs for g in ("server", "machines", "models", "teams", "batch", "mm", "tts", "img", "video", "vision", "transformers",
                                                   "relay", "images", "notify", "scale", "console"))
 
 
@@ -72,7 +72,7 @@ def test_fy_acc_003_plan_keeps_what_a_chosen_group_needs(acc):
     needs = {"gateway": ("models",), "cloud": ("models",)}
     plan = acc.plan_groups([], ["models", "console"], ORDER, needs)
     assert plan == [("server", ""), ("machines", ""), ("models", "needed by gateway"),
-                    ("gateway", ""), ("cloud", ""), ("requests", ""), ("teams", ""), ("batch", ""), ("tts", ""), ("img", ""), ("video", ""),
+                    ("gateway", ""), ("cloud", ""), ("requests", ""), ("teams", ""), ("batch", ""), ("mm", ""), ("tts", ""), ("img", ""), ("video", ""),
                     ("vision", ""), ("transformers", ""), ("relay", ""), ("images", ""), ("notify", ""), ("scale", "")]
     assert acc.plan_groups(["cloud", "gateway"], [], ORDER, needs) == [
         ("models", "needed by gateway"), ("gateway", ""), ("cloud", "")]
@@ -635,14 +635,14 @@ def acc_resp(status, data):
 
 
 def test_fy_acc_024_before_a_gpu_group_the_run_lets_go_of_its_own_gpu_work(acc, monkeypatch):
-    """FY-ACC-024: before each GPU group (teams, batch, tts, img, video, vision, transformers, scale) the run stops what earlier groups
+    """FY-ACC-024: before each GPU group (teams, batch, mm, tts, img, video, vision, transformers, scale) the run stops what earlier groups
     deployed on a GPU, waits until that is stopped, removes it (the models group's deployments are only stopped:
     the console shows one; they are removed at the end like everything else), and notes it; the models group's
     speech-to-text deployment stays while the tts group may use it (--tts-asr), CPU work and the group's own stay;
     run_groups does this before the GPU groups only, and every object is still removed by the cleanup."""
     ft = FakeTime()
     monkeypatch.setattr(acc, "time", ft)
-    assert acc.GPU_GROUPS == ("teams", "batch", "tts", "img", "video", "vision", "transformers", "scale")
+    assert acc.GPU_GROUPS == ("teams", "batch", "mm", "tts", "img", "video", "vision", "transformers", "scale")
     run = acc.Run(acc.parse_args([]), None)
     objs = {f"/api/deployments/{i}": {"kind": "deployment", "state": "healthy"} for i in (1, 2, 3, 4, 5, 6)}
     run.admin = admin = GpuAdmin(objs)
@@ -1022,3 +1022,68 @@ def test_fy_acc_036_tool_calls_and_reasoning_as_the_gateway_group_reads_them(acc
     assert [c["function"]["name"] for c in two] == ["a", "b"]
     assert acc.reasoning_of({"reasoning": "hm"}) == "hm" == acc.reasoning_of({"reasoning_content": "hm"})
     assert acc.reasoning_of({"content": "391"}) == ""
+
+
+def test_fy_acc_037_the_mm_group(acc, monkeypatch):
+    """FY-ACC-037: the mm group (1.6.7) is a GPU group that runs after batch. On the GPU machine it deploys Qwen3-VL-8B
+    with one video allowed and runs accept_mm's checks with an image and the sample video, then stops and removes it
+    before Gemma 4 12B is deployed, whose checks send speech (a recording, not a tone) instead of a video; the
+    catalog entries are only removed when the run added them. Without a GPU machine both models SKIP and nothing is
+    deployed."""
+    import accept_mm
+
+    assert acc.GROUPS["mm"].needs == () and "mm" in acc.GPU_GROUPS
+    assert list(acc.GROUPS).index("mm") == list(acc.GROUPS).index("batch") + 1
+    assert accept_mm.SPEECH.is_file() and accept_mm.SPEECH.suffix == ".mp3"
+
+    events = []
+    run = acc.Run(acc.parse_args(["--only", "mm"]), None)
+    run.current = "mm"
+    run.tls = None
+    monkeypatch.setattr(accept_mm, "ensure", lambda c, name, spec: name == "gemma-4-12b-it")
+    monkeypatch.setattr(acc, "deployment_state", lambda r, dep_id: (True, "healthy", {"workload": {}}))
+    monkeypatch.setattr(acc, "unplaced", lambda w: None)
+
+    def deploy(r, key, spec, m):
+        dep_id = len([e for e in events if e[0] == "deploy"]) + 1
+        events.append(("deploy", spec["model"], spec["params"].get("videos")))
+        item = r.cleanup.add(f"deployment {key}", lambda: events.append(("delete", dep_id)))
+        item.update(group="mm", gpu=True, path=f"/api/deployments/{dep_id}", dep_id=dep_id)
+        return {"deployment": {"id": dep_id, "name": f"acc-{key}"}, "where": "gpu-01 GPU [4]", "t0": 0.0}
+
+    monkeypatch.setattr(acc, "deploy", deploy)
+    monkeypatch.setattr(acc.Run, "stop_gpu_items", lambda self, items: events.append(
+        ("stop", [i["dep_id"] for i in items])))
+    monkeypatch.setattr(acc.Run, "new_key", lambda self, what, **kw: {"key": what})
+
+    def exercise(c, d, model, args, check, httpx, openai, report, key=None):
+        events.append(("exercise", d["name"], args.audio, args.video_url, key["key"]))
+
+    monkeypatch.setattr(accept_mm, "exercise", exercise)
+
+    class Admin:
+        def ok(self, method, path, body=None, **kw):
+            if path == "/api/machines":
+                return {"machines": [{"id": 1, "name": "gpu-01", "accelerators": []}]}
+            if path.startswith("/api/deployments/"):
+                return {"deployment": {"id": int(path.rsplit("/", 1)[1]), "name": "acc-mm"}}
+            raise AssertionError(path)
+
+    run.admin = Admin()
+    # Without a GPU machine: both SKIP, nothing deployed.
+    run.machines = {}
+    acc.group_mm(run)
+    assert not events and [c.status for c in run.report.checks] == ["SKIP", "SKIP"]
+
+    run.machines = {"gpu": {"id": 1, "name": "gpu-01"}}
+    acc.group_mm(run)
+    assert events == [
+        ("deploy", "qwen3-vl-8b", 1),
+        ("exercise", "acc-mm", False, accept_mm.SAMPLE_VIDEO_URL, "mm-qwen3-vl-8b"),
+        ("stop", [1]), ("delete", 1),
+        ("deploy", "gemma-4-12b-it", None),
+        ("exercise", "acc-mm", True, None, "mm-gemma-4-12b-it"),
+        ("stop", [2]), ("delete", 2),
+    ]
+    # Only the catalog entry this run added (gemma) is removed at the end; qwen3-vl-8b was already there.
+    assert [i["label"] for i in run.cleanup.items() if i["label"].startswith("catalog")] == ["catalog entry gemma-4-12b-it"]
