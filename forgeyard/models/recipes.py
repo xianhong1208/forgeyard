@@ -27,7 +27,8 @@ hardware variant. Adding an engine is adding a recipe, not changing Forgeyard's 
                                      added only for a model of one of those families
                                      (forgeyard/models/families.py), and left out when the
                                      deployment's extra_args or the model's engine_args name
-                                     one of its flags
+                                     one of its flags; with if_model too, both must hold
+                                     (if_model: thinks: the model's chat template thinks)
     tts: {formats: [wav, pcm], default_format: wav, stream_formats: [audio], voices: /props, ...}
                                      1.3, text to speech (/v1/audio/speech): what the engine makes and
                                      how the gateway talks to it (see Speech below)
@@ -145,7 +146,7 @@ MEDIA_KINDS = ("image", "audio", "video")
 # Image models (1.3): image_single (one checkpoint file with everything: -m), image_split (a diffusion
 # model with separate text encoders: --diffusion-model), and each separate component file it has.
 IMAGE_COMPONENTS = ("vae", "llm", "clip_l", "clip_g", "t5xxl")
-MODEL_FEATURES = ("mmproj", "image_pixels") + MEDIA_KINDS + ("image_single", "image_split") + IMAGE_COMPONENTS
+MODEL_FEATURES = ("mmproj", "image_pixels") + MEDIA_KINDS + ("image_single", "image_split") + IMAGE_COMPONENTS + ("thinks",)
 # 1.6.7 (#378): model families `if_family` tells apart (forgeyard/models/families.py: how a model's family is read).
 FAMILIES = ("qwen3", "qwen3-vl", "gpt-oss", "gemma4", "gemma3", "llama3")
 # Parameters every recipe has, handled by Forgeyard itself.

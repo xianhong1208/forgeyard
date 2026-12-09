@@ -2467,14 +2467,19 @@ agree on every card. On an H100 or H200 a long prompt is read in more, smaller s
 
 `vllm` starts a chat model with a tool-call parser, and a reasoning parser for the models that think, chosen by
 the model's family (1.6.7, #378). The family is read from the `model_type` in the model's `config.json` (for Llama
-also its 128,256-token vocabulary), so a model added from Hugging Face gets the same flags as the recommended one:
+also its 128,256-token vocabulary), so a model added from Hugging Face gets the same flags as the recommended one.
+Whether a model thinks is read from its chat template when it is added (`chat_template.jinja`, else
+`tokenizer_config.json`): a template with `</think>` or `<|think|>` thinks. Qwen3-Coder and Qwen3-*-Instruct-2507
+are Qwen3 models whose templates have neither, so they get no reasoning parser (with one vLLM would return their
+whole answer in `reasoning`). A model added before 1.6.7 is not known to think and gets none: remove it from the
+catalog and add it again to get one.
 
 | Family (`model_type`) | Flags `vllm` adds |
 |---|---|
-| Qwen3 (`qwen3`, `qwen3_moe`) | `--enable-auto-tool-choice --tool-call-parser hermes --reasoning-parser qwen3` |
+| Qwen3 (`qwen3`, `qwen3_moe`) | `--enable-auto-tool-choice --tool-call-parser hermes`, and `--reasoning-parser qwen3` if it thinks |
 | Qwen3-VL (`qwen3_vl`, `qwen3_vl_moe`) | `--enable-auto-tool-choice --tool-call-parser hermes` |
 | gpt-oss (`gpt_oss`) | `--enable-auto-tool-choice --tool-call-parser openai` |
-| Gemma 4 (`gemma4`, `gemma4_unified`) | `--enable-auto-tool-choice --tool-call-parser gemma4 --reasoning-parser gemma4` |
+| Gemma 4 (`gemma4`, `gemma4_unified`) | `--enable-auto-tool-choice --tool-call-parser gemma4`, and `--reasoning-parser gemma4` if it thinks |
 | Llama 3.x (`llama`, vocabulary 128,256) | `--enable-auto-tool-choice --tool-call-parser llama3_json` |
 | any other (Gemma 3, Mistral, Llama 2…) | none |
 
@@ -2484,8 +2489,8 @@ recommended Qwen3-Coder entries (a `qwen3_moe` model) carry `--tool-call-parser 
 arguments, so they get Qwen's parser for their XML tool calls instead of `hermes`. These
 flags are applied when a replica starts: a running deployment gets them at its next start. With a reasoning
 parser vLLM returns the thinking in `reasoning` (`message.reasoning`, `delta.reasoning`), not in `content`;
-llama.cpp returns it in `reasoning_content`. A custom recipe uses the same mechanism with `if_family` in
-`optional_args` and `tools_arg` (the flag without which the gateway does not send it requests with `tools`).
+llama.cpp returns it in `reasoning_content`. A custom recipe uses the same mechanism with `if_family` (and
+`if_model: thinks`) in `optional_args` and `tools_arg` (the flag without which the gateway does not send it requests with `tools`).
 
 `llama-cpp` serves text to speech too, with a TTS GGUF and its projector, on every variant above.
 

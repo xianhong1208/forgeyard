@@ -1718,18 +1718,18 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 
 部署沒有指定 context 時，如果模型本身的最大長度比配方的預設短，就從模型的最大值開始（1.4.4）：512 個 token 的 BERT 分類模型會得到 `--max-model-len 512`，而不是 8192。RoBERTa 和 XLM-RoBERTa 模型的位置從 padding index 之後開始算，所以 514 個位置嵌入只放得下 512 個 token（BGE-M3：8192）。
 
-`vllm` 啟動聊天模型時會加上工具呼叫解析器，會思考的模型再加上推理解析器，依模型的系列決定（1.6.7，#378）。系列從模型 `config.json` 裡的 `model_type` 判斷（Llama 另外看 128,256 個 token 的詞彙表），所以從 Hugging Face 加入的模型和推薦清單裡同系列的模型會拿到一樣的旗標：
+`vllm` 啟動聊天模型時會加上工具呼叫解析器，會思考的模型再加上推理解析器，依模型的系列決定（1.6.7，#378）。系列從模型 `config.json` 裡的 `model_type` 判斷（Llama 另外看 128,256 個 token 的詞彙表），所以從 Hugging Face 加入的模型和推薦清單裡同系列的模型會拿到一樣的旗標。模型會不會思考，是在加入模型時從它的 chat template 判斷（先看 `chat_template.jinja`，沒有再看 `tokenizer_config.json`）：template 裡有 `</think>` 或 `<|think|>` 就是會思考。Qwen3-Coder 和 Qwen3-*-Instruct-2507 雖然是 Qwen3 系列，但 template 裡兩者都沒有，所以不加推理解析器（加了的話，vLLM 會把整段回答放進 `reasoning`）。1.6.7 之前就加入的模型無從得知會不會思考，所以不加；想要的話，把它從目錄移除再重新加入。
 
 | 系列（`model_type`） | `vllm` 加上的旗標 |
 |---|---|
-| Qwen3（`qwen3`、`qwen3_moe`） | `--enable-auto-tool-choice --tool-call-parser hermes --reasoning-parser qwen3` |
+| Qwen3（`qwen3`、`qwen3_moe`） | `--enable-auto-tool-choice --tool-call-parser hermes`，會思考的再加 `--reasoning-parser qwen3` |
 | Qwen3-VL（`qwen3_vl`、`qwen3_vl_moe`） | `--enable-auto-tool-choice --tool-call-parser hermes` |
 | gpt-oss（`gpt_oss`） | `--enable-auto-tool-choice --tool-call-parser openai` |
-| Gemma 4（`gemma4`、`gemma4_unified`） | `--enable-auto-tool-choice --tool-call-parser gemma4 --reasoning-parser gemma4` |
+| Gemma 4（`gemma4`、`gemma4_unified`） | `--enable-auto-tool-choice --tool-call-parser gemma4`，會思考的再加 `--reasoning-parser gemma4` |
 | Llama 3.x（`llama`，詞彙表 128,256） | `--enable-auto-tool-choice --tool-call-parser llama3_json` |
 | 其他（Gemma 3、Mistral、Llama 2…） | 不加 |
 
-部署的「額外的推論引擎參數」或模型的引擎參數裡有表中某個旗標時，以它們為準（例如 `--tool-call-parser qwen3_coder` 或 `--reasoning-parser=deepseek_r1`），表中其他旗標照加。推薦清單裡的 Qwen3-Coder 項目（`qwen3_moe` 模型）在引擎參數裡帶了 `--tool-call-parser qwen3_coder`，所以用的是 Qwen 給它 XML 工具呼叫的解析器，而不是 `hermes`。這些旗標在副本啟動時套用：執行中的部署要到下次啟動才會有。有推理解析器時，vLLM 把思考內容放在 `reasoning`（`message.reasoning`、`delta.reasoning`），不放在 `content`；llama.cpp 則放在 `reasoning_content`。自訂配方可以用同樣的機制：`optional_args` 裡的 `if_family`，以及 `tools_arg`（沒有這個旗標的部署，閘道不會把帶 `tools` 的請求送過去）。
+部署的「額外的推論引擎參數」或模型的引擎參數裡有表中某個旗標時，以它們為準（例如 `--tool-call-parser qwen3_coder` 或 `--reasoning-parser=deepseek_r1`），表中其他旗標照加。推薦清單裡的 Qwen3-Coder 項目（`qwen3_moe` 模型）在引擎參數裡帶了 `--tool-call-parser qwen3_coder`，所以用的是 Qwen 給它 XML 工具呼叫的解析器，而不是 `hermes`。這些旗標在副本啟動時套用：執行中的部署要到下次啟動才會有。有推理解析器時，vLLM 把思考內容放在 `reasoning`（`message.reasoning`、`delta.reasoning`），不放在 `content`；llama.cpp 則放在 `reasoning_content`。自訂配方可以用同樣的機制：`optional_args` 裡的 `if_family`（和 `if_model: thinks`），以及 `tools_arg`（沒有這個旗標的部署，閘道不會把帶 `tools` 的請求送過去）。
 
 `vllm` 會傳 `--max-num-batched-tokens`，也就是 vLLM 一個步驟處理的 token 數（1.4.5，#201）：2,048，最多 *Concurrent requests* × *Context length*；Gemma 4 12B、26B-A4B 和 31B 在部署接受圖片、音訊或影片時是 2,496（vLLM 不會把它們的一張圖片或一段影片拆到兩個步驟，最長的是 32 格的影片，2,496 個 token）。這就是 vLLM 0.32.0 在 A100 和 70 GB 以下的卡上自己會選的值。讓它自己選的話，在 H100、H200 上會是 8,192，160 GB 以上是 16,384，而估算是在選卡之前做的，無從得知：滑動視窗層（Gemma、gpt-oss）每個請求除了視窗，還要存兩個這樣的步驟，所以 Gemma 4 12B 在 16,384 × 1 時估了 5.25 GiB 的 KV cache，vLLM 實際只用了 2.09 GiB。現在兩者在每張卡上都一致。在 H100、H200 上，長的提示詞會分成比 vLLM 自己選的更多、更小的步驟讀完。
 
