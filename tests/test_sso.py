@@ -34,7 +34,8 @@ class FakeIdP:
     """An OpenID provider: discovery, JWKS, and a token endpoint that checks the code, the redirect URI, the client
     secret and the PKCE verifier, the way Keycloak does."""
 
-    def __init__(self):
+    def __init__(self, issuer: str = ISSUER, client_id: str = CLIENT_ID, client_secret: str = CLIENT_SECRET):
+        self.issuer, self.client_id, self.client_secret = issuer, client_id, client_secret
         self.key = RSAKey.generate_key(2048, parameters={"kid": "rsa-1", "use": "sig", "alg": "RS256"})
         self.keys = [self.key]
         self.codes: dict[str, dict] = {}
@@ -44,25 +45,25 @@ class FakeIdP:
         self.n = 0
 
     def meta(self) -> dict:
-        return {"issuer": ISSUER, "authorization_endpoint": ISSUER + "/protocol/openid-connect/auth",
-                "token_endpoint": ISSUER + "/protocol/openid-connect/token", "jwks_uri": ISSUER + "/certs",
+        return {"issuer": self.issuer, "authorization_endpoint": self.issuer + "/protocol/openid-connect/auth",
+                "token_endpoint": self.issuer + "/protocol/openid-connect/token", "jwks_uri": self.issuer + "/certs",
                 "response_types_supported": ["code"], "id_token_signing_alg_values_supported": ["RS256", "ES256"],
                 "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"],
                 **self.meta_overrides}
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         url = str(request.url)
-        if url == ISSUER + "/.well-known/openid-configuration":
+        if url == self.issuer + "/.well-known/openid-configuration":
             return httpx.Response(200, json=self.meta())
-        if url == ISSUER + "/certs":
+        if url == self.issuer + "/certs":
             return httpx.Response(200, json=KeySet(self.keys).as_dict(private=False))
-        if url == ISSUER + "/protocol/openid-connect/token" and request.method == "POST":
+        if url == self.issuer + "/protocol/openid-connect/token" and request.method == "POST":
             form = {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
             self.token_calls.append({"form": form, "auth": request.headers.get("authorization")})
             if self.token_error:
                 return httpx.Response(400, json={"error": self.token_error})
             grant = self.codes.pop(form.get("code", ""), None)
-            expected = "Basic " + base64.b64encode(f"{CLIENT_ID}:{CLIENT_SECRET}".encode()).decode()
+            expected = "Basic " + base64.b64encode(f"{self.client_id}:{self.client_secret}".encode()).decode()
             if grant is None or form.get("grant_type") != "authorization_code":
                 return httpx.Response(400, json={"error": "invalid_grant"})
             if request.headers.get("authorization") != expected:
@@ -87,9 +88,9 @@ class FakeIdP:
                   **extra) -> tuple[str, str]:
         """The person signs in at the provider: returns (state, code) as the redirect would carry them."""
         q = {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
-        assert url.startswith(ISSUER + "/protocol/openid-connect/auth?")
+        assert url.startswith(self.issuer + "/protocol/openid-connect/auth?")
         now = int(time.time())
-        c = {"iss": ISSUER, "aud": CLIENT_ID, "sub": sub, "iat": now, "exp": now + 300, "nonce": q["nonce"],
+        c = {"iss": self.issuer, "aud": self.client_id, "sub": sub, "iat": now, "exp": now + 300, "nonce": q["nonce"],
              "auth_time": now, "email": f"{sub}@example.com", "email_verified": True, **extra}
         if claims:
             c.update(claims)

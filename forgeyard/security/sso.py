@@ -107,22 +107,42 @@ def new_verifier() -> str:
     return secrets.token_urlsafe(64)  # 86 characters (RFC 7636: 43 to 128)
 
 
-# ------------------------------------------------------------------ the provider
+# ------------------------------------------------------------------ the providers
+# 1.6.8 (#336): every read path takes a provider by its id. The community edition keeps one provider (the admin API's
+# limit, extensions.identity_provider_limit); an extension may allow more.
+def providers(db: DbSession) -> list[IdentityProvider]:
+    return list(db.scalars(select(IdentityProvider).order_by(IdentityProvider.id)))
+
+
 def provider(db: DbSession) -> Optional[IdentityProvider]:
+    """The first provider: what the single-provider admin API (`/api/identity-provider` without an id) works on."""
     return db.scalar(select(IdentityProvider).order_by(IdentityProvider.id).limit(1))
 
 
-def enabled_provider(db: DbSession) -> Optional[IdentityProvider]:
-    p = provider(db)
-    return p if p is not None and p.enabled else None
+def enabled_providers(db: DbSession) -> list[IdentityProvider]:
+    return [p for p in providers(db) if p.enabled]
+
+
+def enabled_provider(db: DbSession, provider_id: Optional[int] = None) -> Optional[IdentityProvider]:
+    """The enabled provider with this id; without an id, the only enabled one (None when there are several)."""
+    if provider_id is not None:
+        p = db.get(IdentityProvider, provider_id)
+        return p if p is not None and p.enabled else None
+    on = enabled_providers(db)
+    return on[0] if len(on) == 1 else None
+
+
+def public_providers(db: DbSession) -> list[dict]:
+    """What the sign-in page needs: each enabled provider's id and name (none without the server's extra packages)."""
+    from forgeyard.security import oidc
+
+    return [{"id": p.id, "name": p.name} for p in enabled_providers(db)] if oidc.available() else []
 
 
 def public_info(db: DbSession) -> Optional[dict]:
-    """What the sign-in page needs: the enabled provider's name, or None."""
-    from forgeyard.security import oidc
-
-    p = enabled_provider(db)
-    return {"name": p.name} if p is not None and oidc.available() else None
+    """The first enabled provider's name, or None: the sign-in state's `sso`, unchanged for older clients."""
+    listed = public_providers(db)
+    return {"name": listed[0]["name"]} if listed else None
 
 
 def normalise_domains(raw: list[str]) -> list[str]:

@@ -30,6 +30,8 @@ export type AuthState = {
   tls?: { mode: TlsMode; https: boolean };
   // 1.6.0 (#39, PR 3): the identity provider people can sign in through (its name), or null. Older servers leave it out.
   sso?: { name: string } | null;
+  // 1.6.8 (#336): every enabled identity provider, in order (the sign-in page offers each).
+  sso_providers?: { id: number; name: string }[];
   // How this browser signed in, and until when it counts as freshly signed in through the identity provider.
   session?: { auth_method: "password" | "sso"; fresh_until: string | null } | null;
 };
