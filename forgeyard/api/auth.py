@@ -131,8 +131,10 @@ def state(request: Request, db: DbSession = Depends(get_db)):
         "ended": ended,
         # HTTPS or not: admins get a warning while the server speaks plain HTTP.
         "tls": tls_state(request),
-        # 1.6.0 (#39): {"name": …} when people can sign in through an identity provider, else None.
+        # 1.6.0 (#39): {"name"} of the first enabled identity provider, else None (unchanged for older clients).
         "sso": sso.public_info(db),
+        # 1.6.8 (#336): every enabled provider, in order; the sign-in page offers each.
+        "sso_providers": sso.public_providers(db),
     }
 
 

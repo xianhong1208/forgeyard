@@ -11,7 +11,7 @@ import { exact, when } from "../lib/format";
 import { reauthBody } from "../lib/mfa";
 import {
   isFresh, listsToMapping, mappingToLists, splitList, startSso,
-  type CheckAnswer, type LinkedIdentity, type ProviderAnswer, type ProviderSettings,
+  type CheckAnswer, type LinkedIdentity, type ProviderAnswer, type ProviderSettings, type PublicProvider,
 } from "../lib/sso";
 import type { Role } from "../lib/types";
 import { useApi } from "../lib/useApi";
@@ -20,28 +20,30 @@ import { CopyBox, Field, Notice } from "./ui";
 
 type Say = (m: { tone: "ok" | "error"; text: string }) => void;
 
-/** The sign-in page's "Sign in with <name>". */
-export function SignInWith({ name, next }: { name: string; next: string }) {
+/** The sign-in page's "Sign in with <name>", one button per enabled provider (1.6.8: there may be several). */
+export function SignInWith({ providers, next }: { providers: PublicProvider[]; next: string }) {
   const t = useT();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const go = async () => {
-    setBusy(true);
+  const go = async (p: PublicProvider) => {
+    setBusy(p.id);
     setError(null);
     try {
-      await startSso("login", { next });
+      await startSso("login", { next, provider_id: p.id });
     } catch (err) {
       setError(errorText(err));
-      setBusy(false);
+      setBusy(null);
     }
   };
   return (
     <div className="sso-signin">
       <p className="sso-or"><span>{t("sso.or")}</span></p>
       {error && <Notice tone="error">{error}</Notice>}
-      <button type="button" className="btn btn-wide sso-button" disabled={busy} onClick={() => void go()}>
-        <IconExternalLink size={16} aria-hidden="true" /> {busy ? t("sso.leaving", { name }) : t("sso.signInWith", { name })}
-      </button>
+      {providers.map((p) => (
+        <button key={p.id} type="button" className="btn btn-wide sso-button" disabled={busy !== null} onClick={() => void go(p)}>
+          <IconExternalLink size={16} aria-hidden="true" /> {busy === p.id ? t("sso.leaving", { name: p.name }) : t("sso.signInWith", { name: p.name })}
+        </button>
+      ))}
     </div>
   );
 }
@@ -53,14 +55,19 @@ export function ConfirmWithSso({ leadKey = "sso.fresh.lead" }: { leadKey?: "sso.
   const location = useLocation();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const name = state?.sso?.name;
+  // 1.6.8: with several providers, the one this account is linked to (the first linked one that is on).
+  const on = state?.sso_providers ?? [];
+  const mine = useApi<Identities>(on.length > 1 ? "/auth/sso/identities" : null);
+  const linked = on.length > 1 ? on.find((p) => mine.data?.identities.some((i) => i.provider_id === p.id)) : on[0];
+  const name = linked?.name;
   if (isFresh(state?.session?.fresh_until)) return <Notice tone="ok">{t("sso.fresh.done", { name: name ?? "" })}</Notice>;
-  if (!name) return <Notice tone="error">{t("sso.fresh.unavailable")}</Notice>;
+  if (on.length > 1 && !mine.data && !mine.error) return null;
+  if (!linked || !name) return <Notice tone="error">{t("sso.fresh.unavailable")}</Notice>;
   const go = async () => {
     setBusy(true);
     setError(null);
     try {
-      await startSso("reauth", { next: location.pathname + location.search });
+      await startSso("reauth", { next: location.pathname + location.search, provider_id: linked.id });
     } catch (err) {
       setError(errorText(err));
       setBusy(false);
@@ -85,7 +92,7 @@ export function useNoPassword(): boolean {
   return !!user && !user.has_password;
 }
 
-type Identities = { identities: LinkedIdentity[]; provider: { name: string } | null; fresh_until: string | null };
+type Identities = { identities: LinkedIdentity[]; provider: { name: string } | null; providers?: PublicProvider[]; fresh_until: string | null };
 
 /** My account: the account at the identity provider, linked or not. */
 export function SsoLinkPanel({ say }: { say: Say }) {
@@ -96,8 +103,12 @@ export function SsoLinkPanel({ say }: { say: Say }) {
   const [auth, setAuth] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [pick, setPick] = useState<number | null>(null);
   if (!data || (!data.provider && data.identities.length === 0)) return error ? <Notice tone="error">{error}</Notice> : null;
-  const name = data.provider?.name ?? data.identities[0]?.provider ?? "";
+  // 1.6.8: the enabled providers this account is not linked to yet (with one provider: none once it is linked).
+  const unlinked = (data.providers ?? []).filter((p) => !data.identities.some((i) => i.provider_id === p.id));
+  const target = unlinked.find((p) => p.id === pick) ?? unlinked[0];
+  const name = target?.name ?? data.provider?.name ?? data.identities[0]?.provider ?? "";
   const onlyWay = !!user && !user.has_password && data.identities.length === 1;
 
   const link = async (e: FormEvent) => {
@@ -105,7 +116,7 @@ export function SsoLinkPanel({ say }: { say: Say }) {
     setBusy(true);
     setProblem(null);
     try {
-      await startSso("link", { next: location.pathname, ...reauthBody(auth) });
+      await startSso("link", { next: location.pathname, provider_id: target?.id, ...reauthBody(auth) });
     } catch (err) {
       setProblem(errorText(err));
       if (err instanceof ApiError && (err.code === "wrong_password" || err.code === "mfa_code_invalid")) setAuth("");
@@ -132,7 +143,7 @@ export function SsoLinkPanel({ say }: { say: Say }) {
           {data.identities.length ? t("sso.panel.chipLinked") : t("sso.panel.chipNotLinked")}
         </span>
       </div>
-      {data.identities.length > 0 ? (
+      {data.identities.length > 0 && (
         <>
           <p className="muted small">{t("sso.panel.leadLinked", { name })}</p>
           <ul className="mfa-factors">
@@ -154,9 +165,18 @@ export function SsoLinkPanel({ say }: { say: Say }) {
           </ul>
           {onlyWay && <p className="muted small">{t("sso.panel.onlyWay")}</p>}
         </>
-      ) : (
+      )}
+      {target && (
         <form className="stack" onSubmit={(e) => void link(e)}>
           <p className="muted small">{t("sso.panel.leadUnlinked", { name })}</p>
+          {unlinked.length > 1 && (
+            <div className="field">
+              <label htmlFor="sso-link-which">{t("sso.panel.which")}</label>
+              <select id="sso-link-which" value={target.id} onChange={(e) => setPick(Number(e.target.value))}>
+                {unlinked.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </div>
+          )}
           <Field label={t("sso.panel.auth")} name="sso-link-auth" type="password" autoComplete="current-password" required
             value={auth} onChange={(e) => setAuth(e.target.value)} />
           {problem && <Notice tone="error">{problem}</Notice>}

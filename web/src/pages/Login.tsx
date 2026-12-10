@@ -122,7 +122,7 @@ export function LoginPage() {
           value={password} onChange={(e) => setPassword(e.target.value)} />
         <button className="btn btn-primary btn-wide" disabled={busy}>{busy ? t("auth.login.busy") : t("auth.login.submit")}</button>
       </form>
-      {state.sso && <SignInWith name={state.sso.name} next={next} />}
+      {(state.sso_providers ?? []).length > 0 && <SignInWith providers={state.sso_providers ?? []} next={next} />}
       <p className="auth-foot">
         {t.rich("auth.login.guide", { link: (text) => <Link to="/guide">{text}</Link> })}
       </p>
