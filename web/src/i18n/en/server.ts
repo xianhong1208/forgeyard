@@ -82,6 +82,7 @@ export default {
   "server.code.budget_unpriced": "This cloud model has no price, and a budget applies: {message}",
   "server.code.managed_by_deployment": "This runs for a deployment: stop or delete it on the deployment's page.",
   "server.code.managed_by_directory": "A directory manages this account: change its e-mail or delete it at the identity provider.",
+  "server.code.sso_only": "This server signs in through single sign-on only: use a sign-in button below.",
   "server.code.not_found": "Not found: {message}",
   "server.code.images_not_supported": "This model embeds texts only; images are refused: {message}",
   "server.code.text_not_supported": "This model embeds images only; texts are refused: {message}",

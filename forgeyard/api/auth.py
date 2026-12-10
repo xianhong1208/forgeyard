@@ -122,7 +122,10 @@ def state(request: Request, db: DbSession = Depends(get_db)):
     ended = None if row is not None or reason == "no_session" else reason
     return {
         "needs_setup": not has_users(db),
-        "registration": get_settings().registration,
+        # 1.6.8 (#336): "off" when an extension's login check would refuse self-registration (SSO-only), so the sign-in
+        # page does not offer a form that is always refused.
+        "registration": "off" if get_settings().registration == "approval"
+        and extensions.login_refused(db, None, "register") else get_settings().registration,
         "user": user_out(user, via_sso=row.auth_method == "sso") if row is not None else None,
         # 1.6.0 (#39): how this browser signed in (password | sso), and until when it counts as freshly signed in
         # through the identity provider (stands in for the password where one is asked again).

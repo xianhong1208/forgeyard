@@ -400,4 +400,10 @@ describe("Users: the Sign-in tab (1.6.8)", () => {
     const refused = new ApiError(409, { code: "managed_by_directory", message: "erin is managed by Contoso Entra: delete it there." });
     expect(errorText(refused, "zh-TW")).toBe("這個帳號由目錄管理：請到身分提供者那裡修改電子郵件或刪除帳號。");
   });
+
+  it("FY-WEB-1236 a sign-in refused by SSO-only reads in zh-TW; English keeps the server's message", () => {
+    const refused = new ApiError(403, { code: "sso_only", message: 'This server signs in through single sign-on only: use "Sign in with Keycloak".' });
+    expect(errorText(refused, "zh-TW")).toBe("這台伺服器只接受單一登入：請按下方的登入按鈕。");
+    expect(errorText(refused, "en")).toBe('This server signs in through single sign-on only: use "Sign in with Keycloak".');
+  });
 });
