@@ -21,6 +21,9 @@ export type ExtUsageTab = { id: string; feature: string; admin?: boolean; label:
 export type ExtTeamPageTab = { id: string; feature: string; admin?: boolean; label: (t: Translator) => string; render: (team: Team) => ReactNode };
 /** A tab on the Notifications page (admins), after Channels, Events and Sent (1.6.4, #191), selected by `?tab=<id>`. */
 export type ExtNotifyTab = { id: string; feature: string; admin?: boolean; label: (t: Translator) => string; render: () => ReactNode };
+/** A link in the account menu (1.6.8), after Notifications: for a page set up once, such as the licence. Also in the
+ * narrow screens' menu. `icon`: a 16 px icon, as the community's entries have. */
+export type ExtUserMenuItem = { to: string; feature: string; admin?: boolean; label: (t: Translator) => string; icon: ReactNode };
 /** A card at the end of Setup health (admins). */
 export type ExtSetupHealthCard = { id: string; feature: string; render: () => ReactNode };
 /** The words of an extension's own Setup health findings, in the console's language (1.6.4, #191), made from the
@@ -37,6 +40,7 @@ export type ExtFindingText = {
 
 export const routes: ExtRoute[] = [];
 export const navItems: ExtNavItem[] = [];
+export const userMenuItems: ExtUserMenuItem[] = [];
 export const usageTabs: ExtUsageTab[] = [];
 export const teamPageTabs: ExtTeamPageTab[] = [];
 export const setupHealthCards: ExtSetupHealthCard[] = [];

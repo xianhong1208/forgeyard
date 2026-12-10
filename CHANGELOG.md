@@ -15,6 +15,9 @@ version until 1.0.
   deletion the users API then refuses with 409 `managed_by_directory`. `forgeyard.accounts.set_status` disables an
   account (ending its sessions) the way the users API does and never changes the owner's status. The users API answers
   a new field, `managed_by` (`null` without an extension). Nothing else changes in the community edition.
+- **An account-menu slot for extensions.** The console's extension slots gain `userMenuItems`: links after
+  Notifications in the account menu (and in the narrow screens' menu), shown while `GET /api/info` lists their feature,
+  admin-only ones to admins. The enterprise edition puts its licence page there. Empty in the community edition.
 ### Fixed
 
 - A model whose own context is below an engine's smallest context (a 128-token GGUF on llama-cpp, which needs 256) no
