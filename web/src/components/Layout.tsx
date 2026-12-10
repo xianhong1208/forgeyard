@@ -1,5 +1,5 @@
 import { IconBell, IconBook2, IconCheck, IconChecklist, IconChevronDown, IconLanguage, IconLock, IconLogout, IconMenu2, IconRefresh, IconUserCircle, IconX } from "@tabler/icons-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 
 import { useAuth } from "../auth";
@@ -12,6 +12,7 @@ import type { TeamsResponse } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { AdvisorProvider, HealthBadge } from "./Advisor";
 import { Mark } from "./Mark";
+import { useDismiss } from "./Menu";
 import { EnrolmentRequiredPage, MfaBanner, setupOverdue } from "./MfaRequired";
 import { Notice } from "./ui";
 
@@ -24,19 +25,7 @@ export function Layout() {
   const [nav, setNav] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!menu) return;
-    const close = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenu(false);
-    };
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setMenu(false);
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", esc);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", esc);
-    };
-  }, [menu]);
+  useDismiss(menu, menuRef, () => setMenu(false));
 
   // 1.4 (#81, #92): Machines, Serving (what runs now), Models (the library), Cloud (cloud providers and
   // cloud models, admins only, as Providers was), the everyday pages, then the admin pages. Apps left

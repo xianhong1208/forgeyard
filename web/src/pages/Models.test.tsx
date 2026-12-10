@@ -276,8 +276,12 @@ describe("models", () => {
     expect(within(row).getByText("Qwen/Qwen3-4B").getAttribute("title")).toBe("hf://Qwen/Qwen3-4B @ 1cfa9a72");
     // The row's actions are one group (stacked in one column at desktop widths, so none is clipped).
     const actions = within(row).getByRole("group", { name: "Actions for qwen3-4b" });
-    expect(within(actions).getAllByRole("link").concat(within(actions).getAllByRole("button")).map((e) => e.textContent))
-      .toEqual(["Deploy", "Download to…", "Remove"]);
+    // 1.6 (#407): Deploy on the row; Download to… and Remove in its "⋯" menu.
+    expect(within(actions).getAllByRole("link").map((e) => e.textContent)).toEqual(["Deploy"]);
+    expect(within(actions).getAllByRole("button").map((e) => e.getAttribute("aria-label"))).toEqual(["More actions for qwen3-4b"]);
+    fireEvent.click(within(actions).getByRole("button", { name: "More actions for qwen3-4b" }));
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((e) => e.textContent)).toEqual(["Download to…", "Remove"]);
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     expect(within(actions).getByRole("link", { name: "Deploy" }).getAttribute("href")).toBe("/serving/deploy?model=qwen3-4b");
     expect(screen.queryByRole("heading", { name: "Engines" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Sources" })).toBeNull();
