@@ -24,7 +24,7 @@
 name: forgeyard
 
 x-agent: &agent
-  image: ${FORGEYARD_AGENT_IMAGE:-docker.io/tonyhuang1101/forgeyard-agent:1.6.6}
+  image: ${FORGEYARD_AGENT_IMAGE:-docker.io/tonyhuang1101/forgeyard-agent:1.6.7}
   restart: unless-stopped
   # Model replicas listen on this host's 127.0.0.1 behind the agent's key guard, and the agent publishes
   # their ports on the address it reaches the server from: both need the host's network.
@@ -49,7 +49,7 @@ x-agent: &agent
 
 services:
   server:
-    image: ${FORGEYARD_SERVER_IMAGE:-docker.io/tonyhuang1101/forgeyard:1.6.6}
+    image: ${FORGEYARD_SERVER_IMAGE:-docker.io/tonyhuang1101/forgeyard:1.6.7}
     restart: unless-stopped
     # The host's network: the agent reaches it on 127.0.0.1, the server reaches the replicas the agent
     # publishes there, and the server certificate names this host's own addresses and name.
@@ -67,7 +67,7 @@ services:
   # Copies the CA certificate for the agent once the server is healthy (the server makes its CA before it
   # listens), then exits. Runs on every `docker compose up`, so the copy follows the server's CA.
   ca:
-    image: ${FORGEYARD_SERVER_IMAGE:-docker.io/tonyhuang1101/forgeyard:1.6.6}
+    image: ${FORGEYARD_SERVER_IMAGE:-docker.io/tonyhuang1101/forgeyard:1.6.7}
     restart: "no"
     network_mode: none
     user: "0:0"
