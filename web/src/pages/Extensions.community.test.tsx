@@ -42,7 +42,7 @@ describe("community edition", () => {
     expect(within(panel).queryByText(/Extensions loaded/)).toBeNull();
     const nav = screen.getByRole("navigation", { name: "Main" });
     expect(within(nav).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(
-      ["/machines", "/serving", "/models", "/cloud", "/playground", "/keys", "/usage", "/requests", "/batches", "/teams", "/users", "/audit", "/start", "/notifications", "/guide", "/account"]);
+      ["/machines", "/serving", "/models", "/cloud", "/playground", "/keys", "/usage", "/teams", "/users", "/audit", "/start", "/notifications", "/guide", "/account"]);
     // One ask: the "Forgeyard was updated" check at load (1.6.4); no page asks for extension entries.
     expect(fetch.mock.calls.filter(([u]) => u === "/api/info")).toHaveLength(1);
   });

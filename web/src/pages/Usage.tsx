@@ -1,12 +1,12 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 
 import { useAuth } from "../auth";
 import { BreakdownTable, NAME, type BreakdownColumn } from "../components/BreakdownTable";
 import { BudgetMeter } from "../components/BudgetMeter";
 import { LineChart } from "../components/LineChart";
 import { Notice, PageHeader } from "../components/ui";
-import { usageTabs as extTabs } from "../ext";
+import { UsageTabs, useExtUsageTabs, useGpuTab } from "../components/UsageTabs";
 import { labels, t as tNow } from "../i18n/core";
 import { formatNumber } from "../i18n/format";
 import { getLang } from "../i18n/lang";
@@ -17,7 +17,6 @@ import { ms, num } from "../lib/gateway";
 import { STEP_WORD, assignSlots, isSeries, metricChoices, metricKind, METRICS, rowName, SPLITS, VIEWS, type SeriesResponse, type Split, type Step } from "../lib/charts";
 import { bytes } from "../lib/machines";
 import { share, usd } from "../lib/prices";
-import { shown, useInfo } from "../lib/info";
 import type { UsageResponse, UsageRow } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { usePoll } from "../lib/poll";
@@ -46,12 +45,12 @@ function named<R extends { id: string; name: string }>(rows: R[]): R[] {
 
 export function UsagePage() {
   const t = useT();
-  const [tab, setTab] = useState<string>("requests");
-  // 1.6.1 (#190): an extension's tabs after Requests, Cost and GPU hours, once /api/info lists their features.
+  // #407: the tab is in the address (`?tab=cost`, `gpu` or an extension's id; none: Overview), as the tabs are links.
+  const [search] = useSearchParams();
+  const tab = search.get("tab") ?? "overview";
+  // 1.6.1 (#190): an extension's tabs after Overview, Cost and GPU hours, once /api/info lists their features.
   const { user } = useAuth();
-  const info = useInfo(extTabs.length > 0);
-  const moreTabs = extTabs.filter((x) => shown(info, x, user?.role === "admin"));
-  const more = moreTabs.find((x) => x.id === tab);
+  const more = useExtUsageTabs().find((x) => x.id === tab);
   const [days, setDays] = useState(7);
   const [group, setGroup] = useState("model");
   const [costGroup, setCostGroup] = useState("day");
@@ -81,7 +80,7 @@ export function UsagePage() {
   const teams = data?.teams ?? [];
   // 1.6.1 (#190): GPU hours, for admins and operators (every deployment) and a team's managers (their team's).
   const allGpu = user?.role === "admin" || user?.role === "operator";
-  const gpuTab = allGpu || teams.length > 0;
+  const gpuTab = useGpuTab(teams.length);
   // Back from a view that had the person or team grouping: to a grouping every view has.
   const plainGroups = () => {
     if (group === "user" || group === "team") setGroup("model");
@@ -92,6 +91,8 @@ export function UsagePage() {
     setTeam(name);
     if (!all || name) plainGroups();
   };
+  // An address with a tab this person does not have (GPU hours, an extension's): Overview.
+  const current = more || tab === "cost" || (tab === "gpu" && gpuTab) ? tab : "overview";
   const setBy = tab === "cost" ? setCostGroup : setGroup;
   // The chart's view stays when switching tabs.
   const [chartView, setChartView] = useState<ChartView>({ step: "day", split: "none", metric: "requests" });
@@ -106,20 +107,7 @@ export function UsagePage() {
       <PageHeader index={t("usage.index")} title={t("usage.title")}
         lead={tab === "gpu" && gpuTab ? t("usage.gpu.lead") : data?.team ? t("usage.lead.team", { name: data.team.title }) : data?.everyone ? t("usage.lead.everyone") : t("usage.lead.mine")} />
       {error && <Notice tone="error">{error}</Notice>}
-      <div className="tabs" role="tablist" aria-label={t("usage.tabs")}>
-        {(["requests", "cost", "gpu"] as const).filter((id) => id !== "gpu" || gpuTab).map((id) => (
-          <button key={id} type="button" role="tab" id={`usage-tab-${id}`} aria-selected={tab === id} aria-controls="usage-panel"
-            className={tab === id ? "on" : ""} onClick={() => setTab(id)}>
-            {id === "requests" ? t("usage.tab.requests") : id === "cost" ? t("usage.tab.cost") : t("usage.tab.gpu")}
-          </button>
-        ))}
-        {moreTabs.map((x) => (
-          <button key={x.id} type="button" role="tab" id={`usage-tab-${x.id}`} aria-selected={tab === x.id} aria-controls="usage-panel"
-            className={tab === x.id ? "on" : ""} onClick={() => setTab(x.id)}>
-            {x.label(t)}
-          </button>
-        ))}
-      </div>
+      <UsageTabs current={current} teams={teams.length} />
       {more ? <div id="usage-panel" role="tabpanel" aria-labelledby={`usage-tab-${more.id}`}>{more.render()}</div>
         : tab === "gpu" && gpuTab ? <div id="usage-panel" role="tabpanel" aria-labelledby="usage-tab-gpu"><UsageGpu days={days} onDays={setDays} teams={teams} everything={allGpu} /></div> : <>
       <div className="usage-controls">
@@ -152,10 +140,10 @@ export function UsagePage() {
           </label>
         )}
       </div>
-      <div id="usage-panel" role="tabpanel" aria-labelledby={`usage-tab-${tab}`}>
+      <div id="usage-panel" role="tabpanel" aria-labelledby={`usage-tab-${current}`}>
       {tab === "cost" && <Budgets everyone={everyone} />}
       {tab === "cost" && data && <CostView data={data} chart={chart} />}
-      {tab === "requests" && sum && (
+      {tab !== "cost" && sum && (
         <dl className="fleet usage-totals" aria-label={t("usage.totals")}>
           <div><dt>{t("usage.requests")}</dt><dd>{num(sum.requests)}</dd></div>
           <div><dt>{t("usage.errors")}</dt><dd className={sum.errors ? "usage-bad" : ""}>{num(sum.errors)}{sum.limited > 0 && <span className="muted small">{t("usage.limited", { count: num(sum.limited) })}</span>}</dd></div>
@@ -169,8 +157,8 @@ export function UsagePage() {
           <div><dt>{t("usage.latencyP95")}</dt><dd>{ms(sum.latency_p95_ms)}</dd></div>
         </dl>
       )}
-      {tab === "requests" && data && chart}
-      {tab === "requests" && data && (
+      {tab !== "cost" && data && chart}
+      {tab !== "cost" && data && (
         data.rows.length === 0 ? (
           <div className="panel usage-empty">
             <p className="muted">
@@ -188,7 +176,7 @@ export function UsagePage() {
             nameClass={data.group_by === "model" || data.group_by === "day" ? "mono" : undefined} />
         )
       )}
-      {tab === "requests" && data && <p className="muted small usage-foot">{t("usage.foot.requests", { range: dates(t, data.from, data.to) })}</p>}
+      {tab !== "cost" && data && <p className="muted small usage-foot">{t("usage.foot.requests", { range: dates(t, data.from, data.to) })}</p>}
       </div>
       </>}
     </>
