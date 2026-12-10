@@ -154,7 +154,7 @@ command here runs in that distribution's shell (type `wsl` in PowerShell to open
      -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
      -e FORGEYARD_JOIN_TOKEN=fyj_… \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.6
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.7
    ```
 
    It is the NVIDIA command without the `$(for d in /dev/nvidia…)` line: WSL2 passes the GPU through
@@ -229,7 +229,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.6
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.7
 ```
 
 The `$(for d in …)` line passes each NVIDIA device node of the host (`/dev/nvidiactl`, `/dev/nvidia-uvm`,
@@ -271,7 +271,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.6
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.7
 ```
 
 The host's ROCm is mounted read-only so the agent can use `amdsmi`, `amd-smi` and `rocm-smi` to
@@ -286,7 +286,7 @@ To check what the agent sees before it joins, run its `inventory` command with t
 sudo docker run --rm --device /dev/kfd --device /dev/dri \
   --group-add "$(getent group video | cut -d: -f3)" --group-add "$(getent group render | cut -d: -f3)" \
   -v /opt/rocm:/opt/rocm:ro \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.6 inventory
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.7 inventory
 ```
 
 ### CPU only
@@ -300,7 +300,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.6
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.7
 ```
 
 ### Why these options
@@ -333,8 +333,8 @@ internet access, or a DNS filter) gets the image as a file. On a machine that ca
 it:
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.6 && \
-  sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.6 | gzip > forgeyard-agent.tar.gz
+sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.7 && \
+  sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.7 | gzip > forgeyard-agent.tar.gz
 ```
 
 Copy `forgeyard-agent.tar.gz` to the new machine (`scp`, a USB disk) and load it there:
@@ -353,18 +353,18 @@ Or build the image on that machine, in a Forgeyard checkout of the server's vers
 name:
 
 ```bash
-sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent:1.6.6 .
+sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent:1.6.7 .
 ```
 
 A server that names no published image ([Container images](reference.md#container-images)) puts a
-local build, `forgeyard-agent:1.6.6`, in the command, and the page shows that `docker build` as its
+local build, `forgeyard-agent:1.6.7`, in the command, and the page shows that `docker build` as its
 first step.
 
 ### Move an installed agent into Docker
 
 A machine that already joined keeps its identity if the container gets its state directory:
 
-1. Pull the image: `sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.6` (or bring it
+1. Pull the image: `sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.7` (or bring it
    over, as above).
 2. Stop the old agent: `sudo systemctl disable --now forgeyard-agent` (installed), or stop the
    process you started. Its models in containers keep running.
@@ -378,7 +378,7 @@ A machine that already joined keeps its identity if the container gets its state
      -v /var/lib/forgeyard-agent:/var/lib/forgeyard-agent \
      -v /srv/forgeyard-models:/srv/forgeyard-models \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.6
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.7
    ```
 
 4. `sudo docker logs -f forgeyard-agent` shows `Adopted replica …` for every running model: the new
@@ -505,8 +505,8 @@ carries the agent image instead of pulling it. Run its first step on a machine t
 (replace `USER`, and the host name if you reach the machine by another):
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.6 && \
-sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.6 | gzip | ssh USER@amd-01 'gunzip -c | sudo docker load'
+sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.7 && \
+sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.7 | gzip | ssh USER@amd-01 'gunzip -c | sudo docker load'
 ```
 
 Then run its second step on `amd-01`: the `docker rm -f` and the same `docker run` on the loaded image.
@@ -772,6 +772,191 @@ optional_args:
     args: [--mmproj, "{mmproj_file}"]
 media: {inputs: [image, audio, video], files: false}
 ```
+
+## Use tool calling and reasoning
+
+Agent tools (Open WebUI, Continue, Cline, n8n, LangChain…) send chat requests with `tools`; their settings are on
+[Connect a tool](connect-a-tool.md). Since 1.6.7 the recommended chat models answer them on both engines:
+
+- **vLLM** starts Qwen3, Qwen3-VL, gpt-oss, Gemma 4 and Llama 3.x with a tool-call parser for their family, and
+  Qwen3 and Gemma 4 models that think with a reasoning parser ([the table](reference.md#built-in-recipes)). A
+  model you add from Hugging Face gets the same flags when its `config.json` names one of these families; whether
+  it thinks is read from its chat template (Qwen3-Coder and Qwen3-*-Instruct-2507 do not).
+- **llama.cpp** reads tools and thinking with the model's own chat template; nothing to set.
+
+```python
+tools = [{"type": "function", "function": {
+    "name": "get_weather", "description": "The current weather in a city.",
+    "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]
+out = client.chat.completions.create(model="qwen3-4b", tools=tools, messages=[
+    {"role": "user", "content": "What is the weather in Paris right now?"}])
+call = out.choices[0].message.tool_calls[0]
+print(call.function.name, call.function.arguments)    # get_weather {"city": "Paris"}
+```
+
+Streamed, the call comes as `delta.tool_calls` pieces: the first names the function, the next ones carry its
+arguments.
+
+**Thinking** (Qwen3; Gemma 4 when asked with `reasoning_effort` or `chat_template_kwargs: {"enable_thinking":
+true}`) comes apart from the answer: in `reasoning` on vLLM and `reasoning_content` on llama.cpp. `content` holds
+only the answer. To leave Qwen3's thinking out, send `chat_template_kwargs: {"enable_thinking": false}`. The
+Playground shows the thinking from either field.
+
+**A model that cannot call tools.** vLLM has no parser for Gemma 3 (and others not in the table). A request with
+`tools` to such a model gets 400 `tools_not_supported` from the gateway, naming the model; if the route has
+another target that calls tools, the request goes there instead. A request without `tools` is served as before.
+
+**Another parser.** Put the flags in the deployment's **Extra engine arguments** (for example
+`--tool-call-parser` and `qwen3_coder` for Qwen3-Coder): a flag there replaces the one Forgeyard would add, and
+the others stay. Apply it with a restart. The recommended Qwen3-Coder entries already carry that parser in their
+engine arguments; see [Connect a tool](connect-a-tool.md#before-you-start) for which one to pick.
+
+**After upgrading to 1.6.7,** a vLLM deployment of these families gets the flags at its next start. Until then
+it still answers 400 to `tools` and keeps Qwen3's thinking inside `content` between `<think>` tags. After the
+restart the thinking is in `reasoning`: a client that read it from `content` needs to read `reasoning`. That needs
+a model added in 1.6.7: one that was in the catalog before the upgrade gets no reasoning parser (it answers as in
+1.6.6) until you remove it from the catalog and add it again.
+
+## Use the Anthropic Messages API
+
+Since 1.6.7 the gateway also serves Anthropic's Messages API for chat models: `POST /v1/messages` and
+`POST /v1/messages/count_tokens`. vLLM and llama.cpp answer it themselves, and so does Anthropic: the gateway sends
+the request to a deployment's replica, or to an Anthropic provider's own Messages API, with the same rules as a chat
+request (the key's limits and cloud setting, the route's tiers, waking a sleeping model, budgets). With the Anthropic Python SDK (`pip install anthropic`), give the server's address without `/v1` (the SDK
+adds `/v1/messages`) and a Forgeyard API key, which the SDK sends as `x-api-key`:
+
+```python
+import ssl
+
+import anthropic
+
+ca = ssl.create_default_context(cafile="forgeyard-ca.pem")
+client = anthropic.Anthropic(base_url="https://192.168.1.20:7860", api_key="fyk_…",
+                             http_client=anthropic.DefaultHttpxClient(verify=ca))
+
+msg = client.messages.create(model="qwen3-4b", max_tokens=512, system="Answer in one sentence.",
+                             messages=[{"role": "user", "content": "Why is the sky blue?"}])
+print(msg.content[-1].text, msg.usage.input_tokens, msg.usage.output_tokens)
+
+with client.messages.stream(model="qwen3-4b", max_tokens=512,
+                            messages=[{"role": "user", "content": "Count to five."}]) as stream:
+    for text in stream.text_stream:
+        print(text, end="", flush=True)
+
+print(client.messages.count_tokens(model="qwen3-4b", messages=[{"role": "user", "content": "Hi"}]).input_tokens)
+```
+
+Qwen3's thinking comes as a `thinking` block before the `text` block, so the answer is the last block. Tools work
+as at `/v1/chat/completions` (see [Use tool calling and reasoning](#use-tool-calling-and-reasoning)): give
+`tools=[{"name": …, "input_schema": {…}}]` and read the `tool_use` block. Images go as `image` blocks with a
+`base64` or `url` source; the gateway fetches a URL itself.
+
+`usage.input_tokens` is Anthropic's count of the prompt tokens that were not read from the prompt cache. When the
+engine reuses a prompt it saw before (llama.cpp and vLLM both do), it can be as small as 1: the rest is in
+`usage.cache_read_input_tokens` (and, on vLLM, `cache_creation_input_tokens` for tokens it just cached). The whole
+prompt is the sum of the three, and that is what **Usage** and the request log count as prompt tokens.
+
+What is different from Anthropic's own API:
+
+- **Providers: Anthropic only.** A route's Anthropic provider gets the request at Anthropic's own `/v1/messages`,
+  with your `anthropic-version` and `anthropic-beta`, and keeps prompt caching and thinking; a key with cloud
+  **Fallback** reaches it only after a local tier, as for chat. Other providers are skipped: a model that only they
+  serve answers 400 `endpoint_local_only`; use `/v1/chat/completions` for those. A request with images stays on local
+  deployments.
+- **Errors** have Anthropic's shape, with Forgeyard's own `error.code` (for example `model_not_found`,
+  `tools_not_supported`) next to `error.type`.
+- **Not offered:** Message Batches, these endpoints in `/v1/batches`, and the Playground. What the engine does not
+  implement (prompt caching, `document` blocks on vLLM) is the engine's answer.
+
+To use Claude Code with it, see [Connect a tool](connect-a-tool.md#claude-code); the details of the endpoints are in
+the reference ([Anthropic's Messages API](reference.md#anthropics-messages-api)).
+
+## Use the Responses API
+
+Since 1.6.7 the gateway also serves OpenAI's Responses API for chat models: `POST /v1/responses`. vLLM and llama.cpp
+answer it themselves, and so do OpenAI and Azure OpenAI providers (see [Through an OpenAI or Azure
+provider](#through-an-openai-or-azure-provider) below); the gateway sends the request with the same rules as a chat
+request (the key's limits and cloud setting, the route's tiers, waking a sleeping model). With the OpenAI Python SDK, the base URL and key are
+the ones you use for chat:
+
+```python
+import httpx
+from openai import OpenAI
+
+client = OpenAI(base_url="https://192.168.1.20:7860/v1", api_key="fyk_…",
+                http_client=httpx.Client(verify="forgeyard-ca.pem"))
+
+r = client.responses.create(model="qwen3-4b", instructions="Answer in one sentence.", input="Why is the sky blue?",
+                            max_output_tokens=512)
+print(r.output_text, r.usage.input_tokens, r.usage.output_tokens)
+
+stream = client.responses.create(model="qwen3-4b", input="Count to five.", stream=True)
+for event in stream:
+    if event.type == "response.output_text.delta":
+        print(event.delta, end="", flush=True)
+```
+
+**Forgeyard stores no response.** Each request carries the whole conversation in `input`: append the previous
+answer's `output` items, then your next message. `previous_response_id` is refused with 400
+`response_state_not_supported`, and `GET /v1/responses/{id}` answers 404 `response_not_stored`. `store` may be sent
+and is ignored.
+
+```python
+history = [{"role": "user", "content": "My name is Ann."}]
+r = client.responses.create(model="qwen3-4b", input=history)
+history += [item.model_dump(exclude_none=True) for item in r.output]
+history.append({"role": "user", "content": "What is my name?"})
+print(client.responses.create(model="qwen3-4b", input=history).output_text)
+```
+
+**Tools** are your own functions (`"type": "function"`), on a model that calls tools (see
+[Use tool calling and reasoning](#use-tool-calling-and-reasoning)). The model's call comes as a `function_call` output
+item; run it and send the result back as a `function_call_output`:
+
+```python
+import json
+
+tools = [{"type": "function", "name": "get_weather", "description": "The weather in a city",
+          "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}]
+history = [{"role": "user", "content": "What is the weather in Taipei?"}]
+r = client.responses.create(model="qwen3-4b", input=history, tools=tools)
+call = next(item for item in r.output if item.type == "function_call")
+args = json.loads(call.arguments)
+history += [item.model_dump(exclude_none=True) for item in r.output]
+history.append({"type": "function_call_output", "call_id": call.call_id, "output": f"Sunny in {args['city']}"})
+print(client.responses.create(model="qwen3-4b", input=history, tools=tools).output_text)
+```
+
+What is different from OpenAI's own API:
+
+- **Built-in tools** (`web_search`, `file_search`, `code_interpreter`, `computer_use_preview`, `image_generation`,
+  `mcp`) run at OpenAI; here they answer 400 `tool_type_not_supported`.
+- **Images** go as `input_image` parts with a `data:` URI or an http(s) URL, which the gateway fetches itself; file
+  ids are not taken. Qwen3's thinking comes as a `reasoning` output item before the message, so read `output_text`
+  rather than the first item.
+- **Providers of other kinds** (Anthropic, Gemini, OpenRouter, other OpenAI-compatible servers) are not reached: a
+  model only they serve answers 400 `endpoint_local_only`; use `/v1/chat/completions` for those.
+- **Not offered:** background responses, conversations, this endpoint in `/v1/batches`, and the Playground.
+
+### Through an OpenAI or Azure provider
+
+A model whose route has an OpenAI or Azure OpenAI provider (see [Cloud providers](cloud-providers.md)) takes the same
+requests: the gateway sends them to the provider's own `/v1/responses` with the provider's key, never yours. Which
+target answers follows the key's cloud setting, as for chat: with **Only to spill** (`fallback`) the provider answers only when the
+local tiers before it cannot (`X-Forgeyard-Target` names it), with **Allowed** (`on`) it may answer a model only the provider
+serves, and with **Never** (`off`) or `X-Forgeyard-Local-Only: 1` it never does. The code above does not change.
+
+- Forgeyard still stores nothing, and the provider does not either: `store` is always sent as `false`. Send the whole
+  conversation each time, as above; the response's `id` from OpenAI cannot be used with `previous_response_id`.
+- Built-in tools stay refused (400 `tool_type_not_supported`): OpenAI would run them and bill them outside the
+  budgets Forgeyard keeps. Use `function` tools.
+- Images and files are not sent to providers (400 `media_local_only` for a model only a provider serves), as for chat.
+- Usage and cost come from the provider's `usage`: cached input tokens at the model's cache-read price, reasoning
+  tokens as output. Budgets reserve the estimate (`input`, `instructions`, `max_output_tokens`) before the request
+  leaves, as for chat.
+
+To use Codex CLI with it, see [Connect a tool](connect-a-tool.md#codex-cli); the details are in the reference
+([OpenAI's Responses API](reference.md#openais-responses-api)).
 
 ## Turn text into speech
 
@@ -1534,8 +1719,9 @@ when the person who made it leaves. See [Teams](concepts.md#teams).
 
 1. **Make the team** (admins): **Teams** → **New team**, a **Name** (like a username, used in links and the API) and
    a **Display name**.
-2. **Add its people**: on the team's page, **Username** and **Add**. Admins choose **Manager** or **Member**; a
-   team's managers add people as members.
+2. **Add its people**: on the team's page, **Add**. Admins pick the **Person** from the accounts (type part of a
+   username or e-mail address, then click one; people already in the team are not offered) and choose **Manager** or
+   **Member**; a team's managers type the **Username** and add people as members.
 3. **Make a key for the team** (its managers, or an admin): **Make a team key** on the team's page, or **API keys** →
    **New key** with **Belongs to** set to the team. The key's requests count to the team, and it keeps working when
    its maker is disabled or deleted. Revoke it on **API keys**.
@@ -1582,7 +1768,9 @@ the console shows how it goes. See [Batches](reference.md#batches) for every rul
    `client.batches.create(input_file_id=f.id, endpoint="/v1/chat/completions", completion_window="24h")`.
 3. Open **Batches** (next to **Requests**). Each row shows its status, how many lines are done, and while it runs the
    rate (lines a minute over the last 5 minutes) and when it would end at that rate. Open a batch for its lines
-   (answered, failed, not run yet), the problems found in its input file, and its results.
+   (answered, failed, not run yet), the problems found in its input file, and its results. While the admin's run window
+   is closed, a batch that has lines to start says **Waiting for the run window** and when the window opens, on the
+   window's clock and, when it differs, on yours.
 4. When it is over, choose **Download** next to the output file (the answers) and the error file (lines with no
    answer). Only the person whose API key made the batch downloads them: they hold prompts and answers. Admins and a
    team's managers see the batch, not its content. A team key's results are read with that key through `/v1/files`.
@@ -1591,7 +1779,10 @@ the console shows how it goes. See [Batches](reference.md#batches) for every rul
    live and batch requests (group or split by **Source**).
 
 Admins set, under **Batch settings** on the same page: how many days batch files are kept, the storage for them, the
-longest completion window a batch may ask for, and the hours batch lines may start (a time zone of their own). A
+longest completion window a batch may ask for, and the hours batch lines may start (**When batch lines start**: **Any
+time**, or **Set hours** with a quick pick such as **Nights 20:00–08:00**, 24-hour hour and minute lists in 15-minute
+steps, and a time zone picked from a list (this browser's zone and UTC first, the rest by region with their offset
+from UTC); the line under it says the window in words). A
 deployment's **Batch lines at most** (its advanced settings) caps its batch lines; 0 runs none there. The alert
 **Batch expired** (off by default, under **Notifications**) tells admins when a batch ran out of time.
 
@@ -1923,7 +2114,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.6
+  docker.io/tonyhuang1101/forgeyard:1.6.7
 sudo docker logs forgeyard
 ```
 
@@ -1957,7 +2148,7 @@ To read the token again later: `sudo docker logs forgeyard 2>&1 | grep -A 2 "set
 ```bash
 sudo docker stop forgeyard
 sudo docker run --rm --user 0 -v forgeyard-data:/data:ro -v "$PWD":/backup \
-  docker.io/tonyhuang1101/forgeyard:1.6.6 tar czf /backup/forgeyard-data.tar.gz -C /data .
+  docker.io/tonyhuang1101/forgeyard:1.6.7 tar czf /backup/forgeyard-data.tar.gz -C /data .
 sudo docker start forgeyard
 ```
 
@@ -1966,7 +2157,7 @@ owner, the server's account):
 
 ```bash
 sudo docker run --rm --user 0 -v forgeyard-data:/data -v "$PWD":/backup \
-  docker.io/tonyhuang1101/forgeyard:1.6.6 tar xzf /backup/forgeyard-data.tar.gz -C /data
+  docker.io/tonyhuang1101/forgeyard:1.6.7 tar xzf /backup/forgeyard-data.tar.gz -C /data
 ```
 
 A restored copy that runs next to the original takes `-e FORGEYARD_NOTIFY=off`, or it sends the
@@ -1978,13 +2169,13 @@ As with any backup, keep `secret.key` apart from the database ([why](#back-up-an
 volume keeps everything, and database changes run on start:
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard:1.6.6
+sudo docker pull docker.io/tonyhuang1101/forgeyard:1.6.7
 sudo docker rm -f forgeyard
 sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.6
+  docker.io/tonyhuang1101/forgeyard:1.6.7
 ```
 
 `1.6.5` is exactly that release, `1.6` follows its newest patch release and `latest` the newest
@@ -1994,7 +2185,7 @@ right after it ([how](#upgrade-the-server-and-the-agents)).
 **Pin a digest** when a tag must never change under you. Look it up:
 
 ```bash
-sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.6.6
+sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.6.7
 ```
 
 It prints, among other lines, `Digest: sha256:…`: run `docker.io/tonyhuang1101/forgeyard@sha256:…` instead of the tag. For
@@ -2002,7 +2193,7 @@ the agents, set `AGENT_IMAGE=docker.io/tonyhuang1101/forgeyard-agent@sha256:…`
 digest in every agent's command. Each image also carries its build provenance and an SBOM
 (`docker buildx imagetools inspect --format '{{ json .SBOM }}' …`).
 
-**Build it yourself**, from a checkout: `sudo docker build -f Dockerfile.server -t forgeyard:1.6.6 .`
+**Build it yourself**, from a checkout: `sudo docker build -f Dockerfile.server -t forgeyard:1.6.7 .`
 
 ## Run the server as a service
 
@@ -2120,7 +2311,7 @@ start the previous tag with the same volume:
 
 ```bash
 docker stop forgeyard
-docker run --rm -v forgeyard-data:/data --entrypoint sh tonyhuang1101/forgeyard:1.6.6 -c \
+docker run --rm -v forgeyard-data:/data --entrypoint sh tonyhuang1101/forgeyard:1.6.7 -c \
   'rm -f /data/forgeyard.db-wal /data/forgeyard.db-shm && cp /data/backups/forgeyard-before-1.6.5-20261201T080000Z.db /data/forgeyard.db'
 ```
 
@@ -2144,7 +2335,7 @@ that machine's agent to the server's version, made from what the agent reported 
   of the server's version, removes the old container and starts the same one on the new image:
 
    ```bash
-   sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.6 && \
+   sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.7 && \
    sudo docker rm -f forgeyard-agent && \
    sudo docker run -d \
      --name forgeyard-agent \
@@ -2159,7 +2350,7 @@ that machine's agent to the server's version, made from what the agent reported 
      -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
      -e HF_TOKEN="$HF_TOKEN" \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.6
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.7
    ```
 
    On an NVIDIA machine the command also passes the GPU device nodes with `--device` next to `--gpus all`, so the
@@ -2253,6 +2444,7 @@ saying so. The groups, in the order they run:
 | `requests` | the [request log](concepts.md#the-request-log): the `X-Request-Id` of a chat, a streamed chat, an unknown model (404), a key over its limit (429), a key that does not exist (401), the Playground, a person's key, a team key and the `cloud` group's spill each leads to a row with what the client saw (status, error code, tokens, deployment, machine, target, tier, spill reason, stream, key, team, person); a random string sent in the prompts, the `user` field and a header appears in no row and neither download, nor in the files given with `--canary-files` (the SQLite database, its `-wal` file and the server's log, when you run the script on the server's computer); who sees which rows; the CSV and JSON-lines downloads agree field for field and are in the audit log; the log is turned off for about 10 seconds and on again (requests from anyone in those seconds have no row), and its settings are put back |
 | `teams` | [teams](concepts.md#teams) and [GPU hours](concepts.md#gpu-hours) (`scripts/accept_teams.py`): two teams, one with a manager and a member, the other with a manager of its own. Who adds people and who makes team keys (a member gets `403 not_team_manager`, another team's manager `404 team_not_found`); a deployment that belongs to the team (Qwen3-0.6B on vLLM, on a share of a card on the GPU machine; without one, the `models` group's CPU model on the CPU machine) answers the team key, and the request log row and the usage name the team; the team's GPU hours grow like a measured 90-second window times the replica's share of the card (within two 5-second usage writes) and stop growing when it is stopped, and only the team's manager sees them; the manager changes a setting, stops and starts it, but not its engine arguments or its team (`403 operators_only`), and a member or another team's manager gets `403 forbidden`; with `--cloud-provider`, one request to the provider counts to the team's budget and no person's, then a budget just above that spend refuses the next request (`402 budget_exhausted`, `X-Forgeyard-Budget-Exhausted: team`) and alerts at 80 % and 100 % once each; the **Teams** pages as an admin and as the manager at 1440, 1100, 900 and 390 px; the team key still works after its maker leaves the team and is deleted, and gets `401` once revoked; a team is not deleted while a key or a deployment is its (`409`) |
 | `batch` | the [Batch API](reference.md#batches) (`scripts/accept_batch.py`) on Qwen3-0.6B on vLLM on a share of a card of the GPU machine (without one, the `models` group's CPU model): an input file uploaded, listed and read back with the official SDK, and refused with its code for a line that is not JSON, a line for another endpoint and another purpose; a 20-line chat batch made with the SDK completes on the real replica with the right answers, one result line per `custom_id` and `request_counts` that match its files, while batches that name an unknown model or a second model end `failed` with the problem in `errors`; each line has a request log row with source `batch` and the batch id, Usage shows the batch source, and the key's rpm of 1 does not stop its 20 lines; while a batch of long lines runs, live requests to the same deployment are answered and the batch lines in flight never exceed `concurrency` less the reserve (read from `/metrics` and the replica's in-flight count; the live latency with and without the batch goes into the report's notes); that batch cancelled keeps what it finished and starts no new line; a closed run window runs no line and an open one does; another person's key gets `404` for the batch and its files; a team key's results are not downloadable in the console (`403 not_batch_owner`, also for its manager and admins), only with that key through `/v1/files`; `output_expires_after` within the retention; an embeddings batch on the CPU machine when an embedding model can be placed there; the **Batches** pages as an admin and as the owner at 1440, 1100, 900 and 390 px |
+| `mm` | images, audio and video in chat (`scripts/accept_mm.py`) on the GPU machine: Qwen3-VL-8B with an image and a video, then Gemma 4 12B with an image and a recording of speech whose answer must hold its words; an image by address fetched by the gateway, the refused addresses (the server itself, the metadata address, a private name, a redirect to 127.0.0.1, `file://`), a `file` part, too many images, a body over the cap, image tokens in `prompt_tokens`, usage and the key guard. The first model is removed before the second is deployed |
 | `tts`, `img`, `video` | speech, image and video generation on the GPU machine (and the CPU machine where a CPU engine exists): the SDK's calls, formats, caps, the queue, usage and the key guard |
 | `vision` | detection, segmentation and depth models with the vision recipe: the results, refusals, keys and usage |
 | `relay` | models through the server: with the CPU machine's **Internet access for downloads** set to **Always through the server**, **Download to…** of a small GGUF (26 MB) arrives through the server; then a second machine (`--relay-second-machine`, default the second CPU machine, else the GPU machine) gets it from the first machine's cache. Both machines' setting goes back, and the model leaves their caches |
@@ -2278,7 +2470,7 @@ What to know before you run it:
   card has the memory free, is skipped after `--place-timeout` seconds (5 minutes) with the server's
   reason (`Cannot be placed: GPU #4 has 1.8 GiB available, needs 3 GiB`), instead of waiting for
   `--timeout` (40 minutes, which stays the limit for downloads and starts). Before each group that
-  deploys on the GPU machine (`teams`, `batch`, `tts`, `img`, `video`, `vision`, `transformers`, `scale`), the run stops what its
+  deploys on the GPU machine (`teams`, `batch`, `mm`, `tts`, `img`, `video`, `vision`, `transformers`, `scale`), the run stops what its
   earlier groups left on a GPU and no later group needs, and removes it (the `models` group's
   deployments are only stopped: the console group shows one; the speech-to-text model stays while
   `tts` may use it), so each group has the run's share of the card to itself. The report's notes list

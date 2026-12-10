@@ -6,6 +6,7 @@ import { AdvisorBanner } from "../components/Advisor";
 import { useAuth } from "../auth";
 import { HelpLink, HelpLinks } from "../components/HelpLink";
 import { BudgetMeter } from "../components/BudgetMeter";
+import { ConnectTool } from "../components/ConnectTool";
 import { CopyBox, Field, Notice, PageHeader, TrustHint } from "../components/ui";
 import type { Key } from "../i18n/core";
 import { useT, type Translator } from "../i18n/react";
@@ -16,7 +17,7 @@ import { foldLabel, keyLimits, keyModels, num, snippets, splitKeys } from "../li
 import { CLOUD_POLICIES, customHelp, policyOf, policyValue, type CloudPolicy } from "../lib/cloudPolicy";
 import { requestsLink } from "../lib/requests";
 import { CLOUD_HELP, CLOUD_LABEL, CLOUD_LEVELS, cloudAbove } from "../lib/routing";
-import type { ApiKey, CloudLevel, CloudSettings, KeyLimits, KeysResponse, NewKeyResponse } from "../lib/types";
+import type { ApiKey, CloudLevel, CloudSettings, KeyLimits, KeysResponse, NewKeyResponse, RoutesResponse } from "../lib/types";
 import { useApi } from "../lib/useApi";
 
 const EXPIRY: { value: string; label: Key }[] = [
@@ -67,6 +68,8 @@ export function ApiKeysPage() {
   const t = useT();
   const [everyone, setEveryone] = useState(false);
   const { data, error, reload } = useApi<KeysResponse>(`/keys${everyone ? "?all=true" : ""}`);
+  // The models' contexts, for "Connect a tool" (1.6.7): the same list the Playground reads.
+  const routes = useApi<RoutesResponse>("/routes");
   // 1.6.1 (#190): "Make a team key" on a team's page opens the form with that team chosen.
   const [search] = useSearchParams();
   const forTeam = search.get("team");
@@ -142,6 +145,11 @@ export function ApiKeysPage() {
           )}
           {data.trust_url && <TrustHint url={data.trust_url} />}
         </section>
+      )}
+
+      {data && (
+        <ConnectTool gatewayUrl={data.gateway_url} trustUrl={data.trust_url} models={data.models} routes={routes.data?.routes}
+          newKey={creating && issued ? issued.key : null} />
       )}
 
       {data && (

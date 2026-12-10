@@ -24,7 +24,7 @@ export default {
   "addmodel.inCatalog": "已在目錄中，名稱 {name}",
   "addmodel.choose": "選擇",
   "addmodel.group.qwen3.title": "Qwen3 系列",
-  "addmodel.group.qwen3.description": "阿里巴巴 Qwen 團隊的開放模型，有多種大小，還有搭配使用的嵌入和重排序模型。",
+  "addmodel.group.qwen3.description": "阿里巴巴 Qwen 團隊的開放模型，有多種大小，還有搭配使用的嵌入和重排序模型，以及給寫程式的代理工具用的 Qwen3-Coder。",
   "addmodel.group.llm.title": "其他開放對話模型",
   "addmodel.group.llm.description": "OpenAI、Google（Gemma 4 不需要權杖，Gemma 3 需要）和 Meta 的知名開放模型。",
   "addmodel.group.vision.title": "視覺（對話中讀圖片）",

@@ -101,7 +101,7 @@ sudo docker save ghcr.io/ggml-org/llama.cpp:server-vulkan-v1.0.0-b12359-b1b770d 
      -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
      -e FORGEYARD_JOIN_TOKEN=fyj_… \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.6
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.7
    ```
 
    它就是 NVIDIA 的指令少了 `$(for d in /dev/nvidia…)` 那一行：WSL2 透過 `/dev/dxg` 提供 GPU，沒有 `/dev/nvidia*` 裝置。模型目錄請放在發行版自己的磁碟上（預設的 `/srv/forgeyard-models`）。放在 `/mnt/c` 底下也能用，但每個檔案都要經過 WSL 的檔案共用，慢上好幾倍；輸入這種目錄時，頁面會提醒你。
@@ -144,7 +144,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.6
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.7
 ```
 
 `$(for d in …)` 那一行會再用 `--device` 傳入主機上每個 NVIDIA 裝置節點（`/dev/nvidiactl`、`/dev/nvidia-uvm`、`/dev/nvidia-uvm-tools`、`/dev/nvidia-modeset` 和每個 `/dev/nvidiaN`），主機沒有的會跳過。Docker 可以同時接受它們和 `--gpus all`，而且這很重要：`--gpus` 給的裝置是在 Docker 和 systemd 不知道的情況下設定的，主機下一次執行 `systemctl daemon-reload` 時，容器裡的新行程就會失去它們；用 `--device` 給的則會留著（[機器上的新行程打不開它的 GPU](troubleshooting.md#new-processes-on-a-machine-cannot-open-its-gpus)）。如果還沒有 `/dev/nvidia-uvm`（主機開機後還沒跑過 CUDA 程式），先執行 `sudo nvidia-modprobe -u -c=0`。設定好 CDI（`sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`）的話，可以改用 `--device nvidia.com/gpu=all` 取代這兩者：CDI 會宣告這些裝置，所以它們也會留著。
@@ -178,7 +178,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.6
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.7
 ```
 
 主機的 ROCm 以唯讀方式掛載，讓 agent 可以用 `amdsmi`、`amd-smi` 和 `rocm-smi` 讀取顯示卡資訊。群組要用主機上的**編號**指定：Docker 會到映像檔裡查群組*名稱*，而映像檔裡沒有 `render` 群組（`Unable to find group render`）。如果是沒有 `render` 群組的舊系統（`getent group render` 什麼都沒印），就把那個 `--group-add` 拿掉。
@@ -189,7 +189,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
 sudo docker run --rm --device /dev/kfd --device /dev/dri \
   --group-add "$(getent group video | cut -d: -f3)" --group-add "$(getent group render | cut -d: -f3)" \
   -v /opt/rocm:/opt/rocm:ro \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.6 inventory
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.7 inventory
 ```
 
 ### 純 CPU
@@ -203,7 +203,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.6
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.7
 ```
 
 ### 為什麼要用這些選項
@@ -221,8 +221,8 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
 頁面把這些放在 **進階／離線** 底下。連不到 Docker Hub 的機器（沒有網路，或被 DNS 過濾），可以用檔案取得映像檔。在連得到的機器上拉取並存成檔案：
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.6 && \
-  sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.6 | gzip > forgeyard-agent.tar.gz
+sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.7 && \
+  sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.7 | gzip > forgeyard-agent.tar.gz
 ```
 
 把 `forgeyard-agent.tar.gz` 複製到新機器（`scp` 或 USB 隨身碟），在那裡載入：
@@ -236,16 +236,16 @@ gunzip -c forgeyard-agent.tar.gz | sudo docker load
 或者在那台機器上，用和伺服器同版本的 Forgeyard 原始碼，以相同名稱建置映像檔：
 
 ```bash
-sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent:1.6.6 .
+sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent:1.6.7 .
 ```
 
-沒有指定已發布映像檔的伺服器（見[容器映像檔](reference.md#container-images)）會在指令裡使用本機建置的 `forgeyard-agent:1.6.6`，頁面的第一步就是這個 `docker build`。
+沒有指定已發布映像檔的伺服器（見[容器映像檔](reference.md#container-images)）會在指令裡使用本機建置的 `forgeyard-agent:1.6.7`，頁面的第一步就是這個 `docker build`。
 
 ### 把已安裝的 agent 搬到 Docker
 
 已經加入的機器，只要容器拿到它的狀態目錄，就能保留原本的身分：
 
-1. 拉取映像檔：`sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.6`（或像上面那樣用檔案帶過去）。
+1. 拉取映像檔：`sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.7`（或像上面那樣用檔案帶過去）。
 2. 停止舊的 agent：`sudo systemctl disable --now forgeyard-agent`（安裝版），或停止你自己啟動的行程。它在容器裡的模型會繼續執行。
 3. 用舊的狀態目錄和同一個模型快取啟動容器，而且**不要**帶加入用的變數：
 
@@ -256,7 +256,7 @@ sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent
      -v /var/lib/forgeyard-agent:/var/lib/forgeyard-agent \
      -v /srv/forgeyard-models:/srv/forgeyard-models \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.6
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.7
    ```
 
 4. `sudo docker logs -f forgeyard-agent` 會為每個正在執行的模型顯示 `Adopted replica …`：新的 agent 會接手舊 agent 啟動的容器（容器上帶有 agent 的 id，而這個 id 存在狀態目錄裡）。
@@ -325,8 +325,8 @@ sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent
 伺服器升級後，機器的頁面會在 **更新 agent** 顯示完整的指令（[更新 agent](#update-an-agent)）。設成 **一律經由伺服器** 的機器，指令會改為搬運 agent 映像檔，而不是拉取。在連得到 Docker Hub 的機器上執行第一步（把 `USER` 換掉；如果你用別的名稱連到那台機器，主機名稱也要換）：
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.6 && \
-sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.6 | gzip | ssh USER@amd-01 'gunzip -c | sudo docker load'
+sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.7 && \
+sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.7 | gzip | ssh USER@amd-01 'gunzip -c | sudo docker load'
 ```
 
 再到 `amd-01` 上執行第二步：`docker rm -f`，然後用載入的映像檔執行同樣的 `docker run`。沒有 `ssh` 連得到那台機器？把映像檔存成檔案帶過去（[離線機器，或自己建置映像檔](#offline-machines-or-build-it-yourself)）。1.4.2 之前的 agent 不會回報它的執行方式：請先用這種方式手動更新一次，之後它的頁面就會顯示指令。
@@ -507,6 +507,135 @@ optional_args:
     args: [--mmproj, "{mmproj_file}"]
 media: {inputs: [image, audio, video], files: false}
 ```
+
+## 使用工具呼叫與推理
+
+代理工具（Open WebUI、Continue、Cline、n8n、LangChain…）送出的聊天請求會帶 `tools`；它們的設定請見[連接工具](connect-a-tool.md)。從 1.6.7 起，推薦清單裡的聊天模型在兩種引擎上都能回應：
+
+- **vLLM** 啟動 Qwen3、Qwen3-VL、gpt-oss、Gemma 4 和 Llama 3.x 時，會依系列加上工具呼叫解析器；會思考的 Qwen3 和 Gemma 4 模型另外加上推理解析器（[對照表](reference.md#built-in-recipes)）。從 Hugging Face 加入的模型，只要 `config.json` 寫的是這些系列，也會拿到一樣的旗標；會不會思考則從 chat template 判斷（Qwen3-Coder 和 Qwen3-*-Instruct-2507 不會）。
+- **llama.cpp** 用模型自己的聊天範本處理工具和思考，不用設定。
+
+```python
+tools = [{"type": "function", "function": {
+    "name": "get_weather", "description": "The current weather in a city.",
+    "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]
+out = client.chat.completions.create(model="qwen3-4b", tools=tools, messages=[
+    {"role": "user", "content": "What is the weather in Paris right now?"}])
+call = out.choices[0].message.tool_calls[0]
+print(call.function.name, call.function.arguments)    # get_weather {"city": "Paris"}
+```
+
+串流時，呼叫會分成好幾段 `delta.tool_calls`：第一段是函式名稱，後面幾段是它的參數。
+
+**思考內容**（Qwen3；Gemma 4 要用 `reasoning_effort` 或 `chat_template_kwargs: {"enable_thinking": true}` 要求）和答案分開：vLLM 放在 `reasoning`，llama.cpp 放在 `reasoning_content`，`content` 只有答案。不要 Qwen3 思考的話，送 `chat_template_kwargs: {"enable_thinking": false}`。試用區兩個欄位都會顯示。
+
+**不能呼叫工具的模型。** vLLM 沒有 Gemma 3 的解析器（表上沒有的其他模型也一樣）。帶 `tools` 的請求送給這種模型時，閘道會回 400 `tools_not_supported` 並寫出模型名稱；如果路由還有能呼叫工具的目標，請求會改送過去。沒帶 `tools` 的請求照常處理。
+
+**換別的解析器。** 把旗標寫在部署的「額外的推論引擎參數」（例如 Qwen3-Coder 用 `--tool-call-parser` 和 `qwen3_coder`）：寫在那裡的旗標會取代 Forgeyard 原本要加的同一個旗標，其他照加。重新啟動後生效。推薦清單裡的 Qwen3-Coder 項目已經在引擎參數裡帶了這個解析器；要選哪一個，請見[連接工具](connect-a-tool.md#before-you-start)。
+
+**升級到 1.6.7 之後，** 這些系列的 vLLM 部署要到下次啟動才會有這些旗標。在那之前，帶 `tools` 的請求仍然會得到 400，Qwen3 的思考內容也仍然以 `<think>` 標記夾在 `content` 裡。重新啟動後思考內容改放在 `reasoning`：原本從 `content` 讀思考內容的程式要改讀 `reasoning`。前提是模型在 1.6.7 才加入目錄：升級前就在目錄裡的模型不會加推理解析器（回答和 1.6.6 一樣），要把它從目錄移除再重新加入才會有。
+
+## 使用 Anthropic Messages API
+
+從 1.6.7 起，閘道也為聊天模型提供 Anthropic 的 Messages API：`POST /v1/messages` 和 `POST /v1/messages/count_tokens`。vLLM 和 llama.cpp 自己就能回答，Anthropic 也可以：閘道用和聊天請求一樣的規則，把請求送到部署的副本，或送到 Anthropic 供應商自己的 Messages API（金鑰的限制和雲端政策、路由的層級、喚醒休眠的模型、預算）。使用 Anthropic Python SDK（`pip install anthropic`）時，伺服器位址不要加 `/v1`（SDK 會自己加上 `/v1/messages`），金鑰用 Forgeyard 的 API 金鑰，SDK 會以 `x-api-key` 送出：
+
+```python
+import ssl
+
+import anthropic
+
+ca = ssl.create_default_context(cafile="forgeyard-ca.pem")
+client = anthropic.Anthropic(base_url="https://192.168.1.20:7860", api_key="fyk_…",
+                             http_client=anthropic.DefaultHttpxClient(verify=ca))
+
+msg = client.messages.create(model="qwen3-4b", max_tokens=512, system="Answer in one sentence.",
+                             messages=[{"role": "user", "content": "Why is the sky blue?"}])
+print(msg.content[-1].text, msg.usage.input_tokens, msg.usage.output_tokens)
+
+with client.messages.stream(model="qwen3-4b", max_tokens=512,
+                            messages=[{"role": "user", "content": "Count to five."}]) as stream:
+    for text in stream.text_stream:
+        print(text, end="", flush=True)
+
+print(client.messages.count_tokens(model="qwen3-4b", messages=[{"role": "user", "content": "Hi"}]).input_tokens)
+```
+
+Qwen3 的思考內容會放在 `text` 區塊前面的 `thinking` 區塊，所以答案是最後一個區塊。工具的用法和 `/v1/chat/completions` 一樣（見[使用工具呼叫與推理](#use-tool-calling-and-reasoning)）：傳入 `tools=[{"name": …, "input_schema": {…}}]`，再讀 `tool_use` 區塊。圖片用 `image` 區塊送，來源可以是 `base64` 或 `url`；網址由閘道自己下載。
+
+`usage.input_tokens` 是 Anthropic 定義的「沒有從提示快取讀出的」提示 token 數。引擎重用之前看過的提示時（llama.cpp 和 vLLM 都會），這個數字可能小到 1：其餘的在 `usage.cache_read_input_tokens`（vLLM 剛寫入快取的則在 `cache_creation_input_tokens`）。完整的提示是三者相加，**用量** 和請求紀錄算的提示 token 就是這個總和。
+
+和 Anthropic 官方 API 不同的地方：
+
+- **供應商只有 Anthropic：** 路由裡的 Anthropic 供應商會在 Anthropic 自己的 `/v1/messages` 收到請求，帶著你的 `anthropic-version` 和 `anthropic-beta`，提示快取和 thinking 都保留；雲端政策為 **備援** 的金鑰和聊天一樣，只在本機層級之後才會送到它。其他供應商一律略過：只有它們提供的模型回 400 `endpoint_local_only`，這些模型請改用 `/v1/chat/completions`。帶圖片的請求只送本機部署。
+- **錯誤** 採用 Anthropic 的格式，`error.type` 旁邊另有 Forgeyard 自己的 `error.code`（例如 `model_not_found`、`tools_not_supported`）。
+- **不提供：** Message Batches、在 `/v1/batches` 使用這兩個端點，以及試用區。引擎沒有實作的功能（提示快取、vLLM 上的 `document` 區塊）以引擎的回應為準。
+
+要搭配 Claude Code 使用，請見[連接工具](connect-a-tool.md#claude-code)；端點的細節見參考資料（[Anthropic 的 Messages API](reference.md#anthropics-messages-api)）。
+
+## 使用 Responses API
+
+從 1.6.7 起，閘道也為聊天模型提供 OpenAI 的 Responses API：`POST /v1/responses`。vLLM 和 llama.cpp 會自己回答，OpenAI 和 Azure OpenAI 供應商也是（見下方的[透過 OpenAI 或 Azure 供應商](#through-an-openai-or-azure-provider)）；閘道送出請求的規則和聊天請求一樣（金鑰的限制和雲端設定、路由的層級、喚醒休眠的模型）。使用 OpenAI Python SDK 時，base URL 和金鑰就是聊天用的那組：
+
+```python
+import httpx
+from openai import OpenAI
+
+client = OpenAI(base_url="https://192.168.1.20:7860/v1", api_key="fyk_…",
+                http_client=httpx.Client(verify="forgeyard-ca.pem"))
+
+r = client.responses.create(model="qwen3-4b", instructions="Answer in one sentence.", input="Why is the sky blue?",
+                            max_output_tokens=512)
+print(r.output_text, r.usage.input_tokens, r.usage.output_tokens)
+
+stream = client.responses.create(model="qwen3-4b", input="Count to five.", stream=True)
+for event in stream:
+    if event.type == "response.output_text.delta":
+        print(event.delta, end="", flush=True)
+```
+
+**Forgeyard 不儲存回應。** 每個請求都在 `input` 帶著完整對話：先接上一次回應的 `output` 項目，再接你的下一則訊息。帶 `previous_response_id` 會回 400 `response_state_not_supported`，`GET /v1/responses/{id}` 回 404 `response_not_stored`。`store` 可以送，但會被忽略。
+
+```python
+history = [{"role": "user", "content": "My name is Ann."}]
+r = client.responses.create(model="qwen3-4b", input=history)
+history += [item.model_dump(exclude_none=True) for item in r.output]
+history.append({"role": "user", "content": "What is my name?"})
+print(client.responses.create(model="qwen3-4b", input=history).output_text)
+```
+
+**工具** 是你自己的函式（`"type": "function"`），而且模型要能呼叫工具（見[使用工具呼叫與推理](#use-tool-calling-and-reasoning)）。模型的呼叫會以 `function_call` 輸出項目回來；執行它，再把結果以 `function_call_output` 送回去：
+
+```python
+import json
+
+tools = [{"type": "function", "name": "get_weather", "description": "The weather in a city",
+          "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}]
+history = [{"role": "user", "content": "What is the weather in Taipei?"}]
+r = client.responses.create(model="qwen3-4b", input=history, tools=tools)
+call = next(item for item in r.output if item.type == "function_call")
+args = json.loads(call.arguments)
+history += [item.model_dump(exclude_none=True) for item in r.output]
+history.append({"type": "function_call_output", "call_id": call.call_id, "output": f"Sunny in {args['city']}"})
+print(client.responses.create(model="qwen3-4b", input=history, tools=tools).output_text)
+```
+
+和 OpenAI 自己的 API 不同的地方：
+
+- **內建工具**（`web_search`、`file_search`、`code_interpreter`、`computer_use_preview`、`image_generation`、`mcp`）在 OpenAI 那邊執行；這裡會回 400 `tool_type_not_supported`。
+- **圖片** 以 `input_image` 部分送出，用 `data:` URI 或 http(s) URL，URL 由閘道自己下載；不接受檔案 id。Qwen3 的思考內容會以 `reasoning` 輸出項目出現在訊息前面，所以請讀 `output_text`，不要只讀第一個項目。
+- **其他類型的供應商**（Anthropic、Gemini、OpenRouter、其他 OpenAI 相容伺服器）不會收到：只有它們提供的模型回 400 `endpoint_local_only`；這種模型請改用 `/v1/chat/completions`。
+- **不提供：** 背景回應、對話（conversation）、在 `/v1/batches` 使用這個端點，以及試用區。
+
+### 透過 OpenAI 或 Azure 供應商
+
+路由裡有 OpenAI 或 Azure OpenAI 供應商的模型（見[雲端供應商](cloud-providers.md)），也接受同樣的請求：閘道用供應商的金鑰把請求送到供應商自己的 `/v1/responses`，絕不會送出你的金鑰。由哪個目標回答，和聊天一樣看金鑰的雲端設定：**僅溢出時**（`fallback`）只有在前面的本機層級無法回答時才由供應商回答（`X-Forgeyard-Target` 會寫出是誰），**允許**（`on`）可以讓供應商回答只有它提供的模型，**永不**（`off`）或帶 `X-Forgeyard-Local-Only: 1` 則一律不送供應商。上面的程式碼不用改。
+
+- Forgeyard 仍然什麼都不儲存，供應商也不會：`store` 一律送 `false`。請和上面一樣每次送出完整對話；OpenAI 回應的 `id` 不能拿來當 `previous_response_id`。
+- 內建工具仍然拒絕（400 `tool_type_not_supported`）：OpenAI 會在 Forgeyard 的預算之外執行並計費。請用 `function` 工具。
+- 圖片和檔案不會送給供應商（只有供應商提供的模型回 400 `media_local_only`），和聊天一樣。
+- 用量和費用來自供應商的 `usage`：快取的輸入 token 以模型的快取讀取價格計，推理 token 算在輸出。請求送出前，預算會先保留估算值（`input`、`instructions`、`max_output_tokens`），和聊天一樣。
+
+要搭配 Codex CLI 使用，請見[連接工具](connect-a-tool.md#codex-cli)；細節見參考資料（[OpenAI 的 Responses API](reference.md#openais-responses-api)）。
 
 ## 把文字轉成語音
 
@@ -972,7 +1101,7 @@ Forgeyard 會這樣告訴你（管理員可以在 **設定健康檢查** 看到�
 團隊（1.6.1）讓一群人共用 API 金鑰、部署和雲端預算，而且建立共用金鑰的人離開後，金鑰仍然可以使用。請見[團隊](concepts.md#teams)。
 
 1. **建立團隊**（管理員）：**團隊** → **新增團隊**，填**名稱**（和使用者名稱一樣的規則，用在連結和 API 裡）和**顯示名稱**。
-2. **加入成員**：在團隊的頁面填**使用者名稱**，按**加入**。管理員可以選**管理者**或**成員**；團隊的管理者加入的人都是成員。
+2. **加入成員**：在團隊的頁面按**加入**。管理員從帳號中挑選**成員**（輸入使用者名稱或電子郵件的一部分，再點選；已經在團隊裡的人不會列出），並選**管理者**或**成員**；團隊的管理者輸入**使用者名稱**，加入的人都是成員。
 3. **為團隊建立金鑰**（團隊的管理者或管理員）：在團隊的頁面按**建立團隊金鑰**，或在 **API 金鑰** → **新增金鑰** 把**屬於**設成這個團隊。這把金鑰的請求算在團隊上，建立它的人被停用或刪除後仍然可以使用。要撤銷請到 **API 金鑰**頁。
 4. **讓團隊擁有部署**（管理員和操作員）：部署時選**團隊**，或在部署的**變更**頁選。之後團隊的管理者不必是操作員，也可以停止、啟動和變更這些部署（推論引擎、它的額外參數和所屬團隊除外）。
 5. **設定雲端預算**（管理員）：**變更團隊** → **每月雲端預算**。用團隊金鑰送出的請求會像金鑰的預算一樣先預留。
@@ -1002,12 +1131,12 @@ GPU 時數（1.6.1）顯示哪些部署、團隊和機器占用了顯示卡，�
 2. 用 `purpose=batch` 上傳，再建立批次，例如用 OpenAI 的 Python SDK：
    `client.files.create(file=open("requests.jsonl", "rb"), purpose="batch")`，接著
    `client.batches.create(input_file_id=f.id, endpoint="/v1/chat/completions", completion_window="24h")`。
-3. 打開**批次**（在**請求紀錄**旁邊）。每一列會顯示狀態、已經做完幾行；執行中的批次還會顯示速度（最近 5 分鐘每分鐘幾行）和照這個速度預計何時完成。點進批次可以看各行的狀況（已回答、失敗、還沒執行）、輸入檔的問題和結果。
+3. 打開**批次**（在**請求紀錄**旁邊）。每一列會顯示狀態、已經做完幾行；執行中的批次還會顯示速度（最近 5 分鐘每分鐘幾行）和照這個速度預計何時完成。點進批次可以看各行的狀況（已回答、失敗、還沒執行）、輸入檔的問題和結果。管理員設定的執行時段還沒開始時，還有行要執行的批次會顯示**等待執行時段**和時段開始的時間（依時段的時區；和你的時區不同時，也會換算成你這邊的時間）。
 4. 批次結束後，在輸出檔（回答）和錯誤檔（沒拿到回答的行）旁邊按**下載**。只有建立批次的 API 金鑰的擁有者可以下載，因為檔案裡有提示詞和回答。管理員和團隊管理者看得到批次，但看不到內容。團隊金鑰的結果請用那把金鑰透過 `/v1/files` 讀取。
 5. 按**取消批次**可以停止：正在執行的行會做完，不再開始新的一行，剩下的寫進錯誤檔。
 6. **在請求紀錄查看它的請求**會在**請求紀錄**列出這個批次的各行（篩選條件**批次**）；**用量**可以把即時請求和批次請求分開看（依**來源**分組或拆分）。
 
-管理員可以在同一頁的**批次設定**調整：批次檔案保留幾天、批次檔案的儲存空間、批次最長可以要求多久的完成期限，以及批次在哪些時段可以開始執行（可以指定時區）。部署的**批次同時執行上限**（在進階設定裡）可以限制它同時執行的批次行數，設成 0 就不執行批次。**批次逾時結束**警示（預設關閉，在**通知**頁面）會在批次來不及做完時通知管理員。
+管理員可以在同一頁的**批次設定**調整：批次檔案保留幾天、批次檔案的儲存空間、批次最長可以要求多久的完成期限，以及批次在哪些時段可以開始執行（**批次什麼時候開始執行**：**隨時**，或**指定時段**：可以用常用時段一鍵設定，例如**晚上 20:00–08:00**，也可以用 24 小時制的時、分選單調整，分鐘以 15 分鐘為單位，並從清單選時區（最上面是你的瀏覽器時區和 UTC，其他依地區分組，並標出和 UTC 的時差）；下方會用一句話說明設定的時段）。部署的**批次同時執行上限**（在進階設定裡）可以限制它同時執行的批次行數，設成 0 就不執行批次。**批次逾時結束**警示（預設關閉，在**通知**頁面）會在批次來不及做完時通知管理員。
 
 ## 找出某一個請求
 
@@ -1222,7 +1351,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.6
+  docker.io/tonyhuang1101/forgeyard:1.6.7
 sudo docker logs forgeyard
 ```
 
@@ -1240,7 +1369,7 @@ sudo docker logs forgeyard
 ```bash
 sudo docker stop forgeyard
 sudo docker run --rm --user 0 -v forgeyard-data:/data:ro -v "$PWD":/backup \
-  docker.io/tonyhuang1101/forgeyard:1.6.6 tar czf /backup/forgeyard-data.tar.gz -C /data .
+  docker.io/tonyhuang1101/forgeyard:1.6.7 tar czf /backup/forgeyard-data.tar.gz -C /data .
 sudo docker start forgeyard
 ```
 
@@ -1248,7 +1377,7 @@ sudo docker start forgeyard
 
 ```bash
 sudo docker run --rm --user 0 -v forgeyard-data:/data -v "$PWD":/backup \
-  docker.io/tonyhuang1101/forgeyard:1.6.6 tar xzf /backup/forgeyard-data.tar.gz -C /data
+  docker.io/tonyhuang1101/forgeyard:1.6.7 tar xzf /backup/forgeyard-data.tar.gz -C /data
 ```
 
 在原本的伺服器旁邊執行的還原複本，請加上 `-e FORGEYARD_NOTIFY=off`，否則它會送出原本伺服器的警示和心跳偵測（[原因](notifications.md#copies-of-a-server)）。
@@ -1258,13 +1387,13 @@ sudo docker run --rm --user 0 -v forgeyard-data:/data -v "$PWD":/backup \
 **升級**靠 tag。先備份，再拉取新版本，用它執行同一個指令；volume 會保留所有資料，資料庫的變更會在啟動時執行：
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard:1.6.6
+sudo docker pull docker.io/tonyhuang1101/forgeyard:1.6.7
 sudo docker rm -f forgeyard
 sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.6
+  docker.io/tonyhuang1101/forgeyard:1.6.7
 ```
 
 `1.6.5` 就是那個版本；`1.6` 會跟著它最新的修補版本；`latest` 則是最新的正式版本。建議指定完整版本：agent 的指令使用伺服器的版本，所以升級伺服器後要接著升級 agent（[做法](#upgrade-the-server-and-the-agents)）。
@@ -1272,12 +1401,12 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
 **釘選 digest**：當某個 tag 絕對不能在你不知情時改變。先查出 digest：
 
 ```bash
-sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.6.6
+sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.6.7
 ```
 
 輸出裡有一行 `Digest: sha256:…`：改用 `docker.io/tonyhuang1101/forgeyard@sha256:…` 取代 tag。agent 的部分，在伺服器上設定 `AGENT_IMAGE=docker.io/tonyhuang1101/forgeyard-agent@sha256:…`：**機器** 就會在每台 agent 的指令裡使用這個 digest。每個映像檔也附有建置來源證明（provenance）和 SBOM（`docker buildx imagetools inspect --format '{{ json .SBOM }}' …`）。
 
-**自己建置**，從原始碼：`sudo docker build -f Dockerfile.server -t forgeyard:1.6.6 .`
+**自己建置**，從原始碼：`sudo docker build -f Dockerfile.server -t forgeyard:1.6.7 .`
 
 ## 把伺服器當成服務執行
 
@@ -1370,7 +1499,7 @@ Backed up the database to data/backups/forgeyard-before-1.6.5-20261201T080000Z.d
 
 ```bash
 docker stop forgeyard
-docker run --rm -v forgeyard-data:/data --entrypoint sh tonyhuang1101/forgeyard:1.6.6 -c \
+docker run --rm -v forgeyard-data:/data --entrypoint sh tonyhuang1101/forgeyard:1.6.7 -c \
   'rm -f /data/forgeyard.db-wal /data/forgeyard.db-shm && cp /data/backups/forgeyard-before-1.6.5-20261201T080000Z.db /data/forgeyard.db'
 ```
 
@@ -1388,7 +1517,7 @@ pg_restore --clean --if-exists -d forgeyard forgeyard-before-1.6.5.dump
 - **在 Docker 裡執行**：agent 透過它本來就在用的容器引擎讀取自己的容器：名稱、映像檔、網路、重新啟動政策、GPU（`--gpus`）、裝置與群組 ID（AMD 的 `/dev/kfd`、`/dev/dri` 與數字形式的 `--group-add`）、掛載，以及用 `-e` 給它的變數。指令會拉取伺服器版本的 agent 映像檔，移除舊容器，再用新映像檔啟動同樣的容器：
 
    ```bash
-   sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.6 && \
+   sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.7 && \
    sudo docker rm -f forgeyard-agent && \
    sudo docker run -d \
      --name forgeyard-agent \
@@ -1403,7 +1532,7 @@ pg_restore --clean --if-exists -d forgeyard forgeyard-before-1.6.5.dump
      -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
      -e HF_TOKEN="$HF_TOKEN" \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.6
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.7
    ```
 
    在 NVIDIA 機器上，指令還會在 `--gpus all` 旁邊用 `--device` 傳入 GPU 的裝置節點，所以主機執行 `systemctl daemon-reload` 時，agent 不會失去它的 GPU。從 1.5.4 起，這些節點是在你執行指令時才從主機上找出來的，用的是和[新增機器](#run-the-agent-in-docker)的 Docker 指令同一行 `$(for d in …)`：當下主機上有的每個 `/dev/nvidia*` 節點都會傳入，所以 agent 啟動後才裝上的 GPU 也包含在內，同一個指令在 1 張或 8 張 GPU 的機器上都能用。shell 會在 Docker 啟動前把這一行展開成一般的 `--device /dev/nvidiaN` 選項，所以 Docker 記錄每個裝置的方式和手動輸入時一樣，這正是 `daemon-reload` 之後裝置還在的原因。傳入每個裝置並不會擴大 Forgeyard 使用的範圍：它可以分配哪些 GPU，仍然由這台機器的 [GPU 存取](#restrict-gpus-on-a-shared-machine)設定決定。只用部分 GPU 啟動的 agent（`--gpus "device=0,2"`）會保留它回報的那些節點，逐一列出名稱；agent 回報、但這一行找不到的節點（其他 `/dev/nvidia…` 名稱）也一樣。
@@ -1458,6 +1587,7 @@ FORGEYARD_PASSWORD='…' python3 scripts/accept_all.py --server https://192.168.
 | `requests` | [請求紀錄](concepts.md#the-request-log)：一般聊天、串流聊天、不存在的模型（404）、超過限制的金鑰（429）、不存在的金鑰（401）、試用區、個人金鑰、團隊金鑰，以及 `cloud` 組溢出到雲端的請求，各自的 `X-Request-Id` 都要找得到一列，內容和用戶端看到的一致（狀態、錯誤代碼、token 數、部署、機器、目標、層級、溢出原因、是否串流、金鑰、團隊、使用者）；放在提示、`user` 欄位和一個標頭裡的隨機字串，不會出現在任何一列、兩種下載檔，以及 `--canary-files` 指定的檔案裡（在伺服器所在的電腦上執行時，給 SQLite 資料庫、它的 `-wal` 檔和伺服器的記錄檔）；誰看得到哪些列；CSV 和 JSON Lines 下載檔的每個欄位都一致，而且記入稽核紀錄；紀錄會關閉大約 10 秒再開啟（這幾秒內任何人的請求都不會有紀錄），最後設定會改回原值 |
 | `teams` | [團隊](concepts.md#teams)和 [GPU 時數](concepts.md#gpu-hours)（`scripts/accept_teams.py`）：建立兩個團隊，一個有一位管理者和一位成員，另一個有自己的管理者。誰可以加人、誰可以建立團隊金鑰（成員會拿到 `403 not_team_manager`，別的團隊的管理者會拿到 `404 team_not_found`）；屬於這個團隊的部署（GPU 機器上共用一張卡的 vLLM Qwen3-0.6B；沒有 GPU 機器時，改用 CPU 機器上 `models` 組的 CPU 模型）會回應團隊金鑰的請求，請求紀錄和用量都記在這個團隊名下；團隊的 GPU 時數在一段 90 秒的量測期間內，會依副本占用那張卡的比例增加（誤差在兩次 5 秒的用量寫入以內），部署停止後就不再增加，而且只有團隊的管理者看得到；管理者可以變更設定、停止和啟動部署，但不能改推論引擎的額外參數或它所屬的團隊（`403 operators_only`），成員和別的團隊的管理者會拿到 `403 forbidden`；有 `--cloud-provider` 時，送一個請求到雲端供應商，費用算在團隊的預算、不算在任何人身上，接著把預算設成略高於這筆花費，下一個請求就會被拒絕（`402 budget_exhausted`、`X-Forgeyard-Budget-Exhausted: team`），並在 80% 和 100% 各警示一次；以管理員和團隊管理者身分，在 1440、1100、900 和 390 px 寬度下打開 **團隊** 頁面；團隊金鑰的建立者離開團隊、甚至被刪除後，金鑰照樣能用，撤銷後就拿到 `401`；團隊還有金鑰或部署時無法刪除（`409`） |
 | `batch` | [Batch API](reference.md#batches)（`scripts/accept_batch.py`），用 GPU 機器上共用一張卡的 vLLM Qwen3-0.6B（沒有 GPU 機器時，改用 `models` 組的 CPU 模型）：用官方 SDK 上傳、列出、讀回輸入檔，並確認不是 JSON 的行、呼叫其他端點的行和其他 purpose 都會被拒絕並回傳對應的錯誤碼；用 SDK 建立 20 行的聊天批次，在真實副本上跑完，答案正確、每個 `custom_id` 各有一行結果、`request_counts` 和結果檔一致；指定不存在的模型或第二個模型的批次會以 `failed` 結束，問題寫在 `errors`；每一行都有一筆來源為 `batch`、帶著批次 id 的請求紀錄，用量會顯示批次這個來源，金鑰的 rpm 設成 1 也不影響它的 20 行；一個長行批次執行時，送到同一個部署的即時請求照常回應，同時在跑的批次行不會超過 `concurrency` 扣掉保留量（從 `/metrics` 和副本的進行中請求數讀取；有批次和沒有批次時的即時延遲寫在報告的備註）；取消這個批次後，已完成的會保留，也不會再開始新的行；執行時段關閉時不跑任何一行，開放後就會跑；別人的金鑰查這個批次和它的檔案都會拿到 `404`；團隊金鑰的結果在 console 不能下載（`403 not_batch_owner`，團隊管理者和管理員也一樣），只能用那把金鑰透過 `/v1/files` 讀取；`output_expires_after` 在保留天數以內照用；CPU 機器放得下嵌入模型時，跑一個嵌入批次；以管理員和批次擁有者身分，在 1440、1100、900 和 390 px 寬度下打開 **批次** 頁面 |
+| `mm` | 在 chat 裡送圖片、聲音和影片（`scripts/accept_mm.py`），在 GPU 機器上：先用 Qwen3-VL-8B 送一張圖片和一段影片，再用 Gemma 4 12B 送一張圖片和一段真人語音，回答裡要有語音裡的字；由閘道抓取的圖片網址、會被拒絕的網址（伺服器本身、metadata 位址、解析到內部位址的名稱、轉址到 127.0.0.1、`file://`）、`file` 內容、圖片太多、超過上限的請求內容、`prompt_tokens` 裡的圖片 token、用量和金鑰守門員。部署第二個模型前會先移除第一個 |
 | `tts`、`img`、`video` | 在 GPU 機器上（有 CPU 推論引擎的也在 CPU 機器上）的語音、圖片和影片生成：SDK 的呼叫、格式、上限、佇列、用量和金鑰守門員 |
 | `vision` | 用 vision recipe 部署的偵測、分割和深度模型：結果、拒絕的請求、金鑰和用量 |
 | `relay` | 經由伺服器取得模型：把 CPU 機器的 **下載時的網路連線** 設為 **一律經由伺服器**，用 **下載到…** 下載一個小的 GGUF（26 MB），確認它經由伺服器送達；接著第二台機器（`--relay-second-machine`，預設是第二台 CPU 機器，否則是 GPU 機器）從第一台機器的快取取得它。兩台機器的設定都會改回原值，模型也會從它們的快取移除 |
@@ -1471,7 +1601,7 @@ FORGEYARD_PASSWORD='…' python3 scripts/accept_all.py --server https://192.168.
 執行前要知道的事：
 
 - **它會自己清理。**它建立的所有東西都命名為 `accept-<run>-…`：部署、路由、API 金鑰、一次性使用者和團隊、它必須新增的模型目錄項目、通知管道，以及批次檔案（還在跑的批次會先取消，執行時段也會改回原本的設定）。結束時會全部移除，失敗或按下 **Ctrl-C** 也一樣；relay 這組放進機器快取的模型、機器的取得設定，以及 images 這組的映像和 recipe 也會一併復原。這次執行留下的用量紀錄和稽核事件會保留；`notify` 這組引發的警示也會留著，之後會自行解除。只有在 1.4.2 以前、無法移除映像的 agent 上，那個很小的映像 `accept-<run>-image:1` 會留下來，報告裡會說明。
-- **和別人共用的卡**（1.4.5）：伺服器因為沒有任何一張卡有足夠的可用記憶體而放不下的部署，等了 `--place-timeout` 秒（5 分鐘）之後就會跳過，並附上伺服器給的原因（`Cannot be placed: GPU #4 has 1.8 GiB available, needs 3 GiB`），不會一直等到 `--timeout`（40 分鐘；下載和啟動仍然以它為上限）。每個會在 GPU 機器上部署的組別（`teams`、`batch`、`tts`、`img`、`video`、`vision`、`transformers`、`scale`）開始之前，這次執行會先停止前面組別留在 GPU 上、後面組別也用不到的東西，再把它移除（`models` 組的部署只會停止，因為 console 組要顯示其中一個；`tts` 還可能用到的語音轉文字模型會保留），讓每一組都能用到這次執行在那張卡上的空間。報告的備註會列出釋放了哪些東西。
+- **和別人共用的卡**（1.4.5）：伺服器因為沒有任何一張卡有足夠的可用記憶體而放不下的部署，等了 `--place-timeout` 秒（5 分鐘）之後就會跳過，並附上伺服器給的原因（`Cannot be placed: GPU #4 has 1.8 GiB available, needs 3 GiB`），不會一直等到 `--timeout`（40 分鐘；下載和啟動仍然以它為上限）。每個會在 GPU 機器上部署的組別（`teams`、`batch`、`mm`、`tts`、`img`、`video`、`vision`、`transformers`、`scale`）開始之前，這次執行會先停止前面組別留在 GPU 上、後面組別也用不到的東西，再把它移除（`models` 組的部署只會停止，因為 console 組要顯示其中一個；`tts` 還可能用到的語音轉文字模型會保留），讓每一組都能用到這次執行在那張卡上的空間。報告的備註會列出釋放了哪些東西。
 - **會有三個請求送到雲端供應商**（`cloud`、`teams` 和 `notify` 各一個），內容都是固定的一小段提示，費用不到一美分。供應商的每月預算會被改動幾秒鐘再改回原值；其他預算檢查只用這次執行自己的金鑰和使用者。
 - **`notify` 這組的警示也會送到伺服器原有的通知管道。**它會建立自己的通知管道，但離線的機器、一直失敗的部署、超過預算的金鑰都是真的警示：管理員為這些事件設定的 Discord 或電子郵件通知管道也會收到，所以執行前先告訴會看到訊息的人。`teams` 這組用完團隊預算時發出的兩則預算警示也一樣。這組不會修改、關閉或刪除不是它建立的通知管道，也不會開啟伺服器關閉的事件種類（需要它的部分會跳過）。替身服務預設只在 127.0.0.1 上接收，除非 `--notify-host` 指定一個伺服器連得到的本機位址，所以請在伺服器所在的電腦上執行，或指定位址。整組大約 10 分鐘：機器離線要等 2 分鐘才觸發，一直失敗的部署在刪除 5 分鐘後才解除。同一個 `--stoppable-agent` 一小時內最多跑一次：一小時內觸發又解除達 4 次的機器離線警示會被當成狀態反覆變動而暫緩送出，所以上次執行不到一小時時，這組會跳過那部分。
 - **一次性使用者會有五次登入失敗**：伺服器允許每個位址在 15 分鐘內失敗 30 次，所以連續執行很多次時，中間要等一下。

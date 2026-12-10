@@ -23,7 +23,12 @@ hardware variant. Adding an engine is adding a recipe, not changing Forgeyard's 
     optional_args: [{if: {param: value}, args: [...]}, {if_model: mmproj, args: [...]}]
                                      if_model: added only when the model has it (mmproj: a
                                      llama.cpp projector file, {mmproj_file}; image, audio, video:
-                                     the model takes that medium)
+                                     the model takes that medium); 1.6.7, if_family: [qwen3, ...]:
+                                     added only for a model of one of those families
+                                     (forgeyard/models/families.py), and left out when the
+                                     deployment's extra_args or the model's engine_args name
+                                     one of its flags; with if_model too, both must hold
+                                     (if_model: thinks: the model's chat template thinks)
     tts: {formats: [wav, pcm], default_format: wav, stream_formats: [audio], voices: /props, ...}
                                      1.3, text to speech (/v1/audio/speech): what the engine makes and
                                      how the gateway talks to it (see Speech below)
@@ -50,6 +55,9 @@ hardware variant. Adding an engine is adding a recipe, not changing Forgeyard's 
                                      directory per replica on its machine, which the agent mounts
                                      writable into the container and names in `env`. Off unless
                                      enabled (container variants only)
+    tools_arg: --tool-call-parser    1.6.7: the engine refuses chat requests with `tools` unless started
+                                     with this flag; the gateway keeps such requests to deployments
+                                     whose arguments name it (none: every deployment gets them)
     based_on: vllm                   1.5.2, custom recipes only: the built-in recipe (same engine) this one was
                                      copied from ("Try this version" writes it). The catalog's engine
                                      arguments for the built-in (Qwen3-Reranker's --hf-overrides for
@@ -138,7 +146,9 @@ MEDIA_KINDS = ("image", "audio", "video")
 # Image models (1.3): image_single (one checkpoint file with everything: -m), image_split (a diffusion
 # model with separate text encoders: --diffusion-model), and each separate component file it has.
 IMAGE_COMPONENTS = ("vae", "llm", "clip_l", "clip_g", "t5xxl")
-MODEL_FEATURES = ("mmproj", "image_pixels") + MEDIA_KINDS + ("image_single", "image_split") + IMAGE_COMPONENTS
+MODEL_FEATURES = ("mmproj", "image_pixels") + MEDIA_KINDS + ("image_single", "image_split") + IMAGE_COMPONENTS + ("thinks",)
+# 1.6.7 (#378): model families `if_family` tells apart (forgeyard/models/families.py: how a model's family is read).
+FAMILIES = ("qwen3", "qwen3-vl", "gpt-oss", "gemma4", "gemma3", "llama3")
 # Parameters every recipe has, handled by Forgeyard itself.
 COMMON_PARAMS = ("gpus", "share", "vram", "extra_args", "first_answer_timeout")
 MAX_RECIPE_BYTES = 64 * 1024
@@ -370,14 +380,15 @@ class Estimate(_M):
 class OptionalArgs(_M):
     if_: dict[str, Union[str, int]] = Field(default_factory=dict, alias="if")
     if_model: Optional[Literal[MODEL_FEATURES]] = None  # type: ignore[valid-type]
+    if_family: list[Literal[FAMILIES]] = Field(default_factory=list)  # type: ignore[valid-type]
     args: list[Annotated[str, Field(max_length=4096)]] = Field(max_length=32)
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     @model_validator(mode="after")
     def _condition(self) -> "OptionalArgs":
-        if not self.if_ and self.if_model is None:
-            raise ValueError("optional_args: each needs `if` or `if_model`")
+        if not self.if_ and self.if_model is None and not self.if_family:
+            raise ValueError("optional_args: each needs `if`, `if_model` or `if_family`")
         return self
 
 
@@ -542,6 +553,9 @@ class Recipe(_M):
     api_key_env: Optional[str] = Field(default=None, max_length=64)
     # 1.5.0: the engine's compile cache kept between starts (EngineCache); off unless `enabled`.
     engine_cache: Optional[EngineCache] = None
+    # 1.6.7 (#378): the flag without which the engine refuses chat requests with `tools` (vLLM: --tool-call-parser).
+    # The gateway sends such requests only to deployments whose arguments name it (forgeyard/gateway/fit.py).
+    tools_arg: Optional[str] = Field(default=None, pattern=r"^--[a-z0-9][a-z0-9-]*$")
     variants: list[Variant] = Field(min_length=1, max_length=16)
     # 1.5.2 (#95): a custom recipe copied from a built-in one (same engine), and what the copy did.
     based_on: Optional[str] = Field(default=None, max_length=40)

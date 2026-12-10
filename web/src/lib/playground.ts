@@ -124,6 +124,13 @@ export async function post(endpoint: string, body: unknown, signal?: AbortSignal
   return res;
 }
 
+// The text of one streamed chat delta: the answer, else the thinking. 1.6.7 (#378): vLLM's reasoning parser sends it as
+// `reasoning`, llama.cpp as `reasoning_content`; both are read.
+export type ChatDelta = { content?: string | null; reasoning?: string | null; reasoning_content?: string | null };
+export function deltaText(delta: ChatDelta | undefined): string {
+  return (delta?.content ?? "") || (delta?.reasoning ?? "") || (delta?.reasoning_content ?? "");
+}
+
 // A failed answer's text (playError).
 export async function failure(res: Response): Promise<string> {
   const data = await res.json().catch(() => null);

@@ -86,6 +86,9 @@ args: ["{model_path}", --served-model-name, "{served_name}", --host, "{host}", -
        --limit-mm-per-prompt, '{"image":{images},"audio":{images},"video":{videos}}',
        --allowed-media-domains, forgeyard.invalid, --enable-prompt-tokens-details]
 media: {inputs: [image, audio, video], files: false}
+# 1.6.7 (#378): chat requests with `tools` go only to deployments started with a tool-call parser (see if_family below);
+# another gets the gateway's 400 tools_not_supported, or the request goes to a target of the route that can take it.
+tools_arg: --tool-call-parser
 optional_args:
   - if: {quantization: fp8}
     args: [--quantization, fp8]
@@ -93,6 +96,30 @@ optional_args:
   # a 5 MB photo went from about 16,000 tokens (refused by an 8,192 context) to 1,014.
   - if_model: image_pixels
     args: [--mm-processor-kwargs, '{"max_pixels":{image_max_pixels}}']
+  # Tool calling and reasoning (1.6.7, #378). Without --enable-auto-tool-choice and a --tool-call-parser, vLLM 0.32
+  # answers 400 to every chat request that has `tools` (renderers/online_renderer.py). The parser follows the model's
+  # family (forgeyard/models/families.py, read from its config.json), so a model added from Hugging Face gets it too.
+  # With a --reasoning-parser the thinking comes in `reasoning` (message and delta) instead of `content`. A family not
+  # listed (Gemma 3: vLLM has no parser for it) gets none of these. A flag in the deployment's extra_args or the
+  # model's engine_args replaces the entry that names it. Checked on an A100 with vLLM 0.32.0: Qwen3 (hermes, qwen3).
+  - if_family: [qwen3, qwen3-vl, gpt-oss, gemma4, llama3]
+    args: [--enable-auto-tool-choice]
+  - if_family: [qwen3, qwen3-vl]
+    args: [--tool-call-parser, hermes]
+  - if_family: [gpt-oss]
+    args: [--tool-call-parser, openai]
+  - if_family: [gemma4]
+    args: [--tool-call-parser, gemma4]
+  - if_family: [llama3]
+    args: [--tool-call-parser, llama3_json]
+  # Only for a model whose chat template thinks: Qwen3-Coder and Qwen3-*-Instruct-2507 are qwen3 models that never
+  # think, and the parser would put their whole answer in `reasoning`.
+  - if_family: [qwen3]
+    if_model: thinks
+    args: [--reasoning-parser, qwen3]
+  - if_family: [gemma4]
+    if_model: thinks
+    args: [--reasoning-parser, gemma4]
 env:
   VLLM_MEDIA_URL_ALLOW_REDIRECTS: "0"
   HF_HUB_OFFLINE: "1"

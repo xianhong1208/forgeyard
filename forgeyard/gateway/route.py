@@ -18,7 +18,7 @@ from forgeyard.gateway.errors import GatewayError
 from forgeyard.gateway.keys import KeyCaller
 from forgeyard.machines import replica_address
 from forgeyard.machines.protocol import FEATURE_REPLICA_KEYS
-from forgeyard.models import modalities
+from forgeyard.models import families, modalities
 from forgeyard.security import replica_tls
 from forgeyard.workloads import offline, sleep
 
@@ -42,11 +42,21 @@ ENDPOINTS: dict[str, tuple[str, str]] = {
     "vision/classify": ("vision-classify", "vision"),   # 1.4.4: image classification (#141)
     # 1.4.4: text classification (forgeyard/gateway/classify.py)
     "classify": ("classify", "json"),
+    # 1.6.7 (#378): Anthropic's Messages API, passed through to local replicas and Anthropic providers
+    # (forgeyard/gateway/messages.py)
+    "messages": ("openai-chat", "json"),
+    "messages/count_tokens": ("openai-chat", "json"),
+    # 1.6.7 (#378): OpenAI's Responses API, passed through to local replicas and OpenAI and Azure OpenAI providers,
+    # stateless (forgeyard/gateway/responses.py)
+    "responses": ("openai-chat", "json"),
 }
 # Where an engine serves an endpoint when it is not /v1/<endpoint>: vLLM's /classify has no /v1.
 UPSTREAM_PATHS = {"classify": classify.UPSTREAM_PATH}
 CLOUD_APIS = ("openai-chat", "openai-embeddings")      # what provider targets serve in 1.2
 CLOUD_ENDPOINTS = ("chat/completions", "completions", "embeddings")
+# 1.6.7 (#378): endpoints only providers of these kinds serve, passed to them as they came; other providers are skipped.
+PROVIDER_KINDS = {"messages": ("anthropic",), "messages/count_tokens": ("anthropic",),
+                  "responses": ("openai", "azure")}
 LOCAL_ONLY_HEADER = "x-forgeyard-local-only"
 MAX_WAIT_MS = 10_000
 FIRST_ANSWER_DEFAULT = 120     # seconds a replica has to start answering a request it was sent (1.4.5)
@@ -77,6 +87,7 @@ class LocalGroup:
     classifies: Optional[classify.Classifies] = None  # text classification: zero-shot or fixed labels (1.5.4)
     busy_usage: bool = False                        # usage counts the replica's busy time (the transformers server)
     batch_max: Optional[int] = None                 # 1.6.6: batch lines in flight at most, the whole deployment
+    tools: bool = True                              # 1.6.7: takes chat requests with `tools` (families.calls_tools)
 
 
 @dataclass
@@ -209,6 +220,7 @@ def local_group(t: RouteTarget, d: Deployment, recipes: Optional[dict] = None) -
     from forgeyard.models import encoders
 
     busy = found is not None and encoders.is_server(found[0], task)
+    tools = families.calls_tools(found[0], model, params) if found is not None and model is not None else True
     return LocalGroup(target_id=t.id, deployment_id=d.id, name=d.name, upstream_model=t.upstream_model or d.served_name,
                       replicas=replicas, reason=None if replicas else not_ready_reason(w),
                       concurrency=draws.concurrency if draws else _int(params.get("concurrency")),
@@ -218,7 +230,7 @@ def local_group(t: RouteTarget, d: Deployment, recipes: Optional[dict] = None) -
                       speaks=speaks, draws=draws, films=films,
                       first_answer=float(_int(params.get("first_answer_timeout")) or FIRST_ANSWER_DEFAULT),
                       wake_wait=sleep.wake_wait_of(params), embeds=embeds, classifies=classifies, busy_usage=busy,
-                      batch_max=_count(params.get("batch_max_inflight")))
+                      batch_max=_count(params.get("batch_max_inflight")), tools=tools)
 
 
 def cloud_target(t: RouteTarget, pm: ProviderModel) -> CloudTarget:
@@ -327,17 +339,34 @@ def wants_local_only(request: Request) -> bool:
     return (request.headers.get(LOCAL_ONLY_HEADER) or "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def serves(c: CloudTarget, endpoint: str) -> bool:
+    """Does this provider target serve /v1/<endpoint>? Every kind the OpenAI endpoints, some kinds also others."""
+    if endpoint in CLOUD_ENDPOINTS:
+        return True
+    kinds = PROVIDER_KINDS.get(endpoint)
+    return kinds is not None and c.kind in kinds
+
+
+def none_serve(route: Route, endpoint: str) -> bool:
+    """A route without local deployments whose providers all leave /v1/<endpoint> out (1.6.7: `serves`), so nothing
+    can take it there."""
+    if any(t.locals for t in route.tiers):
+        return False
+    clouds = [c for t in route.tiers for c in t.clouds]
+    return bool(clouds) and not any(serves(c, endpoint) for c in clouds)
+
+
 def allowed_tiers(route: Route, cloud: str, local_only: bool, endpoint: str) -> list[Tier]:
     """The tiers this request may use, with the targets it may not use removed."""
     no_cloud = route.local_only or local_only or cloud not in ("fallback", "on")
     out: list[Tier] = []
     seen_local = False
     for tier in route.tiers:
-        own = [c for c in tier.clouds if not c.external]
-        clouds = [c for c in tier.clouds if c.external]
+        own = [c for c in tier.clouds if not c.external and serves(c, endpoint)]
+        clouds = [c for c in tier.clouds if c.external and serves(c, endpoint)]
         if no_cloud or (cloud == "fallback" and not seen_local):
             clouds = []
-        providers = own + clouds if endpoint in CLOUD_ENDPOINTS else []
+        providers = own + clouds
         if tier.locals or own:
             seen_local = True
         if tier.locals or providers:

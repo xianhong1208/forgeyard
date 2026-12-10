@@ -1,5 +1,5 @@
 import { IconArrowLeft, IconListSearch, IconPencil, IconPlus, IconTrash, IconUsersGroup } from "@tabler/icons-react";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
 import { useAuth } from "../auth";
@@ -13,7 +13,7 @@ import { budgetInput, parseBudget, resetText } from "../lib/budgets";
 import { exact, when } from "../lib/format";
 import { shown, useInfo } from "../lib/info";
 import { requestsLink } from "../lib/requests";
-import type { Team, TeamResponse, TeamRole, TeamsResponse } from "../lib/types";
+import type { Team, TeamResponse, TeamRole, TeamsResponse, User } from "../lib/types";
 import { useApi } from "../lib/useApi";
 
 // Teams (1.6.1, #190): people who share API keys, deployments and a cloud budget. Admins make, rename and delete
@@ -313,8 +313,9 @@ function Members({ team, admin, run }: { team: Team; admin: boolean; run: (fn: (
       )}
       {team.can_manage && (
         <form className="team-add" onSubmit={add} aria-label={t("teams.members.add")}>
-          <Field label={t("teams.members.username")} name="team-add-user" autoCapitalize="none" autoComplete="off" value={username}
-            onChange={(e) => setUsername(e.target.value)} hint={admin ? t("teams.members.adminHint") : t("teams.members.managerHint")} />
+          {admin ? <UserPicker value={username} onChange={setUsername} taken={list.map((m) => m.username)} />
+            : <Field label={t("teams.members.username")} name="team-add-user" autoCapitalize="none" autoComplete="off" value={username}
+              onChange={(e) => setUsername(e.target.value)} hint={t("teams.members.managerHint")} />}
           {admin && (
             <div className="field">
               <label htmlFor="team-add-role">{t("teams.members.col.role")}</label>
@@ -366,5 +367,74 @@ function TeamKeys({ team }: { team: Team }) {
       )}
       {keys.length > live.length && <p className="muted small">{t.plural("teams.keys.old", keys.length - live.length)}</p>}
     </section>
+  );
+}
+
+// Admins pick the person from the accounts (GET /api/users, admins only): type part of a username or an e-mail
+// address, then click one or use the arrow keys and Enter. People already in the team are left out. A team's managers
+// cannot list accounts, so they type the username (the field above).
+const SHOWN = 8;
+
+function UserPicker({ value, onChange, taken }: { value: string; onChange: (username: string) => void; taken: string[] }) {
+  const t = useT();
+  const { data, error } = useApi<{ users: User[] }>("/users");
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  const q = value.trim().toLowerCase();
+  const all = (data?.users ?? []).filter((u) => !taken.includes(u.username))
+    .sort((a, b) => Number(a.status !== "active") - Number(b.status !== "active") || a.username.localeCompare(b.username));
+  const found = all.filter((u) => !q || u.username.includes(q) || (u.email ?? "").toLowerCase().includes(q));
+  const shown = found.slice(0, SHOWN);
+  const exact = shown.some((u) => u.username === q);
+  const listOpen = open && !!data && !exact;
+  const optId = (i: number) => `team-add-user-opt-${i}`;
+
+  const pick = (u: User) => {
+    onChange(u.username);
+    setOpen(false);
+    input.current?.focus();
+  };
+  const keys = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!open) return setOpen(true);
+      const last = shown.length - 1;
+      setActive((a) => (e.key === "ArrowDown" ? Math.min(last, a + 1) : Math.max(0, a - 1)));
+    } else if (e.key === "Enter" && listOpen && shown[active]) {
+      e.preventDefault();
+      pick(shown[active]);
+    } else if (e.key === "Escape" && open) {
+      e.preventDefault();
+      setOpen(false);
+    }
+  };
+  return (
+    <div className="field user-pick">
+      <label htmlFor="team-add-user">{t("teams.members.person")}</label>
+      <div className="user-pick-box">
+        <input id="team-add-user" ref={input} role="combobox" aria-autocomplete="list" aria-expanded={listOpen}
+          aria-controls={listOpen ? "team-add-user-list" : undefined}
+          aria-activedescendant={listOpen && shown[active] ? optId(active) : undefined}
+          autoCapitalize="none" autoComplete="off" spellCheck={false} placeholder={t("teams.members.searchPlaceholder")} value={value}
+          onChange={(e) => { onChange(e.target.value); setActive(0); setOpen(true); }}
+          onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onKeyDown={keys} />
+        {listOpen && (
+          <div id="team-add-user-list" className="picker-panel user-pick-panel" role="listbox" aria-label={t("teams.members.accounts")}>
+            {shown.map((u, i) => (
+              <div key={u.id} id={optId(i)} role="option" aria-selected={i === active} className={`picker-option${i === active ? " active" : ""}`}
+                onMouseDown={(e) => e.preventDefault()} onMouseMove={() => setActive(i)} onClick={() => pick(u)}>
+                <span className="mono picker-option-name">{u.username}</span>
+                {u.email && <span className="picker-option-detail">{u.email}</span>}
+                {u.status !== "active" && <span className="picker-option-detail">{t(`common.status.${u.status}`)}</span>}
+              </div>
+            ))}
+            {found.length > SHOWN && <div className="picker-more muted small">{t("teams.members.more", { n: found.length - SHOWN })}</div>}
+            {found.length === 0 && <div className="picker-more muted small">{all.length ? t("teams.members.noMatch") : t("teams.members.everyoneIn")}</div>}
+          </div>
+        )}
+      </div>
+      <p className="field-hint">{error ? t("teams.members.listFailed") : t("teams.members.adminHint")}</p>
+    </div>
   );
 }

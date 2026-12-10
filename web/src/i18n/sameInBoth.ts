@@ -15,4 +15,9 @@ export const SAME_IN_BOTH: readonly string[] = [
   "enginetrial.gpu",
   "machine.workloadLine",
   "usage.gpu.chip.cpu",
+  "keys.connect.block.continue",
+  "keys.connect.block.langchain",
+  "keys.connect.block.llamaindex",
+  "keys.connect.block.agents",
+  "keys.connect.block.codexConfig",
 ];

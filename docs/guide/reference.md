@@ -111,6 +111,7 @@ and `POST /api/auth/sso/finish` from the web UI's `/sso/callback` page; `GET /ap
 | `AGENT_OFFLINE_MOVE_SECONDS` | `600` | A machine offline for this long (from its last heartbeat, or from the server's start when that is later) has the replicas of its unpinned deployments placed again on machines that fit; deployments pinned to it wait. `0`: replicas always wait for their machine ([details](how-to.md#when-a-machine-stays-offline)) |
 | `IMAGE_UPLOAD_MAX_GB` | `64` | The largest image file an admin may upload to a machine from its page (**Engine images** → **Upload an image**), in GiB. The file is streamed through the server to the agent, never stored |
 | `AGENT_IMAGE` | — | The agent image in **Add a machine** → **Docker**. Empty: the published `docker.io/tonyhuang1101/forgeyard-agent` at this server's version, or a local build while none is published. Set a mirror or a private registry (`registry.example.org/forgeyard/forgeyard-agent`; the tag is still the server's version), or add `:TAG` or `@sha256:DIGEST` to pin one. Only a plain image reference is accepted |
+| `BOOTSTRAP_JOIN_TOKEN` | — | The single-host install's join token ([quick start](quick-start.md#on-one-host-with-docker)): `compose/install.sh` writes it to `.env`, and the server and its agent read the same value. `fyj_` and at least 32 letters, digits, `-` or `_`. It admits one machine, once, and only on a server that has no machine yet; until it is used it is valid for 15 minutes after each start. Taken and listed like any join token (only its hash is stored, **created by** `BOOTSTRAP_JOIN_TOKEN`). The server does not start when the value is malformed, when it is set for the first time on a server that already has machines, or when it differs from the one a machine already used (or an admin cancelled); empty, it is off |
 
 ### Models
 
@@ -296,8 +297,8 @@ These are not settings in `agent.toml`:
 ## The gateway (/v1)
 
 Programs call the models at `https://<server>:7860/v1` with an API key:
-`Authorization: Bearer fyk_…`. The gateway takes no cookies and sends no CORS headers, so a web
-page cannot use a signed-in browser against it.
+`Authorization: Bearer fyk_…` (on Anthropic's `/v1/messages` paths also `x-api-key: fyk_…`, 1.6.7). The gateway
+takes no cookies and sends no CORS headers, so a web page cannot use a signed-in browser against it.
 
 ### Endpoints
 
@@ -307,6 +308,10 @@ page cannot use a signed-in browser against it.
 | `GET /v1/models/{model}` | One model, in the same shape. 404 `model_not_found` for a model that is missing, hidden from this key or stopped; 403 `model_not_allowed` outside the key's model list | — |
 | `POST /v1/chat/completions` | Chat models (vLLM, llama.cpp, provider chat models). `stream: true` streams server-sent events | yes |
 | `POST /v1/completions` | The same models, with a plain `prompt` | yes |
+| `POST /v1/messages` | 1.6.7: Anthropic's Messages API for the same models, passed to a local replica or an Anthropic provider. See [Anthropic's Messages API](#anthropics-messages-api) | Anthropic only |
+| `POST /v1/messages/count_tokens` | 1.6.7: a Messages request's input tokens, counted by the replica or by Anthropic | Anthropic only |
+| `POST /v1/responses` | 1.6.7: OpenAI's Responses API for the same models, passed to a local replica or an OpenAI or Azure OpenAI provider; stateless (nothing is stored). See [OpenAI's Responses API](#openais-responses-api) | no |
+| `GET`, `DELETE /v1/responses/{id}`, `POST …/{id}/cancel`, `GET …/{id}/input_items` | 1.6.7: always 404 `response_not_stored`: Forgeyard stores no response | — |
 | `POST /v1/embeddings` | Embedding models; 1.5.4: images too, as typed items, for CLIP-like models and DINOv2. See [Embeddings](#embeddings) | yes (texts only) |
 | `POST /v1/rerank` | Rerankers (vLLM's rerank API) | no |
 | `POST /v1/score` | Rerankers (vLLM's score API) | no |
@@ -991,7 +996,7 @@ the team's managers with `team=<name>` (403 `not_team_manager` for a member, 404
 
 | Call | What it does |
 |---|---|
-| `GET /api/batches` | Batches newest first: each is OpenAI's batch object plus `key` (`id`, `name`, `prefix`), `user`, `team`, `progress` (`lines_per_minute`, `estimated_end_at`; `null` unless it runs on this server now) and `mine`. `limit` (50 by default, at most 200) and `before` (the last row's `row_id`; the answer's `next_before` is the next page's) |
+| `GET /api/batches` | Batches newest first: each is OpenAI's batch object plus `key` (`id`, `name`, `prefix`), `user`, `team`, `progress` (`lines_per_minute`, `estimated_end_at`; `null` unless it runs on this server now) and `mine`, and `waiting_for_window` (true while the batch is `validating` or `in_progress` and the run window is closed), `window_opens_at` (when it next opens, Unix seconds) and `window_tz` (the window's time zone; both `null` unless waiting). `limit` (50 by default, at most 200) and `before` (the last row's `row_id`; the answer's `next_before` is the next page's) |
 | `GET /api/batches/{id}` | One batch among those you may open (your own, the teams you manage, everyone's for admins), with `output_file` and `error_file` (`id`, `bytes`, `lines`, `expires_at`, `kept`); 404 `batch_not_found` otherwise, whether it never existed or is someone else's |
 | `POST /api/batches/{id}/cancel` | The same batches: no new line starts, lines in flight finish, then `cancelled`; 409 `batch_not_cancellable` once it is over. Audited as `batch.cancelled` |
 | `GET /api/batches/{id}/output`, `GET /api/batches/{id}/errors` | The result files, as JSONL. **Only for the person whose personal key made the batch**: they hold prompts and answers, so an admin or a team's manager who may see the batch gets 403 `not_batch_owner`. A team key's results are read with that key (`GET /v1/files/{id}/content`). 404 `batch_file_not_found`: not made yet, or no longer kept |
@@ -1011,11 +1016,130 @@ a restart, batches that were in progress go on: a line that was cut off mid-writ
 when the server stopped run again. **Each line runs at least once**: one in flight at a stop may have run twice; its
 output line is written once.
 
+### Anthropic's Messages API
+
+`POST /v1/messages` and `POST /v1/messages/count_tokens` (1.6.7) take Anthropic's Messages request for a chat model
+(a route at `/v1/chat/completions`) and pass it to a local replica, which answers it itself (vLLM 0.32 and llama.cpp
+1.0.0 both serve these paths), or to an Anthropic provider's own Messages API. The body goes as you sent it with only
+`model` replaced, and the answer or stream comes back as the engine or Anthropic sends it. The how-to [Use the Anthropic Messages API](how-to.md#use-the-anthropic-messages-api)
+shows the Anthropic Python SDK.
+
+- **The key:** `x-api-key: fyk_…` (what Anthropic's SDKs send) or `Authorization: Bearer fyk_…`. `x-api-key` is
+  taken on these two paths only. Your key never leaves Forgeyard. A local replica gets none of your headers.
+- **As for a chat request:** the key's model list and cloud setting, requests and tokens per minute (`max_tokens`
+  counts), the line for a busy deployment, waking a sleeping one, balancing over the replicas, spilling between local
+  tiers, and **Spill a long prompt** (the estimate counts `messages`, `system` and `max_tokens`).
+- **Providers: Anthropic only.** A provider of kind **Anthropic** gets the request at its own `/v1/messages` (not
+  the OpenAI compatibility endpoint that chat requests use), so prompt caching, thinking and `document` blocks work
+  as Anthropic documents them. It is sent with the provider's key as `x-api-key`, your `anthropic-version` (or
+  `2023-06-01` when you send none) and your `anthropic-beta` (added to the provider's own extra `anthropic-beta`
+  header, if it has one); nothing else of yours. The body goes as you sent it: only `model` is replaced and the
+  provider model's own drop list left out (named in `X-Forgeyard-Dropped-Params`); engine parameters are not removed,
+  since `top_k` is Anthropic's own. The same rules as a chat request to a provider apply: the key's cloud setting
+  (**Off**: never; **Fallback**: only after a local tier; **Allowed**: also models only providers serve),
+  `X-Forgeyard-Local-Only`, **Local only** routes, the order of the tiers and spilling between them, budgets,
+  cooldowns, and no images to providers (a request with an `image` block keeps to local deployments; 400
+  `media_local_only` for a model only providers serve). Other kinds of provider (OpenAI, Azure, Gemini, OpenRouter,
+  OpenAI-compatible servers, also inside your network) are skipped: a model only they serve answers 400
+  `endpoint_local_only`, and a fallback key's request never spills to them.
+- **Tools:** a request with `tools` (and `tool_choice` other than `{"type": "none"}`) goes only to deployments that
+  call tools, as at `/v1/chat/completions`; with none, 400 `tools_not_supported`. `count_tokens` too, since vLLM
+  checks tools there as well.
+- **Images:** `image` blocks, also inside a `tool_result`, follow the [media rules](#images-audio-and-video-in-chat):
+  only deployments that take that many images get the request (400 `media_not_supported`, `too_many_media_items`
+  otherwise). A `base64` source goes as sent (its `media_type` must be an image type); a `url` source is fetched by
+  the gateway, never by the engine, and sent as a `data:` URI in the same source. Any other source is 400
+  `invalid_content_part`. Each engine decides what else it takes: vLLM 0.32 refuses `document` blocks.
+- **Usage:** a plain answer's `usage`; a stream's input tokens from `message_start` and output tokens from
+  `message_delta`. `cache_read_input_tokens` counts as cached prompt tokens. From Anthropic, the prompt is
+  `input_tokens` plus `cache_read_input_tokens` plus `cache_creation_input_tokens`, and the cost uses the model's input,
+  cache-read, cache-write and output prices (computed, not an estimate: the Messages API reports the cache, the
+  compatibility endpoint does not). `count_tokens` is logged and counted as one request with 0 tokens; at Anthropic it
+  is free, so it reserves no budget and costs 0. The [request log](#the-request-log) names the endpoint `messages` or
+  `messages/count_tokens`.
+- **Errors** have Anthropic's shape, with Forgeyard's `code` (and `param`, when there is one) inside `error`:
+
+  ```json
+  {"type": "error", "error": {"type": "not_found_error", "message": "The model 'x' does not exist. GET /v1/models lists yours.", "code": "model_not_found", "param": "model"}}
+  ```
+
+  `error.type` follows the status: 400 `invalid_request_error`, 401 `authentication_error`, 402 `billing_error`,
+  403 `permission_error`, 404 `not_found_error`, 413 `request_too_large`, 429 `rate_limit_error`, 504
+  `timeout_error`, any other of 500 and above `api_error`. `code` is one of the [error codes](#errors). An engine's
+  error in OpenAI's shape (llama.cpp's) is rewritten the same way; vLLM's is already in this shape. A stream that
+  breaks off ends with an `event: error` whose `code` is `upstream_stream_broken`.
+- **Not offered:** Message Batches (`/v1/messages/batches`) and any other path under `/v1/messages/` (404
+  `unknown_endpoint`); these endpoints in a [batch](#batches) (400 `invalid_endpoint`, `invalid_url`); the
+  Playground.
+
+### OpenAI's Responses API
+
+`POST /v1/responses` (1.6.7) takes OpenAI's Responses request for a chat model (a route at `/v1/chat/completions`)
+and passes it to a local replica, which answers it itself (vLLM 0.32 serves the path, and llama.cpp 1.0.0 turns it
+into a chat completion inside the engine), or to an OpenAI or Azure OpenAI provider's own Responses API. The body goes
+as you sent it with only `model` replaced and `store` set to `false`, and the answer or stream comes back as the engine
+or provider sends it. Errors have OpenAI's shape, as on
+`/v1/chat/completions`. The how-to [Use the Responses API](how-to.md#use-the-responses-api) shows the OpenAI Python
+SDK.
+
+- **Stateless.** Forgeyard keeps no response and no conversation, so a client sends the whole conversation as
+  `input` each time: its earlier messages, the model's output items, function calls and their outputs (what OpenAI
+  calls replayed input, and what Codex does over HTTP). Refused with 400 `response_state_not_supported`, naming the
+  field: `previous_response_id`, `conversation`, `background: true` (a response fetched later) and an `item_reference`
+  in `input`. `store` is accepted and ignored: the engine or provider always gets `store: false`, so it keeps nothing either
+  (OpenAI and Azure keep a stored response for 30 days by default).
+  Retrieving, deleting or cancelling a response and listing its input items (`GET`/`DELETE /v1/responses/{id}`,
+  `POST /v1/responses/{id}/cancel`, `GET /v1/responses/{id}/input_items`) answer 404 `response_not_stored`; any
+  other path under `/v1/responses/` (such as `input_tokens`) is 404 `unknown_endpoint`. The `id` of an answer is the
+  engine's and names nothing Forgeyard can find again.
+- **As for a chat request:** the key's model list, requests and tokens per minute (`max_output_tokens` counts as
+  `max_tokens` does), the line for a busy deployment, waking a sleeping one, balancing over the replicas, spilling
+  between local tiers, and **Spill a long prompt** (the estimate counts `input`, `instructions` and
+  `max_output_tokens`).
+- **Providers:** only those of kind **OpenAI** and **Azure OpenAI** take it, at their own `{base URL}/responses`
+  (Azure's v1 API: `https://<resource>.openai.azure.com/openai/v1/responses`, no `api-version`). The body loses what
+  a chat request to that provider loses: the engine-only parameters (`top_k`, `min_p`, … named in
+  `X-Forgeyard-Dropped-Params`) and the provider model's drop list; the provider's key goes as the kind sends it
+  (OpenAI `Authorization: Bearer`, Azure `api-key`), never your Forgeyard key. The rules of a chat request to a
+  provider apply: the key's cloud setting (`off`, `fallback` after a local tier, `on`),
+  `X-Forgeyard-Local-Only` and local-only routes, no images or files to providers (400 `media_local_only` for a model
+  only providers serve), budgets, cooldowns and spilling between tiers. Providers of other kinds (Anthropic, Gemini,
+  OpenRouter, another OpenAI-compatible server) are skipped: a key's **Only to spill** (`fallback`) never spills to
+  them for this endpoint, a provider inside your network of another kind does not count as a local tier for it, and a model only
+  they serve answers 400 `endpoint_local_only`; use `/v1/chat/completions` for it.
+- **Tools:** `function` tools only. Built-in tools (`web_search`, `file_search`, `code_interpreter`,
+  `computer_use_preview`, `image_generation`, `mcp`, `local_shell` and any other type) run at OpenAI, and no local
+  engine runs them: vLLM opens no tool session without a tool server and llama.cpp drops them without a word, so the
+  gateway answers 400 `tool_type_not_supported` naming the type. They are refused for OpenAI and Azure providers too:
+  there they would run at the provider and be billed apart from tokens, which Forgeyard's budgets do not count. A request with function tools (and `tool_choice`
+  other than `"none"`) goes only to deployments that call tools, as at `/v1/chat/completions`; with none, 400
+  `tools_not_supported`. The model's call comes back as a `function_call` output item; your program runs it and
+  sends the result as a `function_call_output` item in the next request's `input`.
+- **Images and files:** `input_image` parts, in a message's `content` and in a `function_call_output`'s `output`,
+  follow the [media rules](#images-audio-and-video-in-chat): only deployments that take that many images get the
+  request (400 `media_not_supported`, `too_many_media_items` otherwise). An `image_url` that is a `data:` URI goes as
+  sent; an http(s) URL is fetched by the gateway, never by the engine, and sent as a `data:` URI in the same part.
+  An `input_file` goes only to deployments that take files, and only with its content as a base64 `data:` URI in
+  `file_data`. A `file_id`, a `file_url` and any other part type are 400 (`invalid_content_part`,
+  `invalid_media_data`). llama.cpp 1.0.0 answers 400 to every `input_file`.
+- **Usage:** a plain answer's `usage`; a stream's from the `response` of its `response.completed` event (or
+  `response.incomplete`, `response.failed`). `input_tokens` is the whole prompt; `input_tokens_details.cached_tokens`
+  counts as cached prompt tokens and `output_tokens_details.reasoning_tokens` as reasoning tokens (llama.cpp reports
+  no reasoning tokens). At a provider the cost is the uncached input at the model's input price, the cached input at
+  its cache-read price and the output (reasoning included) at its output price. The [request log](#the-request-log)
+  names the endpoint `responses`, and the provider model as the target.
+- **Streams** pass through event by event (`event:` and `data:` lines unchanged). A stream that breaks off ends with
+  an `error` event (`code` `upstream_stream_broken`) and a `response.failed` event for the same response id, with
+  `sequence_number`s after the last one passed.
+- **Not offered:** this endpoint in a [batch](#batches) (400 `invalid_endpoint`, `invalid_url`), the Playground,
+  WebSocket mode.
+
 ### Headers
 
 | Header | Direction | Value |
 |---|---|---|
 | `Authorization` | request | `Bearer fyk_…`: your API key |
+| `x-api-key` | request | 1.6.7, on `/v1/messages` and `/v1/messages/count_tokens` only: `fyk_…`, your API key, as Anthropic's SDKs send it (`Authorization` wins when both are there) |
 | `X-Forgeyard-Local-Only` | request | `1` (or `true`, `yes`, `on`): no cloud provider for this request. It never widens what the key may do |
 | `X-Forgeyard-Target` | answer | Who answered: `local:<deployment>#<replica>` or `provider:<provider>/<model>`. Never a key |
 | `X-Forgeyard-Replica` | answer | For a local answer: `<model>#<replica>` |
@@ -1028,7 +1152,8 @@ output line is written once.
 
 ### Errors
 
-Errors have OpenAI's shape, so every OpenAI client library reads them:
+Errors have OpenAI's shape, so every OpenAI client library reads them (on `/v1/messages` and
+`/v1/messages/count_tokens`, Anthropic's shape with the same `code`: see [Anthropic's Messages API](#anthropics-messages-api)):
 
 ```json
 {"error": {"message": "This API key was revoked.", "type": "authentication_error", "param": null, "code": "revoked_api_key"}}
@@ -1085,8 +1210,12 @@ Errors have OpenAI's shape, so every OpenAI client library reads them:
 | 400 | `input_reference_required` | Videos (1.5.5): no `input_reference` for an image-to-video model | Send the start image |
 | 400 | `variant_not_supported` | Videos: `variant=thumbnail` or `spritesheet`; the engine makes the video only | Ask for `variant=video` |
 | 4xx/5xx | `engine_error` | Images and videos: the engine refused or failed the request; its status and message are passed on | Read the message; an out-of-memory error means a smaller size or fewer images |
+| 400 | `tools_not_supported` | A chat request with `tools` (and `tool_choice` not `"none"`) for a model whose every target is a deployment that cannot call tools: a vLLM model of a family with no tool-call parser (Gemma 3). The message names the model and its deployment. Nothing reaches the engine (1.6.7) | Send the request without `tools`, add a target that calls tools to the route, or give the deployment a parser in its extra engine arguments |
 | 400 | `structured_output_not_supported` | The request asks for structured output (`response_format` JSON, `structured_outputs`, `guided_*`, `grammar`, `json_schema`, a strict tool) and every provider that serves the model would drop or ignore it. The message names them and the parameter | Leave the parameter out, or use a target that takes it (an OpenAI-compatible server, a local deployment) |
 | 400 | `cloud_only_model` | Only a cloud provider serves the model, but the request has `X-Forgeyard-Local-Only` or the route is **Local only** | Drop the header, or use a local model |
+| 400 | `endpoint_local_only` | `/v1/messages` or `/v1/messages/count_tokens` (1.6.7) for a model that only providers other than Anthropic serve: these endpoints reach local deployments and Anthropic providers only. `/v1/responses` (1.6.7) for a model that only providers other than OpenAI and Azure OpenAI serve: it reaches local deployments and those providers only | Use `/v1/chat/completions` for this model, or add a deployment (or, for Messages, an Anthropic model; for Responses, an OpenAI or Azure OpenAI model) to its route |
+| 400 | `response_state_not_supported` | `/v1/responses` (1.6.7) with `previous_response_id`, `conversation`, `background: true` or an `item_reference` input item: each needs a stored response, and Forgeyard stores none. `param` names the field | Send the whole conversation as `input` (earlier output items, function calls and outputs included); stream instead of `background` |
+| 400 | `tool_type_not_supported` | `/v1/responses` (1.6.7) with a built-in tool (`web_search`, `file_search`, `code_interpreter`, `mcp`, …): no local engine runs them, and Forgeyard does not send them to providers either. The message names the types | Send `function` tools only, and run the tool in your program |
 | 400 | `unsupported_purpose` | Files (1.6.6): a `purpose` other than `batch` | Upload Batch API input files with `purpose=batch` |
 | 400 | `invalid_json_line` | Files (1.6.6): a line that is not JSON, or not an object; `error.line` names it | Write one JSON object per line |
 | 400 | `invalid_custom_id` | Files (1.6.6): a line without `custom_id`, or one that is not a string of 1 to 512 characters | Give every line its own `custom_id` |
@@ -1101,7 +1230,7 @@ Errors have OpenAI's shape, so every OpenAI client library reads them:
 | 400 | `invalid_completion_window` | Batches (1.6.6): `completion_window` is not `24h`, or a longer `<n>h` / `<n>d` up to `max_window_days` | Ask for `24h`, or a window the server allows |
 | 400 | `invalid_metadata` | Batches (1.6.6): `metadata` is not at most 16 pairs of strings (keys up to 64 characters, values up to 512) | Send fewer or shorter labels |
 | 400 | `invalid_input_file` | Batches (1.6.6): `input_file_id` names a batch's output or error file | Upload the requests with `purpose=batch` |
-| 401 | `missing_api_key` | No `Authorization: Bearer` header | Send the key |
+| 401 | `missing_api_key` | No `Authorization: Bearer` header (on `/v1/messages*` neither that nor `x-api-key`) | Send the key |
 | 401 | `invalid_api_key` | Not a Forgeyard key, or no such key | Check the key |
 | 401 | `revoked_api_key` | The key was revoked | Create a new key |
 | 401 | `expired_api_key` | The key is past its expiry | Create a new key |
@@ -1111,6 +1240,7 @@ Errors have OpenAI's shape, so every OpenAI client library reads them:
 | 403 | `model_not_allowed` | The key is limited to other models | Use an allowed model, or change the key's models |
 | 404 | `model_not_found` | No such model for this key: it does not exist, or it is cloud-only and the key's cloud setting is not **Allowed**. From `GET /v1/models/{model}`, also a stopped model | Check `GET /v1/models` |
 | 404 | `unknown_endpoint` | The gateway has no such path | Use an endpoint above |
+| 404 | `response_not_stored` | 1.6.7: `GET`/`DELETE /v1/responses/{id}`, `…/cancel`, `…/input_items`: Forgeyard stores no response | Use the answer of `POST /v1/responses` as it comes |
 | 404 | `endpoint_not_supported` | `/v1/images/variations`, `/v1/videos/sync` or `/v1/videos/{id}/remix`: not offered | Use `/v1/images/edits` with `n` and a prompt, or a job at `/v1/videos` |
 | 404 | `video_not_found` | Videos: no such video for this key (another key's id answers the same) | Check `GET /v1/videos` |
 | 404 | `file_not_found` | Files (1.6.6): no such file for this key: another key's, deleted or expired (all answer the same) | Check `GET /v1/files` |
@@ -1355,7 +1485,7 @@ detection, segmentation, depth and image classification models deployed from **M
 
 ### What answers 410
 
-These addresses answer **410 Gone** in 1.5.3 and later, 1.6.6 included, so a script or program that still calls them
+These addresses answer **410 Gone** in 1.5.3 and later, 1.6.7 included, so a script or program that still calls them
 learns why. A later 1.6.x release makes them ordinary 404s; its release notes will say so.
 
 | Address | Was |
@@ -2335,6 +2465,33 @@ card is chosen, could not know which: a sliding-window layer (Gemma, gpt-oss) ke
 per request, so Gemma 4 12B at 16,384 x 1 was estimated at 5.25 GiB of KV cache where vLLM used 2.09. Now the two
 agree on every card. On an H100 or H200 a long prompt is read in more, smaller steps than vLLM would choose there.
 
+`vllm` starts a chat model with a tool-call parser, and a reasoning parser for the models that think, chosen by
+the model's family (1.6.7, #378). The family is read from the `model_type` in the model's `config.json` (for Llama
+also its 128,256-token vocabulary), so a model added from Hugging Face gets the same flags as the recommended one.
+Whether a model thinks is read from its chat template when it is added (`chat_template.jinja`, else
+`tokenizer_config.json`): a template with `</think>` or `<|think|>` thinks. Qwen3-Coder and Qwen3-*-Instruct-2507
+are Qwen3 models whose templates have neither, so they get no reasoning parser (with one vLLM would return their
+whole answer in `reasoning`). A model added before 1.6.7 is not known to think and gets none: remove it from the
+catalog and add it again to get one.
+
+| Family (`model_type`) | Flags `vllm` adds |
+|---|---|
+| Qwen3 (`qwen3`, `qwen3_moe`) | `--enable-auto-tool-choice --tool-call-parser hermes`, and `--reasoning-parser qwen3` if it thinks |
+| Qwen3-VL (`qwen3_vl`, `qwen3_vl_moe`) | `--enable-auto-tool-choice --tool-call-parser hermes` |
+| gpt-oss (`gpt_oss`) | `--enable-auto-tool-choice --tool-call-parser openai` |
+| Gemma 4 (`gemma4`, `gemma4_unified`) | `--enable-auto-tool-choice --tool-call-parser gemma4`, and `--reasoning-parser gemma4` if it thinks |
+| Llama 3.x (`llama`, vocabulary 128,256) | `--enable-auto-tool-choice --tool-call-parser llama3_json` |
+| any other (Gemma 3, Mistral, Llama 2…) | none |
+
+A flag in the deployment's *Extra engine arguments* or the model's engine arguments replaces the one of the
+table it names (`--tool-call-parser qwen3_coder`, or `--reasoning-parser=deepseek_r1`); the others stay. The
+recommended Qwen3-Coder entries (a `qwen3_moe` model) carry `--tool-call-parser qwen3_coder` as their engine
+arguments, so they get Qwen's parser for their XML tool calls instead of `hermes`. These
+flags are applied when a replica starts: a running deployment gets them at its next start. With a reasoning
+parser vLLM returns the thinking in `reasoning` (`message.reasoning`, `delta.reasoning`), not in `content`;
+llama.cpp returns it in `reasoning_content`. A custom recipe uses the same mechanism with `if_family` (and
+`if_model: thinks`) in `optional_args` and `tools_arg` (the flag without which the gateway does not send it requests with `tools`).
+
 `llama-cpp` serves text to speech too, with a TTS GGUF and its projector, on every variant above.
 
 `llama-cpp` runs llama.cpp **1.0.0** (1.3.1), its first release with a semantic version. The release's
@@ -2620,7 +2777,7 @@ pins by digest):
 | `docker.io/tonyhuang1101/forgeyard` | The server (`Dockerfile.server`) | linux/amd64, linux/arm64 |
 | `docker.io/tonyhuang1101/forgeyard-agent` | The agent (`Dockerfile.agent`) | linux/amd64, linux/arm64 (AMD GPUs: amd64 only) |
 
-- **Tags**: `1.6.6` (exactly that release), `1.6` (its newest patch release), `latest` (the newest
+- **Tags**: `1.6.7` (exactly that release), `1.6` (its newest patch release), `latest` (the newest
   release). A pre-release only gets its own version. Each image carries OCI labels (source,
   licence, version, revision), its build provenance and an SBOM.
 - **The server image** runs `python main.py` as the account `forgeyard` (uid 10001), with

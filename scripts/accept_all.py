@@ -59,6 +59,10 @@ Groups, in the order they run (`--only` and `--skip` take comma-separated names)
              a closed run window runs no line, an open one does; another person's key gets 404, a team key's results
              are read only with that key (the console says 403 not_batch_owner); output_expires_after within the
              retention; an embeddings batch on the CPU machine when one can be placed; the Batches pages in a browser
+  mm         images, audio and video in chat (1.6.7, scripts/accept_mm.py's checks): Qwen3-VL-8B on vLLM on the GPU
+             machine with an image and a video, then Gemma 4 12B there with an image and a recording of speech (the
+             answer must hold its words): the SDK's chat calls, an image by address fetched by the gateway, the
+             refused addresses and parts, the item and body caps, image tokens in prompt_tokens, usage, the key guard
   tts        text to speech (1.3, scripts/accept_tts.py's checks): Qwen3-TTS 0.6B on vLLM-Omni on the GPU
              machine and Chatterbox Turbo GGUF on llama.cpp on the CPU machine: the SDK's speech calls,
              every format, streaming, voices, voice cloning refused, the input cap, usage (characters and
@@ -150,7 +154,8 @@ to what it was. Nothing it did not create is changed, except that one budget for
 rows and audit events of the run stay, like those of any request. Objects left by an earlier run
 that was killed are listed at the start, never touched.
 
-The official SDK (and, with --install-playwright, Playwright): when they cannot be imported, the
+The official SDK (OpenAI's; for the gateway group also Anthropic's, 1.6.7, #378; with --install-playwright,
+Playwright): when they cannot be imported, the
 script makes its own virtual environment (--venv; with uv when it is installed, else python -m venv
 and pip), installs them there and runs itself again with it. Nothing else is installed anywhere.
 
@@ -207,9 +212,10 @@ PLACE_TIMEOUT = 300
 # no group still to run needs is stopped, and then removed (the models group's deployments only stopped: the
 # console shows one), so that a card shared with other people's work has room for the next group's models. The
 # models group's speech-to-text deployment stays while the tts group (--tts-asr) may still use it.
-GPU_GROUPS = ("teams", "batch", "tts", "img", "video", "vision", "transformers", "scale")
+GPU_GROUPS = ("teams", "batch", "mm", "tts", "img", "video", "vision", "transformers", "scale")
 FREE_WAIT = 120
 SDK_SPEC = "openai>=2,<4"
+ANTHROPIC_SPEC = "anthropic>=0.40,<1"     # 1.6.7 (#378): /v1/messages the way Anthropic's SDK calls it
 PLAYWRIGHT_SPEC = "playwright>=1.48,<2"
 REEXEC = "FORGEYARD_ACCEPT_ALL_REEXEC"
 NO_THINK = {"chat_template_kwargs": {"enable_thinking": False}}
@@ -267,7 +273,7 @@ CONSOLE_WIDTHS = (1440, 1100, 900, 390)
 # compared with the card's box. The Details are closed again afterwards.
 # The deepest elements that reach past the right edge, for a page that scrolls sideways: "tag.class" and the right edge,
 # so a failure names what pushes the page wider (2026-12-03: a 900 px failure needed a rerun to find its cause).
-WIDE_JS = """() => {
+WIDE_JS = r"""() => {
   const w = document.documentElement.clientWidth, out = [];
   for (const el of document.querySelectorAll("body *")) {
     if (!el.checkVisibility()) continue;
@@ -855,9 +861,13 @@ class Run:
 
     def _delete_user(self, uid: int, who: Optional[dict] = None) -> None:
         if who and who.get("client"):
-            for k in (who["client"].ok("GET", "/api/keys").get("keys") or []):
+            c = who["client"]
+            # A run of two hours outlives the account's idle sign-in (2026-12-09: the cleanup left a user behind).
+            if c.request("GET", "/api/keys").status == 401:
+                c.login(who["name"], who["password"])
+            for k in (c.ok("GET", "/api/keys").get("keys") or []):
                 if k["status"] == "active":
-                    who["client"].request("DELETE", f"/api/keys/{k['id']}")
+                    c.request("DELETE", f"/api/keys/{k['id']}")
         r = self.admin.request("DELETE", f"/api/users/{uid}")
         if r.status not in (200, 404):
             raise Fail(f"{r.status} {r.code()}")
@@ -908,6 +918,17 @@ class Run:
         if not chosen:
             return []
         log(f"freeing the GPU for {group}: " + ", ".join(i["label"] for i in chosen))
+        self.stop_gpu_items(chosen)
+        for item in chosen:
+            if item["group"] != "models":
+                self.cleanup.now(item)
+        freed = [i["label"] for i in chosen]
+        self.report.notes.append(f"before {group}, freed the GPU of: {', '.join(freed)}")
+        return freed
+
+    def stop_gpu_items(self, chosen: list[dict]) -> None:
+        """Stop the deployments of these cleanup items, wait until their machine confirms and then for the GPU
+        machine's next report (its free memory), so that what is deployed next is placed on what is really free."""
         for item in chosen:
             self.admin.request("POST", item["path"] + "/stop")
             item["stopped"] = True
@@ -927,18 +948,12 @@ class Run:
         m = self.machine("gpu")
         seen = (self.machine_by_id(m["id"]) or {}).get("last_heartbeat_at") if m else None
         try:
-            self.wait("stopping what the next group does not need", stopped, FREE_WAIT, every=2)
+            self.wait("stopping what is no longer needed", stopped, FREE_WAIT, every=2)
             if m:
                 self.wait(f"{m['name']}'s next report of its free memory", lambda: (
                     (self.machine_by_id(m["id"]) or {}).get("last_heartbeat_at") != seen, "waiting"), FREE_WAIT)
         except Fail as e:
             log(f"  {e}: going on")
-        for item in chosen:
-            if item["group"] != "models":
-                self.cleanup.now(item)
-        freed = [i["label"] for i in chosen]
-        self.report.notes.append(f"before {group}, freed the GPU of: {', '.join(freed)}")
-        return freed
 
     def not_ready(self, name: str, e: Fail) -> None:
         """What a wait that ended without the object ready records: SKIP naming the shortage when the server found
@@ -1374,6 +1389,45 @@ def chat_once(sdk, model: str, max_tokens: int = 4, text: str = "Hi") -> tuple[o
     return raw_.parse(), target_of(raw_.headers)
 
 
+# Tool calling and reasoning (1.6.7, #378): one tool, a question that needs it, and what a right answer looks like.
+WEATHER_TOOL = {"type": "function", "function": {
+    "name": "get_weather", "description": "The current weather in a city.",
+    "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}
+WEATHER_ASK = [{"role": "user", "content": "What is the weather in Paris right now? Use the tool."}]
+
+
+def tool_call_check(calls) -> tuple[bool, str]:
+    """(a call of get_weather whose arguments are a JSON object naming a city, what was called): from a message's
+    `tool_calls` (dicts, as the JSON or the SDK's model_dump() gives them)."""
+    if not calls:
+        return False, "no tool_calls"
+    fn = (calls[0] or {}).get("function") or {}
+    try:
+        got = json.loads(fn.get("arguments") or "")
+    except ValueError:
+        return False, f"{fn.get('name')}: arguments are not JSON: {str(fn.get('arguments'))[:60]!r}"
+    ok = fn.get("name") == "get_weather" and isinstance(got, dict) and isinstance(got.get("city"), str) and got["city"]
+    return bool(ok), f"{fn.get('name')}({json.dumps(got, ensure_ascii=False)[:60]})"
+
+
+def streamed_tool_calls(deltas) -> list[dict]:
+    """The tool calls a stream's `delta.tool_calls` pieces add up to (by index: the first piece names the function,
+    the next ones carry pieces of its arguments), as non-streamed `tool_calls` would be."""
+    out: dict[int, dict] = {}
+    for d in deltas:
+        for piece in d or []:
+            c = out.setdefault(int(piece.get("index") or 0), {"function": {"name": "", "arguments": ""}})
+            fn = piece.get("function") or {}
+            c["function"]["name"] += fn.get("name") or ""
+            c["function"]["arguments"] += fn.get("arguments") or ""
+    return [out[i] for i in sorted(out)]
+
+
+def reasoning_of(message: dict) -> str:
+    """The thinking of a chat answer: vLLM's reasoning parser names it `reasoning`, llama.cpp `reasoning_content`."""
+    return str(message.get("reasoning") or message.get("reasoning_content") or "")
+
+
 def gw_status(fn) -> str:
     """'200' or '<status> <code>' of one SDK call."""
     import openai
@@ -1471,6 +1525,11 @@ def group_gateway(run: Run) -> None:
                   f"{chunks} chunks, usage {usage.prompt_tokens}+{usage.completion_tokens}" if usage else f"{chunks} chunks, no usage")
         comp = sdk.completions.create(model=model, prompt="The capital of France is", max_tokens=8)
         run.check(f"{model}: /v1/completions", bool(comp.choices and comp.choices[0].text), repr(comp.choices[0].text[:40]))
+        tool_checks(run, sdk, model)
+        messages_checks(run, k_all["key"], model)
+        responses_checks(run, sdk, model)
+    if chats:
+        messages_key_checks(run, k_all["key"], served[chats[0]])
     if "embed" in deps:
         e = sdk.embeddings.create(model=served["embed"], input=["Forgeyard runs models on your machines.", "GPUs."])
         run.check(f"{served['embed']}: embeddings", len(e.data) == 2 and len(e.data[0].embedding) > 8,
@@ -1593,6 +1652,270 @@ def group_gateway(run: Run) -> None:
               ", ".join(f"{v['name']} {v['requests']}" for v in src.values()))
 
     stopped_leaves_list(run, sdk)
+
+
+def tool_checks(run: Run, sdk, model: str) -> None:
+    """1.6.7 (#378): `tools` gives `tool_calls` with JSON arguments, streamed as tool-call deltas; a Qwen3 model's thinking
+    comes in `reasoning` (vLLM) or `reasoning_content` (llama.cpp), and its answer still in `content`. An error answer
+    fails that check only (a vLLM replica started without a tool-call parser answers 400), not the group."""
+    import openai
+
+    def attempt(name: str, fn) -> None:
+        try:
+            fn()
+        except openai.APIStatusError as e:
+            run.check(name, False, f"{e.status_code}: {str(e.message)[:120]}")
+
+    def plain() -> None:
+        t0 = time.time()
+        out = sdk.chat.completions.create(model=model, max_tokens=256, extra_body=NO_THINK, messages=WEATHER_ASK,
+                                          tools=[WEATHER_TOOL])
+        ok, said = tool_call_check(out.choices[0].message.model_dump().get("tool_calls"))
+        run.check(f"{model}: tools give tool_calls with JSON arguments",
+                  ok and out.choices[0].finish_reason == "tool_calls",
+                  f"{time.time() - t0:.1f} s, finish {out.choices[0].finish_reason}: {said}")
+
+    def streamed() -> None:
+        deltas = []
+        for ch in sdk.chat.completions.create(model=model, max_tokens=256, extra_body=NO_THINK, messages=WEATHER_ASK,
+                                              tools=[WEATHER_TOOL], stream=True):
+            if ch.choices and ch.choices[0].delta.tool_calls:
+                deltas.append([c.model_dump() for c in ch.choices[0].delta.tool_calls])
+        ok, said = tool_call_check(streamed_tool_calls(deltas))
+        run.check(f"{model}: a streamed tool call comes as tool-call deltas", ok and len(deltas) >= 2,
+                  f"{len(deltas)} deltas: {said}")
+
+    def thinking() -> None:
+        t0 = time.time()
+        out = sdk.chat.completions.create(model=model, max_tokens=1024, messages=[
+            {"role": "user", "content": "What is 17 * 23? Answer with the number."}])
+        msg = out.choices[0].message.model_dump()
+        thought, text = reasoning_of({**msg, **(out.choices[0].message.model_extra or {})}), msg.get("content") or ""
+        # The answer itself is not required: a small model may think past max_tokens (llama.cpp's 1.7B GGUF did).
+        run.check(f"{model}: Qwen3's thinking comes apart from the answer", bool(thought.strip())
+                  and "<think>" not in text and "</think>" not in text,
+                  f"{time.time() - t0:.1f} s, {len(thought)} characters of thinking, answer {text.strip()[-40:]!r}")
+
+    attempt(f"{model}: tools give tool_calls with JSON arguments", plain)
+    attempt(f"{model}: a streamed tool call comes as tool-call deltas", streamed)
+    attempt(f"{model}: Qwen3's thinking comes apart from the answer", thinking)
+
+
+def anthropic_sdk(run: Run, **auth):
+    """Anthropic's Python SDK on the gateway: the server's address without /v1 (the SDK adds /v1/messages); `api_key`
+    goes as x-api-key, `auth_token` as Authorization: Bearer."""
+    import anthropic
+
+    http = anthropic.DefaultHttpxClient(verify=run.tls, timeout=300) if run.tls else None
+    return anthropic.Anthropic(base_url=run.args.server, max_retries=0, timeout=300, http_client=http, **auth)
+
+
+WEATHER_TOOL_ANTHROPIC = {"name": "get_weather", "description": "The current weather in a city.",
+                          "input_schema": WEATHER_TOOL["function"]["parameters"]}
+NO_THINKING = {"type": "disabled"}   # vLLM maps it to reasoning_effort none; llama.cpp 1.0.0 ignores it
+
+
+def messages_usage(run: Run, usage, headers) -> tuple[int, tuple, str]:
+    """A Messages answer's whole prompt (Anthropic's `input_tokens` leaves the cache out: an engine's prompt cache
+    makes it as small as 1, #378), what the request log counted for it as (prompt, completion), and both in words."""
+    read, written = usage.cache_read_input_tokens or 0, usage.cache_creation_input_tokens or 0
+    prompt = usage.input_tokens + read + written
+    got = wait_row(run.admin, headers.get("x-request-id") or "-")
+    row = got.data["request"] if got.status == 200 else {}
+    logged = (row.get("prompt_tokens"), row.get("completion_tokens"))
+    said = (f"{prompt}+{usage.output_tokens} tokens ({usage.input_tokens} input, {read} cache reads, {written} cache "
+            f"writes), logged {logged[0]}+{logged[1]}")
+    return prompt, logged, said
+
+
+def messages_checks(run: Run, key: str, model: str) -> None:
+    """1.6.7 (#378): Anthropic's Messages API with its Python SDK (the key as x-api-key): a plain answer, a stream with
+    its events and usage, a tool call as a tool_use block, count_tokens. An error answer fails that check only."""
+    import anthropic
+
+    client = anthropic_sdk(run, api_key=key)
+    ask = [{"role": "user", "content": "Name three primary colours."}]
+
+    def attempt(name: str, fn) -> None:
+        try:
+            fn()
+        except anthropic.APIStatusError as e:
+            run.check(name, False, f"{e.status_code}: {str(e.message)[:120]}")
+
+    def plain() -> None:
+        t0 = time.time()
+        raw_ = client.messages.with_raw_response.create(model=model, max_tokens=1024, thinking=NO_THINKING,
+                                                        system="Answer in one line.", messages=ask)
+        msg = raw_.parse()
+        text = "".join(b.text for b in msg.content if b.type == "text").strip()
+        prompt, logged, said = messages_usage(run, msg.usage, raw_.headers)
+        run.check(f"{model}: /v1/messages with Anthropic's SDK (x-api-key)", msg.type == "message" and bool(text)
+                  and prompt > 0 and msg.usage.output_tokens > 0 and target_of(raw_.headers).startswith("local:")
+                  and logged == (prompt, msg.usage.output_tokens),
+                  f"{time.time() - t0:.1f} s, {said}, {[b.type for b in msg.content]}, {target_of(raw_.headers)}: "
+                  f"{text[:50]!r}")
+
+    def streamed() -> None:
+        kinds = []
+        with client.messages.stream(model=model, max_tokens=1024, thinking=NO_THINKING,
+                                    messages=[{"role": "user", "content": "Count from 1 to 10."}]) as stream:
+            for event in stream:
+                kinds.append(event.type)
+            final = stream.get_final_message()
+            headers = stream.response.headers
+        need = ("message_start", "content_block_start", "content_block_delta", "content_block_stop", "message_delta",
+                "message_stop")
+        prompt, logged, said = messages_usage(run, final.usage, headers)
+        run.check(f"{model}: a streamed message has Anthropic's events and its usage", all(k in kinds for k in need)
+                  and final.usage.output_tokens > 0 and prompt > 0 and logged == (prompt, final.usage.output_tokens),
+                  f"{len(kinds)} events, {said}, stop {final.stop_reason}")
+
+    def tool() -> None:
+        t0 = time.time()
+        msg = client.messages.create(model=model, max_tokens=1024, thinking=NO_THINKING, tools=[WEATHER_TOOL_ANTHROPIC],
+                                     messages=WEATHER_ASK)
+        uses = [b for b in msg.content if b.type == "tool_use"]
+        got = uses[0].input if uses else None
+        run.check(f"{model}: a tool call through /v1/messages comes as a tool_use block", bool(uses)
+                  and uses[0].name == "get_weather" and isinstance(got, dict) and isinstance(got.get("city"), str)
+                  and msg.stop_reason == "tool_use",
+                  f"{time.time() - t0:.1f} s, stop {msg.stop_reason}: {[b.type for b in msg.content]} "
+                  f"{json.dumps(got, ensure_ascii=False)[:60] if got is not None else ''}")
+
+    def counted() -> None:
+        n = client.messages.count_tokens(model=model, messages=ask, system="Answer in one line.")
+        run.check(f"{model}: /v1/messages/count_tokens", n.input_tokens > 0, f"{n.input_tokens} input tokens")
+
+    attempt(f"{model}: /v1/messages with Anthropic's SDK (x-api-key)", plain)
+    attempt(f"{model}: a streamed message has Anthropic's events and its usage", streamed)
+    attempt(f"{model}: a tool call through /v1/messages comes as a tool_use block", tool)
+    attempt(f"{model}: /v1/messages/count_tokens", counted)
+
+
+def responses_checks(run: Run, sdk, model: str) -> None:
+    """1.6.7 (#378): OpenAI's Responses API with the OpenAI Python SDK (`client.responses.create`): a plain answer and a
+    stream with their usage as the request log counted it, a function call as a `function_call` output item, and the
+    stateless refusals (previous_response_id: 400 response_state_not_supported; a built-in tool: 400
+    tool_type_not_supported; retrieving a response: 404 response_not_stored). An error answer fails that check only."""
+    import openai
+
+    ask = "Name three primary colours."
+
+    def attempt(name: str, fn) -> None:
+        try:
+            fn()
+        except openai.APIStatusError as e:
+            run.check(name, False, f"{e.status_code}: {str(e.message)[:120]}")
+
+    def logged(headers, usage) -> tuple[bool, str]:
+        got = wait_row(run.admin, headers.get("x-request-id") or "-")
+        row = got.data["request"] if got.status == 200 else {}
+        cached = usage.input_tokens_details.cached_tokens if usage.input_tokens_details else 0
+        said = (f"{usage.input_tokens}+{usage.output_tokens} tokens ({cached} cached), logged "
+                f"{row.get('prompt_tokens')}+{row.get('completion_tokens')} ({row.get('cached_tokens')} cached), "
+                f"endpoint {row.get('endpoint')}")
+        ok = (row.get("endpoint"), row.get("prompt_tokens"), row.get("completion_tokens"), row.get("cached_tokens")) \
+            == ("responses", usage.input_tokens, usage.output_tokens, cached)
+        return ok, said
+
+    def plain() -> None:
+        t0 = time.time()
+        raw_ = sdk.responses.with_raw_response.create(model=model, instructions="Answer in one line.", input=ask,
+                                                      max_output_tokens=256, extra_body=NO_THINK)
+        r = raw_.parse()
+        ok, said = logged(raw_.headers, r.usage)
+        run.check(f"{model}: /v1/responses with OpenAI's SDK", r.status == "completed" and bool(r.output_text.strip())
+                  and r.usage.input_tokens > 0 and r.usage.output_tokens > 0 and ok
+                  and target_of(raw_.headers).startswith("local:"),
+                  f"{time.time() - t0:.1f} s, {said}, {[i.type for i in r.output]}, {target_of(raw_.headers)}: "
+                  f"{r.output_text.strip()[:50]!r}")
+
+    def streamed() -> None:
+        kinds, pieces, done = [], [], None
+        with sdk.responses.with_streaming_response.create(model=model, input="Count from 1 to 10.", stream=True,
+                                                          max_output_tokens=256, extra_body=NO_THINK) as raw_:
+            for event in raw_.parse():
+                kinds.append(event.type)
+                if event.type == "response.output_text.delta":
+                    pieces.append(event.delta)
+                elif event.type == "response.completed":
+                    done = event.response
+            headers = raw_.headers
+        ok, said = logged(headers, done.usage) if done is not None and done.usage else (False, "no usage")
+        run.check(f"{model}: a streamed response has the Responses events and its usage",
+                  kinds[:1] == ["response.created"] and kinds[-1:] == ["response.completed"] and len(pieces) > 1 and ok,
+                  f"{len(kinds)} events, {len(pieces)} text deltas, {said}: {''.join(pieces).strip()[:40]!r}")
+
+    def tool() -> None:
+        t0 = time.time()
+        fn = WEATHER_TOOL["function"]
+        r = sdk.responses.create(model=model, input=WEATHER_ASK, max_output_tokens=512, extra_body=NO_THINK,
+                                 tools=[{"type": "function", "name": fn["name"], "description": fn["description"],
+                                         "parameters": fn["parameters"]}])
+        calls = [i for i in r.output if i.type == "function_call"]
+        try:
+            args = json.loads(calls[0].arguments) if calls else None
+        except ValueError:
+            args = None
+        run.check(f"{model}: a function call through /v1/responses comes as a function_call item", bool(calls)
+                  and calls[0].name == "get_weather" and isinstance(args, dict) and isinstance(args.get("city"), str)
+                  and bool(calls[0].call_id),
+                  f"{time.time() - t0:.1f} s: {[i.type for i in r.output]} "
+                  f"{json.dumps(args, ensure_ascii=False)[:60] if args is not None else ''}")
+
+    attempt(f"{model}: /v1/responses with OpenAI's SDK", plain)
+    attempt(f"{model}: a streamed response has the Responses events and its usage", streamed)
+    attempt(f"{model}: a function call through /v1/responses comes as a function_call item", tool)
+    for name, call, want in (
+            (f"{model}: previous_response_id is 400 response_state_not_supported",
+             lambda: sdk.responses.create(model=model, input="Hi", previous_response_id="resp_1"),
+             (400, "response_state_not_supported")),
+            (f"{model}: a built-in tool is 400 tool_type_not_supported",
+             lambda: sdk.responses.create(model=model, input="Hi", tools=[{"type": "web_search"}]),
+             (400, "tool_type_not_supported")),
+            (f"{model}: retrieving a response is 404 response_not_stored",
+             lambda: sdk.responses.retrieve("resp_1"), (404, "response_not_stored"))):
+        try:
+            call()
+            run.check(name, False, "200")
+        except openai.APIStatusError as e:
+            run.check(name, (e.status_code, e.code) == want, f"{e.status_code} {e.code}")
+
+
+def messages_key_checks(run: Run, key: str, model: str) -> None:
+    """1.6.7 (#378): the key as Authorization: Bearer on /v1/messages too; x-api-key is taken on /v1/messages only;
+    a wrong key and an unknown model answer in Anthropic's shape, with Forgeyard's code."""
+    import anthropic
+
+    try:
+        msg = anthropic_sdk(run, auth_token=key).messages.create(
+            model=model, max_tokens=16, thinking=NO_THINKING, messages=[{"role": "user", "content": "Hi"}])
+        run.check("/v1/messages takes the key as Authorization: Bearer too", msg.type == "message", msg.stop_reason)
+    except anthropic.APIStatusError as e:
+        run.check("/v1/messages takes the key as Authorization: Bearer too", False, f"{e.status_code}: {e.message}")
+    r = raw(run.args.server + "/v1/chat/completions", "POST",
+            json.dumps({"model": model, "max_tokens": 2, "messages": [{"role": "user", "content": "x"}]}).encode(),
+            {"x-api-key": key, "Content-Type": "application/json"}, run.tls, 60)
+    run.check("x-api-key does not open /v1/chat/completions (401 missing_api_key)",
+              r.status == 401 and "missing_api_key" in r.text, f"{r.status} {r.text[:80]}")
+
+    def shape(e) -> str:
+        body = e.body if isinstance(e.body, dict) else {}
+        err = body.get("error") if isinstance(body.get("error"), dict) else {}
+        return f"{e.status_code} {body.get('type')}/{err.get('type')}/{err.get('code')}"
+
+    for name, call, want in (
+            ("a wrong x-api-key: 401 in Anthropic's shape", lambda: anthropic_sdk(run, api_key="fyk_" + "x" * 43)
+             .messages.create(model=model, max_tokens=4, messages=[{"role": "user", "content": "x"}]),
+             "401 error/authentication_error/invalid_api_key"),
+            ("an unknown model on /v1/messages: 404 in Anthropic's shape", lambda: anthropic_sdk(run, api_key=key)
+             .messages.create(model=run.name("nope"), max_tokens=4, messages=[{"role": "user", "content": "x"}]),
+             "404 error/not_found_error/model_not_found")):
+        try:
+            call()
+            run.check(name, False, "200")
+        except anthropic.APIStatusError as e:
+            run.check(name, shape(e) == want, shape(e))
 
 
 def guard_checks(run: Run, api_key: str) -> None:
@@ -2405,6 +2728,72 @@ def group_batch(run: Run) -> None:
     import accept_batch
 
     accept_batch.exercise(run)
+
+
+# ------------------------------------------------------------------ group: mm (1.6.7)
+# Media in chat: scripts/accept_mm.py's checks on one model that takes video and one that takes audio, one after the
+# other on the GPU machine (the first is removed before the second is deployed: a shared card may not hold both).
+MM_MODELS = (("gpu", "qwen3-vl-8b", "video"), ("gpu", "gemma-4-12b-it", "audio"))
+
+
+@group("mm", "images, audio and video in chat: the official SDK, fetched images, refusals, caps, usage")
+def group_mm(run: Run) -> None:
+    import types
+
+    import openai
+
+    sys.path.insert(0, str(HERE))
+    import accept_m3
+    httpx = accept_m3.sdk_httpx()
+    import accept_mm
+
+    accept_m3.TLS = run.tls
+    c = run.admin
+    for role, name, medium in MM_MODELS:
+        if run.machine(role) is None:
+            run.skip(f"{name}: media in chat", f"no --{role}-machine given")
+            continue
+        m = run.fresh_machine(role)
+        spec = dict(accept_mm.MODELS[name])
+        if accept_mm.ensure(c, name, spec):
+            run.cleanup.add(f"catalog entry {name}", _remove_model, c, name)
+        params = dict(spec["params"]) | {"gpus": 1} | ({"videos": 1} if medium == "video" else {})
+        got = deploy(run, f"mm-{name}", {"model": name, "recipe": spec["recipe"], "params": params, "device": role}, m)
+        if not got:
+            continue
+        d0 = got["deployment"]
+        try:
+            def poll(dep_id=d0["id"]):
+                ready, text, d = deployment_state(run, dep_id)
+                return ready, text, unplaced(d["workload"])
+
+            try:
+                run.wait(d0["name"], poll, run.args.timeout, every=5)
+            except Fail as e:
+                run.not_ready(f"{d0['name']}: ready on {got['where']}", e)
+                continue
+            run.check(f"{d0['name']}: ready on {got['where']}", True,
+                      f"after {fmt_seconds(time.monotonic() - got['t0'])}")
+            d = c.ok("GET", f"/api/deployments/{d0['id']}")["deployment"]
+
+            def check(label: str, ok, detail="", info: bool = False, skip: bool = False) -> None:
+                if skip or info:
+                    run.skip(label, ("information: " if info else "") + str(detail))
+                else:
+                    run.check(label, ok, detail)
+
+            report = {"deployments": {d["name"]: {}}}
+            args = types.SimpleNamespace(server=run.args.server, image_url=accept_mm.DEFAULT_IMAGE_URL,
+                                         audio=medium == "audio",
+                                         video_url=accept_mm.SAMPLE_VIDEO_URL if medium == "video" else None)
+            accept_mm.exercise(c, d, d["name"], args, check, httpx, openai, report, key=run.new_key(f"mm-{name}"))
+            run.report.info.setdefault("mm", {})[d["name"]] = report["deployments"][d["name"]]
+        finally:
+            mine = [i for i in run.cleanup.items() if i.get("dep_id") == d0["id"] and not i["done"]]
+            if mine:
+                run.stop_gpu_items(mine)
+            for item in mine:
+                run.cleanup.now(item)
 
 
 # ------------------------------------------------------------------ group: tts (1.3)
@@ -3360,6 +3749,8 @@ def ensure_deps(args) -> None:
     want = {}
     if planned(args, "gateway") or planned(args, "cloud") or planned(args, "batch"):
         want["openai"] = SDK_SPEC
+    if planned(args, "gateway"):
+        want["anthropic"] = ANTHROPIC_SPEC
     if args.install_playwright and (planned(args, "console") or planned(args, "teams") or planned(args, "batch")):
         want["playwright"] = PLAYWRIGHT_SPEC
     missing = [m for m in want if importlib.util.find_spec(m) is None]

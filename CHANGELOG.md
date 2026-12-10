@@ -6,6 +6,201 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.6.7] — 2026-12-09
+
+An agent-ready gateway. vLLM deployments of Qwen3, Qwen3-VL, gpt-oss, Gemma 4 and Llama 3.x call tools, and Qwen3 and
+Gemma 4 models whose chat template thinks return their thinking in `reasoning`. The gateway speaks Anthropic's Messages
+API (`/v1/messages`, to local replicas and Anthropic providers) and OpenAI's Responses API (`/v1/responses`, stateless,
+to local replicas and OpenAI and Azure OpenAI providers). Qwen3-Coder 30B-A3B joins the recommended list, a **Connect a
+tool** page and panel give the settings for common agents and coding tools, and `compose/` installs the server and an
+agent on one host. No migration runs. Agents need no update; a vLLM deployment gets the new flags at its next start.
+
+**Upgrade note (#378).** vLLM deployments of Qwen3, Qwen3-VL, gpt-oss, Gemma 4 and Llama 3.x models get a tool-call
+parser at their next start. Qwen3 and Gemma 4 models that think (their chat template has a thinking block) and that
+are added to the catalog in 1.6.7 also get a reasoning parser: their thinking comes in the answer's `reasoning` field
+(`message.reasoning`, `delta.reasoning`) instead of inside `content` between `<think>` tags, so a client that read the
+thinking from `content` must read `reasoning`; `content` keeps the answer. A model already in the catalog before the
+upgrade gets no reasoning parser (it answers as in 1.6.6) until it is removed and added again; Forgeyard reads the
+chat template when a model is added. Until a deployment restarts it answers as before. Agents need no update: the
+server renders the engine's flags.
+
+### Added
+
+- **Connect a tool** (#378, D5). A guide page, `docs/guide/connect-a-tool.md` (and zh-TW), with the settings for
+  Open WebUI, Continue, Cline and Roo Code, n8n, LangChain, LlamaIndex and the OpenAI Agents SDK, Codex CLI, Claude
+  Code (with Anthropic's statement that it does not support non-Claude models through a gateway) and Aider: the
+  endpoint each calls, its address, key, model and CA settings, the context to give the model, and a check. On
+  **API keys**, a **Connect a tool** panel fills the same settings with the server's address and a chat model, with a
+  download link to the server's CA and a warning when the model's known context is below the tool's minimum. The key
+  is a placeholder, except right after a key is created, when the panel shows that key until **Done**. The panel reads
+  `/api/keys` and `/api/routes`, as the console already did; no API changes.
+- **Tool calling and reasoning on vLLM** (#378, D1, D2). The `vllm` recipe adds `--enable-auto-tool-choice` and a
+  `--tool-call-parser` chosen from the model's family, read from the `model_type` of its `config.json` (for Llama also
+  its 128,256-token vocabulary): Qwen3 `hermes`, Qwen3-VL `hermes`, gpt-oss `openai`, Gemma 4 `gemma4`, Llama 3.x
+  `llama3_json`; and `--reasoning-parser` `qwen3` or `gemma4` for Qwen3 and Gemma 4 models whose chat template thinks
+  (it has `</think>` or `<|think|>`: read from `chat_template.jinja` or `tokenizer_config.json` when the model is
+  added, kept in the catalog as `thinks`). Qwen3-Coder and Qwen3-*-Instruct-2507 are `qwen3_moe`/`qwen3` models that
+  never think: with the parser vLLM put their whole answer in `reasoning` and `content` was null (found on Qwen3-Coder
+  30B-A3B FP8 before the release). Recipes gain `if_model: thinks`. A model added from Hugging Face
+  gets the flags of its family; one of another family (Gemma 3, for which vLLM has no parser) renders exactly the
+  arguments it had. A flag in a deployment's extra engine arguments or a model's engine arguments replaces the one
+  it names, and the setup health check no longer warns about these flags there. Recipes gain `if_family` in
+  `optional_args` and `tools_arg`. Before, vLLM answered 400 to every chat request with `tools`. The Playground, a
+  trial run and **Try it** read the thinking from vLLM's `reasoning` as well as llama.cpp's `reasoning_content`; the
+  gateway passes both unchanged.
+- **400 `tools_not_supported`** (#378). A chat request with `tools` (and `tool_choice` other than `"none"`) goes only
+  to deployments that can call tools, and to providers; when the route has none, the gateway answers 400
+  `tools_not_supported` naming the model and its deployment instead of vLLM's message about its flags, and the engine
+  never sees the request.
+- The recommended Gemma 3 models say in their note that they have no tool calling.
+- **Qwen3-Coder 30B-A3B in the recommended list** (#378, D6), for coding agents: `qwen3-coder-30b-a3b` (vLLM, bf16,
+  56.9 GiB download, 62.3 GiB with the defaults), `qwen3-coder-30b-a3b-fp8` (vLLM, Qwen's FP8 weights, 29.1 / 34.4 GiB)
+  and `qwen3-coder-30b-a3b-gguf` (llama.cpp, Unsloth's Q4_K_M, 17.3 / 18.8 GiB of RAM), all Apache-2.0; sizes and
+  licences from `scripts/check_recommended.py`. Its `model_type` is `qwen3_moe`, so the Qwen3 family alone would give
+  it `hermes`: the two vLLM entries carry `--tool-call-parser qwen3_coder` as engine arguments, which replaces it.
+  Default contexts are unchanged. Connect a tool (en and zh-TW) says which entry to pick, with the memory each needs
+  at the contexts the tools want.
+- `scripts/accept_all.py`'s gateway group checks, on the vLLM and the llama.cpp Qwen3 models: `tools` gives
+  `tool_calls` with JSON arguments, a streamed call comes as tool-call deltas, and the thinking comes apart from
+  the answer.
+- A how-to, "Use tool calling and reasoning", and the table of flags per family in the reference (en and zh-TW).
+- **Anthropic's Messages API to local replicas** (#378, D4, plan item 3). `POST /v1/messages` and
+  `POST /v1/messages/count_tokens` take Anthropic's request for a chat model and pass it to a local replica, which
+  answers it itself (vLLM 0.32 and llama.cpp 1.0.0 serve both paths); before, both answered 404 `unknown_endpoint`.
+  The key may come as `x-api-key` (what Anthropic's SDKs send), on these two paths only. A message goes through the
+  same steps as a chat request: the key's model list, limits and cloud setting, the line, waking, balancing, spilling
+  between local tiers (the estimate counts `system` and `max_tokens`), `tools_not_supported`, and the media rules for
+  `image` blocks (a `url` source is fetched by the gateway). Errors have Anthropic's shape with Forgeyard's `code` in
+  `error`, also an engine's error and a stream that breaks off (`event: error`). A stream's tokens come from
+  `message_start` and `message_delta`. `count_tokens` is logged with 0 tokens. Providers other than Anthropic are skipped:
+  a model only they serve answers 400 `endpoint_local_only` (Anthropic providers: the next entry). Not in batches, not in
+  the Playground; `/v1/messages/batches` is 404. A how-to "Use the Anthropic Messages API" and a reference section (en
+  and zh-TW). `scripts/accept_all.py`'s gateway group checks messages plain, streamed, with a tool, `count_tokens` and
+  `x-api-key` with the Anthropic Python SDK, which the acceptance scripts now install.
+- **Anthropic's Messages API to Anthropic providers** (#378, D4, plan item 4). `/v1/messages` and
+  `/v1/messages/count_tokens` now also reach a route's providers of kind Anthropic, at Anthropic's own
+  `/v1/messages` (not the OpenAI compatibility endpoint chat requests use), so prompt caching, thinking and PDF input
+  work there. The body goes as it came (only `model` replaced, the provider model's drop list left out); the headers
+  are the provider's key as `x-api-key`, the client's `anthropic-version` (`2023-06-01` when it sends none) and its
+  `anthropic-beta` added to the provider's own, never the client's key. The rules of a chat request to a provider
+  apply: the key's cloud setting, local tiers first for `fallback`, `X-Forgeyard-Local-Only`, no images to providers,
+  budgets, cooldowns, spilling between tiers. Usage and cost come from Anthropic's usage, plain or streamed
+  (`message_start` and `message_delta`): the prompt is input plus cache reads plus cache writes, each at its price,
+  counted as computed rather than estimated. `count_tokens` at Anthropic reserves no budget and costs 0. Other kinds of
+  provider stay skipped; `endpoint_local_only` now says these paths reach local deployments and Anthropic providers.
+  A budget's estimate counts a Messages request's `system` prompt.
+- **OpenAI's Responses API to local replicas, stateless** (#378, D3, plan item 5). `POST /v1/responses` takes
+  OpenAI's Responses request for a chat model and passes it to a local replica, which answers it itself (vLLM 0.32
+  serves the path; llama.cpp 1.0.0 turns it into a chat completion); before, it answered 404 `unknown_endpoint`.
+  Forgeyard stores nothing: `previous_response_id`, `conversation`, `background: true` and `item_reference` input
+  items answer 400 `response_state_not_supported` (send the whole conversation as `input`), `store` is accepted and
+  sent to the engine as `false`, and `GET`/`DELETE /v1/responses/{id}`, `/cancel` and `/input_items` answer 404
+  `response_not_stored`. Built-in tools (`web_search`, `file_search`, `code_interpreter`, `mcp`, …) answer 400
+  `tool_type_not_supported`; `function` tools go only to deployments that call tools (`tools_not_supported`). A
+  request goes through the same steps as a chat request: the key's model list and limits (`max_output_tokens`
+  counts), the line, waking, balancing, spilling between local tiers (the estimate counts `instructions` and
+  `max_output_tokens`), and the media rules for `input_image` (a URL is fetched by the gateway) and `input_file`
+  parts. Usage comes from the answer's `usage` or the stream's `response.completed`, with cached and reasoning tokens
+  from the details; a stream that breaks off ends with an `error` and a `response.failed` event. Providers are
+  skipped (a model only they serve answers 400 `endpoint_local_only`). Not in batches, not in the Playground. A
+  how-to "Use the Responses API" and a reference section (en and zh-TW). `scripts/accept_all.py`'s gateway group
+  checks the endpoint with the OpenAI Python SDK: plain, streamed, a function call, and the two refusals.
+- **OpenAI's Responses API to OpenAI and Azure OpenAI providers** (#378, D3, plan item 6). `POST /v1/responses` now
+  also reaches a route's providers of kind OpenAI and Azure OpenAI, at their own `{base URL}/responses` (Azure's v1
+  API, `https://<resource>.openai.azure.com/openai/v1/responses`, needs no `api-version`). Still stateless: the
+  provider always gets `store: false`, and the stateful fields and paths answer as for local targets. The body goes as
+  a chat request to that provider does (only `model` replaced; engine-only parameters and the provider model's drop
+  list left out, named in `X-Forgeyard-Dropped-Params`); the provider's key goes as `Authorization: Bearer` (OpenAI)
+  or `api-key` (Azure), never the client's key. The rules of a chat request to a provider apply: the key's cloud
+  setting, local tiers first for `fallback`, `X-Forgeyard-Local-Only` and local-only routes, no images or files to
+  providers, budgets, cooldowns, spilling between tiers. Usage and cost come from the Responses usage, plain or
+  streamed (`response.completed`): cached input at the cache-read price, reasoning tokens as output. Built-in tools
+  stay refused for providers too (OpenAI would run and bill them outside Forgeyard's budgets). Other kinds of provider
+  (Anthropic, Gemini, OpenRouter, other OpenAI-compatible servers) stay skipped; `endpoint_local_only` now says
+  `/v1/responses` reaches local deployments and OpenAI and Azure OpenAI providers. A budget's estimate counts a
+  Responses request's `instructions`.
+- **Batches: a batch waiting for the run window says so.** On the **Batches** list and a batch's page, a batch that is
+  `validating` or `in_progress` while the admin's run window is closed shows "Waiting for the run window: it opens at
+  20:00 (Asia/Taipei)", plus the time on the viewer's clock when that differs. Before, it sat at 0 lines done with no
+  reason given. `GET /api/batches` and `GET /api/batches/{id}` answer three new fields, `waiting_for_window`,
+  `window_opens_at` and `window_tz`, worked out on the server's clock; `/v1/batches` is unchanged. Non-admins see it
+  too (the batch settings stay admin-only).
+
+- **Single-host install** (#378, D7, plan item 8). `compose/compose.yaml` and `compose/install.sh` put the server and
+  an agent for the same machine on one Linux host with Docker: `sudo sh install.sh` writes `.env` (mode 0600) with a
+  random join token, this host's address and its GPUs (compose profiles `cpu`, `nvidia`, `amd`), runs
+  `docker compose up -d`, waits until the machine has joined and prints the console's address, the CA's fingerprint
+  and the setup token. TLS stays on: the agent trusts the server's own CA, copied from the server's volume (the
+  certificate only) by a container that runs once the server is healthy. The quick start (en and zh-TW) starts with
+  this path; the multi-machine path follows unchanged. CI runs the install with both images and Docker
+  (`scripts/single_host_smoke.sh`), and `scripts/time_single_host_install.sh` times it three times.
+- **`BOOTSTRAP_JOIN_TOKEN`** (#378). A server setting: a join token from the environment, which the single-host
+  install hands to the server and to its agent. It is an ordinary join token row (hash only, **created by**
+  `BOOTSTRAP_JOIN_TOKEN`), so it is single use, cancellable and audited like the others. It is taken only on a server
+  without machines, is valid for 15 minutes after each start until used, and is never logged. The server does not
+  start when it is malformed, when it is first set on a server that already has machines, or when it differs from the
+  value a machine already used or an admin cancelled; empty, it is off.
+
+**Upgrade note (single-host install).** Nothing changes for existing installs: without `BOOTSTRAP_JOIN_TOKEN` the server
+behaves as before, and the Machines page's join tokens work as they did. No migration; agents need no update.
+
+### Changed
+
+- **Batch settings: the run window is set by click.** **When batch lines start** is **Any time** or **Set hours**;
+  the hours are 24-hour hour and minute lists (15-minute steps; a stored minute off the steps stays), with quick picks
+  (Nights 20:00–08:00, Small hours 00:00–06:00, Outside office hours 18:00–09:00), time zone suggestions and a "use
+  this browser's" link, and a line that says the window in words ("…, overnight: 12 h a day"). The stored value is
+  still `"HH:MM"`.
+- **Teams: admins pick the person to add.** A team's **Members** section offers admins the accounts to add (search
+  by username or e-mail, click or arrow keys and Enter; people already in the team are left out). A team's managers
+  still type the username: they cannot list accounts, and this change does not widen what they see.
+- **The full regression checks media in chat.** `scripts/accept_all.py` has an `mm` group (after `batch`, on the
+  GPU machine) with `scripts/accept_mm.py`'s checks: Qwen3-VL-8B with an image and a video, then Gemma 4 12B with an
+  image and speech. Before, images, audio and video sent to a chat model were only checked by running
+  `accept_mm.py` alone. `accept_mm.py --audio` now sends a recording of speech (the one **Try it** uses) and checks
+  that the answer holds its words; it sent a 440 Hz tone and only checked that an answer came back.
+
+### Fixed
+
+- **A machine stays connected when a deployment is deleted while its agent reports.** The server read the machine's
+  replicas and their workloads in separate statements; a deployment deleted in between left a replica without its
+  workload, the report failed with `AttributeError`, and the server closed the agent's connection (4003
+  `bad_message`), so the machine showed as offline for about 2 s and reconnected. When the deletion landed after the
+  read, the write failed instead (`StaleDataError`, or a foreign key error on the replica's event). Replicas are now
+  read with their workloads in one statement, and a report that loses that race is applied once more on what is left.
+  A message the server refuses is now logged with its type and cause; before, only the agent's log said why. Found by
+  the 1.6.7 regression.
+- **`accept_all.py` removes every throwaway user after a long run.** A user whose idle sign-in ended during the run
+  (about two hours) made the cleanup fail with 401 `session_ended`, and the user stayed on the server. The cleanup now
+  signs it in again before it revokes its keys and deletes it.
+- **Adding a model from a source that stalls answers 422, not 500.** When Hugging Face (or a model URL) sent its
+  headers and then stalled for longer than the read timeout (30 s), the read's `TimeoutError` was not caught and
+  **Add model** got an Internal Server Error. A failure while the body arrives is now refused like one while
+  connecting (422 `cannot_inspect`, with the source's host and the reason). Present since 1.0; found by the 1.6.7
+  regression on a slow link.
+- **The single-host install on Docker 24.** The quick start asked for Docker 25, but the install also works on
+  Docker 24 (measured on 24.0.5: 36.7 s mean over 3 runs, images already pulled); Docker 24 only checks the starting
+  server every 30 s instead of every 2 s. The quick start says so, and `install.sh` prints one line about it on Docker
+  24 and older. `scripts/time_single_host_install.sh` skips the pull when the images are already on the host (an image
+  built there is on no registry, so the pull could only fail) and names the Docker version in its summary.
+
+- **Messages usage, read the way Anthropic defines it** (#378). The acceptance run of the Messages API reported a
+  streamed llama.cpp answer as "1+381 tokens" next to a plain one of 23 input tokens, which looked like an undercount.
+  It was not one: Anthropic's `input_tokens` leaves out the tokens read from the prompt cache, and llama.cpp reused 16
+  of the 17 prompt tokens of a request it had seen (vLLM likewise: 5 input and 16 cache reads). The gateway already
+  counted the whole prompt (input + cache reads + cache writes) in the request log, Usage and budgets, plain and
+  streamed. `scripts/accept_all.py`'s Messages checks now report the whole prompt with its parts and check that the
+  request log counted the same; tests replay the streams captured from llama.cpp 1.0.0 and vLLM 0.32. The how-to
+  explains `usage.input_tokens`, and its Python example passes the CA with `anthropic.DefaultHttpxClient` (Anthropic's
+  SDK 2.x refuses an `httpx.Client`).
+- **The run window's time zone is picked from a list.** The field was a text box with suggestions, which in Chrome
+  lists only the zones that match what the box holds, so with `Asia/Taipei` in it no other zone showed. It is a select
+  now: this browser's zone, UTC and the current one first, then every zone by region with its offset from UTC. A
+  browser that cannot list zones keeps the text box. The stored value is unchanged.
+- `scripts/accept_all.py`: the snippet that names what widens a page held `\s` in a plain Python string, so every run
+  printed a `SyntaxWarning`; it is a raw string now. Ruff's W605 (invalid escape sequence) is on, so CI refuses the next
+  one.
+
 ## [1.6.6] — 2026-12-03
 
 Batches on spare slots, in the community edition: OpenAI's Batch API (`/v1/files`, `/v1/batches`) runs a file of

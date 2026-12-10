@@ -1,7 +1,12 @@
 # Quick start
 
-From nothing to your first API call in about ten minutes, plus the time a model takes to
-download. You need:
+From nothing to your first API call, plus the time a model takes to download. Two ways to begin:
+
+- **One Linux host with Docker**: the server and an agent for that same machine, with two commands
+  ([On one host, with Docker](#on-one-host-with-docker)). Machines can still be added later.
+- **A server and separate machines**: start at [1. Install the server](#1-install-the-server).
+
+You need:
 
 - **A server**: any Linux, macOS or Windows (WSL) computer that the other machines can reach, with
   [uv](https://docs.astral.sh/uv/) (it gets Python 3.13 by itself when needed) and Node 22.12 or
@@ -13,9 +18,104 @@ download. You need:
 
 The examples use `192.168.1.20` for the server's address. Use yours.
 
+## On one host, with Docker
+
+On a Linux host with Docker 24 or newer and the Docker Compose plugin (`docker compose version`). Docker 24
+checks the starting server every 30 s instead of every 2 s, so it is ready about half a minute later (on Docker
+24.0.5, with the images already pulled: 36.7 s mean over 3 runs).
+For NVIDIA GPUs it also needs the NVIDIA Container Toolkit; for AMD GPUs, ROCm. Get the two files of
+the release into an empty folder and run the installer:
+
+```bash
+mkdir forgeyard && cd forgeyard
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.7/compose/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.7/compose/install.sh
+sudo sh install.sh
+```
+
+It prints (among other lines):
+
+```text
+==> Starting Forgeyard (agent-nvidia) at https://192.168.1.20:7860
+==> Waiting for the server
+==> Waiting for this machine to join
+
+Forgeyard is running, and this machine has joined it.
+
+  Console:         https://192.168.1.20:7860
+  CA fingerprint:  sha256:3f9a…
+  Create the owner: https://192.168.1.20:7860/setup with the setup token
+
+      3xQ…
+```
+
+What it did:
+
+1. It picked this host's address (`--address` sets another name or address), its GPUs (`--gpu
+   nvidia`, `amd` or `cpu`; by default NVIDIA when `nvidia-smi` sees a card, AMD when `/dev/kfd`
+   exists, else CPU only) and the model directory (`--model-dir`, default `/srv/forgeyard-models`).
+2. It wrote `.env` (mode 0600) with those values and a random **join token**. The server reads that
+   token as [`BOOTSTRAP_JOIN_TOKEN`](reference.md#machines), the agent as its join token: the agent
+   joins without anyone copying a token or a fingerprint.
+3. It ran `docker compose up -d`: the server first, with HTTPS from its own CA; once it is healthy, a
+   short-lived container copies the CA certificate (only the certificate) for the agent; then the
+   agent starts, trusts exactly that CA and joins over `https://127.0.0.1:7860`.
+4. It waited for the machine to connect and printed the console's address, the CA's fingerprint and
+   the one-time setup token.
+
+Continue with [2. Create the owner and trust the CA](#2-create-the-owner-and-trust-the-ca). Skip
+step 3: this host is already on **Machines**. Add other machines later the same way as in step 3.
+
+The token in `.env` admits **one** machine, **once**, and only while the server has no machine. It
+is valid for 15 minutes after each start of the server until the agent has used it. It is never
+written to a log, and the Machines page shows it only while it is unused, without its value.
+
+### Run it
+
+In the folder with `compose.yaml` and `.env`:
+
+```bash
+sudo docker compose ps
+sudo docker compose logs -f server
+sudo docker compose down
+sudo docker compose up -d
+```
+
+`down` and `up -d` keep everything: the server's data, the machine's credential and the models.
+Leave `FORGEYARD_JOIN_TOKEN` in `.env` as it is, or empty it (`FORGEYARD_JOIN_TOKEN=`): after the
+join it does nothing. A different value stops the server's start (the log says why). To upgrade, change the version in both `image:`
+lines of `compose.yaml` (or take the new release's file), then `sudo docker compose up -d`.
+[Run the server in Docker](how-to.md#run-the-server-in-docker) explains the server's volume and how
+to back it up; here the volume is `forgeyard_server-data`.
+
+### If a piece is lost
+
+The install keeps its state in three places: `.env`, the server's volume and the agent's volume.
+Each one alone missing or changed:
+
+| What happened | What you see | What to do |
+|---|---|---|
+| `install.sh` run again | It stops: `.env already exists` | Nothing: start it with `docker compose up -d` |
+| `FORGEYARD_JOIN_TOKEN` changed after the join | The server does not start: `BOOTSTRAP_JOIN_TOKEN is not the one this server took…` | Set the old value back, or empty it: `FORGEYARD_JOIN_TOKEN=` |
+| `.env` lost, the volumes kept | `install.sh` stops: `the server volume … exists, but .env does not` | Write `.env` again with the lines it names and an empty `FORGEYARD_JOIN_TOKEN=` |
+| The agent's volume lost | The agent stops: `The server refused to join (HTTP 403)` | Below |
+| The server's volume lost | The agent says `… is not the server this agent trusts` | Start over: `sudo docker compose down -v`, `rm .env`, `sudo sh install.sh` |
+
+A machine whose agent volume is lost joins again with a join token from the Machines page
+(**Add a machine** → **Create join command**, then copy only the `fyj_…` token):
+
+```bash
+sudo docker compose stop agent-nvidia
+sudo docker compose run --rm --no-deps -e FORGEYARD_JOIN_TOKEN=fyj_… agent-nvidia join
+sudo docker compose up -d
+```
+
+Use your agent's service: `agent-nvidia`, `agent-amd` or `agent-cpu` (the installer printed it).
+Then remove the old entry of the machine, now offline, on **Machines**.
+
 ## 1. Install the server
 
-On the server:
+For a server and separate machines (or a server without Docker). On the server:
 
 ```bash
 git clone https://github.com/xianhong1208/forgeyard.git
@@ -53,7 +153,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.6
+  docker.io/tonyhuang1101/forgeyard:1.6.7
 sudo docker logs forgeyard
 ```
 
@@ -81,6 +181,8 @@ Forgeyard now shows **Get started**: a checklist of the next steps that ticks it
 
 ## 3. Add a machine
 
+After the single-host install this host is already there: skip to step 4, or add another machine.
+
 1. Open **Machines** → **Add a machine** → **Create join command**.
 2. Keep **One-line install** selected and copy the command. It looks like this:
 
@@ -101,24 +203,24 @@ It prints:
 forgeyard-ca.der: OK
 
 ==> Checking this machine
-Linux x86_64, server https://192.168.1.20:7860, agent 1.6.6.
+Linux x86_64, server https://192.168.1.20:7860, agent 1.6.7.
 
 ==> Checking the server's certificate authority
 The CA matches sha256:3f9a….
 
-==> Downloading the agent 1.6.6
-forgeyard-1.6.6-py3-none-any.whl (335662 bytes, SHA-256 checked).
+==> Downloading the agent 1.6.7
+forgeyard-1.6.7-py3-none-any.whl (335662 bytes, SHA-256 checked).
 NVIDIA driver found: installing NVML support too.
 
 ==> Installing it in /opt/forgeyard/venv
 Installed with uv (uv 0.9.24).
-forgeyard 1.6.6, as /usr/local/bin/forgeyard (try: forgeyard agent config).
+forgeyard 1.6.7, as /usr/local/bin/forgeyard (try: forgeyard agent config).
 
 ==> Account for process workloads
 Created the system account 'forgeyard-run' (no password, no shell, no home).
 
 ==> Settings (/etc/forgeyard/agent.toml)
-# Forgeyard agent settings, written by `forgeyard agent init` (1.6.6).
+# Forgeyard agent settings, written by `forgeyard agent init` (1.6.7).
 …
 # GPUs: 2 x NVIDIA GeForce RTX 4090 (driver 580.95.05). Choose which ones Forgeyard may use on the Machines page.
 …

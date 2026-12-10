@@ -48,10 +48,32 @@ them where they fit, and every program calls them at `/v1` with an API key.
   engine), and a starting replica is checked every second, so it serves as soon as it is ready.
   With automatic replicas (1.5.0) a deployment adds a replica when the gateway sees it busy, where
   one fits, and drains one after quiet minutes.
+- **Tool calling and reasoning (1.6.7).** Chat requests with `tools` get `tool_calls` from the recommended chat
+  models on vLLM and llama.cpp: vLLM starts each model with the tool-call parser of its family (Qwen3, Qwen3-VL,
+  gpt-oss, Gemma 4, Llama 3.x), chosen from its `config.json`, and the thinking of Qwen3 and Gemma 4 comes in
+  `reasoning`, apart from the answer. A model that cannot call tools gets a clear 400 `tools_not_supported`
+  ([how](docs/guide/how-to.md#use-tool-calling-and-reasoning)).
+- **Anthropic's Messages API (1.6.7).** `POST /v1/messages` and `/v1/messages/count_tokens` reach the same chat
+  models on vLLM and llama.cpp, which answer them themselves, and Anthropic providers, reached at Anthropic's own
+  Messages API (prompt caching and thinking kept, cache tokens priced); the key may come as `x-api-key`, and errors
+  have Anthropic's shape ([how](docs/guide/how-to.md#use-the-anthropic-messages-api)).
+- **OpenAI's Responses API (1.6.7).** `POST /v1/responses` reaches the same chat models on vLLM and llama.cpp, which
+  answer it themselves, and OpenAI and Azure OpenAI providers, reached at their own Responses API (cached and
+  reasoning tokens priced). Forgeyard stores nothing, and tells providers not to (`store: false`): clients send the whole conversation each time, and
+  `previous_response_id` gets a clear 400 ([how](docs/guide/how-to.md#use-the-responses-api)).
+- **Connect a tool (1.6.7).** Settings for Open WebUI, Continue, Cline and Roo Code, n8n, LangChain, LlamaIndex and the
+  OpenAI Agents SDK, Codex CLI, Claude Code and Aider: a guide page, and a panel on **API keys** that fills them with
+  the server's address and a model, with the CA file and a warning when the model's context is too small for the tool
+  ([guide](docs/guide/connect-a-tool.md)). For coding agents the recommended list has Qwen3-Coder 30B-A3B, for vLLM
+  (bf16 or FP8, with Qwen's own tool-call parser) and llama.cpp (4-bit GGUF).
+- **Single-host install (1.6.7).** On one Linux host with Docker, `sudo sh install.sh` next to `compose/compose.yaml`
+  starts the server and an agent for that machine, joined with a one-time token from a generated `.env`, with HTTPS
+  from the server's own CA, and prints the setup link ([quick start](docs/guide/quick-start.md#on-one-host-with-docker)).
 - **Batches on spare slots (1.6.6).** OpenAI's Batch API (`/v1/files`, `/v1/batches`) works with the official SDKs:
   a batch's lines run on local deployments only, on the slots live requests leave free, and back off while live
   requests wait. An admin can let batches start only at night (a run window on its own time zone) and cap them per
-  deployment. The **Batches** page shows each batch's progress, rate and estimated end; only the person whose key made
+  deployment. The **Batches** page shows each batch's progress, rate and estimated end, and when a batch waits for the run
+  window, when the window opens; only the person whose key made
   a batch downloads its results ([how](docs/guide/how-to.md#send-a-batch)).
 - **Local first, cloud when needed.** A request spills to OpenAI, Anthropic, Gemini, Azure or
   OpenRouter only when local replicas are busy or down, only for keys allowed to, within monthly
@@ -169,6 +191,15 @@ requests on local deployments, on the slots live requests leave free, optionally
 sees its AMD card. One migration runs on start; agents on machines with AMD cards need an update
 ([release notes](CHANGELOG.md#166--2026-12-03)).
 
+1.6.7 gets the gateway ready for agents and coding tools. vLLM deployments of Qwen3, Gemma 4, gpt-oss and Llama 3.x
+call tools, and a thinking Qwen3 or Gemma 4 model added to the catalog after the upgrade returns its thinking apart
+from its answer. The gateway speaks Anthropic's Messages API (`/v1/messages`, to local replicas and Anthropic
+providers) and OpenAI's Responses API (`/v1/responses`, to local replicas and OpenAI and Azure OpenAI providers). The
+recommended list adds Qwen3-Coder 30B-A3B, **API keys** shows the settings for common tools
+([guide](docs/guide/connect-a-tool.md)), and one script installs the server and an agent on one host ([quick
+start](docs/guide/quick-start.md#on-one-host-with-docker)). No migration runs, and agents need no update; vLLM
+deployments get the new flags at their next start ([release notes](CHANGELOG.md#167--2026-12-09)).
+
 ## What's new in 1.5
 
 1.5.0 uses GPUs only while they are needed. A deployment can **sleep when idle** and give its memory back; the
@@ -245,6 +276,20 @@ in the [CHANGELOG](CHANGELOG.md).
 
 ## 🚀 Installation
 
+### One host, with Docker
+
+The server and an agent for the same Linux host, joined automatically (CPU, NVIDIA or AMD):
+
+```bash
+mkdir forgeyard && cd forgeyard
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.7/compose/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.7/compose/install.sh
+sudo sh install.sh
+```
+
+It prints the console's address and the setup token: [On one host, with Docker](docs/guide/quick-start.md#on-one-host-with-docker).
+For a server and separate machines, read on.
+
 ### The server
 
 It needs no GPU. With Docker (linux/amd64 and linux/arm64, nothing to build):
@@ -254,7 +299,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.6
+  docker.io/tonyhuang1101/forgeyard:1.6.7
 sudo docker logs forgeyard
 ```
 
@@ -300,7 +345,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.6
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.7
 ```
 
 The join token works once, within 15 minutes. AMD, CPU-only and Windows machines:
@@ -363,7 +408,7 @@ Forgeyard itself at `/guide`:
 
 | Page | What it covers |
 |---|---|
-| [Quick start](docs/guide/quick-start.md) | from nothing to your first `/v1` call in about ten minutes |
+| [Quick start](docs/guide/quick-start.md) | from nothing to your first `/v1` call: one host with Docker, or a server and separate machines |
 | [Concepts](docs/guide/concepts.md) | machines and agents, GPU access, models, engines and estimates, deployments and the gateway, keys, roles |
 | [How-to](docs/guide/how-to.md) | AMD and CPU-only machines, the server and the agent in Docker, shared GPUs, your own certificate, upgrades, backups |
 | [Cloud providers](docs/guide/cloud-providers.md) | OpenAI, Anthropic, Gemini, Azure, OpenRouter or your own server behind `/v1`; when a request spills; which keys may use the cloud |

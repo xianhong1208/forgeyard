@@ -130,7 +130,7 @@ Forgeyard 以 OpenAI 的格式，把請求送到各供應商的 OpenAI 相容端
 
 ### OpenAI
 
-在 Chat Completions 和 embeddings 上沒有損失。較新的功能會先（或只會）出現在 Responses API，而 Forgeyard 不提供這個 API。
+在 Chat Completions 和 embeddings 上沒有損失。較新的功能會先（或只會）出現在 Responses API。從 1.6.7 起，有 OpenAI 供應商的模型，`/v1/responses` 的請求會送到 OpenAI 自己的 `/v1/responses`，而且無狀態：`store` 一律送 `false`，`previous_response_id` 會被拒絕，內建工具（`web_search`、`file_search`、`code_interpreter` 等）也會被拒絕，因為 OpenAI 會在 Forgeyard 的預算之外執行並計費。用量會顯示快取的輸入和推理 token。見 [OpenAI 的 Responses API](reference.md#openais-responses-api)。
 
 ### Anthropic
 
@@ -144,7 +144,9 @@ Anthropic 表示它的 OpenAI 相容層並非大多數用途的長期或正式�
 - `json_schema` 加 `strict: true` 以外的 `response_format`（Forgeyard 會拿掉單純的 `{"type": "text"}`，反正它就是預設值）；
 - **embeddings**：Anthropic 沒有提供。
 
-在最新的 Claude 模型上，`temperature` 小於 1 又同時設定 `top_p`，或強制指定 `tool_choice`，也可能被拒絕。system 和 developer 訊息會被合併成一則。之後可能會加入保留快取和 thinking 的原生 `/v1/messages` 直通。
+在最新的 Claude 模型上，`temperature` 小於 1 又同時設定 `top_p`，或強制指定 `tool_choice`，也可能被拒絕。system 和 developer 訊息會被合併成一則。
+
+從 1.6.7 起，用 `/v1/messages`（Anthropic 自己的 Messages API）就沒有這些限制：有 Anthropic 供應商的模型，在這個路徑的請求會照原樣送到 Anthropic 的 `/v1/messages`，所以快取、thinking 和 PDF 輸入都能用，用量也會顯示快取讀取和寫入，並以模型的快取價格計費。同一條路由兩者都能用：`/v1/chat/completions` 走相容端點，`/v1/messages` 走 Messages API。見 [Anthropic 的 Messages API](reference.md#anthropics-messages-api)。
 
 ### Google Gemini
 
@@ -157,6 +159,7 @@ Anthropic 表示它的 OpenAI 相容層並非大多數用途的長期或正式�
 
 - 模型名稱是你的**部署名稱**，不是模型本身的名稱。
 - Microsoft 建議使用 Responses API。v1 API 的第一個版本只包含 Azure 部分的功能，而它的內容過濾錯誤是 Azure 自己的格式。
+- 從 1.6.7 起，`/v1/responses` 會送到 Azure 的 `<base URL>/responses`（v1 API 不需要 `api-version`），供應商金鑰放在 `api-key`，規則和上面的 OpenAI 一樣。
 
 ### OpenRouter 和其他伺服器
 

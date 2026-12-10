@@ -78,6 +78,12 @@ class SSEFilter:
         obj.pop("usage")
         return b"data: " + json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n\n"
 
+    def broken(self, source: str, error: str) -> bytes:
+        """The event that ends a stream that broke off (OpenAI's error shape)."""
+        err = {"error": {"message": f"{source} broke off ({error}).",
+                         "type": "upstream_error", "param": None, "code": "upstream_stream_broken"}}
+        return b"data: " + json.dumps(err).encode() + b"\n\n"
+
 
 class StreamResponse(Response):
     """Server-sent events from the replica (or provider) to the client, as they come. Stops the upstream request
@@ -118,9 +124,7 @@ class StreamResponse(Response):
                 status = 502
                 log.warning("A streamed answer broke off: %s", type(e).__name__)
                 source = "The replica's stream" if self.who == "replica" else f"The stream from {self.who}"
-                err = {"error": {"message": f"{source} broke off ({type(e).__name__}).",
-                                 "type": "upstream_error", "param": None, "code": "upstream_stream_broken"}}
-                tail = b"data: " + json.dumps(err).encode() + b"\n\n"
+                tail = self.sse.broken(source, type(e).__name__)
             await send({"type": "http.response.body", "body": tail, "more_body": False})
 
         pumping = asyncio.ensure_future(pump())

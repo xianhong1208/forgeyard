@@ -8,7 +8,7 @@ import secrets
 from datetime import datetime, timedelta
 from typing import Optional
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session as DbSession
 
 from forgeyard import audit
@@ -31,6 +31,79 @@ def issue_join_token(db: DbSession, created_by: str) -> tuple[str, JoinToken]:
     db.add(row)
     db.flush()
     return token, row
+
+
+BOOTSTRAP_BY = "BOOTSTRAP_JOIN_TOKEN"   # created_by of its row; account names are lower case, so it is never one
+_BOOTSTRAP_RE = re.compile(r"^fyj_[A-Za-z0-9_-]{32,180}$")
+
+
+class BootstrapTokenError(RuntimeError):
+    """BOOTSTRAP_JOIN_TOKEN cannot be accepted: the server does not start (the message never holds the token)."""
+
+
+def arm_bootstrap_token(db: DbSession, token: str, now: Optional[datetime] = None) -> None:
+    """1.6.7 (#378): BOOTSTRAP_JOIN_TOKEN, the single-host install's join token, which the server and its agent read
+    from the same .env. It is an ordinary join token row (only its hash is stored, created_by BOOTSTRAP_BY), so
+    joining, single use, cancelling and the audit trail are the ones every join token has. The rules, at each start:
+
+    - unset: nothing happens (an earlier unused row just expires);
+    - first seen, on a server without machines: stored, valid for JOIN_TOKEN_TTL from this start;
+    - first seen, on a server that already has machines: refused (it is for a new install only);
+    - the same token, unused: valid for JOIN_TOKEN_TTL from this start again (the stack was restarted before its
+      agent got in);
+    - the same token, used or cancelled: not accepted again; a machine that lost its state must get a join token
+      on the Machines page;
+    - another token while the stored one is unused: the new one replaces it;
+    - another token after the stored one was used or cancelled: refused, naming the machine that used it.
+
+    Commits. Raises BootstrapTokenError; nothing here ever logs the token."""
+    if not token:
+        return
+    if not _BOOTSTRAP_RE.match(token):
+        raise BootstrapTokenError(
+            "BOOTSTRAP_JOIN_TOKEN must be fyj_ followed by at least 32 letters, digits, '-' or '_' (compose/install.sh "
+            "writes one). Remove it to start without it.")
+    now = now or utcnow()
+    wanted = token_hash(token)
+    rows = db.scalars(select(JoinToken).where(JoinToken.created_by == BOOTSTRAP_BY)).all()
+    same = next((r for r in rows if r.id == wanted), None)
+    if same is not None:
+        if same.used_at is None:
+            same.expires_at = now + JOIN_TOKEN_TTL
+            db.commit()
+            log.info("BOOTSTRAP_JOIN_TOKEN admits one machine until %s UTC.", same.expires_at.strftime("%H:%M"))
+        else:
+            log.info("BOOTSTRAP_JOIN_TOKEN was %s on %s and is not accepted again. Add machines on the Machines page.",
+                     _bootstrap_outcome(db, same), as_utc(same.used_at).date())
+        return
+    spent = [r for r in rows if r.used_at is not None]
+    if spent:
+        raise BootstrapTokenError(
+            f"BOOTSTRAP_JOIN_TOKEN is not the one this server took on its first start, which was "
+            f"{_bootstrap_outcome(db, spent[0])} on {as_utc(spent[0].used_at).date()}. It admits only the first machine "
+            "of a new install. Set it back or remove it (a machine that joined keeps its credential), and add other "
+            "machines on the Machines page.")
+    if rows:
+        for r in rows:
+            db.delete(r)
+        log.warning("BOOTSTRAP_JOIN_TOKEN changed before any machine used it: the new value replaces the old one.")
+    else:
+        machines = db.scalar(select(func.count()).select_from(Node)) or 0
+        if machines:
+            raise BootstrapTokenError(
+                f"BOOTSTRAP_JOIN_TOKEN is only for a new install, and this server already has {machines} machine(s). "
+                "Remove it and add machines on the Machines page.")
+    row = JoinToken(id=wanted, created_by=BOOTSTRAP_BY, expires_at=now + JOIN_TOKEN_TTL)
+    db.add(row)
+    db.commit()
+    log.info("BOOTSTRAP_JOIN_TOKEN admits one machine until %s UTC.", row.expires_at.strftime("%H:%M"))
+
+
+def _bootstrap_outcome(db: DbSession, row: JoinToken) -> str:
+    if row.node_id is None:
+        return "cancelled"
+    node = db.get(Node, row.node_id)
+    return f"used by the machine {node.name!r}" if node is not None else "used by a machine that was removed since"
 
 
 def live_join_tokens(db: DbSession) -> list[JoinToken]:

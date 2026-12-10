@@ -9,7 +9,7 @@ from dataclasses import replace
 from typing import Optional
 
 from forgeyard.config import get_settings
-from forgeyard.gateway import classify, embeddings, imageedit, imagegen, media as gmedia, speech
+from forgeyard.gateway import classify, embeddings, imageedit, imagegen, media as gmedia, messages, responses, speech
 from forgeyard.gateway.body import Parsed
 from forgeyard.gateway.errors import GatewayError
 from forgeyard.gateway.route import LocalGroup, Route, Tier
@@ -42,7 +42,14 @@ KIND_WORDS = {"image": "images", "audio": "audio clips", "video": "videos"}
 
 
 def scan_media(parsed: "Parsed", endpoint: str) -> Optional[gmedia.Media]:
-    """Rebuild the request's media parts (400 for anything not accepted); None for text only."""
+    """Rebuild the request's media parts (400 for anything not accepted); None for text only. 1.6.7 (#378): a Messages
+    request's image blocks (forgeyard/gateway/messages.py)."""
+    if endpoint in messages.ENDPOINTS and parsed.obj is not None:
+        parsed.media = messages.scan(parsed.obj)
+        return parsed.media
+    if endpoint == responses.ENDPOINT and parsed.obj is not None:
+        parsed.media = responses.scan(parsed.obj)   # input_image and input_file parts (forgeyard/gateway/responses.py)
+        return parsed.media
     if endpoint not in MEDIA_ENDPOINTS or parsed.obj is None:
         return None
     parsed.media = gmedia.scan(parsed.obj)
@@ -114,6 +121,40 @@ def fit_route(route: Route, parsed: "Parsed", size: int) -> Route:
                                                  f"{most // 1024**2} MiB.")
 
 
+# ------------------------------------------------------------------ tools (1.6.7, #378)
+def wants_tools(parsed: "Parsed", endpoint: str) -> bool:
+    """A chat request that may call tools: `tools` given, and `tool_choice` not "none" (vLLM takes that one anyway).
+    A Messages request (1.6.7) the same, its "none" being `{"type": "none"}`; count_tokens too, as vLLM renders the
+    prompt with the same check. A Responses request (1.6.7) as a chat request."""
+    obj = parsed.obj
+    if not isinstance(obj, dict) or not obj.get("tools"):
+        return False
+    choice = obj.get("tool_choice")
+    if endpoint in messages.ENDPOINTS:
+        return not (isinstance(choice, dict) and choice.get("type") == "none")
+    return endpoint in ("chat/completions", responses.ENDPOINT) and choice != "none"
+
+
+def fit_tools(route: Route, parsed: "Parsed", endpoint: str) -> Route:
+    """A chat request with `tools`: the route without the deployments that refuse it (a vLLM model with no tool-call
+    parser, `LocalGroup.tools`), so it goes to a target that can; 400 tools_not_supported, naming the model, when none
+    can (instead of the engine's message about its flags). Providers keep it."""
+    if not route.tiers or not wants_tools(parsed, endpoint):
+        return route
+    tiers = []
+    for tier in route.tiers:
+        locals_ = [g for g in tier.locals if g.tools]
+        if locals_ or tier.clouds:
+            tiers.append(Tier(tier.index, locals_, list(tier.clouds)))
+    if tiers:
+        return replace(route, tiers=tiers)
+    names = ", ".join(sorted({g.name for tier in route.tiers for g in tier.locals}))
+    raise GatewayError(400, "tools_not_supported", f"{route.served_name!r} cannot call tools: its deployment ({names}) "
+                                                   "runs a model for which Forgeyard starts the engine without a "
+                                                   "tool-call parser. Send the request without `tools`, or use a model "
+                                                   "that calls tools.", param="tools")
+
+
 def fit_speech(route: Route, parsed: "Parsed") -> Route:
     """Text to speech (1.3): check the body (voice cloning refused) and keep the deployments that can
     take it (input length, format, streaming, script). Raises the most telling error when none can."""
@@ -181,11 +222,16 @@ def fit_edits(route: Route, parsed: "Parsed") -> Route:
     raise imageedit.refusal(route.served_name, code, ask, inputs, [g.draws for g in groups if g.draws is not None])
 
 
-def prompt_estimate(parsed: "Parsed") -> int:
-    """Tokens the request needs, estimated on the high side: the prompt's size plus max_tokens."""
+def prompt_estimate(parsed: "Parsed", endpoint: str = "") -> int:
+    """Tokens the request needs, estimated on the high side: the prompt's size plus max_tokens. A Messages request's
+    `system` prompt (1.6.7) counts too, and a Responses request's `instructions`."""
     obj = parsed.obj or {}
     text = obj.get("messages") if "messages" in obj else obj.get("prompt", obj.get("input", ""))
     size = len(json.dumps(text, ensure_ascii=False).encode("utf-8")) if text is not None else 0
+    if endpoint in messages.ENDPOINTS:
+        size += messages.system_size(obj)
+    elif endpoint == responses.ENDPOINT:
+        size += responses.instructions_size(obj)
     m = parsed.media
     if m is not None:  # an image is so many tokens, not the size of its base64 text
         return max(0, size - m.data_bytes) // BYTES_PER_TOKEN + m.items * gmedia.TOKENS_PER_ITEM + (parsed.max_tokens or 0)

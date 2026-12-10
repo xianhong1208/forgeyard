@@ -80,6 +80,7 @@
 | `AGENT_OFFLINE_MOVE_SECONDS` | `600` | 離線這麼久的機器（從最後一次心跳起算，伺服器啟動得更晚時從伺服器啟動起算），它上面沒有固定機器的部署，副本會重新放到放得下的機器上；固定在它上面的部署會等它。`0`：副本永遠等原本的機器（[詳細說明](how-to.md#when-a-machine-stays-offline)） |
 | `IMAGE_UPLOAD_MAX_GB` | `64` | 管理員從機器頁面（**推論引擎的映像檔** → **上傳映像檔**）上傳到機器的映像檔最大大小，單位 GiB。檔案經由伺服器串流給 agent，不會被儲存 |
 | `AGENT_IMAGE` | — | **加入機器** → **Docker** 指令裡的 agent 映像檔。留空：使用已發布的 `docker.io/tonyhuang1101/forgeyard-agent`，tag 是這台伺服器的版本；還沒有發布時則用本機建置的映像檔。可以設成鏡像站或私有 registry（`registry.example.org/forgeyard/forgeyard-agent`；tag 仍是伺服器的版本），或加上 `:TAG` 或 `@sha256:DIGEST` 指定特定版本。只接受單純的映像檔名稱 |
+| `BOOTSTRAP_JOIN_TOKEN` | — | 單機安裝用的加入權杖（[快速入門](quick-start.md#on-one-host-with-docker)）：`compose/install.sh` 把它寫進 `.env`，伺服器和它的 agent 讀同一個值。格式是 `fyj_` 加上至少 32 個英文字母、數字、`-` 或 `_`。它只讓一台機器加入一次，而且只在伺服器還沒有任何機器時有效；用掉之前，伺服器每次啟動後 15 分鐘內有效。處理和列出的方式和一般加入權杖相同（只存雜湊值，**建立者**是 `BOOTSTRAP_JOIN_TOKEN`）。格式不對、第一次設定時伺服器已經有機器，或和某台機器已經用掉（或管理員已取消）的值不同時，伺服器不會啟動；留空就是關閉 |
 
 ### 模型
 
@@ -233,7 +234,7 @@ local_dirs = ["/data/models"]
 
 ## 閘道（/v1）
 
-程式以 API 金鑰呼叫 `https://<server>:7860/v1` 上的模型：`Authorization: Bearer fyk_…`。閘道不接受 cookie，也不送 CORS 標頭，所以網頁無法借用已登入的瀏覽器來呼叫它。
+程式以 API 金鑰呼叫 `https://<server>:7860/v1` 上的模型：`Authorization: Bearer fyk_…`（Anthropic 的 `/v1/messages` 路徑也接受 `x-api-key: fyk_…`，1.6.7）。閘道不接受 cookie，也不送 CORS 標頭，所以網頁無法借用已登入的瀏覽器來呼叫它。
 
 ### 端點
 
@@ -246,6 +247,10 @@ local_dirs = ["/data/models"]
 | `POST /v1/embeddings` | 嵌入模型；1.5.4 起也接受圖片，以帶型別的項目送給 CLIP 類模型和 DINOv2。見[嵌入](#embeddings) | 是（只有文字） |
 | `POST /v1/rerank` | 重排序模型（vLLM 的 rerank API） | 否 |
 | `POST /v1/score` | 重排序模型（vLLM 的 score API） | 否 |
+| `POST /v1/messages` | 1.6.7：給同一批聊天模型的 Anthropic Messages API，轉給本機副本或 Anthropic 供應商。見 [Anthropic 的 Messages API](#anthropics-messages-api) | 只有 Anthropic |
+| `POST /v1/messages/count_tokens` | 1.6.7：Messages 請求的輸入 token 數，由副本或 Anthropic 計算 | 只有 Anthropic |
+| `POST /v1/responses` | 1.6.7：給同一批聊天模型的 OpenAI Responses API，轉給本機副本或 OpenAI、Azure OpenAI 供應商；無狀態（什麼都不儲存）。見 [OpenAI 的 Responses API](#openais-responses-api) | 不提供 |
+| `GET`、`DELETE /v1/responses/{id}`、`POST …/{id}/cancel`、`GET …/{id}/input_items` | 1.6.7：一律回 404 `response_not_stored`：Forgeyard 不儲存回應 | — |
 | `POST /v1/audio/transcriptions` | 語音轉文字（faster-whisper），以 `multipart/form-data` 送出，含 `model` 欄位 | 否 |
 | `POST /v1/audio/translations` | 語音轉成英文文字，格式同上 | 否 |
 | `POST /v1/audio/speech` | 文字轉語音（1.3）：OpenAI 的請求格式，音訊一邊產生一邊傳回。見[文字轉語音](#text-to-speech) | 否 |
@@ -713,7 +718,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 
 | 呼叫 | 作用 |
 |---|---|
-| `GET /api/batches` | 由新到舊列出批次：每一筆是 OpenAI 的批次物件，再加上 `key`（`id`、`name`、`prefix`）、`user`、`team`、`progress`（`lines_per_minute`、`estimated_end_at`；只有正在這台伺服器上執行時才有，否則為 `null`）和 `mine`。`limit`（預設 50，最多 200）和 `before`（最後一列的 `row_id`；回應裡的 `next_before` 就是下一頁要帶的值） |
+| `GET /api/batches` | 由新到舊列出批次：每一筆是 OpenAI 的批次物件，再加上 `key`（`id`、`name`、`prefix`）、`user`、`team`、`progress`（`lines_per_minute`、`estimated_end_at`；只有正在這台伺服器上執行時才有，否則為 `null`）和 `mine`，以及 `waiting_for_window`（批次是 `validating` 或 `in_progress`、而執行時段還沒開始時為 true）、`window_opens_at`（時段下一次開始的時間，Unix 秒數）和 `window_tz`（時段的時區；不在等待時兩者都是 `null`）。`limit`（預設 50，最多 200）和 `before`（最後一列的 `row_id`；回應裡的 `next_before` 就是下一頁要帶的值） |
 | `GET /api/batches/{id}` | 你可以查看的某一個批次（自己的、你管理的團隊的、管理員看所有人的），附上 `output_file` 和 `error_file`（`id`、`bytes`、`lines`、`expires_at`、`kept`）；否則回 404 `batch_not_found`，不論是不存在還是別人的 |
 | `POST /api/batches/{id}/cancel` | 同樣範圍的批次：不再開始新的一行，正在執行的會做完，接著變成 `cancelled`；已經結束的回 409 `batch_not_cancellable`。會記在稽核紀錄（`batch.cancelled`） |
 | `GET /api/batches/{id}/output`、`GET /api/batches/{id}/errors` | 結果檔案（JSONL）。**只有建立批次的個人金鑰的擁有者可以下載**：檔案裡有提示詞和回答，所以看得到這個批次的管理員或團隊管理者會得到 403 `not_batch_owner`。團隊金鑰的結果請用那把金鑰讀取（`GET /v1/files/{id}/content`）。404 `batch_file_not_found`：還沒產生，或已經不再保留 |
@@ -724,11 +729,44 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 
 **重新啟動。** 批次的狀態和它的輸出、錯誤檔案都在磁碟上，每個請求做完就寫入一行。重新啟動後，原本執行中的批次會繼續：寫到一半被中斷的那一行會捨棄，伺服器停止時正在執行的請求會重新執行。**每個請求至少執行一次**：停止時正在執行的請求可能執行了兩次，但它在輸出檔案只會有一行。
 
+### Anthropic 的 Messages API
+
+`POST /v1/messages` 和 `POST /v1/messages/count_tokens`（1.6.7）接受送給聊天模型（在 `/v1/chat/completions` 提供的路由）的 Anthropic Messages 請求，轉給本機副本由引擎自己回答（vLLM 0.32 和 llama.cpp 1.0.0 都提供這兩個路徑），或轉給 Anthropic 供應商自己的 Messages API。請求內容照你送出的樣子轉過去，只換掉 `model`；回應或串流也照引擎或 Anthropic 送回的樣子傳回來。做法 [使用 Anthropic Messages API](how-to.md#use-the-anthropic-messages-api) 有 Anthropic Python SDK 的範例。
+
+- **金鑰：** `x-api-key: fyk_…`（Anthropic 的 SDK 送的就是這個）或 `Authorization: Bearer fyk_…`。只有這兩個路徑接受 `x-api-key`。你的金鑰絕不會送出 Forgeyard。本機副本不會收到你的任何標頭。
+- **和聊天請求一樣：** 金鑰的模型清單和雲端政策、每分鐘的請求數和 token 數（計入 `max_tokens`）、部署忙碌時排隊、喚醒休眠的部署、在副本間分配、在本機層級間溢出，以及 **提示詞太長時溢出**（估算計入 `messages`、`system` 和 `max_tokens`）。
+- **供應商只有 Anthropic：** 類型為 **Anthropic** 的供應商會在它自己的 `/v1/messages` 收到請求（不是聊天請求用的 OpenAI 相容端點），所以提示快取、thinking 和 `document` 區塊都照 Anthropic 文件的說明運作。送出時帶的是供應商的金鑰（放在 `x-api-key`）、你的 `anthropic-version`（沒送就用 `2023-06-01`）和你的 `anthropic-beta`（加在供應商額外標頭設定的 `anthropic-beta` 之後，如果有設定的話）；你的其他東西都不送。請求內容照你送出的樣子：只換掉 `model`，並拿掉這個供應商模型自己的排除參數（列在 `X-Forgeyard-Dropped-Params`）；引擎參數不會移除，因為 `top_k` 本來就是 Anthropic 的參數。規則和送到供應商的聊天請求一樣：金鑰的雲端政策（**關閉**：絕不送；**備援**：只在本機層級之後；**允許**：只有供應商提供的模型也可以）、`X-Forgeyard-Local-Only`、**只用本機** 的路由、層級順序與層級間溢出、預算、冷卻，以及圖片不送供應商（帶 `image` 區塊的請求只送本機部署；只有供應商提供的模型回 400 `media_local_only`）。其他類型的供應商（OpenAI、Azure、Gemini、OpenRouter、OpenAI 相容伺服器，包括你網路內的）一律略過：只有它們提供的模型回 400 `endpoint_local_only`，備援金鑰的請求也不會溢出到它們。
+- **工具：** 帶 `tools`（且 `tool_choice` 不是 `{"type": "none"}`）的請求只送給能呼叫工具的部署，和 `/v1/chat/completions` 一樣；沒有的話回 400 `tools_not_supported`。`count_tokens` 也一樣，因為 vLLM 在那裡同樣會檢查工具。
+- **圖片：** `image` 區塊（也包括 `tool_result` 裡的）依照[媒體規則](#images-audio-and-video-in-chat)處理：只有能接受這麼多張圖片的部署會收到請求（否則回 400 `media_not_supported`、`too_many_media_items`）。`base64` 來源照原樣送出（`media_type` 必須是圖片類型）；`url` 來源由閘道下載，絕不由引擎下載，再以 `data:` URI 放回同一個來源。其他來源回 400 `invalid_content_part`。其餘內容由引擎決定：vLLM 0.32 不接受 `document` 區塊。
+- **用量：** 一般回應看它的 `usage`；串流的輸入 token 來自 `message_start`，輸出 token 來自 `message_delta`。`cache_read_input_tokens` 算成快取的提示 token。來自 Anthropic 的回應，提示 token 是 `input_tokens` 加 `cache_read_input_tokens` 加 `cache_creation_input_tokens`，費用用模型的輸入、快取讀取、快取寫入和輸出價格計算（是算出來的，不是估計：Messages API 會回報快取，相容端點不會）。`count_tokens` 會記錄並計為一個請求，token 數為 0；在 Anthropic 那邊它是免費的，所以不預留預算，費用為 0。[請求紀錄](#the-request-log)的端點欄位是 `messages` 或 `messages/count_tokens`。
+- **錯誤** 採用 Anthropic 的格式，Forgeyard 的 `code`（有的話還有 `param`）放在 `error` 裡：
+
+  ```json
+  {"type": "error", "error": {"type": "not_found_error", "message": "The model 'x' does not exist. GET /v1/models lists yours.", "code": "model_not_found", "param": "model"}}
+  ```
+
+  `error.type` 依狀態碼而定：400 `invalid_request_error`、401 `authentication_error`、402 `billing_error`、403 `permission_error`、404 `not_found_error`、413 `request_too_large`、429 `rate_limit_error`、504 `timeout_error`，其他 500 以上為 `api_error`。`code` 是[錯誤代碼](#errors)之一。引擎以 OpenAI 格式回的錯誤（llama.cpp）會用同樣方式改寫；vLLM 的錯誤本來就是這個格式。中途斷掉的串流最後會是一個 `event: error`，`code` 為 `upstream_stream_broken`。
+- **不提供：** Message Batches（`/v1/messages/batches`）以及 `/v1/messages/` 底下的其他路徑（404 `unknown_endpoint`）；在[批次](#batches)裡使用這兩個端點（400 `invalid_endpoint`、`invalid_url`）；試用區。
+
+### OpenAI 的 Responses API
+
+`POST /v1/responses`（1.6.7）接受送給聊天模型（在 `/v1/chat/completions` 提供的路由）的 OpenAI Responses 請求，轉給本機副本由引擎自己回答（vLLM 0.32 直接提供這個路徑，llama.cpp 1.0.0 則在引擎裡把它轉成聊天請求），或轉給 OpenAI、Azure OpenAI 供應商自己的 Responses API。請求內容照你送出的樣子轉過去，只換掉 `model`，並把 `store` 設成 `false`；回應或串流也照引擎或供應商送回的樣子傳回來。錯誤採用 OpenAI 的格式，和 `/v1/chat/completions` 一樣。做法 [使用 Responses API](how-to.md#use-the-responses-api) 有 OpenAI Python SDK 的範例。
+
+- **無狀態：** Forgeyard 不保留任何回應或對話，所以用戶端每次都要在 `input` 送出完整對話：先前的訊息、模型的輸出項目、函式呼叫和它們的結果（OpenAI 稱為重送輸入，Codex 透過 HTTP 就是這樣做）。以下會回 400 `response_state_not_supported` 並指出欄位：`previous_response_id`、`conversation`、`background: true`（之後再取回的回應），以及 `input` 裡的 `item_reference`。`store` 可以送，但會被忽略：引擎或供應商一律收到 `store: false`，所以它們也不會保留（OpenAI 和 Azure 預設會把儲存的回應保留 30 天）。取回、刪除或取消回應，以及列出它的輸入項目（`GET`/`DELETE /v1/responses/{id}`、`POST /v1/responses/{id}/cancel`、`GET /v1/responses/{id}/input_items`）回 404 `response_not_stored`；`/v1/responses/` 底下的其他路徑（例如 `input_tokens`）回 404 `unknown_endpoint`。回應的 `id` 是引擎給的，Forgeyard 無法用它再找到什麼。
+- **和聊天請求一樣：** 金鑰的模型清單、每分鐘的請求數和 token 數（`max_output_tokens` 和 `max_tokens` 一樣計入）、部署忙碌時排隊、喚醒休眠的部署、在副本間分配、在本機層級間溢出，以及 **提示詞太長時溢出**（估算計入 `input`、`instructions` 和 `max_output_tokens`）。
+- **供應商：** 只有類型為 **OpenAI** 和 **Azure OpenAI** 的供應商會收到，送到它們自己的 `{base URL}/responses`（Azure 用 v1 API：`https://<resource>.openai.azure.com/openai/v1/responses`，不需要 `api-version`）。請求內容少掉的東西和送給同一個供應商的聊天請求一樣：只有引擎認得的參數（`top_k`、`min_p` 等，寫在 `X-Forgeyard-Dropped-Params`）和供應商模型自己的捨棄清單；供應商的金鑰照該類型的方式送出（OpenAI 用 `Authorization: Bearer`，Azure 用 `api-key`），絕不送出你的 Forgeyard 金鑰。聊天請求送供應商的規則都適用：金鑰的雲端設定（`off`、本機層級之後才 `fallback`、`on`）、`X-Forgeyard-Local-Only` 和只限本機的路由、圖片和檔案不送供應商（只有供應商提供的模型回 400 `media_local_only`）、預算、冷卻和層級間溢出。其他類型的供應商（Anthropic、Gemini、OpenRouter、其他 OpenAI 相容伺服器）會略過：**僅溢出時** 金鑰在這個端點不會溢出到它們，你網路內其他類型的供應商也不算這個端點的本機層級，只有它們提供的模型回 400 `endpoint_local_only`，這種模型請改用 `/v1/chat/completions`。
+- **工具：** 只接受 `function` 工具。內建工具（`web_search`、`file_search`、`code_interpreter`、`computer_use_preview`、`image_generation`、`mcp`、`local_shell` 和其他任何類型）是在 OpenAI 那邊執行的，本機引擎都不會執行：vLLM 沒有工具伺服器就不會開工具工作階段，llama.cpp 則會直接略過、不給任何提示，所以閘道回 400 `tool_type_not_supported` 並寫出類型。送 OpenAI 和 Azure 供應商時也一樣拒絕：在那邊它們會由供應商執行，另外計費，而 Forgeyard 的預算不會算到。帶函式工具（且 `tool_choice` 不是 `"none"`）的請求只送給能呼叫工具的部署，和 `/v1/chat/completions` 一樣；沒有的話回 400 `tools_not_supported`。模型的呼叫會以 `function_call` 輸出項目回來；由你的程式執行，再把結果以 `function_call_output` 項目放進下一個請求的 `input`。
+- **圖片和檔案：** 訊息 `content` 裡和 `function_call_output` 的 `output` 裡的 `input_image`，都照[媒體規則](#images-audio-and-video-in-chat)處理：只有能接受這麼多張圖片的部署會收到請求（否則回 400 `media_not_supported`、`too_many_media_items`）。`image_url` 是 `data:` URI 就照原樣送出；是 http(s) URL 則由閘道下載，絕不讓引擎下載，並以 `data:` URI 放回同一個部分。`input_file` 只送給能接受檔案的部署，而且內容必須是放在 `file_data` 的 base64 `data:` URI。`file_id`、`file_url` 和其他類型的部分都回 400（`invalid_content_part`、`invalid_media_data`）。llama.cpp 1.0.0 對所有 `input_file` 都回 400。
+- **用量：** 一般回應看它的 `usage`；串流看 `response.completed` 事件（或 `response.incomplete`、`response.failed`）裡 `response` 的用量。`input_tokens` 是整個提示；`input_tokens_details.cached_tokens` 算成快取的提示 token，`output_tokens_details.reasoning_tokens` 算成推理 token（llama.cpp 不回報推理 token）。送到供應商時，費用是未快取的輸入乘模型的輸入價格、快取的輸入乘快取讀取價格、輸出（含推理）乘輸出價格。[請求紀錄](#the-request-log)的端點欄位是 `responses`，目標是該供應商模型。
+- **串流** 逐一事件轉送（`event:` 和 `data:` 行都不變）。中途斷掉的串流最後會是一個 `error` 事件（`code` 為 `upstream_stream_broken`）和同一個回應 id 的 `response.failed` 事件，`sequence_number` 接在最後轉送的事件之後。
+- **不提供：** 在[批次](#batches)裡使用這個端點（400 `invalid_endpoint`、`invalid_url`）、試用區、WebSocket 模式。
+
 ### 標頭
 
 | 標頭 | 方向 | 值 |
 |---|---|---|
 | `Authorization` | 請求 | `Bearer fyk_…`：你的 API 金鑰 |
+| `x-api-key` | 請求 | 1.6.7，只用在 `/v1/messages` 和 `/v1/messages/count_tokens`：`fyk_…`，你的 API 金鑰，Anthropic 的 SDK 就是這樣送（兩個標頭都有時以 `Authorization` 為準） |
 | `X-Forgeyard-Local-Only` | 請求 | `1`（或 `true`、`yes`、`on`）：這個請求不使用任何雲端供應商。它絕不會放寬金鑰的權限 |
 | `X-Forgeyard-Target` | 回應 | 由誰回答：`local:<deployment>#<replica>` 或 `provider:<provider>/<model>`。絕不包含金鑰 |
 | `X-Forgeyard-Replica` | 回應 | 本機回答時：`<model>#<replica>` |
@@ -741,7 +779,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 
 ### 錯誤
 
-錯誤採用 OpenAI 的格式，每個 OpenAI 用戶端函式庫都讀得懂：
+錯誤採用 OpenAI 的格式，每個 OpenAI 用戶端函式庫都讀得懂（`/v1/messages` 和 `/v1/messages/count_tokens` 用 Anthropic 的格式，`code` 相同：見 [Anthropic 的 Messages API](#anthropics-messages-api)）：
 
 ```json
 {"error": {"message": "This API key was revoked.", "type": "authentication_error", "param": null, "code": "revoked_api_key"}}
@@ -796,8 +834,12 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | 400 | `input_reference_required` | 影片（1.5.5）：圖片轉影片的模型沒有收到 `input_reference` | 附上起始圖片 |
 | 400 | `variant_not_supported` | 影片：`variant=thumbnail` 或 `spritesheet`；推論引擎只做影片 | 改用 `variant=video` |
 | 4xx/5xx | `engine_error` | 圖片與影片：推論引擎拒絕了請求或處理失敗；會轉送它的狀態碼和訊息 | 看訊息；記憶體不足的錯誤代表要用小一點的尺寸或少幾張圖片 |
+| 400 | `tools_not_supported` | 帶 `tools`（且 `tool_choice` 不是 `"none"`）的聊天請求，而這個模型的每個目標都是不能呼叫工具的部署：沒有工具呼叫解析器的 vLLM 模型系列（Gemma 3）。訊息會寫出模型和它的部署。請求不會送到引擎（1.6.7） | 拿掉 `tools`、在路由加一個能呼叫工具的目標，或在部署的額外的推論引擎參數裡給它一個解析器 |
 | 400 | `structured_output_not_supported` | 請求要求結構化輸出（JSON 的 `response_format`、`structured_outputs`、`guided_*`、`grammar`、`json_schema`、strict 工具），但提供這個模型的每個供應商都會拿掉或忽略它。訊息會列出它們和參數 | 拿掉這個參數，或改用接受它的目標（OpenAI 相容伺服器、本機部署） |
 | 400 | `cloud_only_model` | 只有雲端供應商提供這個模型，但請求帶了 `X-Forgeyard-Local-Only`，或路由設為 **僅本機** | 拿掉標頭，或改用本機模型 |
+| 400 | `endpoint_local_only` | 對只有 Anthropic 以外的供應商提供的模型呼叫 `/v1/messages` 或 `/v1/messages/count_tokens`（1.6.7）：這兩個端點只送本機部署和 Anthropic 供應商。對只有 OpenAI、Azure OpenAI 以外的供應商提供的模型呼叫 `/v1/responses`（1.6.7）：它只送本機部署和這兩種供應商 | 這個模型改用 `/v1/chat/completions`，或在它的路由加一個部署（Messages 也可以加 Anthropic 模型，Responses 也可以加 OpenAI 或 Azure OpenAI 模型） |
+| 400 | `response_state_not_supported` | `/v1/responses`（1.6.7）帶了 `previous_response_id`、`conversation`、`background: true` 或 `item_reference` 輸入項目：這些都需要儲存的回應，而 Forgeyard 不儲存。`param` 會指出欄位 | 在 `input` 送出完整對話（包括先前的輸出項目、函式呼叫和結果）；改用串流取代 `background` |
+| 400 | `tool_type_not_supported` | `/v1/responses`（1.6.7）帶了內建工具（`web_search`、`file_search`、`code_interpreter`、`mcp` 等）：本機引擎都不執行它們，Forgeyard 也不會把它們送給供應商。訊息會寫出類型 | 只送 `function` 工具，由你的程式執行 |
 | 400 | `unsupported_purpose` | 檔案（1.6.6）：`purpose` 不是 `batch` | 上傳 Batch API 的輸入檔案時用 `purpose=batch` |
 | 400 | `invalid_json_line` | 檔案（1.6.6）：某一行不是 JSON，或不是物件；`error.line` 寫出是哪一行 | 每行寫一個 JSON 物件 |
 | 400 | `invalid_custom_id` | 檔案（1.6.6）：某一行沒有 `custom_id`，或它不是 1 到 512 個字元的字串 | 每一行都給它自己的 `custom_id` |
@@ -812,7 +854,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | 400 | `invalid_completion_window` | 批次（1.6.6）：`completion_window` 不是 `24h`，也不是不超過 `max_window_days` 的更長 `<n>h` / `<n>d` | 用 `24h`，或伺服器允許的期限 |
 | 400 | `invalid_metadata` | 批次（1.6.6）：`metadata` 不是最多 16 組字串（鍵最多 64 個字元，值最多 512 個） | 送少一點或短一點的標籤 |
 | 400 | `invalid_input_file` | 批次（1.6.6）：`input_file_id` 是某個批次的輸出或錯誤檔案 | 用 `purpose=batch` 上傳請求 |
-| 401 | `missing_api_key` | 沒有 `Authorization: Bearer` 標頭 | 送出金鑰 |
+| 401 | `missing_api_key` | 沒有 `Authorization: Bearer` 標頭（在 `/v1/messages*` 上是這個標頭和 `x-api-key` 都沒有） | 送出金鑰 |
 | 401 | `invalid_api_key` | 不是 Forgeyard 金鑰，或沒有這把金鑰 | 檢查金鑰 |
 | 401 | `revoked_api_key` | 金鑰已被撤銷 | 建立新金鑰 |
 | 401 | `expired_api_key` | 金鑰已過期 | 建立新金鑰 |
@@ -822,6 +864,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | 403 | `model_not_allowed` | 金鑰只能使用其他模型 | 改用允許的模型，或修改金鑰的模型清單 |
 | 404 | `model_not_found` | 對這把金鑰沒有這個模型：它不存在，或它只在雲端而金鑰的雲端設定不是 **允許**。在 `GET /v1/models/{model}` 也包括已停止的模型 | 查看 `GET /v1/models` |
 | 404 | `unknown_endpoint` | 閘道沒有這個路徑 | 使用上面列出的端點 |
+| 404 | `response_not_stored` | 1.6.7：`GET`/`DELETE /v1/responses/{id}`、`…/cancel`、`…/input_items`：Forgeyard 不儲存回應 | 直接使用 `POST /v1/responses` 的回應 |
 | 404 | `endpoint_not_supported` | `/v1/images/variations`、`/v1/videos/sync` 或 `/v1/videos/{id}/remix`：不提供 | 改用 `/v1/images/edits`（附上 `n` 和提示），或 `/v1/videos` 的工作 |
 | 404 | `video_not_found` | 影片：這把金鑰沒有這段影片（別的金鑰的 id 也一樣回應） | 查看 `GET /v1/videos` |
 | 404 | `file_not_found` | 檔案（1.6.6）：這把金鑰沒有這個檔案：屬於別的金鑰、已刪除或已到期（回應都一樣） | 查看 `GET /v1/files` |
@@ -1013,7 +1056,7 @@ rm fy.cookies
 
 ### 回 410 的位址
 
-下面這些位址從 1.5.3 起都回 **410 Gone**（1.6.6 也是），讓還在呼叫它們的腳本或程式知道原因。之後的某個 1.6.x 版會改回一般的 404，屆時的版本說明會寫出來。
+下面這些位址從 1.5.3 起都回 **410 Gone**（1.6.7 也是），讓還在呼叫它們的腳本或程式知道原因。之後的某個 1.6.x 版會改回一般的 404，屆時的版本說明會寫出來。
 
 | 位址 | 原本是 |
 |---|---|
@@ -1675,6 +1718,19 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 
 部署沒有指定 context 時，如果模型本身的最大長度比配方的預設短，就從模型的最大值開始（1.4.4）：512 個 token 的 BERT 分類模型會得到 `--max-model-len 512`，而不是 8192。RoBERTa 和 XLM-RoBERTa 模型的位置從 padding index 之後開始算，所以 514 個位置嵌入只放得下 512 個 token（BGE-M3：8192）。
 
+`vllm` 啟動聊天模型時會加上工具呼叫解析器，會思考的模型再加上推理解析器，依模型的系列決定（1.6.7，#378）。系列從模型 `config.json` 裡的 `model_type` 判斷（Llama 另外看 128,256 個 token 的詞彙表），所以從 Hugging Face 加入的模型和推薦清單裡同系列的模型會拿到一樣的旗標。模型會不會思考，是在加入模型時從它的 chat template 判斷（先看 `chat_template.jinja`，沒有再看 `tokenizer_config.json`）：template 裡有 `</think>` 或 `<|think|>` 就是會思考。Qwen3-Coder 和 Qwen3-*-Instruct-2507 雖然是 Qwen3 系列，但 template 裡兩者都沒有，所以不加推理解析器（加了的話，vLLM 會把整段回答放進 `reasoning`）。1.6.7 之前就加入的模型無從得知會不會思考，所以不加；想要的話，把它從目錄移除再重新加入。
+
+| 系列（`model_type`） | `vllm` 加上的旗標 |
+|---|---|
+| Qwen3（`qwen3`、`qwen3_moe`） | `--enable-auto-tool-choice --tool-call-parser hermes`，會思考的再加 `--reasoning-parser qwen3` |
+| Qwen3-VL（`qwen3_vl`、`qwen3_vl_moe`） | `--enable-auto-tool-choice --tool-call-parser hermes` |
+| gpt-oss（`gpt_oss`） | `--enable-auto-tool-choice --tool-call-parser openai` |
+| Gemma 4（`gemma4`、`gemma4_unified`） | `--enable-auto-tool-choice --tool-call-parser gemma4`，會思考的再加 `--reasoning-parser gemma4` |
+| Llama 3.x（`llama`，詞彙表 128,256） | `--enable-auto-tool-choice --tool-call-parser llama3_json` |
+| 其他（Gemma 3、Mistral、Llama 2…） | 不加 |
+
+部署的「額外的推論引擎參數」或模型的引擎參數裡有表中某個旗標時，以它們為準（例如 `--tool-call-parser qwen3_coder` 或 `--reasoning-parser=deepseek_r1`），表中其他旗標照加。推薦清單裡的 Qwen3-Coder 項目（`qwen3_moe` 模型）在引擎參數裡帶了 `--tool-call-parser qwen3_coder`，所以用的是 Qwen 給它 XML 工具呼叫的解析器，而不是 `hermes`。這些旗標在副本啟動時套用：執行中的部署要到下次啟動才會有。有推理解析器時，vLLM 把思考內容放在 `reasoning`（`message.reasoning`、`delta.reasoning`），不放在 `content`；llama.cpp 則放在 `reasoning_content`。自訂配方可以用同樣的機制：`optional_args` 裡的 `if_family`（和 `if_model: thinks`），以及 `tools_arg`（沒有這個旗標的部署，閘道不會把帶 `tools` 的請求送過去）。
+
 `vllm` 會傳 `--max-num-batched-tokens`，也就是 vLLM 一個步驟處理的 token 數（1.4.5，#201）：2,048，最多 *Concurrent requests* × *Context length*；Gemma 4 12B、26B-A4B 和 31B 在部署接受圖片、音訊或影片時是 2,496（vLLM 不會把它們的一張圖片或一段影片拆到兩個步驟，最長的是 32 格的影片，2,496 個 token）。這就是 vLLM 0.32.0 在 A100 和 70 GB 以下的卡上自己會選的值。讓它自己選的話，在 H100、H200 上會是 8,192，160 GB 以上是 16,384，而估算是在選卡之前做的，無從得知：滑動視窗層（Gemma、gpt-oss）每個請求除了視窗，還要存兩個這樣的步驟，所以 Gemma 4 12B 在 16,384 × 1 時估了 5.25 GiB 的 KV cache，vLLM 實際只用了 2.09 GiB。現在兩者在每張卡上都一致。在 H100、H200 上，長的提示詞會分成比 vLLM 自己選的更多、更小的步驟讀完。
 
 `llama-cpp` 也提供文字轉語音：搭配 TTS GGUF 與它的 projector，上面每種 variant 都可以。
@@ -1821,7 +1877,7 @@ Variant 的欄位：`name`、`when`（`vendor`：`nvidia`、`amd` 或 `cpu`；`a
 | `docker.io/tonyhuang1101/forgeyard` | 伺服器（`Dockerfile.server`） | linux/amd64、linux/arm64 |
 | `docker.io/tonyhuang1101/forgeyard-agent` | agent（`Dockerfile.agent`） | linux/amd64、linux/arm64（AMD 顯示卡只支援 amd64） |
 
-- **tag**：`1.6.6`（就是那個版本）、`1.6`（它最新的修補版本）、`latest`（最新的正式版本）。預發布版本只會有它自己的版本號。每個映像檔都帶有 OCI 標籤（原始碼、授權、版本、revision）、建置來源證明（provenance）和 SBOM。
+- **tag**：`1.6.7`（就是那個版本）、`1.6`（它最新的修補版本）、`latest`（最新的正式版本）。預發布版本只會有它自己的版本號。每個映像檔都帶有 OCI 標籤（原始碼、授權、版本、revision）、建置來源證明（provenance）和 SBOM。
 - **伺服器映像檔**以帳號 `forgeyard`（uid 10001）執行 `python main.py`，設定 `DATA_DIR=/data`（一個 volume）、`HOST=0.0.0.0` 和 `PORT=7860`（對外公開），並有針對 `/api/health` 的健康檢查。見[用 Docker 執行伺服器](how-to.md#run-the-server-in-docker)。
 - **agent 映像檔**在 `tini` 底下執行 `forgeyard agent`，身分是 root（它要操作主機的 Docker），設定 `FORGEYARD_LIMITS=rlimit`、執行行程的帳號 `forgeyard-run`（uid 990），以及掛載在 `/var/lib/forgeyard-agent` 的 volume。見[用 Docker 執行 agent](how-to.md#run-the-agent-in-docker)。
 - **伺服器指定哪個 agent 映像檔**：[`AGENT_IMAGE`](#machines)，否則就是伺服器版本的已發布映像檔。還沒有任何發布（`forgeyard/install/images.py` 裡的 namespace 是空的）而且沒有設定 `AGENT_IMAGE` 時，會指定本機建置的 `forgeyard-agent:<version>`，**加入機器** 會說明怎麼建置。

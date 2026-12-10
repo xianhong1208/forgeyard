@@ -1,0 +1,119 @@
+# Forgeyard on one Linux host: the server and an agent for this same machine, in Docker.
+#
+#   sh install.sh          writes .env (a random join token, this host's address, which GPUs), runs
+#                          `docker compose up -d`, waits for the machine to join and prints the setup link
+#
+# The guide: docs/guide/quick-start.md. install.sh is the only thing that writes .env; it refuses to
+# overwrite one. Nothing secret is in this file: the join token comes from .env (mode 0600).
+#
+# How the agent gets in without anyone copying a token or a fingerprint:
+#   - the server reads FORGEYARD_JOIN_TOKEN as BOOTSTRAP_JOIN_TOKEN: it admits one machine, once, and only
+#     while the server has no machine (reference.md, "BOOTSTRAP_JOIN_TOKEN"); empty, it is off (fine once the
+#     machine has joined); a different value after the join stops the server's start;
+#   - `ca` copies the server's CA certificate (only ca.crt, never its key) into a volume the agent reads, so
+#     the agent trusts exactly that CA, as a fingerprint in a join command would make it;
+#   - the agent talks to https://127.0.0.1, which the server's certificate always names.
+#
+# One agent service per kind of machine; install.sh picks one with COMPOSE_PROFILES in .env:
+#   cpu      CPU only
+#   nvidia   NVIDIA GPUs (the NVIDIA Container Toolkit, like `docker run --gpus all`)
+#   amd      AMD GPUs (ROCm on the host: /dev/kfd, /dev/dri and /opt/rocm)
+#
+# Both images are the same Forgeyard version: an agent must match its server.
+
+name: forgeyard
+
+x-agent: &agent
+  image: ${FORGEYARD_AGENT_IMAGE:-docker.io/tonyhuang1101/forgeyard-agent:1.6.7}
+  restart: unless-stopped
+  # Model replicas listen on this host's 127.0.0.1 behind the agent's key guard, and the agent publishes
+  # their ports on the address it reaches the server from: both need the host's network.
+  network_mode: host
+  depends_on:
+    ca:
+      condition: service_completed_successfully
+  environment:
+    FORGEYARD_SERVER: https://127.0.0.1:${FORGEYARD_PORT:-7860}
+    FORGEYARD_CA_FILE: /etc/forgeyard-ca/ca.crt
+    FORGEYARD_JOIN_TOKEN: "${FORGEYARD_JOIN_TOKEN?run install.sh first (it writes .env)}"
+    FORGEYARD_MODEL_CACHE: ${FORGEYARD_MODEL_DIR:-/srv/forgeyard-models}
+  volumes:
+    # Models run as containers on this host's Docker, next to the agent, not inside it.
+    - /var/run/docker.sock:/var/run/docker.sock
+    # The machine's credential and the pinned CA. Removing it means the machine must join again, with a
+    # join token from the Machines page (BOOTSTRAP_JOIN_TOKEN is used up).
+    - agent-state:/var/lib/forgeyard-agent
+    - ca:/etc/forgeyard-ca:ro
+    # The same path inside and outside: the agent asks the host's Docker to mount models by their host path.
+    - ${FORGEYARD_MODEL_DIR:-/srv/forgeyard-models}:${FORGEYARD_MODEL_DIR:-/srv/forgeyard-models}
+
+services:
+  server:
+    image: ${FORGEYARD_SERVER_IMAGE:-docker.io/tonyhuang1101/forgeyard:1.6.7}
+    restart: unless-stopped
+    # The host's network: the agent reaches it on 127.0.0.1, the server reaches the replicas the agent
+    # publishes there, and the server certificate names this host's own addresses and name.
+    network_mode: host
+    environment:
+      PUBLIC_URL: "${PUBLIC_URL:?run install.sh first (it writes .env)}"
+      PORT: ${FORGEYARD_PORT:-7860}
+      BOOTSTRAP_JOIN_TOKEN: "${FORGEYARD_JOIN_TOKEN?run install.sh first (it writes .env)}"
+    volumes:
+      # The database, secret.key, secrets.json and tls/ (the CA): back this volume up
+      # (docs/guide/how-to.md, "Run the server in Docker").
+      - server-data:/data
+    # The image's own health check (GET /api/health over loopback), every 2 s while it starts on Docker 25+.
+
+  # Copies the CA certificate for the agent once the server is healthy (the server makes its CA before it
+  # listens), then exits. Runs on every `docker compose up`, so the copy follows the server's CA.
+  ca:
+    image: ${FORGEYARD_SERVER_IMAGE:-docker.io/tonyhuang1101/forgeyard:1.6.7}
+    restart: "no"
+    network_mode: none
+    user: "0:0"
+    depends_on:
+      server:
+        condition: service_healthy
+    command: ["cp", "/data/tls/ca.crt", "/ca/ca.crt"]
+    volumes:
+      - server-data:/data:ro
+      - ca:/ca
+
+  agent-cpu:
+    <<: *agent
+    profiles: [cpu]
+
+  agent-nvidia:
+    <<: *agent
+    profiles: [nvidia]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  agent-amd:
+    <<: *agent
+    profiles: [amd]
+    devices:
+      - /dev/kfd
+      - /dev/dri
+    # The host's video and render groups, by number (install.sh writes them): Docker looks a group name up
+    # in the image, which has no render group (without install.sh, the amd profile stops on that).
+    group_add:
+      - "${VIDEO_GID:-video}"
+      - "${RENDER_GID:-render}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - agent-state:/var/lib/forgeyard-agent
+      - ca:/etc/forgeyard-ca:ro
+      - ${FORGEYARD_MODEL_DIR:-/srv/forgeyard-models}:${FORGEYARD_MODEL_DIR:-/srv/forgeyard-models}
+      # The host's ROCm, read-only, for amdsmi / amd-smi / rocm-smi.
+      - /opt/rocm:/opt/rocm:ro
+
+volumes:
+  server-data:
+  agent-state:
+  ca:

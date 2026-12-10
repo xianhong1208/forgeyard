@@ -47,6 +47,17 @@ class FakeEngine:
         # Set to a threading.Event: a stream's headers go out at once and its first chunk waits until the test sets it
         # (at most 30 s), so "no first chunk in time" does not depend on how fast the machine is (#226).
         self.first_gate: Optional[threading.Event] = None
+        # /v1/messages (1.6.7, #378): answer in vLLM 0.32's shapes ("vllm": message_delta repeats the input tokens) or
+        # llama.cpp 1.0.0's ("llama": input tokens only in message_start, cache reads apart), from their source.
+        self.anthropic = "vllm"
+        # Set: /v1/messages answers these bytes as they are, a stream (`stream: true`) the first, a plain answer the
+        # second (the shapes an engine was captured sending, tests/data/messages_usage).
+        self.messages_replay: Optional[tuple[bytes, bytes]] = None
+        # /v1/responses (1.6.7, #378): answer in vLLM 0.32's shapes ("vllm": the whole response object, sequence numbers,
+        # cached and reasoning tokens in the details) or llama.cpp 1.0.0's ("llama": a short object, no sequence
+        # numbers, cached tokens only), from their source (vllm/entrypoints/openai/responses/{protocol,serving,
+        # streaming_events}.py at v0.32.0; tools/server/server-task.cpp at b12359).
+        self.responses = "vllm"
         self.seen: list[dict] = []
         self.refused = 0
         self.disconnects = 0
@@ -89,6 +100,13 @@ class FakeEngine:
                                                                 "code": engine.status}},
                                       {"Retry-After": engine.retry_after} if engine.retry_after else None)
                 body = entry["body"] or {}
+                if self.path == "/v1/responses":
+                    return self._responses_stream(body) if body.get("stream") else \
+                        self._json(200, engine.response_object(body, "completed"))
+                if self.path == "/v1/messages/count_tokens":
+                    return self._json(200, {"input_tokens": engine.usage["prompt_tokens"]})
+                if self.path == "/v1/messages" and body.get("stream"):
+                    return self._messages_stream(body)
                 if self.path == "/v1/chat/completions" and body.get("stream"):
                     if engine.gate is not None and engine.gate_streams:
                         engine.gate.wait(30)   # not even the headers until the test opens it (1.4.5)
@@ -105,6 +123,13 @@ class FakeEngine:
                                                          "message": {"role": "assistant",
                                                                      "content": f"hello from {engine.name}"}}],
                                             "usage": engine.usage})
+                if self.path == "/v1/messages" and engine.messages_replay is not None:
+                    return self._json(200, json.loads(engine.messages_replay[1]))
+                if self.path == "/v1/messages":
+                    return self._json(200, {"id": "msg-1", "type": "message", "role": "assistant",
+                                            "content": engine.blocks(body), "model": body.get("model"),
+                                            "stop_reason": "tool_use" if body.get("tools") else "end_turn",
+                                            "stop_sequence": None, "usage": engine.anthropic_usage()})
                 if self.path == "/v1/embeddings":
                     return self._json(200, {"object": "list", "model": body.get("model"),
                                             "data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2, 0.3]}],
@@ -167,10 +192,165 @@ class FakeEngine:
                 except (BrokenPipeError, ConnectionResetError):
                     engine.disconnects += 1
 
+            def _event(self, name: str, obj: dict) -> None:
+                self.wfile.write(f"event: {name}\ndata: ".encode() + json.dumps(obj).encode() + b"\n\n")
+                self.wfile.flush()
+
+            def _messages_stream(self, body):
+                """vLLM's or llama.cpp's Messages stream: message_start, a text block in `chunks` deltas (or a tool_use
+                block when the request has tools), message_delta with the usage, message_stop."""
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                if engine.messages_replay is not None:
+                    self.end_headers()
+                    self.wfile.write(engine.messages_replay[0])
+                    self.wfile.flush()
+                    self.close_connection = True
+                    return
+                if engine.cut_after is not None:
+                    self.send_header("Content-Length", "1000000")
+                self.end_headers()
+                u = engine.anthropic_usage()
+                start = {**u, "output_tokens": 0}
+                ended = u if engine.anthropic == "vllm" else {"output_tokens": u["output_tokens"]}
+                try:
+                    self._event("message_start", {"type": "message_start", "message": {
+                        "id": "msg-1", "type": "message", "role": "assistant", "content": [], "model": body.get("model"),
+                        "stop_reason": None, "stop_sequence": None, "usage": start}})
+                    if body.get("tools"):
+                        block = engine.blocks(body)[0]
+                        self._event("content_block_start", {"type": "content_block_start", "index": 0,
+                                                            "content_block": {**block, "input": {}}})
+                        self._event("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {
+                            "type": "input_json_delta", "partial_json": json.dumps(block["input"])}})
+                    else:
+                        self._event("content_block_start", {"type": "content_block_start", "index": 0,
+                                                            "content_block": {"type": "text", "text": ""}})
+                        for i in range(engine.chunks):
+                            if engine.cut_after is not None and i == engine.cut_after:
+                                self.close_connection = True
+                                return
+                            self._event("content_block_delta", {"type": "content_block_delta", "index": 0,
+                                                                "delta": {"type": "text_delta", "text": f"t{i} "}})
+                            if engine.delay:
+                                time.sleep(engine.delay)
+                    self._event("content_block_stop", {"type": "content_block_stop", "index": 0})
+                    self._event("message_delta", {"type": "message_delta", "delta": {
+                        "stop_reason": "tool_use" if body.get("tools") else "end_turn", "stop_sequence": None},
+                        "usage": ended})
+                    self._event("message_stop", {"type": "message_stop"})
+                    engine.finished_streams += 1
+                except (BrokenPipeError, ConnectionResetError):
+                    engine.disconnects += 1
+
+            def _responses_stream(self, body):
+                """vLLM's or llama.cpp's Responses stream: response.created and .in_progress, a message item whose
+                text comes in `chunks` deltas (or a function_call item when the request has tools), the .done events,
+                response.completed with the usage."""
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                if engine.cut_after is not None:
+                    self.send_header("Content-Length", "1000000")
+                self.end_headers()
+                vllm = engine.responses == "vllm"
+                seq = iter(range(1000))
+
+                def ev(obj: dict) -> None:
+                    self._event(obj["type"], {**obj, "sequence_number": next(seq)} if vllm else obj)
+
+                final = engine.response_object(body, "completed")
+                started = {**final, "status": "in_progress", "output": [], "usage": None} if vllm else \
+                    {"id": final["id"], "object": "response", "status": "in_progress"}
+                item = final["output"][0]
+                try:
+                    ev({"type": "response.created", "response": started})
+                    ev({"type": "response.in_progress", "response": started})
+                    if item["type"] == "function_call":
+                        ev({"type": "response.output_item.added", "output_index": 0,
+                            "item": {**item, "arguments": "", "status": "in_progress"}})
+                        ev({"type": "response.function_call_arguments.delta", "item_id": item["id"], "output_index": 0,
+                            "delta": item["arguments"]})
+                        if vllm:
+                            ev({"type": "response.function_call_arguments.done", "item_id": item["id"],
+                                "output_index": 0, "arguments": item["arguments"], "name": item["name"]})
+                    else:
+                        ev({"type": "response.output_item.added", "output_index": 0,
+                            "item": {**item, "content": [], "status": "in_progress"}})
+                        ev({"type": "response.content_part.added", "item_id": item["id"], "output_index": 0,
+                            "content_index": 0, "part": {"type": "output_text", "text": "", "annotations": []}})
+                        for i in range(engine.chunks):
+                            if engine.cut_after is not None and i == engine.cut_after:
+                                self.close_connection = True
+                                return
+                            ev({"type": "response.output_text.delta", "item_id": item["id"], "output_index": 0,
+                                "content_index": 0, "delta": f"t{i} "})
+                            if engine.delay:
+                                time.sleep(engine.delay)
+                        ev({"type": "response.output_text.done", "item_id": item["id"], "output_index": 0,
+                            "content_index": 0, "text": item["content"][0]["text"]})
+                        ev({"type": "response.content_part.done", "item_id": item["id"], "output_index": 0,
+                            "content_index": 0, "part": item["content"][0]})
+                    ev({"type": "response.output_item.done", "output_index": 0, "item": item})
+                    ev({"type": "response.completed", "response": final})
+                    engine.finished_streams += 1
+                except (BrokenPipeError, ConnectionResetError):
+                    engine.disconnects += 1
+
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def anthropic_usage(self) -> dict:
+        """The Messages usage of `usage`: vLLM's input and output tokens, or llama.cpp's with 4 of the input tokens read
+        from its cache (`input_tokens` then leaves them out)."""
+        prompt, completion = self.usage["prompt_tokens"], self.usage["completion_tokens"]
+        if self.anthropic == "vllm":
+            return {"input_tokens": prompt, "output_tokens": completion}
+        return {"cache_read_input_tokens": 4, "input_tokens": prompt - 4, "output_tokens": completion}
+
+    def response_object(self, body: dict, status: str) -> dict:
+        """A Responses answer for `body`: a function_call item for the first tool when the request has tools, else a
+        message whose text is the stream's deltas joined; usage from `usage`, 4 of the input tokens cached and (vLLM)
+        5 of the output tokens reasoning."""
+        prompt, completion = self.usage["prompt_tokens"], self.usage["completion_tokens"]
+        tools = [t for t in body.get("tools") or [] if t.get("type") == "function"]
+        if tools:
+            item = {"arguments": json.dumps({"city": "Taipei"}), "call_id": "call_1", "name": tools[0].get("name"),
+                    "type": "function_call", "id": "fc_1", "status": "completed"}
+        else:
+            text = "".join(f"t{i} " for i in range(self.chunks))
+            item = {"id": "msg_1", "content": [{"annotations": [], "text": text, "type": "output_text",
+                                                "logprobs": None if self.responses == "vllm" else []}],
+                    "role": "assistant", "status": "completed", "type": "message"}
+        if self.responses == "llama":
+            return {"completed_at": 1, "created_at": 1, "id": "chatcmpl-1", "model": body.get("model"),
+                    "object": "response", "output": [item], "status": status,
+                    "usage": {"input_tokens": prompt, "output_tokens": completion, "total_tokens": prompt + completion,
+                              "input_tokens_details": {"cached_tokens": 4}}}
+        usage = {"input_tokens": prompt, "input_tokens_details": {
+                     "cached_tokens": 4, "cache_write_tokens": 0, "input_tokens_per_turn": [prompt],
+                     "cached_tokens_per_turn": [4]},
+                 "output_tokens": completion, "output_tokens_details": {
+                     "reasoning_tokens": 5, "tool_output_tokens": 0, "output_tokens_per_turn": [completion],
+                     "tool_output_tokens_per_turn": [0]},
+                 "total_tokens": prompt + completion}
+        return {"id": "resp_1", "created_at": 1, "incomplete_details": None, "instructions": body.get("instructions"),
+                "metadata": None, "model": body.get("model"), "object": "response", "output": [item],
+                "parallel_tool_calls": True, "temperature": 1.0, "tool_choice": body.get("tool_choice", "auto"),
+                "tools": body.get("tools") or [], "top_p": 1.0, "background": False,
+                "max_output_tokens": body.get("max_output_tokens") or 4000, "max_tool_calls": None,
+                "previous_response_id": None, "prompt": None, "reasoning": None, "service_tier": "auto",
+                "status": status, "text": None, "top_logprobs": None, "truncation": "disabled", "usage": usage,
+                "user": None, "presence_penalty": 0.0, "frequency_penalty": 0.0, "kv_transfer_params": None,
+                "ec_transfer_params": None, "input_messages": None, "output_messages": None}
+
+    def blocks(self, body: dict) -> list[dict]:
+        """A Messages answer's content: a tool_use block for the first tool when the request has tools, else text."""
+        tools = body.get("tools") or []
+        if tools:
+            return [{"type": "tool_use", "id": "call-1", "name": tools[0].get("name"), "input": {"city": "Taipei"}}]
+        return [{"type": "text", "text": f"hello from {self.name}"}]
 
     def close(self):
         self.server.shutdown()

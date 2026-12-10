@@ -128,7 +128,7 @@ class ReplicaSending:
             return Failed("unavailable", GatewayError(503, "no_ready_replica",
                                                       f"{route.served_name!r} has no ready replica. {reason}".strip()))
         if can_move_on and route.spill_on_long_prompt:
-            need = prompt_estimate(parsed)
+            need = prompt_estimate(parsed, self.endpoint)
             fits = [(g, t) for g, t in pairs if not g.context or need <= g.context]
             if not fits:
                 most = max(g.context or 0 for g, _ in pairs)

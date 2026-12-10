@@ -194,6 +194,21 @@ jobs:
       - name: Image size
         run: docker image ls forgeyard:ci
 
+  # The single-host install (1.6.7, #378): compose/install.sh and compose/compose.yaml with both images built here,
+  # the CPU profile, and the join token's split state missing or changed (scripts/single_host_smoke.sh).
+  single-host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: shellcheck install.sh and the smoke test
+        run: shellcheck -s sh compose/install.sh && shellcheck scripts/single_host_smoke.sh scripts/time_single_host_install.sh
+      - name: Build both images
+        run: |
+          docker build -f Dockerfile.server -t forgeyard:ci .
+          docker build -f Dockerfile.agent -t forgeyard-agent:ci .
+      - name: Smoke test (install, restart, changed token, lost server data, lost agent state)
+        run: scripts/single_host_smoke.sh forgeyard:ci forgeyard-agent:ci
+
   # Both images build for linux/arm64 too (under QEMU; build only, no smoke test: emulated, it would
   # take long). The released images are built the same way by publish-images.yml.
   images-arm64:

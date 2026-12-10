@@ -15,6 +15,9 @@ and the team's managers with ?team=<name>.
 - `GET /api/batches`: batches newest first, paged by `before` (the last row's `id`), each OpenAI's batch object plus
   who made it (key, person, team), its progress while it runs here (`lines_per_minute`, `estimated_end_at`) and
   `mine` (yours: you may download its results).
+  Also (1.6.x) `waiting_for_window`: true while the batch is `validating` or `in_progress` and the admin's run window
+  is closed, with `window_opens_at` (Unix seconds) and `window_tz` (the window's time zone), else false and nulls;
+  for everyone who sees the batch, admin or not.
 - `GET /api/batches/{id}`: one batch among every one the caller may see (their own, the teams they manage, everyone's
   for admins), with its errors and its output and error files; 404 `batch_not_found` otherwise, whether it never
   existed or is someone else's.
@@ -113,6 +116,17 @@ def _find(db: DbSession, caller: Caller, public_id: str) -> Batch:
     return row
 
 
+WAITS_FOR_WINDOW = ("validating", "in_progress")   # the statuses in which a batch may still start lines
+
+
+def _waiting(b: Batch, window: Optional[dict], opens) -> dict:
+    """`waiting_for_window`: the batch may still start lines and the run window is closed now; then `window_opens_at`
+    (Unix seconds) and `window_tz` (the window's time zone) say when it opens; both null otherwise."""
+    waiting = opens is not None and b.status in WAITS_FOR_WINDOW
+    return {"waiting_for_window": waiting, "window_opens_at": int(opens.timestamp()) if waiting else None,
+            "window_tz": window["tz"] if waiting else None}
+
+
 def _rows_out(db: DbSession, rows: list[Batch], caller: Caller, detail: bool = False) -> list[dict]:
     def by_id(model, ids) -> dict:
         ids = {i for i in ids if i}
@@ -123,6 +137,9 @@ def _rows_out(db: DbSession, rows: list[Batch], caller: Caller, detail: bool = F
     ids = gbatches.file_ids(db, rows)
     files = by_id(BatchFile, (i for b in rows for i in (b.output_file_id, b.error_file_id))) if detail else {}
     now = utcnow()
+    # A batch that may still start lines waits while the admin's run window is closed (one clock, the server's).
+    window = batchfiles.load_settings(db).run_window
+    opens = batchfiles.window_opens_at(window, now)
     out = []
     for b in rows:
         k, u = keys.get(b.key_id), users.get(b.user_id)
@@ -134,6 +151,7 @@ def _rows_out(db: DbSession, rows: list[Batch], caller: Caller, detail: bool = F
             "team": tm.brief(teams.get(b.team_id)) if b.team_id else None,
             "progress": gbatches.dispatcher.progress(b.id),
             "mine": b.user_id is not None and b.user_id == caller.user.id,
+            **_waiting(b, window, opens),
         })
         if detail:
             for name, fid in (("output_file", b.output_file_id), ("error_file", b.error_file_id)):

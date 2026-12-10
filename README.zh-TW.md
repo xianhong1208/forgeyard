@@ -22,7 +22,12 @@
 - **部署前先估算記憶體。** Forgeyard 不用下載模型就能讀到它的資訊，顯示一份副本需要多少記憶體、放得進哪些機器，小模型還能共用一張 GPU。偶爾才用的模型可以在閒置時休眠，把記憶體還回來（1.5.0）：下一個請求就會喚醒它並等它就緒。
 - **每個模型、每個推論引擎都有自己的頁面。** 目錄模型的頁面列出哪些機器已經快取它、一份副本現在放得進哪裡、它的部署、推論引擎和檔案；推論引擎的頁面列出它的變體，以及哪些機器已經有它的映像檔或程式。管理員可以檢查內建推論引擎在上游有沒有更新的穩定版本（1.5.2）：每個新版本會列出哪些變體有它的映像檔、它的版本說明，以及說明裡提到的、這個推論引擎會傳入的參數。**試用這個版本** 會建立一個以 digest 釘選在那個版本的自訂複本（專案有提供簽章時會先驗證，例如 llama.cpp），它的映像檔和內建的一樣可以經由伺服器傳送、離線執行；內建推論引擎本身不會改變。部署可以在它的編輯頁面換到複本、也能換回來，名稱、金鑰和路由都不變；推論引擎頁面上的 **下載到…** 可以先只把它的映像檔或程式下載到選定的機器。**試跑** 會用某個版本暫時部署一個模型幾分鐘（和金鑰、用量完全隔離），檢查它能不能啟動、實際的記憶體用量和估算的差距，以及它的回應和延遲跟內建推論引擎比起來如何，結束後就移除；結果會保留在推論引擎的頁面上。
 - **OpenAI 相容的閘道。** 每個部署都在 `/v1` 提供服務，有 API 金鑰、每個金鑰的限制、依金鑰、模型和人統計的用量與費用（可按日、週、月畫成折線圖），副本之間會自動容錯移轉。`/metrics` 提供 Prometheus 指標。一直離線的機器，它的副本會重新放到放得下的機器上。模型每次啟動都會計時，並分出各部分（模型檔案、映像檔、推論引擎）；啟動中的副本每秒檢查一次，一就緒就開始服務。開啟自動副本數（1.5.0）時，閘道看到部署忙碌就在放得下的地方加一個副本，閒下來幾分鐘後先排空再移除一個。
-- **用空出來的位置跑批次（1.6.6）。** 支援 OpenAI 的 Batch API（`/v1/files`、`/v1/batches`），官方 SDK 可以直接使用：批次的每一行只在本機部署上執行，只用即時請求空出來的位置，即時請求在等的時候會自動退讓。管理員可以讓批次只在夜間開始執行（執行時段可以指定時區），也可以限制每個部署的批次數量。**批次**頁面會顯示每個批次的進度、速度和預計完成時間；只有建立批次的金鑰的擁有者可以下載結果（[做法](docs/guide/zh-TW/how-to.md#send-a-batch)）。
+- **工具呼叫與推理（1.6.7）。** 帶 `tools` 的聊天請求，推薦清單裡的聊天模型在 vLLM 和 llama.cpp 上都會回 `tool_calls`：vLLM 依模型 `config.json` 判斷的系列（Qwen3、Qwen3-VL、gpt-oss、Gemma 4、Llama 3.x）加上對應的工具呼叫解析器，Qwen3 和 Gemma 4 的思考內容放在 `reasoning`，和答案分開。不能呼叫工具的模型會得到清楚的 400 `tools_not_supported`（[做法](docs/guide/zh-TW/how-to.md#use-tool-calling-and-reasoning)）。
+- **Anthropic 的 Messages API（1.6.7）。** `POST /v1/messages` 和 `/v1/messages/count_tokens` 可以呼叫 vLLM 和 llama.cpp 上同一批聊天模型，由引擎自己回答，也可以送到 Anthropic 供應商自己的 Messages API（保留提示快取和 thinking，快取 token 照價計費）；金鑰可以用 `x-api-key` 送，錯誤採用 Anthropic 的格式（[做法](docs/guide/zh-TW/how-to.md#use-the-anthropic-messages-api)）。
+- **OpenAI 的 Responses API（1.6.7）。** `POST /v1/responses` 可以呼叫 vLLM 和 llama.cpp 上同一批聊天模型，由引擎自己回答，也可以送到 OpenAI 和 Azure OpenAI 供應商自己的 Responses API（快取和推理 token 都會計價）。Forgeyard 不儲存任何東西，也要求供應商不要儲存（`store: false`）：用戶端每次都送出完整對話，帶 `previous_response_id` 會得到清楚的 400（[做法](docs/guide/zh-TW/how-to.md#use-the-responses-api)）。
+- **連接工具（1.6.7）。** Open WebUI、Continue、Cline 與 Roo Code、n8n、LangChain、LlamaIndex 與 OpenAI Agents SDK、Codex CLI、Claude Code 和 Aider 的設定：一頁說明，加上 **API 金鑰** 頁面上的面板，會填好伺服器位址和模型，附上 CA 檔，並在模型的上下文對工具來說太短時提出警告（[說明](docs/guide/zh-TW/connect-a-tool.md)）。推薦清單有給寫程式的代理工具用的 Qwen3-Coder 30B-A3B，可用 vLLM（bf16 或 FP8，帶 Qwen 自己的工具呼叫解析器）或 llama.cpp（4 位元 GGUF）執行。
+- **單機安裝（1.6.7）。** 在一台有 Docker 的 Linux 主機上，於 `compose/compose.yaml` 旁執行 `sudo sh install.sh`，就會啟動伺服器和這台機器的 agent：agent 用自動產生的 `.env` 裡的一次性權杖加入，HTTPS 使用伺服器自己的 CA，最後印出設定連結（[快速入門](docs/guide/zh-TW/quick-start.md#on-one-host-with-docker)）。
+- **用空出來的位置跑批次（1.6.6）。** 支援 OpenAI 的 Batch API（`/v1/files`、`/v1/batches`），官方 SDK 可以直接使用：批次的每一行只在本機部署上執行，只用即時請求空出來的位置，即時請求在等的時候會自動退讓。管理員可以讓批次只在夜間開始執行（執行時段可以指定時區），也可以限制每個部署的批次數量。**批次**頁面會顯示每個批次的進度、速度和預計完成時間，批次在等執行時段時也會顯示時段何時開始；只有建立批次的金鑰的擁有者可以下載結果（[做法](docs/guide/zh-TW/how-to.md#send-a-batch)）。
 - **本機優先，必要時才用雲端。** 只有本機副本忙碌或停擺時，而且只限允許的金鑰，請求才會在每月預算內溢出到
   OpenAI、Anthropic、Gemini、Azure 或 OpenRouter。
 - **只在需要時使用 GPU（1.5.0）。** 沒人呼叫的部署可以休眠，把記憶體還回來；下一個請求會喚醒它並等待回應（金鑰允許時，等待期間改由雲端服務），無法喚醒的模型會立刻說明原因。
@@ -53,6 +58,8 @@
 1.6.5 是**安全性修正版本**。閘道要把副本的請求送到哪裡，現在由伺服器決定；同一時間送出的請求也受登入限制；擁有者的密碼連結只有擁有者本人能取得；位址換到別的伺服器時，原本存的密鑰不會跟過去；資料夾只有伺服器的帳號能讀；主控台的網域不再執行第三方的 script。每次 migration 前會先複製 SQLite 資料庫。這個版本沒有 migration，agent 也不需要更新；agent 公開副本的位址和它連線時的位址不同時，請設定 `REPLICA_NETWORKS`（[版本說明](CHANGELOG.md#165--2026-12-02)）。1.4 長期支援版本的 1.4.6 也有同樣的修正。
 
 1.6.6 在社群版加入**批次**：OpenAI 的 Batch API（`/v1/files`、`/v1/batches`）把一個檔案裡的請求放到本機部署上執行，只用即時請求沒用到的位置，也可以限定只在設定的時段執行；**批次** 頁面顯示每個批次的進度（[作法](docs/guide/zh-TW/how-to.md#send-a-batch)）。容器裡的 ROCm 推論引擎現在看得到它的 AMD 顯示卡。啟動時會跑一個 migration；有 AMD 顯示卡的機器要更新 agent（[版本說明](CHANGELOG.md#166--2026-12-03)）。
+
+1.6.7 讓 gateway 可以直接給 agent 和寫程式的工具使用。Qwen3、Gemma 4、gpt-oss 和 Llama 3.x 的 vLLM 部署可以呼叫工具，升級後才加入目錄、會思考的 Qwen3 和 Gemma 4 模型，會把思考過程和答案分開回傳。gateway 支援 Anthropic 的 Messages API（`/v1/messages`，轉給本機副本和 Anthropic 供應商）和 OpenAI 的 Responses API（`/v1/responses`，轉給本機副本和 OpenAI、Azure OpenAI 供應商）。推薦清單加入 Qwen3-Coder 30B-A3B；**API 金鑰** 頁面列出常用工具的設定（[說明](docs/guide/zh-TW/connect-a-tool.md)）；一個腳本就能在一台主機上裝好伺服器和 agent（[快速開始](docs/guide/zh-TW/quick-start.md#on-one-host-with-docker)）。不會跑 migration，agent 也不用更新；vLLM 部署在下次啟動時套用新的參數（[版本說明](CHANGELOG.md#167--2026-12-09)）。
 
 ## 1.5 的新功能
 
@@ -89,6 +96,19 @@ API 已標為淘汰（1.5.3 移除）。1.4.1 讓這種機器可以從另一台�
 
 ## 🚀 安裝
 
+### 一台主機，用 Docker
+
+在同一台 Linux 主機上啟動伺服器和它的 agent，自動加入（CPU、NVIDIA 或 AMD）：
+
+```bash
+mkdir forgeyard && cd forgeyard
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.7/compose/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.7/compose/install.sh
+sudo sh install.sh
+```
+
+它會印出主控台位址和設定權杖：見[在一台主機上用 Docker](docs/guide/zh-TW/quick-start.md#on-one-host-with-docker)。伺服器和機器分開的話，請看下面。
+
 ### 伺服器
 
 伺服器不需要 GPU。用 Docker（linux/amd64 與 linux/arm64，什麼都不用建置）：
@@ -98,7 +118,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.6
+  docker.io/tonyhuang1101/forgeyard:1.6.7
 sudo docker logs forgeyard
 ```
 
@@ -141,7 +161,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.6
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.7
 ```
 
 加入權杖只能用一次，而且 15 分鐘內有效。AMD、純 CPU 與 Windows 機器：
@@ -200,7 +220,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
 
 | 頁面 | 內容 |
 |---|---|
-| [快速入門](docs/guide/zh-TW/quick-start.md) | 從零開始，大約十分鐘完成第一次 `/v1` 呼叫 |
+| [快速入門](docs/guide/zh-TW/quick-start.md) | 從零開始完成第一次 `/v1` 呼叫：一台有 Docker 的主機，或伺服器加上另外的機器 |
 | [概念](docs/guide/zh-TW/concepts.md) | 機器與 agent、GPU 存取、模型、推論引擎與估算、部署與閘道、金鑰、角色 |
 | [操作指南](docs/guide/zh-TW/how-to.md) | AMD 與純 CPU 機器、用 Docker 跑伺服器與 agent、共用 GPU、自己的憑證、升級、備份 |
 | [雲端供應商](docs/guide/zh-TW/cloud-providers.md) | 把 OpenAI、Anthropic、Gemini、Azure、OpenRouter 或你自己的伺服器放到 `/v1` 後面；請求何時溢出；哪些金鑰可以使用雲端 |

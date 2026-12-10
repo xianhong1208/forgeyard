@@ -58,7 +58,9 @@ cloud provider.
 10. Images, audio and video in chat (1.3, forgeyard/gateway/media.py): their parts are rebuilt, media
    URLs fetched by the gateway and inlined, and the route narrowed to the deployments that take
    what the request carries (`fit_route`). Such requests never go to a provider. Every deployment
-   may also take larger bodies than GATEWAY_MAX_BODY_MB (its `max_body_mb`).
+   may also take larger bodies than GATEWAY_MAX_BODY_MB (its `max_body_mb`). Tools (1.6.7, #378): a chat request
+   with `tools` goes only to deployments that call tools (`fit_tools`: a vLLM model with a tool-call parser) and
+   providers; with none, 400 `tools_not_supported`.
 11. Text to speech (1.3, forgeyard/gateway/speech.py): /v1/audio/speech is checked and counted by the
    gateway (characters before, audio milliseconds after), voice cloning is refused, each deployment
    gets its own body (its default format, voice, language and frame cap), and the audio streams
@@ -84,6 +86,7 @@ cloud provider.
    of texts) for a text classification model; the body is checked and rebuilt with the fields Forgeyard knows,
    sent to the engine's /classify (vLLM serves it without /v1), and the answer passed back, counted in prompt
    tokens. Local only.
+16. 1.6.7 (#378): Anthropic's Messages API (messages.py), OpenAI's Responses API (responses.py).
 
 The parts (1.4.5, #173): forgeyard/gateway/route.py (a route and its targets, steps 1 and 4), body.py (the
 request body), fit.py (the targets that can take it), upstream.py (the client to the replicas, what may be
@@ -107,7 +110,7 @@ from starlette.responses import Response
 
 from forgeyard import extensions, metrics
 from forgeyard.config import get_settings
-from forgeyard.gateway import budgets, imagegen, pricing, quirks, requestlog, speech, waiting
+from forgeyard.gateway import budgets, imagegen, messages, pricing, quirks, requestlog, speech, waiting
 from forgeyard.gateway.answer import Answering
 from forgeyard.gateway.balancer import balancer
 from forgeyard.gateway.body import (CEILING_TTL, USAGE_ENDPOINTS, Parsed, _ceiling, body_ceiling, forget_ceiling,
@@ -116,7 +119,8 @@ from forgeyard.gateway.cloud import (DROPPED_HEADER, RETRY_AFTER_CAP, CloudSendi
                                      provider_error, retry_after, rng)
 from forgeyard.gateway.errors import GatewayError
 from forgeyard.gateway.fit import (BYTES_PER_TOKEN, KIND_WORDS, MEDIA_ENDPOINTS, _takes, body_size, fit_classify,
-                                   fit_edits, fit_embeddings, fit_images, fit_route, fit_speech, prompt_estimate, scan_media)
+                                   fit_edits, fit_embeddings, fit_images, fit_route, fit_speech, fit_tools, prompt_estimate,
+                                   scan_media)
 from forgeyard.gateway.keys import KeyCaller
 from forgeyard.gateway.limits import Admission, Refusal, key_limiter
 from forgeyard.gateway.replicas import LOCAL_BUSY_RETRY_AFTER, ReplicaSending
@@ -145,7 +149,7 @@ __all__ = [
     "parse_vision", "read_body", "streams", "upstream_body",
     # fit.py
     "BYTES_PER_TOKEN", "KIND_WORDS", "MEDIA_ENDPOINTS", "_takes", "body_size", "fit_classify", "fit_embeddings",
-    "fit_edits", "fit_images", "fit_route", "fit_speech", "prompt_estimate", "scan_media",
+    "fit_edits", "fit_images", "fit_route", "fit_speech", "fit_tools", "prompt_estimate", "scan_media",
     # upstream.py
     "CLIENT_CLOSED", "NOT_TAKEN_HEADER", "RETRYABLE", "SENT_BROKE", "ClientGone", "EngineUnreachable", "Failed",
     "_clients", "_empty", "_until_disconnect", "client", "close_client", "not_taken", "unless_gone",
@@ -232,8 +236,9 @@ class Job(ReplicaSending, CloudSending, Answering):
             key_limiter.settle(self.admission, tts.characters if tts is not None else u.prompt + u.completion)
         c = self.sent_to
         served = status < 400 or status == CLIENT_CLOSED
-        self.cost = pricing.cost_of(u, c.prices if c else None, cloud=c is not None and c.external,
-                                    served=served, reports_cached=quirks.get(c.kind).reports_cached if c else True)
+        cached = quirks.get(c.kind).reports_cached or self.endpoint in messages.ENDPOINTS if c else True  # messages.py
+        self.cost = pricing.Cost(0, pricing.NONE) if self.endpoint == messages.COUNT else pricing.cost_of(
+            u, c.prices if c else None, cloud=c is not None and c.external, served=served, reports_cached=cached)
 
         where = self.answering[1] if self.answering is not None and c is None else None
 
