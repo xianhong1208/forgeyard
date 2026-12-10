@@ -40,6 +40,7 @@ export default {
   "library.gated": "受限",
   "library.noneFits": "沒有適用的推論引擎",
   "library.actionsFor": "{name} 的操作",
+  "library.moreFor": "{name} 的更多操作",
   "library.deployShort": "部署",
   "library.downloadTo": "下載到…",
   "library.downloadToTitle": "現在就把 {name} 下載到機器上，之後在那裡部署就不用等",

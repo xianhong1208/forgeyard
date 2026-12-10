@@ -37,6 +37,13 @@ version until 1.0.
   up to a limit: 1 in the community edition, raised by the new extension hook `identity_provider_limit`.
   `POST /api/auth/sso/start` takes `provider_id`, which may be left out while one provider is enabled. A server with
   one provider behaves as before; `GET /api/auth/state` keeps `sso` and adds `sso_providers`.
+
+### Changed
+
+- **The model catalog's rows are shorter (#407).** Each row keeps **Deploy**; **Download to…** and **Remove** moved
+  into a **⋯** menu on the row, shown to the same people as before. A greyed-out **Remove** (the model is deployed)
+  says why under its name. The menu works with the keyboard: the arrow keys, Home, End and Escape.
+
 ### Fixed
 
 - A model whose own context is below an engine's smallest context (a 128-token GGUF on llama-cpp, which needs 256) no

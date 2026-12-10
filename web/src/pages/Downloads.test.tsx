@@ -94,7 +94,8 @@ describe("Download to…", () => {
       return undefined;
     });
     mount("/models");
-    fireEvent.click(await screen.findByRole("button", { name: "Download to…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "More actions for qwen3-1.7b-gguf" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Download to…" }));
     const dialog = await screen.findByRole("dialog", { name: /Download Qwen3 1.7B GGUF to/ });
     const row = (name: string) => within(dialog).getByText(name).closest("label") as HTMLElement;
     await within(dialog).findByText("a100-box");
@@ -126,7 +127,8 @@ describe("Download to…", () => {
       return undefined;
     });
     mount("/models");
-    fireEvent.click(await screen.findByRole("button", { name: "Download to…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "More actions for qwen3-1.7b-gguf" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Download to…" }));
     const dialog = await screen.findByRole("dialog");
     await within(dialog).findAllByText(/engine: llama.cpp-1.0.0 archive/);
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /Also the engine/ }));

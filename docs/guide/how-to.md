@@ -2752,7 +2752,8 @@ the first engine's defaults, how many deployments) and links to its sections:
   **Show files** lists them with their sizes, and the repository's other files (other quantisations
   and projectors) that are not downloaded.
 
-**Deploy**, **Download to…** and **Remove** are at the top, as on the catalog. An admin sets the
+**Deploy**, **Download to…** and **Remove** are at the top (on the catalog, the last two are in the row's **⋯**
+menu). An admin sets the
 **Display name** there, for example *Qwen3 4B* for `accept-qwen3-4b`; leave it empty to show the name.
 The name itself never changes.
 
@@ -2954,7 +2955,8 @@ under way. The API is in [the reference](reference.md#download-a-model-ahead-thr
 choose now, so a deployment there starts without waiting for the download. Nothing is started.
 Admins and operators can do it.
 
-1. Open **Models** (the **Catalog** tab), and click **Download to…** on the model's row. Or open a machine's
+1. Open **Models** (the **Catalog** tab), open the **⋯** menu on the model's row and click
+   **Download to…**. Or open a machine's
    page and click **Download a model here…** above **Models in cache**, then pick the model.
 2. Tick the machines. Each line says whether that machine can take it:
    - **fits**: how much it downloads, the free disk, and the engine it would fetch;

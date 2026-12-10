@@ -170,7 +170,9 @@ describe("the model library in Traditional Chinese", () => {
     expect(within(row).getByText("受限")).toBeTruthy();
     expect(row.textContent).toContain("qwen3 · 20.3 億參數");
     expect(row.textContent).toContain("28 層");
-    expect(within(row).getByRole("button", { name: "下載到…" })).toBeTruthy();
+    fireEvent.click(within(row).getByRole("button", { name: /的更多操作$/ }));
+    expect(screen.getByRole("menuitem", { name: "下載到…" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     expect(within(row).getByRole("link", { name: "部署" })).toBeTruthy();
     expect(screen.getByText("1 個模型")).toBeTruthy();
     expect(screen.getByRole("button", { name: /加入模型/ })).toBeTruthy();
