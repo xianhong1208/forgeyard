@@ -6,6 +6,12 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Fixed
+
+- A model whose own context is below an engine's smallest context (a 128-token GGUF on llama-cpp, which needs 256) no
+  longer lists that engine in the catalog, on its page or when it is added, and a deploy of it answers 422
+  `incompatible` with both numbers. Before, the engine was offered and every deploy failed on the estimate (#342).
+
 ## [1.6.7] — 2026-12-09
 
 An agent-ready gateway. vLLM deployments of Qwen3, Qwen3-VL, gpt-oss, Gemma 4 and Llama 3.x call tools, and Qwen3 and
