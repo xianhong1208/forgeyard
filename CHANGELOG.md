@@ -15,6 +15,11 @@ version until 1.0.
   deletion the users API then refuses with 409 `managed_by_directory`. `forgeyard.accounts.set_status` disables an
   account (ending its sessions) the way the users API does and never changes the owner's status. The users API answers
   a new field, `managed_by` (`null` without an extension). Nothing else changes in the community edition.
+### Fixed
+
+- A model whose own context is below an engine's smallest context (a 128-token GGUF on llama-cpp, which needs 256) no
+  longer lists that engine in the catalog, on its page or when it is added, and a deploy of it answers 422
+  `incompatible` with both numbers. Before, the engine was offered and every deploy failed on the estimate (#342).
 
 ## [1.6.7] — 2026-12-09
 

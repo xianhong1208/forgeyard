@@ -73,9 +73,11 @@ def _engine_args(raw) -> dict:
 def serving(fmt: Optional[str], task: Optional[str], meta: Optional[dict],
             all_recipes: dict[str, tuple[Recipe, str]]) -> list[str]:
     """The recipes that serve a model of this format and task (any task when None), the transformers server's only for
-    the models it runs and after the others (1.5.4, forgeyard/models/encoders.py)."""
+    the models it runs and after the others (1.5.4, forgeyard/models/encoders.py), and none whose smallest context is
+    above the model's own (#342)."""
     names = [n for n, (r, _) in all_recipes.items() if fmt in r.formats and (task is None or task in r.tasks)
-             and (meta is None or task is None or encoders.offered(r, task, meta))]
+             and (meta is None or task is None or encoders.offered(r, task, meta))
+             and (meta is None or catalog.context_refusal(r, meta) is None)]
     return encoders.order(names, all_recipes, task)
 
 

@@ -18,6 +18,25 @@ SOURCES_KEY = "model_sources"
 
 
 # ------------------------------------------------------------------ recipes
+def max_context_of(meta: dict) -> Optional[int]:
+    """The longest context a model itself supports (config.json or the GGUF metadata), if known."""
+    n = (meta.get("config") or {}).get("max_context") or (meta.get("gguf") or {}).get("context_length")
+    try:
+        return int(n) if n and int(n) > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def context_refusal(recipe: Recipe, meta: dict) -> Optional[str]:
+    """Why `recipe` cannot serve this model (#342): its own context is below the smallest the recipe's `context`
+    parameter takes, so every deploy would fail. None when it fits, or when either is unknown."""
+    p = recipe.params.get("context")
+    top = max_context_of(meta)
+    if p is None or p.type != "int" or not p.min or not top or top >= int(p.min):
+        return None
+    return f"the model takes at most {top:,} tokens of context; {recipe.name} needs at least {int(p.min):,}."
+
+
 def all_recipes(db: DbSession) -> dict[str, tuple[Recipe, str]]:
     """{name: (recipe, yaml)}: the built-in ones, then the custom ones (which cannot reuse a
     built-in name). A custom recipe that no longer validates is skipped."""

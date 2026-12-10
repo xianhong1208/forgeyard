@@ -197,6 +197,10 @@ def build_context(db: DbSession, body: DeploymentIn) -> tuple[Context, Recipe, C
         # image from 1.5.4 on; vLLM's pooling runner no NLI or other non-vLLM classifier, and no image embedder
         # (an entry added before these rules).
         raise fail(422, *why)
+    if why := catalog.context_refusal(recipe, m.meta or {}):
+        # #342: a model whose own context is below the recipe's smallest (a 128-token GGUF on llama-cpp, 256). After
+        # the refusals above, which name the engine to use instead (a CLIP model's 77 tokens on vllm-pooling).
+        raise fail(422, "incompatible", f"{m.name}: {why}")
     params = normalise_params(recipe, body.params)
     fit_default_context(recipe, body.params, params, m.meta or {})
     device = "gpu" if params["gpus"] > 0 else "cpu"
@@ -235,18 +239,9 @@ def _previewing(ctx: Context, body: DeploymentIn, m: CatalogModel) -> None:
 CONTEXT_STEP = 1024
 
 
-def max_context_of(meta: dict) -> Optional[int]:
-    """The longest context a model itself supports (config.json or the GGUF metadata), if known."""
-    n = (meta.get("config") or {}).get("max_context") or (meta.get("gguf") or {}).get("context_length")
-    try:
-        return int(n) if n and int(n) > 0 else None
-    except (TypeError, ValueError):
-        return None
-
-
 def model_max_context(m: CatalogModel) -> Optional[int]:
     """The longest context the model itself supports (config.json or the GGUF metadata), if known."""
-    return max_context_of(m.meta or {})
+    return catalog.max_context_of(m.meta or {})
 
 
 def fit_default_context(recipe: Recipe, raw: Optional[dict], params: dict, meta: dict) -> None:
@@ -256,7 +251,7 @@ def fit_default_context(recipe: Recipe, raw: Optional[dict], params: dict, meta:
     p = recipe.params.get("context")
     if p is None or "context" in (raw or {}) or not isinstance(params.get("context"), int):
         return
-    top = max_context_of(meta)
+    top = catalog.max_context_of(meta)
     if top and params["context"] > top:
         params["context"] = max(int(p.min or 1), top)
 
