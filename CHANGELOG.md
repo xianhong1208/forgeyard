@@ -18,6 +18,13 @@ version until 1.0.
 - **An account-menu slot for extensions.** The console's extension slots gain `userMenuItems`: links after
   Notifications in the account menu (and in the narrow screens' menu), shown while `GET /api/info` lists their feature,
   admin-only ones to admins. The enterprise edition puts its licence page there. Empty in the community edition.
+- **Identity providers by id (#336).** Every single sign-on path now takes a provider id instead of "the first
+  provider". The sign-in page offers each enabled provider, My account links any of them, and the admin API adds
+  (`POST /api/identity-provider`), changes and removes (`PUT` / `DELETE /api/identity-provider/<id>`) providers by id
+  up to a limit: 1 in the community edition, raised by the new extension hook `identity_provider_limit`.
+  `POST /api/auth/sso/start` takes `provider_id`, which may be left out while one provider is enabled. A server with
+  one provider behaves as before; `GET /api/auth/state` keeps `sso` and adds `sso_providers`.
+
 ### Changed
 
 - **The model catalog's rows are shorter (#407).** Each row keeps **Deploy**; **Download to…** and **Remove** moved

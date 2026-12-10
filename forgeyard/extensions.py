@@ -35,6 +35,7 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `sso_signed_in(fn(db, user, provider, claims))` (1.6.8) | single sign-on, after the session is made and before it is committed (group sync) | — |
 | `login_check(fn(db, user, method) -> None or (code, text))` (1.6.8) | password sign-in (`method` "password"), its two-factor step ("code") and self-registration ("register", `user` None): a refusal answers 403 with that code | allowed |
 | `user_lock(fn(db, user) -> None or source)` (1.6.8) | the users API: what manages an account ("Okta directory"); a managed account's e-mail cannot be changed nor the account deleted there (409 `managed_by_directory`); every user's `managed_by` | not managed |
+| `identity_provider_limit(fn(db) -> int)` (1.6.8) | the identity provider admin API (forgeyard/api/sso.py): how many providers admins may set up; the largest answer counts | 1 |
 
 **Batches** (1.6.6, #192; forgeyard/gateway/batches.py). `batch_admit` gets the caller (a KeyCaller) and the Batch
 row about to be stored (its key, team, endpoint, model, `total` lines, completion window); it runs in a worker thread
@@ -55,7 +56,9 @@ after the password and the account's status were checked and before the two-fact
 refusal is not counted as a failed sign-in and is audited `auth.login_refused` with its code. It is not asked for the
 first owner (/setup), single sign-on or set-password links (they start no session). A check that raises is logged and
 allows (an extension's bug must not lock everyone out). `user_lock` answers the name of what manages the account, or
-None; one that raises is logged and counts as None. Role and status changes stay allowed on a managed account.
+None; one that raises is logged and counts as None. Role and status changes stay allowed on a managed account. `identity_provider_limit`
+answers a whole number; an answer below 1, not a whole number, or a hook that raises, counts as 1. A limit lowered
+later removes no provider: it only refuses new ones.
 
 A directory sync changes an account's status with `forgeyard.accounts.set_status(db, user, status)`, part of this
 interface: the users API uses it too. It answers the changes made (`{"status": [before, after], "sessions_ended": n}`,
@@ -140,6 +143,7 @@ log = logging.getLogger("forgeyard")
 
 GROUP = "forgeyard.extensions"
 COMMUNITY = "community"
+COMMUNITY_PROVIDERS = 1   # identity providers without an extension (identity_provider_limit)
 
 
 @dataclass(frozen=True)
@@ -192,6 +196,7 @@ class Registry:
     sso_sign_in_hooks: list[Callable] = field(default_factory=list)
     login_checks: list[Callable] = field(default_factory=list)
     user_locks: list[Callable] = field(default_factory=list)
+    provider_limits: list[Callable] = field(default_factory=list)
 
     def reset(self) -> None:
         self.__init__()
@@ -272,6 +277,9 @@ class Registry:
 
     def user_lock(self, fn: Callable) -> None:
         self.user_locks.append(fn)
+
+    def identity_provider_limit(self, fn: Callable) -> None:
+        self.provider_limits.append(fn)
 
     # ---------------------------------------------------------------- what community code asks
     def allowed_nodes(self, db, ctx, nodes: list) -> list:
@@ -429,6 +437,19 @@ class Registry:
             if source:
                 return str(source)
         return None
+
+    def max_identity_providers(self, db) -> int:
+        """How many identity providers admins may set up (1.6.8): 1, or the largest number a hook allows."""
+        most = COMMUNITY_PROVIDERS
+        for fn in self.provider_limits:
+            try:
+                n = fn(db)
+            except Exception:
+                log.exception("Extension identity provider limit %s failed; it allows no more", _name(fn))
+                continue
+            if isinstance(n, int) and n > most:
+                most = n
+        return most
 
     def _first(self, fns: list[Callable], what: str, *args) -> Optional[tuple]:
         for fn in fns:

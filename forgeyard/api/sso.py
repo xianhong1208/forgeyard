@@ -11,9 +11,12 @@ People:
 - `GET /api/auth/sso/identities`, `POST /api/auth/sso/unlink`: my linked account; unlinking needs another way in
   (a password).
 
-Admins (`/api/identity-provider`): `GET`, `PUT` (create or change the one provider; the client secret is
+Admins (`/api/identity-provider`): `GET` (the first provider as `provider`, 1.6.8: every provider as `providers` and
+how many may be set up as `max_providers`), `PUT` (create or change the first provider; the client secret is
 write-only, and an issuer on another origin drops it unless the same PUT sends it again: `dropped_secrets`, 1.6.5),
-`DELETE`, and `POST /check` {issuer} (read its discovery document).
+`DELETE` (the first provider), and `POST /check` {issuer} (read its discovery document). 1.6.8 (#336): `POST` adds a
+provider (409 `provider_limit` past `max_providers`: 1 without an extension), `PUT /{id}` and `DELETE /{id}` change and
+remove one. `POST /api/auth/sso/start` takes `provider_id`; without it, the only enabled provider.
 
 forgeyard/security/sso.py explains the half-done sign-ins and how accounts are found; forgeyard/security/oidc.py the
 protocol checks.
@@ -73,14 +76,19 @@ def _need_library() -> None:
 class StartIn(ReauthIn):
     purpose: Literal["login", "link", "reauth"] = "login"
     next: Optional[str] = Field(default=None, max_length=512)
+    # 1.6.8: which provider; None: the only enabled one (as before, when a server had one).
+    provider_id: Optional[int] = None
 
 
 @router.post("/start")
 def start(body: StartIn, request: Request, response: Response, db: DbSession = Depends(get_db)):
     _need_library()
-    p = sso.enabled_provider(db)
+    p = sso.enabled_provider(db, body.provider_id)
     if p is None:
-        raise fail(404, "sso_not_configured", "Single sign-on is not set up on this server.")
+        if body.provider_id is None and sso.enabled_providers(db):
+            raise fail(422, "provider_required", "This server has several identity providers: choose one.")
+        raise fail(404, "sso_not_configured", "Single sign-on is not set up on this server."
+                   if body.provider_id is None else "No enabled identity provider has that id.")
     user_id = None
     if body.purpose == "link":
         caller = current(request, db)
@@ -152,8 +160,8 @@ def finish(body: FinishIn, request: Request, response: Response, db: DbSession =
             raise _Refused(400, "sso_denied", "The identity provider did not sign you in"
                            + (f": {body.error_description or body.error}." if body.error else "."),
                            f"idp_error:{(body.error or 'no_code')[:40]}")
-        p = sso.enabled_provider(db)
-        if p is None or p.id != item.provider_id or (p.issuer, p.client_id) != item.provider_key:
+        p = sso.enabled_provider(db, item.provider_id)
+        if p is None or (p.issuer, p.client_id) != item.provider_key:
             raise _Refused(400, "sso_not_configured", "Single sign-on was turned off or changed. Start again.",
                            "provider_changed")
         if not oidc.available():
@@ -268,16 +276,15 @@ def _for_session(db: DbSession, request: Request, p: IdentityProvider, claims: d
 
 
 def identity_out(i: UserIdentity, providers: dict[int, str]) -> dict:
-    return {"id": i.id, "provider": providers.get(i.provider_id), "email": i.email, "created_at": i.created_at,
-            "last_login_at": i.last_login_at}
+    return {"id": i.id, "provider": providers.get(i.provider_id), "provider_id": i.provider_id, "email": i.email,
+            "created_at": i.created_at, "last_login_at": i.last_login_at}
 
 
 @router.get("/identities")
 def my_identities(caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
-    p = sso.enabled_provider(db)
     names = {x.id: x.name for x in db.scalars(select(IdentityProvider))}
     return {"identities": [identity_out(i, names) for i in sso.identities_of(db, caller.user.id)],
-            "provider": sso.public_info(db) if p else None,
+            "provider": sso.public_info(db), "providers": sso.public_providers(db),
             "fresh_until": caller.session.fresh_until}
 
 
@@ -321,20 +328,25 @@ class CheckIn(BaseModel):
     issuer: str = Field(min_length=1, max_length=512)
 
 
-def provider_out(db: DbSession, p: Optional[IdentityProvider], request: Request) -> dict:
-    s = get_settings()
-    base = {"redirect_uri": redirect_uri(request), "public_url_set": bool(s.public_url.strip()),
-            "available": oidc.available(), "ca_file": bool(s.sso_ca_file.strip())}
-    if p is None:
-        return {"provider": None, **base}
+def _provider_dict(db: DbSession, p: IdentityProvider) -> dict:
     linked = db.scalar(select(func.count()).select_from(UserIdentity).where(UserIdentity.provider_id == p.id)) or 0
-    return {"provider": {
+    return {
         "id": p.id, "kind": p.kind, "name": p.name, "issuer": p.issuer, "client_id": p.client_id,
         "has_client_secret": bool(p.client_secret), "scopes": p.scopes, "role_claim": p.role_claim,
         "role_mapping": p.role_mapping or {}, "new_accounts": p.new_accounts, "allowed_domains": p.allowed_domains or [],
         "enabled": p.enabled, "created_by": p.created_by, "created_at": p.created_at, "updated_at": p.updated_at,
         "linked_accounts": linked,
-    }, **base}
+    }
+
+
+def provider_out(db: DbSession, p: Optional[IdentityProvider], request: Request) -> dict:
+    """`provider`: the one this answer is about (the first, for the routes without an id); `providers`: all of them."""
+    s = get_settings()
+    return {"provider": _provider_dict(db, p) if p is not None else None,
+            "providers": [_provider_dict(db, x) for x in sso.providers(db)],
+            "max_providers": extensions.max_identity_providers(db),
+            "redirect_uri": redirect_uri(request), "public_url_set": bool(s.public_url.strip()),
+            "available": oidc.available(), "ca_file": bool(s.sso_ca_file.strip())}
 
 
 @admin.get("")
@@ -357,9 +369,8 @@ def check_provider(body: CheckIn, _: Caller = Depends(require_admin)):
             "scopes_supported": meta.get("scopes_supported"), "claims_supported": meta.get("claims_supported")}
 
 
-@admin.put("")
-def put_provider(body: ProviderIn, request: Request, caller: Caller = Depends(require_admin),
-                 db: DbSession = Depends(get_db)):
+def _save(db: DbSession, request: Request, caller: Caller, body: ProviderIn, p: Optional[IdentityProvider]) -> dict:
+    """Create a provider (p None) or change p, from a full body (every field: a save sets them all)."""
     issuer = oidc.normalise_issuer(body.issuer)
     problem = oidc.url_problem(issuer)
     if problem:
@@ -382,7 +393,6 @@ def put_provider(body: ProviderIn, request: Request, caller: Caller = Depends(re
             issuer = oidc.discover(issuer, refresh=True)["issuer"]  # the provider's own spelling of it
         except oidc.OidcError as e:
             raise fail(422, "sso_discovery_failed", e.message, reason=e.reason) from None
-    p = sso.provider(db)
     dropped: list[str] = []
     values = {"name": body.name.strip(), "issuer": issuer, "client_id": body.client_id.strip(),
               "scopes": sso.scopes_of(body.scopes), "role_claim": claim, "role_mapping": mapping,
@@ -416,11 +426,38 @@ def put_provider(body: ProviderIn, request: Request, caller: Caller = Depends(re
     return {**provider_out(db, p, request), "dropped_secrets": dropped}
 
 
-@admin.delete("")
-def delete_provider(request: Request, caller: Caller = Depends(require_admin), db: DbSession = Depends(get_db)):
-    p = sso.provider(db)
+@admin.put("")
+def put_provider(body: ProviderIn, request: Request, caller: Caller = Depends(require_admin),
+                 db: DbSession = Depends(get_db)):
+    """Create or change the first provider (the single-provider form of this API)."""
+    return _save(db, request, caller, body, sso.provider(db))
+
+
+@admin.post("")
+def add_provider(body: ProviderIn, request: Request, caller: Caller = Depends(require_admin),
+                 db: DbSession = Depends(get_db)):
+    """Add a provider (1.6.8), up to the limit (1 without an extension)."""
+    most = extensions.max_identity_providers(db)
+    if len(sso.providers(db)) >= most:
+        raise fail(409, "provider_limit", f"This server takes at most {most} identity provider"
+                   f"{'' if most == 1 else 's'}: change or remove one instead.", max_providers=most)
+    return _save(db, request, caller, body, None)
+
+
+def _by_id(db: DbSession, provider_id: int) -> IdentityProvider:
+    p = db.get(IdentityProvider, provider_id)
     if p is None:
-        raise fail(404, "not_found", "No identity provider is set up.")
+        raise fail(404, "not_found", "No identity provider has that id.")
+    return p
+
+
+@admin.put("/{provider_id}")
+def put_provider_by_id(provider_id: int, body: ProviderIn, request: Request,
+                       caller: Caller = Depends(require_admin), db: DbSession = Depends(get_db)):
+    return _save(db, request, caller, body, _by_id(db, provider_id))
+
+
+def _remove(db: DbSession, request: Request, caller: Caller, p: IdentityProvider) -> dict:
     linked = db.scalar(select(func.count()).select_from(UserIdentity).where(UserIdentity.provider_id == p.id)) or 0
     db.execute(UserIdentity.__table__.delete().where(UserIdentity.provider_id == p.id))
     db.delete(p)
@@ -428,4 +465,19 @@ def delete_provider(request: Request, caller: Caller = Depends(require_admin), d
                  links_removed=linked)
     db.commit()
     oidc.reset()
-    return provider_out(db, None, request)
+    return provider_out(db, sso.provider(db), request)
+
+
+@admin.delete("")
+def delete_provider(request: Request, caller: Caller = Depends(require_admin), db: DbSession = Depends(get_db)):
+    """Remove the first provider (the single-provider form of this API)."""
+    p = sso.provider(db)
+    if p is None:
+        raise fail(404, "not_found", "No identity provider is set up.")
+    return _remove(db, request, caller, p)
+
+
+@admin.delete("/{provider_id}")
+def delete_provider_by_id(provider_id: int, request: Request, caller: Caller = Depends(require_admin),
+                          db: DbSession = Depends(get_db)):
+    return _remove(db, request, caller, _by_id(db, provider_id))

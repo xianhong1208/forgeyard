@@ -18,6 +18,7 @@ export default {
   "sso.panel.chipLinked": "已連結",
   "sso.panel.chipNotLinked": "未連結",
   "sso.panel.leadLinked": "你可以用 {name} 登入，不必輸入密碼。",
+  "sso.panel.which": "身分提供者",
   "sso.panel.leadUnlinked": "連結你的 {name} 帳號後，就能用它登入。請先在這裡確認是你本人，再到 {name} 登入。",
   "sso.panel.auth": "你的密碼，或驗證器 App 上的驗證碼",
   "sso.panel.link": "連結 {name}",
