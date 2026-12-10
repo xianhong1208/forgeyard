@@ -31,6 +31,10 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `batch_admit(fn(db, caller, batch) -> None or (status, code, text))` (1.6.6) | POST /v1/batches, before the batch is stored: a refusal answers that status and code (team batch quotas) | admitted |
 | `batch_order(fn(candidates) -> candidates)` (1.6.6) | the batch dispatcher, each round: the order in which batches with lines waiting take spare slots (priority classes) | oldest first |
 | `batch_hold(fn(db, batch, deployment, now) -> None or reason)` (1.6.6) | the batch dispatcher, every few seconds: a batch held off a deployment (a window) starts no line there until no hook holds it | never held |
+| `sso_resolve(fn(db, provider, claims) -> User or None)` (1.6.8) | single sign-on (forgeyard/api/sso.py), when no account is linked to the provider's `(issuer, sub)` yet, before the e-mail domain check and before a new account is made: the account to link it to | a new account |
+| `sso_signed_in(fn(db, user, provider, claims))` (1.6.8) | single sign-on, after the session is made and before it is committed (group sync) | — |
+| `login_check(fn(db, user, method) -> None or (code, text))` (1.6.8) | password sign-in (`method` "password"), its two-factor step ("code") and self-registration ("register", `user` None): a refusal answers 403 with that code | allowed |
+| `user_lock(fn(db, user) -> None or source)` (1.6.8) | the users API: what manages an account ("Okta directory"); a managed account's e-mail cannot be changed nor the account deleted there (409 `managed_by_directory`); every user's `managed_by` | not managed |
 
 **Batches** (1.6.6, #192; forgeyard/gateway/batches.py). `batch_admit` gets the caller (a KeyCaller) and the Batch
 row about to be stored (its key, team, endpoint, model, `total` lines, completion window); it runs in a worker thread
@@ -40,6 +44,23 @@ not started yet), oldest first; the answer is the order to serve them in. A cand
 after the ones it names, so a hook cannot make a batch disappear. `batch_hold` gets the Batch and Deployment rows in a
 worker thread; a held batch keeps its lines waiting (its window still counts). A hook that raises is logged and
 ignored: admitted, oldest first, not held.
+
+**Identity** (1.6.8, #336). `sso_resolve` gets the IdentityProvider row and the ID token's verified claims; an
+answer that is a User row of the same session (one the hook added is flushed) gets the provider account linked to it
+(a UserIdentity row, audited `user.sso_linked` with `via` "extension"), and the sign-in then goes on as for an account already linked: a pending or
+disabled account is refused (and the link is not kept), the provider's role mapping applies. Anything else, or a hook
+that raises, is logged and ignored: a new account is made as without an extension. `sso_signed_in` runs in its own
+savepoint: a hook that raises is logged, its writes are rolled back and the sign-in still succeeds. `login_check` runs
+after the password and the account's status were checked and before the two-factor challenge or the session; a
+refusal is not counted as a failed sign-in and is audited `auth.login_refused` with its code. It is not asked for the
+first owner (/setup), single sign-on or set-password links (they start no session). A check that raises is logged and
+allows (an extension's bug must not lock everyone out). `user_lock` answers the name of what manages the account, or
+None; one that raises is logged and counts as None. Role and status changes stay allowed on a managed account.
+
+A directory sync changes an account's status with `forgeyard.accounts.set_status(db, user, status)`, part of this
+interface: the users API uses it too. It answers the changes made (`{"status": [before, after], "sessions_ended": n}`,
+`{}` when the status is already that), ends every session of an account it disables, and raises
+`accounts.OwnerProtected` for the owner, whose status never changes.
 
 **Notifications** (1.6.4, #191). A route or hold hook that raises is logged and ignored: the alert goes to the
 channels that take its kind, unheld (an extension's bug must not stop alerts). A route hook answers channel rows; it
@@ -167,6 +188,10 @@ class Registry:
     batch_admits: list[Callable] = field(default_factory=list)
     batch_orders: list[Callable] = field(default_factory=list)
     batch_holds: list[Callable] = field(default_factory=list)
+    sso_resolvers: list[Callable] = field(default_factory=list)
+    sso_sign_in_hooks: list[Callable] = field(default_factory=list)
+    login_checks: list[Callable] = field(default_factory=list)
+    user_locks: list[Callable] = field(default_factory=list)
 
     def reset(self) -> None:
         self.__init__()
@@ -235,6 +260,18 @@ class Registry:
 
     def batch_hold(self, fn: Callable) -> None:
         self.batch_holds.append(fn)
+
+    def sso_resolve(self, fn: Callable) -> None:
+        self.sso_resolvers.append(fn)
+
+    def sso_signed_in(self, fn: Callable) -> None:
+        self.sso_sign_in_hooks.append(fn)
+
+    def login_check(self, fn: Callable) -> None:
+        self.login_checks.append(fn)
+
+    def user_lock(self, fn: Callable) -> None:
+        self.user_locks.append(fn)
 
     # ---------------------------------------------------------------- what community code asks
     def allowed_nodes(self, db, ctx, nodes: list) -> list:
@@ -345,6 +382,52 @@ class Registry:
                 continue
             if why:
                 return str(why)
+        return None
+
+    def sso_account(self, db, provider, claims: dict):
+        """The existing account a sign-in through `provider` belongs to (1.6.8), or None: make a new one."""
+        from sqlalchemy.orm import object_session
+
+        from forgeyard.db import User
+
+        for fn in self.sso_resolvers:
+            try:
+                user = fn(db, provider, claims)
+            except Exception:
+                log.exception("Extension SSO account resolver %s failed; a new account is made", _name(fn))
+                continue
+            if user is None:
+                continue
+            if isinstance(user, User) and object_session(user) is db:
+                return user
+            log.warning("Extension SSO account resolver %s answered %r, not a user of this session; ignored",
+                        _name(fn), type(user).__name__)
+        return None
+
+    def after_sso_sign_in(self, db, user, provider, claims: dict) -> None:
+        """Each sso_signed_in hook, in its own savepoint (1.6.8): one that raises loses its writes, not the sign-in."""
+        for fn in self.sso_sign_in_hooks:
+            try:
+                with db.begin_nested():
+                    fn(db, user, provider, claims)
+            except Exception:
+                log.exception("Extension SSO sign-in hook %s failed; its changes were rolled back", _name(fn))
+
+    def login_refused(self, db, user, method: str) -> Optional[tuple[str, str]]:
+        """(code, text) when a hook refuses this sign-in or registration (1.6.8), else None."""
+        why = self._first(self.login_checks, "login check", db, user, method)
+        return (str(why[0]), str(why[1])) if why else None
+
+    def managed_by(self, db, user) -> Optional[str]:
+        """What manages this account (1.6.8: a directory), or None."""
+        for fn in self.user_locks:
+            try:
+                source = fn(db, user)
+            except Exception:
+                log.exception("Extension user lock %s failed; the account counts as not managed", _name(fn))
+                continue
+            if source:
+                return str(source)
         return None
 
     def _first(self, fns: list[Callable], what: str, *args) -> Optional[tuple]:

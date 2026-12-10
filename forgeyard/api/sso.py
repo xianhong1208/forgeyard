@@ -35,6 +35,7 @@ from forgeyard.api.deps import Caller, cookie_secure, current, fail, public_base
 from forgeyard.api.mfa import ReauthIn, reauth
 from forgeyard.config import get_settings
 from forgeyard.db import IdentityProvider, User, UserIdentity, get_db, utcnow
+from forgeyard.extensions import registry as extensions
 from forgeyard.security import destination, oidc, sessions, sso
 from forgeyard.security.client import client_ip
 from forgeyard.security.ratelimit import limiter, retry_after
@@ -188,6 +189,17 @@ def _login(db: DbSession, request: Request, response: Response, p: IdentityProvi
     ident = sso.identity_for(db, p.issuer, claims["sub"])
     role = sso.mapped_role(p, claims)
     if ident is None:
+        # 1.6.8 (#336): an extension names the existing account this provider account belongs to (a directory's
+        # user); it is linked, and the sign-in goes on as for an account linked before.
+        known = extensions.sso_account(db, p, claims)
+        if known is not None:
+            db.flush()  # an account the hook made gets its id
+            ident = UserIdentity(user_id=known.id, provider_id=p.id, issuer=p.issuer, subject=claims["sub"],
+                                 email=sso.email_of(claims), created_at=utcnow())
+            db.add(ident)
+            audit.record(db, "user.sso_linked", actor_name=known.username, target=known.username, ip=ip,
+                         provider=p.name, via="extension")
+    if ident is None:
         problem = sso.domain_allowed(p, claims)
         if problem:
             raise _Refused(403, f"sso_{problem}", "This server does not take new accounts for that e-mail address. "
@@ -218,6 +230,7 @@ def _login(db: DbSession, request: Request, response: Response, p: IdentityProvi
     changed = sso.apply_role(user, role) if ident is not None else None
     start_session(request, response, db, user, auth_method="sso", fresh_until=fresh)
     audit.record(db, "auth.sso_login", actor=user, ip=ip, provider=p.name, role=changed)
+    extensions.after_sso_sign_in(db, user, p, claims)  # 1.6.8: each hook in a savepoint of its own
     db.commit()
     return {"user": user_out(user, via_sso=True), "next": item.next, "purpose": "login"}
 

@@ -6,6 +6,15 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Added
+
+- **Identity hooks in the extension interface (#336).** Four hooks for an extension (the enterprise edition's SCIM
+  and SSO-only sign-in): `sso_resolve` links a first single sign-on to an existing account, `sso_signed_in` runs after
+  each single sign-on in a savepoint of its own, `login_check` can refuse password sign-in, the two-factor step and
+  self-registration with a 403 and its own code, and `user_lock` names what manages an account, whose e-mail and
+  deletion the users API then refuses with 409 `managed_by_directory`. `forgeyard.accounts.set_status` disables an
+  account (ending its sessions) the way the users API does and never changes the owner's status. The users API answers
+  a new field, `managed_by` (`null` without an extension). Nothing else changes in the community edition.
 ### Fixed
 
 - A model whose own context is below an engine's smallest context (a 128-token GGUF on llama-cpp, which needs 256) no

@@ -9,10 +9,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
-from forgeyard import audit
+from forgeyard import accounts, audit
 from forgeyard.api import links
 from forgeyard.api.deps import Caller, fail, normalise_username, public_base, require_admin, user_out
 from forgeyard.db import User, UserIdentity, get_db
+from forgeyard.extensions import registry as extensions
 from forgeyard.security import mfa, mfa_policy, sessions
 
 router = APIRouter(prefix="/api/users", tags=["users"])
@@ -43,6 +44,14 @@ def _get(db: DbSession, user_id: int) -> User:
     if user is None:
         raise fail(404, "not_found", "No such user.")
     return user
+
+
+def _not_managed(db: DbSession, user: User, what: str) -> None:
+    """1.6.8 (#336): an account an extension's directory manages is changed there, not here."""
+    source = extensions.managed_by(db, user)
+    if source:
+        raise fail(409, "managed_by_directory", f"{user.username} is managed by {source}: {what} there.",
+                   managed_by=source)
 
 
 @router.get("")
@@ -105,6 +114,8 @@ def create_user(body: UserCreateIn, request: Request, caller: Caller = Depends(r
 def update_user(user_id: int, body: UserPatchIn, caller: Caller = Depends(require_admin),
                 db: DbSession = Depends(get_db)):
     user = _get(db, user_id)
+    if body.email is not None and (body.email or None) != user.email:
+        _not_managed(db, user, "change the e-mail address")
     changes: dict = {}
     if body.role is not None and body.role != user.role:
         if user.is_owner:
@@ -112,15 +123,13 @@ def update_user(user_id: int, body: UserPatchIn, caller: Caller = Depends(requir
         changes["role"] = [user.role, body.role]
         user.role = body.role
     if body.status is not None and body.status != user.status:
-        if user.is_owner:
-            raise fail(409, "owner_protected", "The owner cannot be disabled.")
-        if user.id == caller.user.id:
+        if user.id == caller.user.id and not user.is_owner:  # the owner gets owner_protected, below
             raise fail(409, "self_protected", "You cannot disable your own account.")
-        changes["status"] = [user.status, body.status]
         approving = user.status == "pending" and body.status == "active"
-        user.status = body.status
-        if body.status == "disabled":
-            changes["sessions_ended"] = sessions.revoke_all(db, user.id, "account_disabled")
+        try:
+            changes.update(accounts.set_status(db, user, body.status))
+        except accounts.OwnerProtected as e:
+            raise fail(409, "owner_protected", str(e)) from None
         if approving:
             audit.record(db, "user.approved", actor=caller.user, target=user.username, ip=caller.ip)
     if body.email is not None and (body.email or None) != user.email:
@@ -139,6 +148,7 @@ def delete_user(user_id: int, caller: Caller = Depends(require_admin), db: DbSes
         raise fail(409, "owner_protected", "The owner cannot be deleted.")
     if user.id == caller.user.id:
         raise fail(409, "self_protected", "You cannot delete your own account.")
+    _not_managed(db, user, "remove the account")
     name = user.username
     db.delete(user)
     audit.record(db, "user.deleted", actor=caller.user, target=name, ip=caller.ip)
