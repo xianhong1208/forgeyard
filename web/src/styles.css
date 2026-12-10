@@ -217,6 +217,16 @@ select:disabled { color: var(--muted); background-color: var(--surface-2); }
 .catalog-actions { display: flex; flex-wrap: wrap; gap: 4px 6px; justify-content: flex-end; }
 .catalog-actions .btn { justify-content: center; white-space: nowrap; }
 .catalog-actions .btn + .btn { margin-left: 0; }
+/* A row's "⋯" menu (components/Menu.tsx): the account menu's panel, fixed at its button so a table that
+   scrolls sideways does not clip it. */
+.rowmenu { display: inline-flex; }
+.rowmenu-button { padding-left: 6px; padding-right: 6px; }
+.usermenu-panel.rowmenu-panel { position: fixed; top: auto; right: auto; min-width: 200px; max-width: min(320px, calc(100vw - 16px)); z-index: 50; }
+.rowmenu-item { display: flex; flex-direction: column; gap: 2px; }
+.rowmenu-why { font-size: 12.5px; color: var(--muted); white-space: normal; }
+.rowmenu-panel [aria-disabled="true"] { color: var(--muted); cursor: not-allowed; }
+.rowmenu-panel [aria-disabled="true"]:hover { background: none; }
+.rowmenu-panel [role=menuitem]:focus-visible { outline: 2px solid var(--heat); outline-offset: -2px; }
 .audit-table td { font-size: 13px; }
 .action { font-family: var(--mono); font-size: 11.5px; padding: 2px 6px; border-radius: 4px; background: var(--surface-2); border: 1px solid var(--line); white-space: nowrap; }
 .action-user { background: var(--info-soft); border-color: #c7d9eb; color: var(--info); }
@@ -1744,9 +1754,9 @@ a.chip-update:hover { border-color: var(--heat-ink); }
   .catalog-table td.cat-licence .nowrap { white-space: normal; overflow-wrap: anywhere; }
   .catalog-table td.cat-licence { min-width: 88px; }
   .catalog-table td.cat-engines { min-width: 110px; }
-  /* The actions stack in one column: three side by side were clipped at the table's edge at 1440 px. */
-  .catalog-table td.cell-actions { white-space: normal; width: 1%; }
-  .catalog-table .catalog-actions { flex-direction: column; align-items: stretch; }
+  /* Deploy and the "⋯" menu side by side (1.6, #407: three stacked buttons made every row tall). */
+  .catalog-table td.cell-actions { width: 1%; }
+  .catalog-table .catalog-actions { flex-wrap: nowrap; align-items: center; }
 }
 
 @media (max-width: 760px) {

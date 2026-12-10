@@ -18,6 +18,12 @@ version until 1.0.
 - **An account-menu slot for extensions.** The console's extension slots gain `userMenuItems`: links after
   Notifications in the account menu (and in the narrow screens' menu), shown while `GET /api/info` lists their feature,
   admin-only ones to admins. The enterprise edition puts its licence page there. Empty in the community edition.
+### Changed
+
+- **The model catalog's rows are shorter (#407).** Each row keeps **Deploy**; **Download to…** and **Remove** moved
+  into a **⋯** menu on the row, shown to the same people as before. A greyed-out **Remove** (the model is deployed)
+  says why under its name. The menu works with the keyboard: the arrow keys, Home, End and Escape.
+
 ### Fixed
 
 - A model whose own context is below an engine's smallest context (a 128-token GGUF on llama-cpp, which needs 256) no
