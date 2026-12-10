@@ -567,7 +567,7 @@ answer of `/v1` carries an `X-Request-Id` that names its row, so a person can qu
   200,000 wait in memory and then the oldest are dropped, counted and shown in Setup health. Usage still counts every
   request, so totals, budgets and quotas are never affected.
 
-**Requests** (next to Usage) shows the rows newest first with filters, every field of one request, a box that finds
+**Request log**, a tab of **Usage**, shows the rows newest first with filters, every field of one request, a box that finds
 a request by its `X-Request-Id`, and a download of the current filter as CSV or JSON lines (at most 100,000 rows; each
 download is in the audit log). An API key, a deployment, a machine and a team's keys link to their own recent
 requests. How to use it: [Find a request](how-to.md#find-a-request).
@@ -582,7 +582,7 @@ free: a quarter of each replica's concurrent requests stays for live traffic, no
 waits, and the batch share halves while live requests keep waiting. Lines never go to a cloud provider and do not make
 a deployment scale up. A batch that does not finish within its completion window ends `expired` with what it finished.
 
-Each line is a request in Usage and the request log (source `batch`). The **Batches** page shows your batches (admins:
+Each line is a request in Usage and the request log (source `batch`). The **Batches** tab of **Usage** shows your batches (admins:
 everyone's; a team's managers: the team's); the results hold prompts and answers, so only the person whose key made
 the batch downloads them. See [Send a batch](how-to.md#send-a-batch) and [Batches](reference.md#batches).
 

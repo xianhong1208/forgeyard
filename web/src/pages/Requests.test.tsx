@@ -95,7 +95,49 @@ describe("the requests page", () => {
     expect(screen.queryByRole("button", { name: "Older requests" })).toBeNull();
     expect(listCalls(fetch).map((q) => q.get("before"))).toEqual([null, "41"]);
     expect(screen.queryByRole("region", { name: "Request log settings" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
     expect(fetch.mock.calls.some(([u]) => u === "/api/requests/settings")).toBe(false);
+  });
+
+  it("FY-WEB-1207 asks for 50 rows at a time, the first page and each older one", async () => {
+    const fetch = server(MIA, (url) => {
+      if (url.startsWith("/api/requests?") && url.includes("before=41")) return { status: 200, body: page([row({ id: 12 })]) };
+      if (url.startsWith("/api/requests?")) return { status: 200, body: page([row()], { next_before: 41 }) };
+      return lists(url);
+    });
+    mount("/requests?model=qwen3-4b");
+    await screen.findByRole("table");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Older requests" })));
+    await waitFor(() => expect(listCalls(fetch)).toHaveLength(2));
+    expect(listCalls(fetch).map((q) => [q.get("limit"), q.get("before"), q.get("model")])).toEqual([["50", null, "qwen3-4b"], ["50", "41", "qwen3-4b"]]);
+    // The download is the whole filter, not one page.
+    expect(screen.getByRole("link", { name: "Download CSV" }).getAttribute("href")).toBe("/api/requests/download?model=qwen3-4b&format=csv");
+  });
+
+  it("FY-WEB-1208 the log's settings open from a button by the page title, for admins, and close again", async () => {
+    const settings = { enabled: false, retention_days: 7, ip: false };
+    const fetch = server(OWNER, (url) => {
+      if (url === "/api/requests/settings") return { status: 200, body: { settings, max_retention_days: 365 } };
+      if (url.startsWith("/api/requests?")) return { status: 200, body: page([row()], { is_admin: true, settings }) };
+      return lists(url);
+    });
+    mount("/requests");
+    await screen.findByRole("table");
+    const open = await screen.findByRole("button", { name: "Settings" });
+    expect(open.closest(".page-header")).toBeTruthy();
+    expect(open.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByText("The request log is off: new requests are not recorded. Turn it on under Settings, next to the page title.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Request log settings" })).toBeNull();
+    expect(fetch.mock.calls.some(([u]) => u === "/api/requests/settings")).toBe(false);
+    fireEvent.click(open);
+    const panel = await screen.findByRole("region", { name: "Request log settings" });
+    expect(open.getAttribute("aria-expanded")).toBe("true");
+    // Above the rows, not under them.
+    expect(panel.compareDocumentPosition(screen.getByRole("table")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect((within(panel).getByLabelText(/Keep a request log/) as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("region", { name: "Request log settings" })).toBeNull();
+    expect(open.getAttribute("aria-expanded")).toBe("false");
   });
 
   it("FY-WEB-1061 the filter goes into the address and the API query; Everyone and a person for admins; Clear keeps whose", async () => {
@@ -228,6 +270,7 @@ describe("the requests page", () => {
       return lists(url);
     });
     mount("/requests");
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
     const panel = await screen.findByRole("region", { name: "Request log settings" });
     const save = within(panel).getByRole("button", { name: "Save" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
@@ -262,7 +305,7 @@ describe("the requests page", () => {
     expect(fetch.mock.calls.some(([u]) => u === "/api/keys?all=true")).toBe(true);
   });
 
-  it("FY-WEB-1068 in Traditional Chinese: the menu, the title, the lead and the filter read in Taiwan's words", async () => {
+  it("FY-WEB-1068 in Traditional Chinese: the menu, the tab, the title, the lead and the filter read in Taiwan's words", async () => {
     localStorage.setItem(LANG_KEY, "zh-TW");
     server(MIA, (url) => {
       if (url.startsWith("/api/requests?")) return { status: 200, body: page([row({ spilled: "busy" })]) };
@@ -271,7 +314,8 @@ describe("the requests page", () => {
     mount("/requests");
     await screen.findByRole("table");
     const nav = screen.getByRole("navigation", { name: "主選單" });
-    expect(within(nav).getByRole("link", { name: "請求紀錄" }).getAttribute("href")).toBe("/requests");
+    expect(within(nav).getByRole("link", { name: "用量" }).className).toBe("active");
+    expect(screen.getByRole("tab", { name: "請求紀錄" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("請求紀錄");
     expect(screen.getByText("你經由閘道和試用區送出的請求，每個請求一列，保留 7 天。絕不記錄提示內容或回應。")).toBeTruthy();
     expect(screen.getByText("溢出：忙碌中")).toBeTruthy();

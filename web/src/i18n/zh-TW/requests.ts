@@ -14,7 +14,7 @@ export default {
   "requests.help.find": "怎麼找出某一個請求？",
   "requests.help.what": "會記錄什麼、絕不記錄什麼",
   "requests.off": "請求紀錄已關閉：新的請求不會被記錄。管理員可以重新開啟。",
-  "requests.off.admin": "請求紀錄已關閉：新的請求不會被記錄。可以在下方的「請求紀錄設定」重新開啟。",
+  "requests.off.admin": "請求紀錄已關閉：新的請求不會被記錄。可以點頁面標題旁的「設定」重新開啟。",
   "requests.notLogged.one": "{from} 到 {to} 之間有 {count} 個請求沒有記錄下來，因為資料庫跟不上。這個請求有得到回應，也計入了用量。",
   "requests.notLogged.other": "{from} 到 {to} 之間有 {count} 個請求沒有記錄下來，因為資料庫跟不上。這些請求都有得到回應，也都計入了用量。",
   "requests.unkeyed.one": "{from} 到 {to} 之間有 {count} 個在檢查金鑰前就被拒絕的請求沒有記錄下來：這類請求每分鐘最多記錄 {max} 個，大量用錯金鑰的請求才不會把其他紀錄擠掉。",
@@ -135,6 +135,7 @@ export default {
   "requests.download.jsonl": "下載 JSON Lines",
 
   // 設定（管理員）
+  "requests.settings.open": "設定",
   "requests.settings.title": "請求紀錄設定",
   "requests.settings.lead": "套用到這台伺服器上的每個請求。每次變更都會記入稽核紀錄。",
   "requests.settings.enabled": "保留請求紀錄",

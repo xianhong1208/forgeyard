@@ -15,7 +15,7 @@ import type { Team } from "../lib/types";
 export type ExtRoute = { path: string; feature: string; admin?: boolean; element: ReactNode };
 /** A link in the main menu, after the community's. */
 export type ExtNavItem = { to: string; feature: string; admin?: boolean; label: (t: Translator) => string };
-/** A tab on the Usage page, after Requests and Cost. */
+/** A tab on the Usage page, after Overview, Cost and GPU hours and before Request log and Batches (#407), selected by `/usage?tab=<id>`. */
 export type ExtUsageTab = { id: string; feature: string; admin?: boolean; label: (t: Translator) => string; render: () => ReactNode };
 /** A section at the end of a team's page (1.6.1: added with the Teams page), given the team as the page shows it. */
 export type ExtTeamPageTab = { id: string; feature: string; admin?: boolean; label: (t: Translator) => string; render: (team: Team) => ReactNode };

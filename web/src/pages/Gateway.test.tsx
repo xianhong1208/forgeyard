@@ -223,7 +223,7 @@ describe("Usage", () => {
     const row = (await screen.findAllByText("openai"))[0].closest("tr") as HTMLElement;
     expect(within(row).getByText("cloud")).toBeTruthy();
     expect(within(row).getByText("100%")).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "Requests" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
     expect(await screen.findByLabelText("Totals")).toBeTruthy();
   });
 });

@@ -1397,7 +1397,7 @@ A request refused before its key was checked (401 `missing_api_key`, `invalid_ap
 0, `user_id` 0 and no team: only admins see it, in everyone's rows, by its id and with `key=none`. At most 60 such
 rows are kept in each minute for the whole server (a fixed limit, not a setting); the requests over it are counted per
 minute (`unkeyed_not_logged` below, the metric `forgeyard_request_log_unkeyed_not_logged_total`, a line on the
-Requests page). The limit never slows down or refuses a request, and a flood of bad keys can never push other rows out
+request log page). The limit never slows down or refuses a request, and a flood of bad keys can never push other rows out
 of the memory queue. A request whose key was accepted and that ended in an error before the gateway read its model
 (413 `request_too_large`, 400 `invalid_json`, a model `GET /v1/models/<model>` does not know, …) gets a row with its
 key, outside that limit, like the key's other rows.

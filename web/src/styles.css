@@ -405,10 +405,10 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
 
 /* ---------------------------------------------------------------- models (M3) */
 .tabs { display: flex; gap: 2px; margin: -8px 0 18px; border-bottom: 1px solid var(--line); overflow-x: auto; }
-.tabs button { padding: 9px 14px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ink-2); font: inherit;
+.tabs button, .tabs a { padding: 9px 14px; text-decoration: none; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ink-2); font: inherit;
   font-size: 14px; font-weight: 550; cursor: pointer; white-space: nowrap; }
-.tabs button.on { color: var(--ink); border-bottom-color: var(--heat); }
-.tabs button:focus-visible { outline: 2px solid var(--heat); outline-offset: -2px; }
+.tabs button.on, .tabs a.on { color: var(--ink); border-bottom-color: var(--heat); }
+.tabs button:focus-visible, .tabs a:focus-visible { outline: 2px solid var(--heat); outline-offset: -2px; }
 .linklike { border: 0; background: none; padding: 0 4px; color: var(--info); font: inherit; font-family: var(--mono); font-size: 12px;
   text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .examples { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin: 0 0 6px; color: var(--muted); }
@@ -1271,7 +1271,7 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
   white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
 .copyblock .btn { position: absolute; top: 5px; right: 5px; }
 .add-machine .tabs { margin: 0 0 16px; flex-wrap: wrap; overflow: visible; }
-.tabs button:hover { color: var(--ink); }
+.tabs button:hover, .tabs a:hover { color: var(--ink); }
 .tab-badge { margin-left: 6px; font-family: var(--mono); font-size: 10px; color: var(--heat-ink); text-transform: uppercase; letter-spacing: 0.06em; }
 .choice-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
 .choice-row button { padding: 6px 12px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface);
@@ -2109,7 +2109,8 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .req-facts { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px 20px; }
 .req-fact { display: grid; gap: 2px; min-width: 0; }
 .req-fact dd { overflow-wrap: anywhere; font-size: 13px; }
-.req-download, .req-settings { margin-top: 18px; }
+.req-download { margin-top: 18px; }
+.req-settings { margin: 0 0 18px; }
 .req-download h2, .req-settings h2 { margin-top: 0; font-size: 16px; }
 .req-settings-form { display: grid; gap: 12px; max-width: 640px; }
 .req-settings-form .check { align-items: flex-start; }

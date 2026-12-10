@@ -298,7 +298,7 @@ price later does not change what was already counted.
 
   Cached tokens and cache writes are part of the prompt tokens, so they are not counted twice.
   **Reasoning tokens** are part of the completion tokens and are billed at the output price once:
-  they are shown on **Requests**, but never added on top. Embeddings have input tokens only.
+  they are shown on **Usage → Request log**, but never added on top. Embeddings have input tokens only.
 - Costs are kept in whole **micro-dollars** (millionths of a dollar). Cheap requests are summed
   exactly before rounding, so a thousand requests of $0.0000004 each still add up to $0.0004.
 

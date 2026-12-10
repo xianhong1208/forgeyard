@@ -82,14 +82,16 @@ function routes(over: Partial<UsageResponse> = {}, lines: [string, string, numbe
 const LATIN_WORD = /\b(?![Tt]oken\b)[A-Za-z]{3,}\b/;
 
 describe("Usage in Traditional Chinese", () => {
-  it("FY-WEB-800 the Requests tab: header, tabs, periods, groups and totals in Chinese, no English word in a heading or button", async () => {
+  it("FY-WEB-800 the Overview tab: header, tabs, periods, groups and totals in Chinese, no English word in a heading or button", async () => {
     screenWidth(false);
     routes();
     mount();
     expect(await screen.findByRole("heading", { level: 1, name: "用量" })).toBeTruthy();
     expect(screen.getByText("你經由閘道送出的請求，包括用你的 API 金鑰和在試用區送出的。")).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "請求" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: "概覽" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("tab", { name: "費用" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "請求紀錄" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "批次" })).toBeTruthy();
     expect(within(screen.getByRole("group", { name: "期間" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["今天", "7 天", "30 天"]);
     expect(within(screen.getByRole("group", { name: "分組依據" })).getAllByRole("button").map((b) => b.textContent))
       .toEqual(["模型", "金鑰", "日期", "來源", "本機或雲端"]);

@@ -184,7 +184,7 @@ Anthropic 表示它的 OpenAI 相容層並非大多數用途的長期或正式�
     + completion × output
   ```
 
-  快取讀取與快取寫入的 token 都包含在 prompt token 裡，所以不會重複計算。**推理（reasoning）token** 包含在 completion token 裡，以輸出價格計價一次：**請求** 分頁會列出它們，但不會另外加上去。嵌入向量只有輸入 token。
+  快取讀取與快取寫入的 token 都包含在 prompt token 裡，所以不會重複計算。**推理（reasoning）token** 包含在 completion token 裡，以輸出價格計價一次：**用量 → 請求紀錄** 會列出它們，但不會另外加上去。嵌入向量只有輸入 token。
 - 費用以整數的**微美元**（百萬分之一美元）保存。便宜的請求會先精確加總再四捨五入，所以一千個每次 $0.0000004 的請求加起來仍然是 $0.0004。
 
 ### 沒有價格的請求與估算值
