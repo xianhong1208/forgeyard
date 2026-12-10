@@ -8,8 +8,6 @@ export default {
   "shell.nav.playground": "Playground",
   "shell.nav.keys": "API keys",
   "shell.nav.usage": "Usage",
-  "shell.nav.requests": "Requests",
-  "shell.nav.batches": "Batches",
   "shell.nav.teams": "Teams",
   "shell.nav.users": "Users",
   "shell.nav.audit": "Audit log",

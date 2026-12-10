@@ -18,6 +18,19 @@ version until 1.0.
 - **An account-menu slot for extensions.** The console's extension slots gain `userMenuItems`: links after
   Notifications in the account menu (and in the narrow screens' menu), shown while `GET /api/info` lists their feature,
   admin-only ones to admins. The enterprise edition puts its licence page there. Empty in the community edition.
+
+### Changed
+
+- **Usage, Requests and Batches are one Usage page (#407).** The main menu loses two entries (13 to 11 for admins in
+  the enterprise edition, 12 to 10 in the community edition): one **Usage** entry, shown as current on all three. One
+  tab row on each: **Overview** (the Usage tab that was called Requests), **Cost**, **GPU hours**, an extension's tabs,
+  **Request log** and **Batches**. Each tab is a link: Cost and GPU hours open at `/usage?tab=cost` and
+  `/usage?tab=gpu`, and `/requests` (with its filter), `/batches` and `/batches/<id>` keep their addresses, so links
+  from keys, deployments, machines and teams open the same rows. Who sees which tab does not change. The Requests page
+  is now titled **Request log**.
+- **The request log shows 50 rows at a time** instead of 100 (the console asks for `limit=50`; the API's default stays
+  100), and its settings (admins) open from a **Settings** button by the page title instead of sitting under the rows.
+
 - **Identity providers by id (#336).** Every single sign-on path now takes a provider id instead of "the first
   provider". The sign-in page offers each enabled provider, My account links any of them, and the admin API adds
   (`POST /api/identity-provider`), changes and removes (`PUT` / `DELETE /api/identity-provider/<id>`) providers by id

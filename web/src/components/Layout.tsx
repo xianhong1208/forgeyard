@@ -1,6 +1,6 @@
 import { IconBell, IconBook2, IconCheck, IconChecklist, IconChevronDown, IconLanguage, IconLock, IconLogout, IconMenu2, IconRefresh, IconUserCircle, IconX } from "@tabler/icons-react";
 import { useRef, useState } from "react";
-import { NavLink, Outlet } from "react-router";
+import { NavLink, Outlet, useLocation } from "react-router";
 
 import { useAuth } from "../auth";
 import { navItems as extNav, userMenuItems as extMenu } from "../ext";
@@ -42,18 +42,17 @@ export function Layout() {
   // 1.6.1 (#190): Teams is in the menu for admins, and for everyone else once there is a team they can see.
   const teams = useApi<TeamsResponse>(user && !admin && !overdue ? "/teams" : null);
   const showTeams = admin || (teams.data?.teams.length ?? 0) > 0;
-  const links = overdue ? [] : [
+  const { pathname } = useLocation();
+  const links: { to: string; label: string; also?: string[] }[] = overdue ? [] : [
     { to: "/machines", label: t("shell.nav.machines") },
     { to: "/serving", label: t("shell.nav.serving") },
     { to: "/models", label: t("shell.nav.models") },
     ...(admin ? [{ to: "/cloud", label: t("shell.nav.cloud") }] : []),
     { to: "/playground", label: t("shell.nav.playground") },
     { to: "/keys", label: t("shell.nav.keys") },
-    { to: "/usage", label: t("shell.nav.usage") },
-    // 1.6.3 (#40): the request log, for everyone (each person sees what Usage shows them).
-    { to: "/requests", label: t("shell.nav.requests") },
-    // 1.6.6 (#192): batches sent through /v1/batches (each person sees their own, as on Requests).
-    { to: "/batches", label: t("shell.nav.batches") },
+    // #407: one entry for Usage and its tabs Request log (/requests, 1.6.3 #40) and Batches (/batches, 1.6.6 #192),
+    // which keep their addresses; for everyone (each person sees what Usage shows them).
+    { to: "/usage", label: t("shell.nav.usage"), also: ["/requests", "/batches"] },
     ...(showTeams ? [{ to: "/teams", label: t("shell.nav.teams") }] : []),
     ...(admin
       ? [
@@ -85,7 +84,8 @@ export function Layout() {
           </button>
           <nav className={`mainnav${nav ? " open" : ""}`} aria-label={t("shell.nav.main")}>
             {links.map((l) => (
-              <NavLink key={l.to} to={l.to} onClick={() => setNav(false)} className={({ isActive }) => (isActive ? "active" : "")}>
+              <NavLink key={l.to} to={l.to} onClick={() => setNav(false)}
+                className={({ isActive }) => (isActive || l.also?.some((p) => under(pathname, p)) ? "active" : "")}>
                 {l.label}
               </NavLink>
             ))}
@@ -192,6 +192,11 @@ export function Layout() {
     </div>
     </AdvisorProvider>
   );
+}
+
+// The page at `path` or under it, as NavLink matches (`/batches` and `/batches/batch_1`, not `/batchesx`).
+function under(pathname: string, path: string): boolean {
+  return pathname === path || pathname.startsWith(`${path}/`);
 }
 
 // English / 繁體中文, each named in itself: in the account menu, and in the narrow screens' menu. The choice is

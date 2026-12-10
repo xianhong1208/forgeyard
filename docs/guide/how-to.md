@@ -1766,7 +1766,7 @@ the console shows how it goes. See [Batches](reference.md#batches) for every rul
 2. Upload it with `purpose=batch` and create the batch, for example with the OpenAI Python SDK:
    `client.files.create(file=open("requests.jsonl", "rb"), purpose="batch")`, then
    `client.batches.create(input_file_id=f.id, endpoint="/v1/chat/completions", completion_window="24h")`.
-3. Open **Batches** (next to **Requests**). Each row shows its status, how many lines are done, and while it runs the
+3. Open **Usage → Batches**. Each row shows its status, how many lines are done, and while it runs the
    rate (lines a minute over the last 5 minutes) and when it would end at that rate. Open a batch for its lines
    (answered, failed, not run yet), the problems found in its input file, and its results. While the admin's run window
    is closed, a batch that has lines to start says **Waiting for the run window** and when the window opens, on the
@@ -1775,7 +1775,7 @@ the console shows how it goes. See [Batches](reference.md#batches) for every rul
    answer). Only the person whose API key made the batch downloads them: they hold prompts and answers. Admins and a
    team's managers see the batch, not its content. A team key's results are read with that key through `/v1/files`.
 5. **Cancel batch** stops it: lines in flight finish, no new line starts, the rest go to the error file.
-6. **Its requests in the request log** lists the batch's lines in **Requests** (the filter **Batch**); **Usage** splits
+6. **Its requests in the request log** lists the batch's lines in **Usage → Request log** (the filter **Batch**); **Usage** splits
    live and batch requests (group or split by **Source**).
 
 Admins set, under **Batch settings** on the same page: how many days batch files are kept, the storage for them, the
@@ -1794,7 +1794,7 @@ what is kept and what never is.
 
 1. Ask for the answer's `X-Request-Id` (every `/v1` answer has one, errors included), or the time and the key.
    With curl, `curl -i` shows it; the OpenAI Python SDK reads it into `_request_id` on every answer and on errors.
-2. Open **Requests** (next to **Usage**). Paste the id into **Find a request id** and choose **Find**: its row opens
+2. Open **Usage → Request log**. Paste the id into **Find a request id** and choose **Find**: its row opens
    with every field: the key, team and person, the model asked for, the deployment, machine and replica or the cloud
    model that answered, the tier and why it spilled, the status and Forgeyard's error code, tokens, timings and sizes.
    You find your own requests and those of the teams you manage; admins find anyone's.
@@ -1807,7 +1807,7 @@ what is kept and what never is.
    Both files have the same fields ([The request log](reference.md#the-request-log)). Each download is in the audit
    log as `request_log.downloaded`, with the filter and the number of rows.
 
-Admins change the log under **Request log settings** on the same page: turn it off, keep rows for 1 to 365 days, and
+Admins change the log with **Settings** by the page title (**Request log settings**): turn it off, keep rows for 1 to 365 days, and
 keep the client's address (off by default: it is personal data). Each change is in the audit log. A line on the
 page says when rows were not logged because the database could not keep up; those requests were answered and are
 counted in Usage.

@@ -65,7 +65,7 @@ msg = client.messages.create(model="qwen3-4b", max_tokens=256, messages=[{"role"
 print(msg.content[-1].text)
 ```
 
-每個請求都會出現在 **請求** 頁面，標出金鑰名稱和模型。401 是金鑰的問題，404 `model_not_found` 是模型名稱的問題；憑證錯誤則是 CA 檔的問題（請見[程式不信任憑證](troubleshooting.md#a-program-does-not-trust-the-certificate)）。
+每個請求都會出現在 **用量 → 請求紀錄**，標出金鑰名稱和模型。401 是金鑰的問題，404 `model_not_found` 是模型名稱的問題；憑證錯誤則是 CA 檔的問題（請見[程式不信任憑證](troubleshooting.md#a-program-does-not-trust-the-certificate)）。
 
 ## Open WebUI
 

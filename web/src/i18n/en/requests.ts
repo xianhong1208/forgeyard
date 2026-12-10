@@ -1,7 +1,7 @@
 // The request log's page (pages/Requests.tsx, 1.6.3 #40) and its links from keys, deployments, machines and teams.
 export default {
-  "requests.index": "07 · Usage · Requests",
-  "requests.title": "Requests",
+  "requests.index": "07 · Usage · Request log",
+  "requests.title": "Request log",
   "requests.lead.mine": "Your requests through the gateway and the Playground, one row each, {kept}. Never the prompt or the answer.",
   "requests.lead.everyone": "Everyone's requests through the gateway and the Playground, one row each, {kept}. Never the prompt or the answer.",
   "requests.lead.team": "Requests made with the API keys of the team {name}, one row each, {kept}. Never the prompt or the answer.",
@@ -12,7 +12,7 @@ export default {
   "requests.help.find": "How do I find one request?",
   "requests.help.what": "What is recorded, and what never is",
   "requests.off": "The request log is off: new requests are not recorded. An admin can turn it on.",
-  "requests.off.admin": "The request log is off: new requests are not recorded. Turn it on under Request log settings below.",
+  "requests.off.admin": "The request log is off: new requests are not recorded. Turn it on under Settings, next to the page title.",
   "requests.notLogged.one": "{count} request between {from} and {to} was not logged because the database could not keep up. It was answered and is counted in Usage.",
   "requests.notLogged.other": "{count} requests between {from} and {to} were not logged because the database could not keep up. They were answered and are counted in Usage.",
   "requests.unkeyed.one": "{count} request refused before a key was checked was not logged, between {from} and {to}: at most {max} such requests are logged a minute, so a flood of bad keys cannot push other rows out.",
@@ -133,6 +133,7 @@ export default {
   "requests.download.jsonl": "Download JSON lines",
 
   // The settings (admins)
+  "requests.settings.open": "Settings",
   "requests.settings.title": "Request log settings",
   "requests.settings.lead": "For every request on this server. Each change is in the audit log.",
   "requests.settings.enabled": "Keep a request log",

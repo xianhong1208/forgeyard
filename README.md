@@ -119,7 +119,7 @@ them where they fit, and every program calls them at `/v1` with an API key.
   the machine and replica or the provider that answered, the tier and why it spilled, the status and Forgeyard's own
   error code, tokens and timings. Every `/v1` answer carries an `X-Request-Id` that finds its row. Metadata only: never
   the prompt, the output, headers or error text, and the client's address only if an admin turns it on. Who sees which
-  rows follows Usage, and requests never wait for the log. **Requests** finds one request by its id, filters by key,
+  rows follows Usage, and requests never wait for the log. **Usage → Request log** finds one request by its id, filters by key,
   model, deployment, machine or error, and downloads the rows as CSV or JSON lines
   ([what it records](docs/guide/concepts.md#the-request-log), [find a request](docs/guide/how-to.md#find-a-request)).
 - **Notifications (1.6.4).** Admins add channels on **Notifications** (account menu): Discord, Slack, Microsoft

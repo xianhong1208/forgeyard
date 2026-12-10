@@ -85,7 +85,7 @@ msg = client.messages.create(model="qwen3-4b", max_tokens=256, messages=[{"role"
 print(msg.content[-1].text)
 ```
 
-Each request shows on **Requests** with the key's name and the model. A 401 is the key, a 404 `model_not_found` the
+Each request shows on **Usage → Request log** with the key's name and the model. A 401 is the key, a 404 `model_not_found` the
 model name; a certificate error is the CA file (see
 [A program does not trust the certificate](troubleshooting.md#a-program-does-not-trust-the-certificate)).
 

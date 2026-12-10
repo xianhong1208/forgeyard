@@ -9,6 +9,7 @@ import { HelpLink, HelpLinks } from "../components/HelpLink";
 import { TimeOfDay } from "../components/TimeOfDay";
 import { TimeZonePick, browserZone } from "../components/TimeZonePick";
 import { Notice, PageHeader } from "../components/ui";
+import { UsageTabs } from "../components/UsageTabs";
 import { useT, type Translator } from "../i18n/react";
 import { api, errorText } from "../lib/api";
 import { exact, when } from "../lib/format";
@@ -96,6 +97,7 @@ export function BatchesPage() {
         lead={data ? (data.team ? t("batches.lead.team", { name: data.team.title ?? data.team.name })
           : data.everyone ? t("batches.lead.everyone") : t("batches.lead.mine")) : t("batches.lead.loading")}
         actions={<button type="button" className="btn" onClick={reload}><IconRefresh size={16} aria-hidden="true" /> {t("batches.refresh")}</button>} />
+      <UsageTabs current="batches" teams={data?.teams.length ?? 0} />
       <HelpLinks>
         <HelpLink page="how-to" anchor="send-a-batch">{t("batches.help.how")}</HelpLink>
         <HelpLink page="concepts" anchor="batches">{t("batches.help.what")}</HelpLink>
