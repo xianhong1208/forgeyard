@@ -31,6 +31,12 @@ version until 1.0.
 - **The request log shows 50 rows at a time** instead of 100 (the console asks for `limit=50`; the API's default stays
   100), and its settings (admins) open from a **Settings** button by the page title instead of sitting under the rows.
 
+- **Identity providers by id (#336).** Every single sign-on path now takes a provider id instead of "the first
+  provider". The sign-in page offers each enabled provider, My account links any of them, and the admin API adds
+  (`POST /api/identity-provider`), changes and removes (`PUT` / `DELETE /api/identity-provider/<id>`) providers by id
+  up to a limit: 1 in the community edition, raised by the new extension hook `identity_provider_limit`.
+  `POST /api/auth/sso/start` takes `provider_id`, which may be left out while one provider is enabled. A server with
+  one provider behaves as before; `GET /api/auth/state` keeps `sso` and adds `sso_providers`.
 ### Fixed
 
 - A model whose own context is below an engine's smallest context (a 128-token GGUF on llama-cpp, which needs 256) no

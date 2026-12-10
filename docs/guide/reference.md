@@ -92,9 +92,15 @@ provider on **Users** (`GET` / `PUT` / `DELETE /api/identity-provider`, and `POS
 removes it, and answers only say `has_client_secret`. Left out of a `PUT` that moves the issuer to another origin
 (scheme, host or port), it is removed instead (1.6.5): the answer's `dropped_secrets` is then `["client_secret"]`. `new_accounts` is `approve` (default) or `automatic`, which
 needs `allowed_domains`; `role_claim` with `role_mapping` (`{"<claim value>": "admin" | "operator" | "user"}`) sets
-roles at each sign-in. The sign-in itself is `POST /api/auth/sso/start` (`purpose`: `login`, `link` or `reauth`)
+roles at each sign-in. Since 1.6.8 every provider has an id: `GET /api/identity-provider` also lists `providers` and
+`max_providers` (1 in the community edition, an extension may allow more), `POST /api/identity-provider` adds one
+(`409 provider_limit` past the limit), and `PUT` / `DELETE /api/identity-provider/<id>` change and remove one; the
+routes without an id work on the first provider, as before. The sign-in itself is `POST /api/auth/sso/start`
+(`purpose`: `login`, `link` or `reauth`; `provider_id`, which may be left out while one provider is enabled, else
+`422 provider_required`)
 and `POST /api/auth/sso/finish` from the web UI's `/sso/callback` page; `GET /api/auth/sso/identities` and `POST
-/api/auth/sso/unlink` are My account's. `GET /api/auth/state` carries `sso` (`{"name"}` or `null`) and `session`
+/api/auth/sso/unlink` are My account's. `GET /api/auth/state` carries `sso` (`{"name"}` of the first enabled provider, or `null`), `sso_providers` (1.6.8:
+`[{"id", "name"}]`, every enabled provider) and `session`
 (`auth_method`: `password` or `sso`, and `fresh_until`). Error codes: `sso_not_configured`, `sso_unavailable`,
 `sso_provider_unreachable`, `sso_state_invalid`, `sso_denied`, `sso_token_failed`, `sso_token_invalid` (with
 `reason`: `alg`, `signature`, `iss`, `aud`, `exp`, `iat`, `nonce` or `sub`), `sso_not_fresh`, `sso_domain_not_allowed`,

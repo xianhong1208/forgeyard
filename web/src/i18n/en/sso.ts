@@ -19,6 +19,7 @@ export default {
   "sso.panel.chipLinked": "Linked",
   "sso.panel.chipNotLinked": "Not linked",
   "sso.panel.leadLinked": "You can sign in with {name} instead of your password.",
+  "sso.panel.which": "Provider",
   "sso.panel.leadUnlinked": "Link your {name} account to sign in with it. Confirm it is you here first, then sign in at {name}.",
   "sso.panel.auth": "Your password, or a code from your authenticator app",
   "sso.panel.link": "Link {name}",

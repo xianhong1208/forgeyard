@@ -5,7 +5,10 @@ import type { Role } from "./types";
 
 export type SsoPurpose = "login" | "link" | "reauth";
 
-export type LinkedIdentity = { id: number; provider: string | null; email: string | null; created_at: string; last_login_at: string | null };
+export type LinkedIdentity = { id: number; provider: string | null; provider_id?: number; email: string | null; created_at: string; last_login_at: string | null };
+
+/** An enabled identity provider, as the sign-in state and My account list it (1.6.8). */
+export type PublicProvider = { id: number; name: string };
 
 export type ProviderSettings = {
   id: number;
@@ -41,7 +44,7 @@ export type FinishAnswer = { user: import("./types").User; next: string; purpose
 export const away = { go: (url: string) => window.location.assign(url) };
 
 /** Where the browser goes to sign in at the provider; the page leaves for it. */
-export async function startSso(purpose: SsoPurpose, extra: { next?: string; password?: string; code?: string } = {}): Promise<void> {
+export async function startSso(purpose: SsoPurpose, extra: { next?: string; password?: string; code?: string; provider_id?: number } = {}): Promise<void> {
   const r = await api<{ url: string }>("/auth/sso/start", { method: "POST", body: { purpose, ...extra } });
   away.go(r.url);
 }
