@@ -33,7 +33,7 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `batch_hold(fn(db, batch, deployment, now) -> None or reason)` (1.6.6) | the batch dispatcher, every few seconds: a batch held off a deployment (a window) starts no line there until no hook holds it | never held |
 | `sso_resolve(fn(db, provider, claims) -> User or None)` (1.6.8) | single sign-on (forgeyard/api/sso.py), when no account is linked to the provider's `(issuer, sub)` yet, before the e-mail domain check and before a new account is made: the account to link it to | a new account |
 | `sso_signed_in(fn(db, user, provider, claims))` (1.6.8) | single sign-on, after the session is made and before it is committed (group sync) | — |
-| `login_check(fn(db, user, method) -> None or (code, text))` (1.6.8) | password sign-in (`method` "password"), its two-factor step ("code") and self-registration ("register", `user` None): a refusal answers 403 with that code | allowed |
+| `login_check(fn(db, user, method) -> None or (code, text))` (1.6.8) | password sign-in (`method` "password"), its two-factor step ("code") and self-registration ("register", `user` None): a refusal answers 403 with that code; a check refusing "register" also makes `GET /api/auth/state` answer `registration: "off"` | allowed |
 | `user_lock(fn(db, user) -> None or source)` (1.6.8) | the users API: what manages an account ("Okta directory"); a managed account's e-mail cannot be changed nor the account deleted there (409 `managed_by_directory`); every user's `managed_by` | not managed |
 | `identity_provider_limit(fn(db) -> int)` (1.6.8) | the identity provider admin API (forgeyard/api/sso.py): how many providers admins may set up; the largest answer counts | 1 |
 

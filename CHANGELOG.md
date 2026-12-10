@@ -27,6 +27,10 @@ version until 1.0.
 - **Users shows which accounts a directory manages (#336).** An account with `managed_by` (an extension's directory)
   says "Managed by <directory>: delete it there" under its name and has no Delete button; the 409
   `managed_by_directory` reads in Traditional Chinese too. Nothing changes without an extension.
+- **The sign-in page follows an extension's refusals (#336).** While an extension's login check refuses
+  self-registration (the enterprise edition's SSO-only sign-in), `GET /api/auth/state` answers `registration: "off"`,
+  so the sign-in page no longer offers a sign-up form that is always refused. The 403 `sso_only` reads in Traditional
+  Chinese. Nothing changes without an extension.
 - **Usage, Requests and Batches are one Usage page (#407).** The main menu loses two entries (13 to 11 for admins in
   the enterprise edition, 12 to 10 in the community edition): one **Usage** entry, shown as current on all three. One
   tab row on each: **Overview** (the Usage tab that was called Requests), **Cost**, **GPU hours**, an extension's tabs,

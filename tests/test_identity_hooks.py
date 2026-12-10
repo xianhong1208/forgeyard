@@ -313,6 +313,22 @@ def test_fy_idh_009_login_check_refuses_registration(owner, hooks, monkeypatch):
     assert audit("auth.login_refused")[0] == ("erin", None, {"method": "register", "code": "sso_only"})
 
 
+def test_fy_idh_014_auth_state_says_registration_is_off_when_a_check_refuses_it(owner, hooks, monkeypatch):
+    """FY-IDH-014: with self-registration on, the sign-in page's state says "off" while a login check refuses
+    method "register" (so the page offers no form that is always refused), and "approval" again without one;
+    a check refusing only password sign-in leaves it "approval"."""
+    registration_on(monkeypatch)
+    state = lambda: browser(owner).get("/api/auth/state").json()["registration"]  # noqa: E731
+    assert state() == "approval"
+    password_only, _ = refuse("password")
+    hooks.login_check(password_only)
+    assert state() == "approval"
+    check, asked = refuse("register")
+    hooks.login_check(check)
+    assert state() == "off"
+    assert ("register", None) in asked
+
+
 def test_fy_idh_010_a_login_check_that_raises_allows(owner, hooks, clock, monkeypatch):  # noqa: F811
     """FY-IDH-010: a check that raises allows the password sign-in, the two-factor step and the registration."""
     add_user(owner, "dora")
