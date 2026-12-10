@@ -1173,7 +1173,7 @@ GPU 時數（1.6.1）顯示哪些部署、團隊和機器占用了顯示卡，�
 
 ### 要求所有人開啟雙重驗證
 
-雙重驗證預設由每個人自己決定。管理員可以要求開啟（1.6.0）：在 **使用者** 頁面的 **雙重驗證** 底下，選擇哪些人必須開啟，以及 **寬限期**，然後按 **儲存**。
+雙重驗證預設由每個人自己決定。管理員可以要求開啟（1.6.0）：在 **使用者 → 登入方式** 分頁的 **雙重驗證** 底下，選擇哪些人必須開啟，以及 **寬限期**，然後按 **儲存**。
 
 - **不強制**（預設）：對任何人都沒有影響。
 - **管理員必須開啟**：所有管理員，包括擁有者。
@@ -1222,7 +1222,7 @@ docker exec <server container> python -m forgeyard users password-link <username
 
 ### 在身分提供者註冊 Forgeyard
 
-每個身分提供者都會要你填 **重新導向 URI**。請從 **使用者 → 單一登入（OIDC）** 複製：它是 `PUBLIC_URL` 後面加上 `/sso/callback`，例如 `https://forgeyard.example.com:7860/sso/callback`。請設定 `PUBLIC_URL`（[網路與位址](reference.md#network-and-addresses)），這個網址才不會跟著別人輸入的位址變動。
+每個身分提供者都會要你填 **重新導向 URI**。請從 **使用者 → 登入方式 → 單一登入（OIDC）** 複製：它是 `PUBLIC_URL` 後面加上 `/sso/callback`，例如 `https://forgeyard.example.com:7860/sso/callback`。請設定 `PUBLIC_URL`（[網路與位址](reference.md#network-and-addresses)），這個網址才不會跟著別人輸入的位址變動。
 
 - **Keycloak**：在 realm 裡選 **Clients → Create client**，類型選 *OpenID Connect*，開啟 **Client authentication**，只勾 **Standard flow**，**Valid redirect URIs** 填重新導向 URI。用戶端密鑰在它的 **Credentials** 分頁。簽發者是 `https://<主機>/realms/<realm>`。如果要依群組決定角色，請在這個用戶端專用的 scope 加一個 *Group Membership* mapper，權杖宣告名稱填 `groups`，並關閉 **Full group path**。
 - **Authentik**：選 **Applications → Providers → Create**，類型 *OAuth2/OpenID Provider*，用戶端類型 *Confidential*，重新導向 URI 設為完全相符（strict），再建立一個使用它的 application。簽發者是 `https://<主機>/application/o/<application slug>/`（結尾有斜線，和 Authentik 公布的寫法一樣）。
@@ -1231,7 +1231,7 @@ docker exec <server container> python -m forgeyard users password-link <username
 
 ### 在 Forgeyard 設定
 
-在 **使用者** 頁面的 **單一登入（OIDC）** 底下（限管理員）：
+在 **使用者 → 登入方式** 分頁的 **單一登入（OIDC）** 底下（限管理員）：
 
 1. **名稱**：登入頁會顯示「使用 <名稱> 登入」。
 2. **簽發者 URL**，然後按 **檢查**：Forgeyard 會讀取身分提供者的探索文件，並告訴你找到了什麼。

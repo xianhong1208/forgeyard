@@ -145,7 +145,7 @@ describe("admins", () => {
       if (url === "/api/users/mfa-policy") return { status: 200, body: saved };
       return undefined;
     }, { ...OWNER, has_mfa: true });
-    mount("/users");
+    mount("/users?tab=sign-in");
     const panel = (await screen.findByRole("heading", { name: "Two-factor sign-in" })).closest("section") as HTMLElement;
     const level = (await within(panel).findByLabelText("Who must use it")) as HTMLSelectElement;
     expect(level.value).toBe("off");
@@ -159,7 +159,9 @@ describe("admins", () => {
     expect(within(panel).getByText("1 person past it, who can only add an authenticator.")).toBeTruthy();
     expect(((await within(panel).findByLabelText("Who must use it")) as HTMLSelectElement).value).toBe("everyone");
     expect(within(panel).queryByText("You have no authenticator yet: add one in My account.")).toBeNull();
-    const erin = screen.getAllByText("erin")[0].closest("tr") as HTMLElement;
+    // Each person's deadline is in the list, on the Users tab.
+    fireEvent.click(screen.getByRole("tab", { name: "Users" }));
+    const erin = (await screen.findAllByText("erin"))[0].closest("tr") as HTMLElement;
     expect(within(erin).getByText(/^two-factor by /)).toBeTruthy();
     const zed = screen.getAllByText("zed")[0].closest("tr") as HTMLElement;
     expect(within(zed).getByText("two-factor overdue")).toBeTruthy();
@@ -168,7 +170,7 @@ describe("admins", () => {
   it("FY-WEB-1015 an admin without an authenticator who requires it is told to add one", async () => {
     server((url) => (url === "/api/users" ? { status: 200, body: { users: [OWNER] } }
       : url === "/api/users/mfa-policy" ? { status: 200, body: policy() } : undefined));
-    mount("/users");
+    mount("/users?tab=sign-in");
     const level = (await screen.findByLabelText("Who must use it")) as HTMLSelectElement;
     expect(screen.queryByText("You have no authenticator yet: add one in My account.")).toBeNull();
     fireEvent.change(level, { target: { value: "admins" } });

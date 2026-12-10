@@ -1,6 +1,6 @@
 // Single sign-on (1.6.0, #39, PR 3): "Sign in with <name>", My account's linked account, the fresh sign-in that
 // stands in for a password, and the admins' provider settings on Users.
-import { IconExternalLink, IconLink, IconPlugConnected } from "@tabler/icons-react";
+import { IconExternalLink, IconLink, IconPlugConnected, IconPlus } from "@tabler/icons-react";
 import { useState, type FormEvent } from "react";
 import { useLocation } from "react-router";
 
@@ -224,13 +224,21 @@ export function SsoProviderPanel({ say }: { say: Say }) {
   const t = useT();
   const { reload: reloadAuth } = useAuth();
   const { data, error, reload } = useApi<ProviderAnswer>("/identity-provider");
+  // 1.6.8: which provider's form is open when there may be several ("new": adding one).
+  const [open, setOpen] = useState<number | "new" | null>(null);
+  const list = data?.providers ?? (data?.provider ? [data.provider] : []);
+  const most = data?.max_providers ?? 1;
+  // One provider at most (the community edition): one form, as before. More: a list, a form for the one opened.
+  const many = most > 1 || list.length > 1;
+  const editing = typeof open === "number" ? list.find((p) => p.id === open) ?? null : null;
+  const done = (text: string) => { say({ tone: "ok", text }); setOpen(null); reload(); void reloadAuth(); };
+  const failed = (text: string) => say({ tone: "error", text });
+  const on = list.some((p) => p.enabled);
   return (
     <section className="panel sso-admin">
       <div className="panel-head">
         <h2><IconPlugConnected size={18} aria-hidden="true" /> {t("sso.admin.title")}</h2>
-        {data && <span className={`chip ${data.provider?.enabled ? "chip-status-active" : ""}`}>
-          {data.provider?.enabled ? t("sso.admin.on") : t("sso.admin.off")}
-        </span>}
+        {data && <span className={`chip ${on ? "chip-status-active" : ""}`}>{on ? t("sso.admin.on") : t("sso.admin.off")}</span>}
       </div>
       <p className="muted small">{t("sso.admin.lead")}</p>
       <HelpLinks>
@@ -238,18 +246,49 @@ export function SsoProviderPanel({ say }: { say: Say }) {
       </HelpLinks>
       {error && <Notice tone="error">{error}</Notice>}
       {data && !data.available && <Notice tone="warn">{t("sso.admin.notAvailable")}</Notice>}
-      {data && (
-        <ProviderForm key={JSON.stringify(data.provider)} answer={data}
-          onSaved={(text) => { say({ tone: "ok", text }); reload(); void reloadAuth(); }}
-          onError={(text) => say({ tone: "error", text })} />
+      {data && !many && (
+        <ProviderForm key={JSON.stringify(list[0] ?? null)} answer={data} stored={list[0] ?? null} onSaved={done} onError={failed} />
+      )}
+      {data && many && (
+        <>
+          {list.length > 0 && (
+            <ul className="mfa-factors sso-providers">
+              {list.map((p) => (
+                <li key={p.id}>
+                  <div className="mfa-factor-main">
+                    <span className="strong">{p.name} <span className={`chip ${p.enabled ? "chip-status-active" : ""}`}>{p.enabled ? t("sso.admin.on") : t("sso.admin.off")}</span></span>
+                    <span className="muted small mono">{p.issuer}</span>
+                    <span className="muted small">{t.plural("sso.admin.linkedCount", p.linked_accounts)}</span>
+                  </div>
+                  <button type="button" className="btn btn-quiet btn-small" aria-expanded={open === p.id}
+                    aria-label={t("sso.admin.editNamed", { name: p.name })} onClick={() => setOpen(open === p.id ? null : p.id)}>
+                    {t("sso.admin.edit")}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {editing && (
+            <ProviderForm key={`edit-${editing.id}-${JSON.stringify(editing)}`} answer={data} stored={editing} onSaved={done} onError={failed} />
+          )}
+          {open === "new" && <ProviderForm key="new" answer={data} stored={null} onSaved={done} onError={failed} />}
+          {open === null && list.length < most && (
+            <div>
+              <button type="button" className="btn" onClick={() => setOpen("new")}>
+                <IconPlus size={16} aria-hidden="true" /> {t("sso.admin.addProvider")}
+              </button>
+            </div>
+          )}
+        </>
       )}
     </section>
   );
 }
 
-function ProviderForm({ answer, onSaved, onError }: { answer: ProviderAnswer; onSaved: (text: string) => void; onError: (text: string) => void }) {
+function ProviderForm({ answer, stored, onSaved, onError }: {
+  answer: ProviderAnswer; stored: ProviderSettings | null; onSaved: (text: string) => void; onError: (text: string) => void;
+}) {
   const t = useT();
-  const stored = answer.provider;
   const [f, setF] = useState<Form>(() => formOf(stored));
   const [busy, setBusy] = useState(false);
   const [check, setCheck] = useState<CheckAnswer | null>(null);
@@ -273,7 +312,10 @@ function ProviderForm({ answer, onSaved, onError }: { answer: ProviderAnswer; on
     e.preventDefault();
     setBusy(true);
     try {
-      const r = await api<{ dropped_secrets?: string[] }>("/identity-provider", { method: "PUT", body: providerBody(f, stored) });
+      // 1.6.8: by id (a new one is added with POST, up to the server's limit).
+      const r = stored
+        ? await api<{ dropped_secrets?: string[] }>(`/identity-provider/${stored.id}`, { method: "PUT", body: providerBody(f, stored) })
+        : await api<{ dropped_secrets?: string[] }>("/identity-provider", { method: "POST", body: providerBody(f, stored) });
       // 1.6.5: an issuer on another server drops the stored client secret unless a new one came with it.
       onSaved(r.dropped_secrets?.includes("client_secret") ? t("sso.admin.savedSecretDropped") : t("sso.admin.saved"));
     } catch (err) {
@@ -286,7 +328,7 @@ function ProviderForm({ answer, onSaved, onError }: { answer: ProviderAnswer; on
   const remove = async () => {
     if (!stored || !window.confirm(t.plural("sso.admin.deleteConfirm", stored.linked_accounts, { name: stored.name }))) return;
     try {
-      await api("/identity-provider", { method: "DELETE" });
+      await api(`/identity-provider/${stored.id}`, { method: "DELETE" });
       onSaved(t("sso.admin.deleted"));
     } catch (err) {
       onError(errorText(err));

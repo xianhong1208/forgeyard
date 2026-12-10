@@ -243,15 +243,15 @@ describe("admins", () => {
   it("FY-WEB-1024 Users shows the redirect URI and saves the provider: roles from three lists, a kept secret is not sent", async () => {
     let saved: Record<string, unknown> | null = null;
     const fetch = server((url, init) => {
-      if (url === "/api/identity-provider" && init?.method === "PUT") {
+      if (url === "/api/identity-provider/1" && init?.method === "PUT") {
         saved = JSON.parse(String(init.body));
-        return { status: 200, body: { provider: PROVIDER, redirect_uri: "https://forge.example.test/sso/callback", public_url_set: true, available: true, ca_file: false } };
+        return { status: 200, body: { provider: PROVIDER, providers: [PROVIDER], max_providers: 1, redirect_uri: "https://forge.example.test/sso/callback", public_url_set: true, available: true, ca_file: false } };
       }
-      if (url === "/api/identity-provider") return { status: 200, body: { provider: PROVIDER, redirect_uri: "https://forge.example.test/sso/callback", public_url_set: true, available: true, ca_file: false } };
+      if (url === "/api/identity-provider") return { status: 200, body: { provider: PROVIDER, providers: [PROVIDER], max_providers: 1, redirect_uri: "https://forge.example.test/sso/callback", public_url_set: true, available: true, ca_file: false } };
       if (url === "/api/identity-provider/check") return { status: 200, body: { ok: true, issuer: PROVIDER.issuer, authorization_endpoint: "a", token_endpoint: "t", jwks_uri: "j", algorithms: ["RS256"] } };
       return undefined;
     });
-    mount("/users");
+    mount("/users?tab=sign-in");
     const panel = (await screen.findByRole("heading", { name: "Single sign-on (OIDC)" })).closest("section") as HTMLElement;
     expect(await within(panel).findByText("https://forge.example.test/sso/callback")).toBeTruthy();
     expect((within(panel).getByLabelText("Values that make an admin") as HTMLInputElement).value).toBe("fy-admins");
@@ -265,7 +265,7 @@ describe("admins", () => {
     expect(saved!.role_mapping).toEqual({ "fy-admins": "admin", "fy-ops": "operator", "ml-team": "operator" });
     expect("client_secret" in saved!).toBe(false);
     expect(saved!.allowed_domains).toEqual(["example.com"]);
-    expect(calls(fetch, "/api/identity-provider", "PUT")).toHaveLength(1);
+    expect(calls(fetch, "/api/identity-provider/1", "PUT")).toHaveLength(1);
   });
 
   it("FY-WEB-1025 the mapping lists and freshness helpers", () => {
@@ -313,9 +313,74 @@ describe("admins", () => {
     cleanup();
     server((url) => (url === "/api/identity-provider"
       ? { status: 200, body: { provider: null, redirect_uri: "http://localhost/sso/callback", public_url_set: false, available: true, ca_file: false } } : undefined));
-    mount("/users");
+    mount("/users?tab=sign-in");
     const panel = (await screen.findByRole("heading", { name: "單一登入（OIDC）" })).closest("section") as HTMLElement;
     expect(await within(panel).findByText(/沒有設定 PUBLIC_URL/)).toBeTruthy();
     expect(within(panel).getByLabelText("簽發者 URL")).toBeTruthy();
+  });
+});
+
+describe("Users: the Sign-in tab (1.6.8)", () => {
+  const ANSWER = { redirect_uri: "https://forge.example.test/sso/callback", public_url_set: true, available: true, ca_file: false };
+
+  it("FY-WEB-1233 Users has two tabs: the people (with Add user) and Sign-in (two-factor policy and identity providers)", async () => {
+    server((url) => (url === "/api/identity-provider" ? { status: 200, body: { provider: null, providers: [], max_providers: 1, ...ANSWER } } : undefined));
+    mount("/users");
+    expect(await screen.findByRole("tab", { name: "Users", selected: true })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add user" })).toBeTruthy();
+    expect(await screen.findByText("owner")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Single sign-on (OIDC)" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Two-factor sign-in" })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Sign-in" }));
+    expect(await screen.findByRole("heading", { name: "Single sign-on (OIDC)" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Two-factor sign-in" })).toBeTruthy();
+    expect(screen.getByTestId("where").textContent).toBe("/users?tab=sign-in");
+    expect(screen.queryByRole("button", { name: "Add user" })).toBeNull();
+    // No provider yet, the community limit: the one form, as before (no list, no "Add a provider").
+    expect(screen.queryByRole("button", { name: "Add a provider" })).toBeNull();
+    expect(screen.getByLabelText("Issuer URL")).toBeTruthy();
+  });
+
+  it("FY-WEB-1234 with a limit above one: a list, Edit opens that provider's form and saves it by id, Add a provider until the limit, Remove by id", async () => {
+    const SECOND = { ...PROVIDER, id: 2, name: "Entra ID", issuer: "https://login.example.test/t/v2.0", enabled: false, linked_accounts: 0 };
+    let providers = [PROVIDER, SECOND];
+    let most = 3;
+    const answer = () => ({ status: 200, body: { provider: providers[0] ?? null, providers, max_providers: most, ...ANSWER } });
+    const fetch = server((url) => {
+      if (url.startsWith("/api/identity-provider") && url !== "/api/identity-provider/check") return answer();
+      return undefined;
+    });
+    mount("/users?tab=sign-in");
+    const panel = (await screen.findByRole("heading", { name: "Single sign-on (OIDC)" })).closest("section") as HTMLElement;
+    expect(await within(panel).findByText("Entra ID")).toBeTruthy();
+    expect(within(panel).queryByLabelText("Issuer URL")).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "Edit Entra ID" }));
+    expect((within(panel).getByLabelText("Issuer URL") as HTMLInputElement).value).toBe(SECOND.issuer);
+    expect(within(panel).queryByRole("button", { name: "Add a provider" })).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls(fetch, "/api/identity-provider/2", "PUT")).toHaveLength(1));
+    expect(calls(fetch, "/api/identity-provider/1", "PUT")).toHaveLength(0);
+    fireEvent.click(await within(panel).findByRole("button", { name: "Add a provider" }));
+    expect((within(panel).getByLabelText("Issuer URL") as HTMLInputElement).value).toBe("");
+    fireEvent.change(within(panel).getByLabelText("Name"), { target: { value: "Okta" } });
+    fireEvent.change(within(panel).getByLabelText("Issuer URL"), { target: { value: "https://okta.example.test" } });
+    fireEvent.change(within(panel).getByLabelText("Client ID"), { target: { value: "fy" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls(fetch, "/api/identity-provider", "POST")).toHaveLength(1));
+    expect(bodyOf(calls(fetch, "/api/identity-provider", "POST")[0])).toMatchObject({ name: "Okta", issuer: "https://okta.example.test", client_id: "fy" });
+    // Remove, by id, after the confirmation.
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    fireEvent.click(await within(panel).findByRole("button", { name: "Edit Keycloak" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(calls(fetch, "/api/identity-provider/1", "DELETE")).toHaveLength(1));
+    // At the limit: no "Add a provider".
+    cleanup();
+    most = 2;
+    providers = [PROVIDER, SECOND];
+    server((url) => (url === "/api/identity-provider" ? answer() : undefined));
+    mount("/users?tab=sign-in");
+    const full = (await screen.findByRole("heading", { name: "Single sign-on (OIDC)" })).closest("section") as HTMLElement;
+    expect(await within(full).findByText("Entra ID")).toBeTruthy();
+    expect(within(full).queryByRole("button", { name: "Add a provider" })).toBeNull();
   });
 });
