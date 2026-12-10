@@ -1846,7 +1846,7 @@ Admins see who uses two-factor sign-in on **Users**, and **Setup health** names 
 
 ### Require two-factor for everyone
 
-By default two-factor sign-in is each person's choice. An admin can require it (1.6.0): on **Users**, under
+By default two-factor sign-in is each person's choice. An admin can require it (1.6.0): on **Users → Sign-in**, under
 **Two-factor sign-in**, choose who must use it and the **Grace period**, then **Save**.
 
 - **Not required** (the default): nothing changes for anyone.
@@ -1919,7 +1919,7 @@ with RS256 or ES256 by a key the provider publishes, for its own client id, from
 
 ### Register Forgeyard at the provider
 
-Every provider asks for the **redirect URI**. Copy it from **Users → Single sign-on (OIDC)**: it is `PUBLIC_URL`
+Every provider asks for the **redirect URI**. Copy it from **Users → Sign-in → Single sign-on (OIDC)**: it is `PUBLIC_URL`
 followed by `/sso/callback`, for example `https://forgeyard.example.com:7860/sso/callback`. Set `PUBLIC_URL`
 ([Network and addresses](reference.md#network-and-addresses)) so it does not change with the address someone typed.
 
@@ -1945,7 +1945,7 @@ followed by `/sso/callback`, for example `https://forgeyard.example.com:7860/sso
 
 ### Set it up in Forgeyard
 
-On **Users**, under **Single sign-on (OIDC)** (admins):
+On **Users → Sign-in**, under **Single sign-on (OIDC)** (admins):
 
 1. **Name**: the sign-in page shows *Sign in with <name>*.
 2. **Issuer URL**, then **Check**: Forgeyard reads the provider's discovery document and says what it found.

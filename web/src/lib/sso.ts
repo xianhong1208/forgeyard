@@ -28,6 +28,9 @@ export type ProviderSettings = {
 
 export type ProviderAnswer = {
   provider: ProviderSettings | null;
+  // 1.6.8: every provider, and how many this server takes (1 without an extension).
+  providers?: ProviderSettings[];
+  max_providers?: number;
   redirect_uri: string;
   public_url_set: boolean;
   available: boolean;
