@@ -251,14 +251,21 @@ def test_fy_inst_005_the_machines_page_gets_three_ways_that_pin_the_ca(owner, mo
 FAKE_SYSTEMCTL = r'''#!/bin/sh
 # systemctl for the tests: records calls; restart runs the unit's ExecStart the way systemd does
 # (fresh environment, its own session) and stop ends only the main process (KillMode=process).
+# Like systemd, stop returns only once the main process is gone: SIGTERM, then SIGKILL after a grace period
+# (systemd's TimeoutStopSec). Returning while it still ran let a loaded machine start a second agent beside it.
 D="$FAKE_SYSTEMD"
 echo "$*" >> "$D/calls"
 while [ $# -gt 0 ]; do case "$1" in --*) shift ;; *) break ;; esac; done
 UNIT="$FORGEYARD_UNIT_DIR/forgeyard-agent.service"
+# A zombie (exited, not yet reaped by a PID 1 that never reaps) is gone for systemd too.
+alive() { [ -r "/proc/$1/stat" ] && [ "$(sed 's/.*) //' "/proc/$1/stat" | cut -c1)" != Z ]; }
 stop_main() {
     [ -f "$D/pid" ] || return 0
     pid="$(cat "$D/pid")"; kill "$pid" 2>/dev/null
-    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
+    # timing: grace before SIGKILL, as TimeoutStopSec; no assertion depends on it
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do alive "$pid" || break; sleep 0.25; done
+    alive "$pid" && kill -9 "$pid" 2>/dev/null
+    while alive "$pid"; do sleep 0.05; done
     rm -f "$D/pid"
 }
 case "$1" in
