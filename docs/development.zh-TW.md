@@ -68,7 +68,9 @@ Forgeyard 版本建置的，伺服器遇到其他版本就拒絕啟動。
   擴充功能的錯誤絕不會讓模型停止服務。
 - **主控台**（`web/src/ext/index.ts`）：頁面、選單連結、用量分頁、團隊頁區塊、設定健檢卡片，以及（1.6.4 起）通知頁分頁的空清單，
   由社群版的頁面顯示。通知頁分頁（`notifyTabs`：`{ id, feature, admin?, label: (t) => string, render: () => ReactNode }`，和用量分頁一樣）
-  排在「通知管道」、「事件」、「送出紀錄」之後，用 `/notifications?tab=<id>` 開啟。擴充功能的建置會換掉這個檔案；
+  排在「通知管道」、「事件」、「送出紀錄」之後，用 `/notifications?tab=<id>` 開啟。帳號選單連結（1.6.8，`userMenuItems`：
+  `{ to, feature, admin?, label: (t) => string, icon: ReactNode }`）排在帳號選單的「通知」之後，窄螢幕的選單裡也有，
+  用在設定一次就好的頁面（企業版的授權頁）。擴充功能的建置會換掉這個檔案；
   每一項都註明它需要的功能，只有在 `GET /api/info` 列出該功能時才會顯示。1.6.4 起，`findingTexts` 讓擴充功能自己的設定健檢項目以主控台的語言顯示：
   依項目 id 提供 `title(lang, facts)` 和 `detail(lang, facts)`，用該項目送來的 `facts` 組成文字。設定健檢和 **通知 → 事件** 的警示都會用到；
   回傳 `null` 或執行時拋出例外，就保留伺服器的英文。它不需要對應的功能（只有伺服器送出項目時，項目才存在）。每一項還可以提供

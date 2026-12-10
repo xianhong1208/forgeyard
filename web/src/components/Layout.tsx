@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet } from "react-router";
 
 import { useAuth } from "../auth";
-import { navItems as extNav } from "../ext";
+import { navItems as extNav, userMenuItems as extMenu } from "../ext";
 import { LANG_NAME, LANGS, setLang } from "../i18n/lang";
 import { useT } from "../i18n/react";
 import { shown, useInfo } from "../lib/info";
@@ -45,7 +45,9 @@ export function Layout() {
   // shown (the server refuses everything else with 403 mfa_enrolment_required), with the guide, language and sign-out.
   const overdue = setupOverdue(user);
   const admin = user?.role === "admin" && !overdue;
-  const info = useInfo(extNav.length > 0 && !overdue);
+  const info = useInfo(extNav.length + extMenu.length > 0 && !overdue);
+  // 1.6.8: an extension's account-menu links (the enterprise licence page), once /api/info lists their features.
+  const menuExt = overdue ? [] : extMenu.filter((n) => shown(info, n, admin));
   // 1.6.4 PR 3 (#191): the server now runs another build than this page: say so, never reload by itself.
   const updated = useUpdated(!!user);
   // 1.6.1 (#190): Teams is in the menu for admins, and for everyone else once there is a team they can see.
@@ -108,6 +110,11 @@ export function Layout() {
                 {t("shell.nav.notifications")}
               </NavLink>
             )}
+            {menuExt.map((n) => (
+              <NavLink key={n.to} to={n.to} onClick={() => setNav(false)} className={({ isActive }) => `only-narrow${isActive ? " active" : ""}`}>
+                {n.label(t)}
+              </NavLink>
+            ))}
             <NavLink to="/guide" onClick={() => setNav(false)} className="only-narrow">
               {t("shell.nav.guide")}
             </NavLink>
@@ -142,6 +149,11 @@ export function Layout() {
                     <IconBell size={16} aria-hidden="true" /> {t("shell.nav.notifications")}
                   </NavLink>
                 )}
+                {menuExt.map((n) => (
+                  <NavLink key={n.to} to={n.to} role="menuitem" onClick={() => setMenu(false)}>
+                    {n.icon} {n.label(t)}
+                  </NavLink>
+                ))}
                 <NavLink to="/guide" role="menuitem" onClick={() => setMenu(false)}>
                   <IconBook2 size={16} aria-hidden="true" /> {t("shell.menu.guide")}
                 </NavLink>
