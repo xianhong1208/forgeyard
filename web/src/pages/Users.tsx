@@ -174,6 +174,7 @@ export function UsersPage() {
                     </div>
                     {u.email && <div className="muted small">{u.email}</div>}
                     {u.sso_linked && <div className="muted small">{t("sso.users.linked")}</div>}
+                    {u.managed_by && <div className="muted small">{t("admin.users.managedBy", { source: u.managed_by })}</div>}
                     {!u.has_password && !u.sso_linked && u.status !== "pending" && <div className="muted small">{t("admin.users.noPassword")}</div>}
                     </div>
                   </td>
@@ -223,7 +224,10 @@ export function UsersPage() {
                                 u.status === "disabled" ? t("admin.users.enabled", { name: u.username }) : t("admin.users.disabled", { name: u.username }))}>
                               {u.status === "disabled" ? t("admin.users.enable") : t("admin.users.disable")}
                             </button>
-                            <button type="button" className="btn btn-danger btn-small" onClick={() => remove(u)}>{t("admin.users.delete")}</button>
+                            {!u.managed_by && (
+                              // A managed account is deleted at its directory; the server refuses it here (409).
+                              <button type="button" className="btn btn-danger btn-small" onClick={() => remove(u)}>{t("admin.users.delete")}</button>
+                            )}
                           </>
                         )}
                       </>

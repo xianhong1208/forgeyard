@@ -30,6 +30,7 @@ export default {
   "admin.users.owner": "owner",
   "admin.users.you": "you",
   "admin.users.noPassword": "Has not set a password yet",
+  "admin.users.managedBy": "Managed by {source}: delete it there",
   "admin.users.roleOf": "Role of {name}",
   "admin.users.ownerAdmin": "The owner is always an admin",
   "admin.users.nowRole": "{name} is now {role}.",

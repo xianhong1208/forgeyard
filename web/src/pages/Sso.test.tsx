@@ -9,6 +9,7 @@ import { MemoryRouter, useLocation } from "react-router";
 import App from "../App";
 import { AuthProvider } from "../auth";
 import { LANG_KEY } from "../i18n/lang";
+import { ApiError, errorText } from "../lib/api";
 import { away, isFresh, listsToMapping, mappingToLists } from "../lib/sso";
 
 const OWNER = { id: 1, username: "owner", email: null, role: "admin", status: "active", is_owner: true, has_password: true, has_mfa: false,
@@ -382,5 +383,21 @@ describe("Users: the Sign-in tab (1.6.8)", () => {
     const full = (await screen.findByRole("heading", { name: "Single sign-on (OIDC)" })).closest("section") as HTMLElement;
     expect(await within(full).findByText("Entra ID")).toBeTruthy();
     expect(within(full).queryByRole("button", { name: "Add a provider" })).toBeNull();
+  });
+
+  it("FY-WEB-1235 an account a directory manages says so and has no Delete; others keep it; the 409 reads in zh-TW", async () => {
+    const MANAGED = { ...SOLO, id: 7, username: "erin", email: "erin@contoso.example", managed_by: "Contoso Entra" };
+    const PLAIN = { ...SOLO, id: 8, username: "frank", managed_by: null };
+    server((url) => (url === "/api/users" ? { status: 200, body: { users: [OWNER, MANAGED, PLAIN] } } : undefined));
+    mount("/users");
+    const row = (name: string) => (screen.getAllByText(name).map((e) => e.closest("tr")).find(Boolean)) as HTMLElement;
+    await screen.findByText("erin");
+    expect(within(row("erin")).getByText("Managed by Contoso Entra: delete it there")).toBeTruthy();
+    expect(within(row("erin")).queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(within(row("erin")).getByRole("button", { name: "Disable" })).toBeTruthy();
+    expect(within(row("frank")).getByRole("button", { name: "Delete" })).toBeTruthy();
+    expect(within(row("frank")).queryByText(/Managed by/)).toBeNull();
+    const refused = new ApiError(409, { code: "managed_by_directory", message: "erin is managed by Contoso Entra: delete it there." });
+    expect(errorText(refused, "zh-TW")).toBe("這個帳號由目錄管理：請到身分提供者那裡修改電子郵件或刪除帳號。");
   });
 });

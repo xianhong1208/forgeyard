@@ -29,6 +29,7 @@ export default {
   "admin.users.owner": "擁有者",
   "admin.users.you": "你",
   "admin.users.noPassword": "尚未設定密碼",
+  "admin.users.managedBy": "由 {source} 管理：請到那裡刪除",
   "admin.users.roleOf": "{name} 的角色",
   "admin.users.ownerAdmin": "擁有者一定是管理員",
   "admin.users.nowRole": "{name} 現在是{role}。",
