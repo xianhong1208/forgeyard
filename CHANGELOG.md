@@ -24,6 +24,9 @@ version until 1.0.
 - **Users has two tabs (#407).** *Users* lists the people; *Sign-in* holds the two-factor policy and single sign-on
   (`/users?tab=sign-in`). With a provider limit above 1 (an extension), single sign-on shows each provider in a list,
   edits the one opened and adds more up to the limit; the console saves and removes providers by id.
+- **Users shows which accounts a directory manages (#336).** An account with `managed_by` (an extension's directory)
+  says "Managed by <directory>: delete it there" under its name and has no Delete button; the 409
+  `managed_by_directory` reads in Traditional Chinese too. Nothing changes without an extension.
 - **Usage, Requests and Batches are one Usage page (#407).** The main menu loses two entries (13 to 11 for admins in
   the enterprise edition, 12 to 10 in the community edition): one **Usage** entry, shown as current on all three. One
   tab row on each: **Overview** (the Usage tab that was called Requests), **Cost**, **GPU hours**, an extension's tabs,

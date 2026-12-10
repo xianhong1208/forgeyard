@@ -17,6 +17,9 @@ export type User = {
   mfa_enrolment?: { by: string; due: boolean } | null;
   // 1.6.0 (#39, PR 3): linked to an account at the identity provider. Older servers leave it out.
   sso_linked?: boolean;
+  // 1.6.8 (#336): what manages the account (an extension's directory, e.g. "Contoso Entra"); its e-mail cannot be
+  // changed nor the account deleted here. null when nothing does; older servers leave it out.
+  managed_by?: string | null;
   created_at: string;
   last_login_at: string | null;
 };
