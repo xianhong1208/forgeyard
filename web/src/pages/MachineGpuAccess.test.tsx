@@ -8,6 +8,8 @@ import { MemoryRouter, useLocation } from "react-router";
 import App from "../App";
 import { AuthProvider } from "../auth";
 import machinesFixture from "../test/machines.json";
+import { LANG_KEY } from "../i18n/lang";
+import { bytes, memoryTotals } from "../lib/machines";
 
 const OWNER = { id: 1, username: "owner", email: null, role: "admin", status: "active", is_owner: true, has_password: true, created_at: "2026-11-09T00:00:00Z", last_login_at: null };
 type Reply = { status: number; body: unknown };
@@ -41,6 +43,7 @@ function mount(path: string) {
 
 afterEach(() => {
   cleanup();
+  localStorage.removeItem(LANG_KEY);
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -114,5 +117,39 @@ describe("recent requests (1.6.3, #40)", () => {
     mount("/machines/1");
     expect((await screen.findByRole("link", { name: "Recent requests" })).getAttribute("href")).toBe("/requests?machine=1");
     expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+  });
+
+  it("FY-WEB-1238 (#417) a GPU machine's page says CPU models may use its CPU and RAM, whatever its GPU access, and shows GPU and RAM apart; the list's RAM cell says so", async () => {
+    const data = structuredClone(machinesFixture);
+    const box = data.machines[0] as Record<string, unknown> & { accelerators: (Record<string, unknown> & { vendor: string; vram_total: number; vram_free: number })[] };
+    box.features = ["workloads"];
+    box.gpu_allowlist = [];
+    box.runtime_info = { process: { ok: true, user: "nobody", limits: "rlimit" }, container: { ok: false, reason: "docker not found" } };
+    box.accelerators.forEach((a) => { a.allowed = false; });
+    const cpu = box.accelerators.find((a) => a.vendor === "cpu")!;
+    const gpu = memoryTotals(box.accelerators.filter((a) => a.vendor !== "cpu") as never);
+    server((url) => (url === "/api/machines" ? { status: 200, body: data }
+      : url === "/api/machines/join-tokens" ? { status: 200, body: { tokens: [] } } : undefined));
+    mount("/machines/1");
+    const card = await screen.findByRole("region", { name: "GPU access and runtimes" });
+    expect(within(card).getByText("no GPU")).toBeTruthy();
+    expect(within(card).getByText(/^CPU models may use/).textContent).toBe(
+      `CPU models may use its 128 CPU threads and its ${bytes(cpu.vram_total)} RAM (${bytes(cpu.vram_free)} free), whatever the GPU access; each takes the cores and memory it asks for.`);
+    expect(screen.getByText(/^GPU .* · RAM /).textContent).toBe(
+      `GPU ${bytes(gpu.free)} free of ${bytes(gpu.total)} · RAM ${bytes(cpu.vram_free)} free of ${bytes(cpu.vram_total)}`);
+    cleanup();
+    box.runtime_info = { process: { ok: false, reason: "no user" }, container: { ok: false, reason: "docker not found" } };
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    mount("/machines/1");
+    const zh = await screen.findByRole("region", { name: "GPU 存取和執行環境" });
+    expect(within(zh).getByText("這台機器也無法執行 CPU 模型：兩種執行環境都無法使用。")).toBeTruthy();
+    expect(within(zh).queryByText(/CPU 模型可以使用/)).toBeNull();
+    cleanup();
+    localStorage.removeItem(LANG_KEY);
+    mount("/machines");
+    const tile = await screen.findByRole("article", { name: "Machine a100-box" });
+    const ramCell = within(tile).getByText("RAM").closest(".cslot")!;
+    expect(ramCell.getAttribute("title")).toBe(
+      `RAM: ${bytes(cpu.vram_free)} free of ${bytes(cpu.vram_total)}. CPU models run on this machine's CPU and share its RAM.`);
   });
 });

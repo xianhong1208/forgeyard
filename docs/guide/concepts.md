@@ -60,6 +60,11 @@ card outside the list is never given to anything Forgeyard runs.
   its own memory reservation, so several fit on one card.
 - Memory is what the card reports **free** right now, so memory others use is respected, minus a
   safety margin (512 MiB).
+- GPU access is about cards only. A model on the CPU can run on any machine's CPU and RAM, a GPU
+  machine's too, whatever its GPU access; each replica takes the CPU threads and memory it asks for.
+  The machine's page says so under **GPU access and runtimes**, and its summary shows GPU memory and
+  RAM apart. In `GET /api/machines`, a card's `allowed` says whether Forgeyard may assign that card;
+  the CPU row's `allowed` is always `false`, as it is not a card.
 - A process gets only its cards' IDs in `CUDA_VISIBLE_DEVICES` (NVIDIA) or `ROCR_VISIBLE_DEVICES`
   (AMD); a container gets only its cards passed in. A card in use cannot be taken off the list.
 

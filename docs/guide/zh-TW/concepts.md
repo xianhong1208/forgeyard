@@ -31,6 +31,7 @@ agent 從 `/etc/forgeyard/agent.toml`、`FORGEYARD_*` 環境變數和命令列�
 - 分配給獨占副本的 GPU 只屬於那個副本。
 - 共用一張卡的副本（嵌入模型、重排序模型、語音轉文字預設都是）只能使用自己保留的記憶體量，所以一張卡可以放好幾個。
 - 記憶體以卡片當下回報的**可用**量為準，所以別人正在用的記憶體會被扣除，另外再保留一段安全餘裕（512 MiB）。
+- GPU 存取權只管 GPU 卡。在 CPU 上執行的模型可以使用任何一台機器的 CPU 和 RAM，有 GPU 的機器也一樣，不受 GPU 存取設定限制；每個副本占用它要求的 CPU 執行緒數與記憶體。機器頁面的 **GPU 存取和執行環境** 會寫明這一點，摘要行也會把 GPU 記憶體和 RAM 分開顯示。在 `GET /api/machines` 裡，卡片的 `allowed` 表示 Forgeyard 能不能分配那張卡；CPU 那一列不是卡，所以它的 `allowed` 一律是 `false`。
 - 行程只會在 `CUDA_VISIBLE_DEVICES`（NVIDIA）或 `ROCR_VISIBLE_DEVICES`（AMD）裡拿到自己那幾張卡的 ID；容器也只會被傳入自己的卡。正在使用中的卡不能從清單中移除。
 
 ## GPU 共用

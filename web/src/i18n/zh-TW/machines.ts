@@ -51,6 +51,7 @@ export default {
   "machines.memoryPerCard": "每張卡的記憶體",
   "machines.ram": "RAM",
   "machines.slotTitle": "{label}：可用 {free}，共 {total}",
+  "machines.slotTitleRam": "{label}：可用 {free}，共 {total}。CPU 模型在這台機器的 CPU 上執行，共用它的 RAM。",
   "machines.slotLabel": "{label}：{memory}",
   "machines.free": "可用 <strong>{free}</strong>，共 {total}",
   "machines.freeRam": "RAM 可用 <strong>{free}</strong>，共 {total}",

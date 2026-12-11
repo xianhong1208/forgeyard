@@ -16,7 +16,7 @@ import { t as tNow } from "../i18n/core";
 import { useT } from "../i18n/react";
 import { api, errorText } from "../lib/api";
 import {
-  MACHINE_KIND, workloadTitle, cardLine, cardMemory, cards, machineKind, machineMemory, memoryRows, uniqueHolders, whereOnMachine, type Placement,
+  MACHINE_KIND, workloadTitle, cardLine, cardMemory, cards, cpuOf, machineKind, machineMemory, memoryRows, uniqueHolders, whereOnMachine, type Placement,
 } from "../lib/fleet";
 import { exact } from "../lib/format";
 import { requestsLink } from "../lib/requests";
@@ -100,6 +100,9 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
   const isAdmin = useAuth().user?.role === "admin";
   const kind = machineKind(m);
   const mem = machineMemory(m, p);
+  // 1.6.9 (#417): a GPU machine's RAM, which CPU models use; shown apart from its GPUs' memory.
+  const cpu = cpuOf(m);
+  const ram = cpu ? cardMemory(cpu, p.onRow(m.id, cpu)) : null;
   const here = p.onMachine(m.id);
   const models = here.filter((h) => h.kind !== "workload");
   const platform = [m.platform.distro || m.platform.os, m.platform.arch].filter(Boolean).join(" · ");
@@ -130,8 +133,13 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
       <p className="mk-facts">
         <span><StatusDot status={m.status} /> <strong className={`machine-state-${m.status}`}>{t.maybe(`common.status.${m.status}`, m.status)}</strong> · <span title={exact(m.last_heartbeat_at)}>{heartbeatDetail(m, serverTime)}</span></span>
         <span><strong>{cardLine(m)}</strong></span>
-        <span>{t.rich("machine.facts.free", { free: <strong>{bytes(mem.free)}</strong>, total: bytes(mem.total),
-          what: kind === "cpu" ? " RAM" : kind === "amd-apu" ? t("machine.facts.shared") : "" })}</span>
+        {(kind === "nvidia" || kind === "amd-gpu") && ram ? (
+          <span>{t.rich("machine.facts.gpuRam", { gpuFree: <strong>{bytes(mem.free)}</strong>, gpuTotal: bytes(mem.total),
+            ramFree: <strong>{bytes(ram.free)}</strong>, ramTotal: bytes(ram.total) })}</span>
+        ) : (
+          <span>{t.rich("machine.facts.free", { free: <strong>{bytes(mem.free)}</strong>, total: bytes(mem.total),
+            what: kind === "cpu" ? " RAM" : kind === "amd-apu" ? t("machine.facts.shared") : "" })}</span>
+        )}
         {m.agent_version && <span>{t("machines.agent", { version: m.agent_version })}{platform ? ` · ${platform}` : ""}</span>}
         <BehindChip m={m} />
         <TlsChip m={m} />
@@ -186,7 +194,7 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
 
       {m.status !== "revoked" && <EngineImagesSection m={m} machines={machines} canManage={canManage} onChanged={onChanged} onError={onError} />}
 
-      {m.status !== "revoked" && <GpuAccess m={m} canManage={canManage} onChanged={onChanged} onError={onError} />}
+      {m.status !== "revoked" && <GpuAccess m={m} ramFree={ram?.free ?? null} canManage={canManage} onChanged={onChanged} onError={onError} />}
 
       <section className="panel mk-section" aria-labelledby="mk-agent">
         <h2 id="mk-agent">{t("machine.agent.title")}</h2>
@@ -274,9 +282,28 @@ function MapRow({ m, a, p, restricted }: { m: Machine; a: Accelerator; p: Placem
   );
 }
 
+// 1.6.9 (#417): CPU models run on any machine's CPU and RAM, a GPU machine's too (placement counts its threads and
+// memory); the GPU allowlist does not limit them. Without a working runtime, nothing runs here.
+function CpuModelsLine({ m, ramFree }: { m: Machine; ramFree: number | null }) {
+  const t = useT();
+  const cpu = cpuOf(m);
+  if (!cpu) return null;
+  const rt = m.runtime_info ?? {};
+  if (rt.process?.ok === false && rt.container?.ok === false) {
+    return <p className="small gpu-access-cpu">{t("machine.gpu.cpuModelsNone")}</p>;
+  }
+  const threads = Number(cpu.detail.threads) || 0;
+  return (
+    <p className="small gpu-access-cpu">
+      {t.rich("machine.gpu.cpuModels", { threads: threads ? t("machine.gpu.threads", { count: threads }) : t("machine.gpu.itsCpu"),
+        total: bytes(cpu.vram_total ?? 0), free: <strong>{bytes(ramFree ?? cpu.vram_free ?? 0)}</strong> })}
+    </p>
+  );
+}
+
 // Which GPUs Forgeyard may hand to workloads on this machine, and (for admins) the editor.
-function GpuAccess({ m, canManage, onChanged, onError }: {
-  m: Machine; canManage: boolean; onChanged: (text: string) => void; onError: (text: string) => void;
+function GpuAccess({ m, ramFree, canManage, onChanged, onError }: {
+  m: Machine; ramFree: number | null; canManage: boolean; onChanged: (text: string) => void; onError: (text: string) => void;
 }) {
   const t = useT();
   const cards = gpuCards(m);
@@ -332,6 +359,7 @@ function GpuAccess({ m, canManage, onChanged, onError }: {
           <button type="button" className="btn btn-quiet btn-small" onClick={open}>{t("machine.gpu.change")}</button>
         )}
       </p>
+      {workloads && <CpuModelsLine m={m} ramFree={ramFree} />}
       {census.map((c, i) => c.tone === "warn"
         ? <Notice key={i} tone="warn">{c.text}</Notice>
         : <p key={i} className="muted small gpu-census">{c.text}</p>)}

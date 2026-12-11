@@ -294,7 +294,7 @@ function Tile({ m, serverTime, p }: { m: Machine; serverTime: string; p: Placeme
             const label = a.vendor === "cpu" ? t("machines.ram") : `#${a.index}`;
             return (
               <span key={a.key} role="listitem" className={`cslot${a.vendor === "cpu" && gpuCount ? " cslot-ram" : ""}${a.vendor !== "cpu" && a.allowed === false ? " cslot-off" : ""}`}
-                title={t("machines.slotTitle", { label, free: bytes(c.free), total: bytes(c.total) })}>
+                title={t(a.vendor === "cpu" && gpuCount ? "machines.slotTitleRam" : "machines.slotTitle", { label, free: bytes(c.free), total: bytes(c.total) })}>
                 <span className="slot-col" role="img" aria-label={t("machines.slotLabel", { label, memory: memoryLabel(c) })}>
                   <span className="s-fy" style={{ height: share(c.forgeyard, c.total) }} />
                   <span className="s-other" style={{ height: share(c.other, c.total) }} />

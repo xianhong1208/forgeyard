@@ -6,6 +6,16 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Fixed
+
+- A machine's page says that CPU models may use its CPU and RAM whatever its GPU access (or that nothing can run
+  there when neither runtime works), and a GPU machine's summary shows GPU memory and RAM apart; on **Machines**, a
+  GPU machine's RAM cell says CPU models share it (#417).
+- The agent update section is in the reader's language: `GET /api/machines/{id}/agent-update` sends a `code` and
+  `params` with each step and with the alternative, `note_codes` beside `notes`, and `reason_code` /
+  `reason_params` beside `reason`. The English fields stay as they were, so older consoles show what they showed
+  (#417).
+
 ## [1.6.8] — 2026-12-11
 
 What the enterprise edition's directory sync and sign-in through SSO only need, and a shorter console menu. The

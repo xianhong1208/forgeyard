@@ -684,3 +684,51 @@ def test_fy_upd_026_amd_and_cpu_commands_are_unchanged():
     cpu = plan(node(report("cpu"), name="cpu-box"))
     assert cpu["nvidia_devices"] is None and "--device" not in cpu["steps"][0]["command"]
     assert "for d in" not in cpu["steps"][0]["command"]
+
+
+def test_fy_upd_027_every_text_of_the_update_command_has_a_code_with_copy():
+    """FY-UPD-027 (#417): every step title, the alternative's title, every note and the reason come with a code and
+    its parameters, and each code has en and zh-TW copy in the console (machine.update.code.<code>), so a zh-TW
+    reader sees no English sentence. `notes` and `title` stay as they were for older consoles."""
+    web = Path(__file__).resolve().parents[1] / "web" / "src" / "i18n"
+    copy = {lang: (web / lang / "machine.ts").read_text() for lang in ("en", "zh-TW")}
+    nvidia = report("nvidia")
+    nvidia["container"].update(gpus="device=0", nvidia_devices=[])
+    odd = report("nvidia")
+    odd["container"].update(hidden_args=["--join-token"])
+    odd["container"]["mounts"].append({"type": "bind", "source": "/a:b", "target": "/c"})
+    gone = report("cpu")
+    gone["container"]["state_kept"] = False
+    install = {"method": "install.sh", "known": True, "service": "forgeyard-agent.service"}
+    plans = [plan(node(report("nvidia"))), plan(node(nvidia)), plan(node(odd)), plan(node(gone)),
+             plan(node(report("amd"), name="apu-box", fetch_via="server")),
+             plan(node(report("cpu")), image=images.agent_image("", "1.4.2", namespace="")),
+             plan(node(install)), plan(node(install), server="http://srv:7860", fingerprint=None),
+             plan(node({"method": "manual", "known": True, "checkout": "/srv/fy"})),
+             plan(node({"method": "manual", "known": True})), plan(node(None)),
+             plan(node({"method": "container", "known": False, "reason": "no engine"})),
+             plan(node({"method": "mystery", "known": True}))]
+    seen = set()
+    for out in plans:
+        steps = list(out["steps"]) + (out["alternative"]["steps"] if out["alternative"] else [])
+        coded = [(s["code"], s["params"]) for s in steps]
+        if out["alternative"]:
+            coded.append((out["alternative"]["code"], out["alternative"]["params"]))
+        assert len(out["note_codes"]) == len(out["notes"])
+        coded += [(n["code"], n["params"]) for n in out["note_codes"]]
+        if out["reason"]:
+            coded.append((out["reason_code"], out["reason_params"]))
+        for code, params in coded:
+            seen.add(code)
+            for lang, text in copy.items():
+                line = re.search(rf'"machine\.update\.code\.{code}": "(.*)",', text)
+                assert line, (lang, code)
+                assert set(re.findall(r"\{(\w+)\}", line.group(1))) <= set(params), (lang, code, params)
+            if "name" in params:
+                assert params["name"] == out["name"]
+    assert seen == {"build", "replace", "carry", "on", "carryFromReachable", "checkout", "noRegistry",
+                    "exportSecrets", "leftOut", "nvidiaDevices", "hiddenArgs", "stateNotKept", "keepsRunningVolume",
+                    "keepsRunning", "httpOnly", "installKeeps", "restartsService", "restartManual", "byHand",
+                    "notReported", "agentSaid", "cannotDescribe"}
+    held = plan(node(report("cpu"), name="cpu-box"))
+    assert held["note_codes"][-1] == {"code": "keepsRunningVolume", "params": {"name": "cpu-box"}}
