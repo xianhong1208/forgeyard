@@ -602,6 +602,34 @@ def test_fy_acc_023_no_room_is_a_skip_not_a_failure(acc, monkeypatch):
     assert acc.dep_poll(run, 7) == (False, f"#0 - pending ({SHORT})", SHORT)
 
 
+def test_fy_acc_039_the_video_group_frees_its_own_gpu_before_the_start_image_model(acc, monkeypatch):
+    """FY-ACC-039: inside a group, free_own_gpu stops and removes what that group deployed on a GPU (and only that:
+    another group's GPU work, the group's CPU work and what is already stopped stay), waits until it is stopped, notes
+    it, and does nothing the second time; group_video calls it before each start-image model on the GPU machine."""
+    import inspect
+    ft = FakeTime()
+    monkeypatch.setattr(acc, "time", ft)
+    run = acc.Run(acc.parse_args([]), None)
+    objs = {f"/api/deployments/{i}": {"kind": "deployment", "state": "healthy"} for i in (1, 2, 3)}
+    run.admin = admin = GpuAdmin(objs)
+    deleted = []
+
+    def made(group, label, path, gpu):
+        item = run.cleanup.add(label, lambda: (admin.request("DELETE", path), deleted.append(label)))
+        item.update(group=group, gpu=gpu, path=path)
+
+    made("video", "deployment video-gpu", "/api/deployments/1", True)
+    made("video", "deployment video-cpu", "/api/deployments/2", False)
+    made("models", "deployment chat", "/api/deployments/3", True)
+    assert run.free_own_gpu("video", "wan2.2 (start images)") == ["deployment video-gpu"]
+    assert deleted == ["deployment video-gpu"] and ("POST", "/api/deployments/1/stop") in admin.calls
+    assert objs["/api/deployments/3"]["state"] == "healthy" and "/api/deployments/2" in objs
+    assert "before wan2.2 (start images), freed the GPU of: deployment video-gpu" in run.report.notes
+    assert run.free_own_gpu("video", "wan2.2 (start images)") == []
+    src = inspect.getsource(acc.group_video)
+    assert src.index("free_own_gpu") < src.index("video_start(run")
+
+
 class GpuAdmin:
     """The admin's client for free_gpu: deployments and workloads it knows, their replicas stop when asked."""
 

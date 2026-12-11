@@ -926,6 +926,22 @@ class Run:
         self.report.notes.append(f"before {group}, freed the GPU of: {', '.join(freed)}")
         return freed
 
+    def free_own_gpu(self, group: str, why: str) -> list[str]:
+        """Inside `group`: stop and remove what the group itself deployed on a GPU and no longer needs, before its next
+        model (`why`), so that model is placed on what the group freed (on a shared card, the 1.6.8 regression SKIPped the
+        video group's start-image model twice while its first video model still held 21.6 GiB). Returns what it let go."""
+        chosen = [i for i in self.cleanup.items()
+                  if not i["done"] and i.get("gpu") and i.get("group") == group and not i.get("stopped")]
+        if not chosen:
+            return []
+        log(f"freeing the GPU for {why}: " + ", ".join(i["label"] for i in chosen))
+        self.stop_gpu_items(chosen)
+        for item in chosen:
+            self.cleanup.now(item)
+        freed = [i["label"] for i in chosen]
+        self.report.notes.append(f"before {why}, freed the GPU of: {', '.join(freed)}")
+        return freed
+
     def stop_gpu_items(self, chosen: list[dict]) -> None:
         """Stop the deployments of these cleanup items, wait until their machine confirms and then for the GPU
         machine's next report (its free memory), so that what is deployed next is placed on what is really free."""
@@ -3065,6 +3081,8 @@ def group_video(run: Run) -> None:
         accept_video.restart_check(c, d, d["name"], spec["size"], args, check, httpx, openai)
         run.report.info.setdefault("video", {})[d["name"]] = report["deployments"][d["name"]]
     for role, name in VIDEO_START_MODELS:
+        if role == "gpu":
+            run.free_own_gpu("video", f"{name} (start images)")
         video_start(run, role, name, recipes, httpx, openai)
 
 
