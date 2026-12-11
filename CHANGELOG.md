@@ -63,6 +63,12 @@ since 1.6.7. Bookmarks to `/requests`, `/batches` and `/batches/<id>` keep worki
 
 ### Fixed
 
+- **A batch that could never run now fails at once (#418).** A batch for a model whose every deployment answers one
+  request at a time (a concurrency of 1, as the transformers server for image embeddings and classification has) used
+  to stay `in_progress` with no line started until its window ended: the reserve keeps the only slot for live
+  requests. Validation now fails it with `no_batch_slots` on `body.model`. A deployment with `batch_max_inflight` 0
+  still pauses batches (they wait). Present since the Batch API (1.6.6).
+
 - A model whose own context is below an engine's smallest context (a 128-token GGUF on llama-cpp, which needs 256) no
   longer lists that engine in the catalog, on its page or when it is added, and a deploy of it answers 422
   `incompatible` with both numbers. Before, the engine was offered and every deploy failed on the estimate (#342).
