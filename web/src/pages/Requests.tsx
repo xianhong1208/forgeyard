@@ -1,12 +1,13 @@
 // The request log (1.6.3, #40): one row for each request to /v1 and the Playground, newest first, with a filter that
 // lives in the address, a row's every field, finding one request by its X-Request-Id, a download of the filter and,
 // for admins, the log's settings. Who sees which rows follows Usage (the server decides).
-import { IconChevronDown, IconChevronRight, IconDownload, IconRefresh, IconSearch, IconX } from "@tabler/icons-react";
+import { IconChevronDown, IconChevronRight, IconDownload, IconRefresh, IconSearch, IconSettings, IconX } from "@tabler/icons-react";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 
 import { HelpLink, HelpLinks } from "../components/HelpLink";
 import { CopyBox, Notice, PageHeader } from "../components/ui";
+import { UsageTabs } from "../components/UsageTabs";
 import { useT, type Translator } from "../i18n/react";
 import { ApiError, api, errorText } from "../lib/api";
 import { exact, when } from "../lib/format";
@@ -17,6 +18,8 @@ import type { DeploymentsResponse, KeysResponse, MachinesResponse, RequestLogSet
 import { useApi } from "../lib/useApi";
 
 const MAX_DOWNLOAD = 100_000;
+// Rows asked for at a time (#407: 50, the server's default is 100); "Older requests" asks for the next 50.
+export const PAGE_ROWS = 50;
 const COLUMNS = 8;
 const NO_KEY = "none";
 
@@ -39,13 +42,15 @@ export function RequestsPage() {
   // "The last hour" is counted from when the filter was applied (or Refresh pressed), not from every render.
   const [now, setNow] = useState(() => Date.now());
   const query = useMemo(() => apiQuery(search, now), [search, now]);
-  const path = `/requests?${query}`;
+  const path = `/requests?${query}&limit=${PAGE_ROWS}`;
   const { data, error, reload } = useApi<RequestsResponse>(path);
   const everyone = search.get("everyone") === "true";
   const team = search.get("team");
   const admin = !!data?.is_admin;
   const days = data?.settings.retention_days;
   const found = search.get("id");
+  // #407: the log's settings (admins) open from a button by the page title, no longer at the end of the rows.
+  const [settings, setSettings] = useState(false);
 
   const apply = (next: URLSearchParams) => {
     setNow(Date.now());
@@ -71,11 +76,18 @@ export function RequestsPage() {
         lead={data ? (data.team ? t("requests.lead.team", { name: data.team.title ?? data.team.name, kept: kept(t, days) })
           : data.everyone ? t("requests.lead.everyone", { kept: kept(t, days) }) : t("requests.lead.mine", { kept: kept(t, days) }))
           : t("requests.lead.loading")}
-        actions={
+        actions={<>
+          {admin && (
+            <button type="button" className="btn" aria-expanded={settings} onClick={() => setSettings((v) => !v)}>
+              <IconSettings size={16} aria-hidden="true" /> {t("requests.settings.open")}
+            </button>
+          )}
           <button type="button" className="btn" onClick={refresh}>
             <IconRefresh size={16} aria-hidden="true" /> {t("requests.refresh")}
           </button>
-        } />
+        </>} />
+      <UsageTabs current="requests" teams={data?.teams.length ?? 0} />
+      {admin && settings && <LogSettings onSaved={refresh} onClose={() => setSettings(false)} />}
       <HelpLinks>
         <HelpLink page="how-to" anchor="find-a-request">{t("requests.help.find")}</HelpLink>
         <HelpLink page="concepts" anchor="the-request-log">{t("requests.help.what")}</HelpLink>
@@ -129,7 +141,6 @@ export function RequestsPage() {
       )}
 
       {data && <Download query={query} />}
-      {admin && <LogSettings onSaved={refresh} />}
     </>
   );
 }
@@ -502,7 +513,7 @@ function Download({ query }: { query: URLSearchParams }) {
 }
 
 // ---------------------------------------------------------------- the log's settings (admins)
-function LogSettings({ onSaved }: { onSaved: () => void }) {
+function LogSettings({ onSaved, onClose }: { onSaved: () => void; onClose: () => void }) {
   const t = useT();
   const { data, reload } = useApi<{ settings: RequestLogSettings; max_retention_days: number }>("/requests/settings");
   const [draft, setDraft] = useState<RequestLogSettings | null>(null);
@@ -529,7 +540,10 @@ function LogSettings({ onSaved }: { onSaved: () => void }) {
   };
   return (
     <section className="panel req-settings" aria-labelledby="req-settings-title">
-      <h2 id="req-settings-title">{t("requests.settings.title")}</h2>
+      <div className="panel-head">
+        <h2 id="req-settings-title">{t("requests.settings.title")}</h2>
+        <button type="button" className="btn btn-quiet btn-small" onClick={onClose}><IconX size={14} aria-hidden="true" /> {t("common.close")}</button>
+      </div>
       <p className="muted small">{t("requests.settings.lead")}</p>
       {message && <Notice tone={message.tone}>{message.text}</Notice>}
       <form onSubmit={save} className="req-settings-form">

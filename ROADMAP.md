@@ -654,6 +654,23 @@ Also: the Batches page says when a batch waits for its run window (#379, #382); 
 stalls answers 422, not 500 (#396); a machine stays connected when a deployment is deleted while its agent reports
 (#399). No migration; agents need no update.
 
+## Shipped: 1.6.8 (2026-12-11), identity hooks and a shorter console menu
+
+1. ✅ **Identity hooks** (#405): the extension interface gains `sso_resolve`, `sso_signed_in`, `login_check` and
+   `user_lock`, and the users API answers `managed_by`. The enterprise edition's directory sync (SCIM) and sign-in
+   through SSO only use them (#336).
+2. ✅ **Identity providers by id** (#408): every single sign-on path takes a provider id, up to a limit an extension
+   can raise (1 in the community edition).
+3. ✅ **Users and Sign-in tabs** (#411, #412, #413): the people on one tab, two-factor and single sign-on on the other;
+   an account a directory manages says so and has no Delete button; the sign-in page offers no sign-up form while an
+   extension refuses it.
+4. ✅ **A shorter main menu** (#409): Usage, Request log and Batches are tabs of one **Usage** page, with their
+   addresses kept; the request log shows 50 rows at a time.
+5. ✅ **Shorter catalog rows** (#410): **Download to…** and **Remove** moved into a **⋯** menu.
+
+Also: an account-menu slot for extensions (#406); a model below an engine's smallest context no longer lists that
+engine (#404). No migration; agents need no update.
+
 ## Community and enterprise editions
 
 Forgeyard is open source under the Apache License 2.0, and this repository is its **community edition**.
@@ -686,7 +703,6 @@ the rest one release at a time.
 
 | Version | What you get |
 |---|---|
-| **1.6.8: directory sync** *(enterprise edition)* | **SCIM provisioning**: the identity provider creates, updates and deactivates accounts, and a deactivated account's personal API keys stop working. Identity-provider **groups map to teams**. Sign-in through SSO only, and more than one identity provider. SAML when a customer needs it (#336). |
 | **1.7.0: PII masking** *(enterprise edition)* | Personal data is masked in requests that go to a cloud tier, by a built-in filter or your own DLP hook. An optional, encrypted audit of request content (#193). |
 | **1.7.1: machines behind NAT** *(enterprise edition)* | A machine with no inbound ports serves through a **reverse tunnel**: requests travel over the agent's own outbound connection, so machines at other sites can join. Machines on the server's network keep being reached directly, as today, in the community edition (#194). |
 | **1.7.2: backups and safe upgrades** | Scheduled backup and restore of the server's data, and a check before an upgrade that says what it will change (migrations, agents to update; #195). |

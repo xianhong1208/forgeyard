@@ -66,11 +66,11 @@
 | `RATE_LIMIT_PER_MINUTE` | `600` | 每個位址每分鐘對網頁介面的 API（`/api`）的請求數（0：不限制）。閘道 `/v1` 則改用每把金鑰的限制 |
 | `LOGIN_FREE_FAILURES` | `5` | 每個帳號登入失敗幾次後，之後每次嘗試都要等待（2 秒起，每次加倍，最多 5 分鐘） |
 | `LOGIN_IP_FAILURES` | `30` | 每個位址在 15 分鐘內登入失敗幾次後，該位址就要等待 |
-| `SSO_CA_FILE` | 空 | 單一登入（1.6.0）：除了系統的 CA 之外，另外信任這個 CA 檔，用於內部網路裡、憑證由自家 CA 簽發的身分提供者（公司 CA）。呼叫身分提供者時一律直接連線，不會經過 `EGRESS_PROXY`。身分提供者本身在 **使用者** 頁面設定 |
+| `SSO_CA_FILE` | 空 | 單一登入（1.6.0）：除了系統的 CA 之外，另外信任這個 CA 檔，用於內部網路裡、憑證由自家 CA 簽發的身分提供者（公司 CA）。呼叫身分提供者時一律直接連線，不會經過 `EGRESS_PROXY`。身分提供者本身在 **使用者 → 登入方式** 分頁設定 |
 
-要求開啟雙重驗證（1.6.0）不是環境變數：由管理員在 **使用者** 頁面設定（`GET` / `PUT /api/users/mfa-policy`，`mfa_required` 為 `off`、`admins` 或 `everyone`，`mfa_grace_days` 為 0 到 90，預設 7）。某人加入驗證器的期限過了之後，主控台的 API 除了 `GET /api/auth/state`、`GET /api/auth/me`、`POST /api/auth/logout`、`GET /api/auth/mfa/factors`、`POST /api/auth/mfa/totp/start` 和 `POST /api/auth/mfa/totp` 之外，一律回應 `403 mfa_enrolment_required`。每個使用者都帶有 `mfa_enrolment`：`null`，或在必須開啟但還沒有驗證器時為 `{"by": …, "due": …}`。API 金鑰（`/v1`）不受影響。
+要求開啟雙重驗證（1.6.0）不是環境變數：由管理員在 **使用者 → 登入方式** 分頁設定（`GET` / `PUT /api/users/mfa-policy`，`mfa_required` 為 `off`、`admins` 或 `everyone`，`mfa_grace_days` 為 0 到 90，預設 7）。某人加入驗證器的期限過了之後，主控台的 API 除了 `GET /api/auth/state`、`GET /api/auth/me`、`POST /api/auth/logout`、`GET /api/auth/mfa/factors`、`POST /api/auth/mfa/totp/start` 和 `POST /api/auth/mfa/totp` 之外，一律回應 `403 mfa_enrolment_required`。每個使用者都帶有 `mfa_enrolment`：`null`，或在必須開啟但還沒有驗證器時為 `{"by": …, "due": …}`。API 金鑰（`/v1`）不受影響。
 
-單一登入（1.6.0）除了 `SSO_CA_FILE` 之外也不是環境變數：由管理員在 **使用者** 頁面設定唯一的身分提供者（`GET` / `PUT` / `DELETE /api/identity-provider`；`POST /api/identity-provider/check` 帶 `{"issuer"}` 可讀取它的探索文件）。`client_secret` 只能寫入：`PUT` 沒帶它就保留原值，`""` 會移除它，回應只會告訴你 `has_client_secret`。`new_accounts` 是 `approve`（預設）或 `automatic`，後者需要 `allowed_domains`；`role_claim` 加上 `role_mapping`（`{"<宣告的值>": "admin" | "operator" | "user"}`）會在每次登入時設定角色。登入本身是 `POST /api/auth/sso/start`（`purpose`：`login`、`link` 或 `reauth`），以及網頁介面的 `/sso/callback` 頁面送出的 `POST /api/auth/sso/finish`；`GET /api/auth/sso/identities` 和 `POST /api/auth/sso/unlink` 給「我的帳號」使用。`GET /api/auth/state` 帶有 `sso`（`{"name"}` 或 `null`）和 `session`（`auth_method`：`password` 或 `sso`，以及 `fresh_until`）。錯誤代碼：`sso_not_configured`、`sso_unavailable`、`sso_provider_unreachable`、`sso_state_invalid`、`sso_denied`、`sso_token_failed`、`sso_token_invalid`（附 `reason`：`alg`、`signature`、`iss`、`aud`、`exp`、`iat`、`nonce` 或 `sub`）、`sso_not_fresh`、`sso_domain_not_allowed`、`sso_email_unverified`、`sso_wrong_account`、`pending_approval`、`account_disabled`、`identity_in_use`、`identity_already_linked`、`no_linked_identity`、`last_way_in`、`fresh_sign_in_required`。稽核動作：`auth.sso_login`、`auth.sso_login_failed`、`user.registered`（`via: sso`）、`user.identity_linked`、`user.identity_unlinked`、`idp.created`、`idp.changed`、`idp.deleted`。
+單一登入（1.6.0）除了 `SSO_CA_FILE` 之外也不是環境變數：由管理員在 **使用者 → 登入方式** 分頁設定身分提供者（`GET` / `PUT` / `DELETE /api/identity-provider`；`POST /api/identity-provider/check` 帶 `{"issuer"}` 可讀取它的探索文件）。`client_secret` 只能寫入：`PUT` 沒帶它就保留原值，`""` 會移除它，回應只會告訴你 `has_client_secret`。`new_accounts` 是 `approve`（預設）或 `automatic`，後者需要 `allowed_domains`；`role_claim` 加上 `role_mapping`（`{"<宣告的值>": "admin" | "operator" | "user"}`）會在每次登入時設定角色。1.6.8 起每個身分提供者都有 id：`GET /api/identity-provider` 另外列出 `providers` 和 `max_providers`（社群版是 1，擴充功能可以放寬），`POST /api/identity-provider` 新增一個（超過上限回應 `409 provider_limit`），`PUT` / `DELETE /api/identity-provider/<id>` 修改或刪除指定的一個；不帶 id 的路徑和以前一樣，作用在第一個身分提供者。登入本身是 `POST /api/auth/sso/start`（`purpose`：`login`、`link` 或 `reauth`；`provider_id` 在只有一個身分提供者啟用時可以省略，否則回應 `422 provider_required`），以及網頁介面的 `/sso/callback` 頁面送出的 `POST /api/auth/sso/finish`；`GET /api/auth/sso/identities` 和 `POST /api/auth/sso/unlink` 給「我的帳號」使用。`GET /api/auth/state` 帶有 `sso`（第一個啟用的身分提供者的 `{"name"}`，或 `null`）、`sso_providers`（1.6.8：`[{"id", "name"}]`，每個啟用的身分提供者）和 `session`（`auth_method`：`password` 或 `sso`，以及 `fresh_until`）。錯誤代碼：`sso_not_configured`、`sso_unavailable`、`sso_provider_unreachable`、`sso_state_invalid`、`sso_denied`、`sso_token_failed`、`sso_token_invalid`（附 `reason`：`alg`、`signature`、`iss`、`aud`、`exp`、`iat`、`nonce` 或 `sub`）、`sso_not_fresh`、`sso_domain_not_allowed`、`sso_email_unverified`、`sso_wrong_account`、`pending_approval`、`account_disabled`、`identity_in_use`、`identity_already_linked`、`no_linked_identity`、`last_way_in`、`fresh_sign_in_required`。稽核動作：`auth.sso_login`、`auth.sso_login_failed`、`user.registered`（`via: sso`）、`user.identity_linked`、`user.identity_unlinked`、`idp.created`、`idp.changed`、`idp.deleted`。
 
 ### 機器
 
@@ -672,7 +672,7 @@ for line in client.files.content(b.output_file_id).text.splitlines():
 
 **建立批次。** `endpoint` 是 `/v1/chat/completions`、`/v1/completions` 或 `/v1/embeddings`；`input_file_id` 必須是這把金鑰以 `purpose=batch` 上傳的檔案（否則回應 404 `file_not_found`，和 `/v1/files` 一樣）；`completion_window` 是 `"24h"`，或更長的 `<n>h`、`<n>d`，最長到管理員設定的 `max_window_days`（預設 7 天，可設 1 到 30）；`metadata` 最多 16 組字串（鍵最多 64 個字元，值最多 512 個）。`output_expires_after`（`{"anchor": "created_at", "seconds": 3600 到 2592000}`）設定批次的輸出和錯誤檔案從產生起保留多久，上限仍是伺服器的 `retention_days`（和上傳檔案的 `expires_after` 一樣）；沒有指定時保留 `retention_days`。一把金鑰最多有 **10 個還沒結束的批次**（429 `too_many_active_batches`）。回應是這個批次，狀態為 `validating`。
 
-**驗證**會讀每一行：`url` 必須是批次的端點；每一行的 `model` 都相同；這個模型必須是金鑰能在這個端點呼叫、而且由本伺服器的部署提供的模型（只有雲端供應商提供的模型會以 `no_local_target` 失敗）；不能有任何一行要求 `stream: true`；內容只能是文字（聊天裡不能有圖片、音訊或檔案，嵌入只能是字串或 token id：推論引擎絕不會拿到要它自己下載的網址）。有問題的批次會變成 `failed`，前 100 個問題列在 `errors`（`code`、`message`、`param`、`line`）；沒有問題就變成 `in_progress`。
+**驗證**會讀每一行：`url` 必須是批次的端點；每一行的 `model` 都相同；這個模型必須是金鑰能在這個端點呼叫、而且由本伺服器的部署提供的模型（只有雲端供應商提供的模型會以 `no_local_target` 失敗），而且這些部署要能接批次的請求（如果每個部署一次都只處理一個請求，也就是並行數為 1，批次會以 `no_batch_slots` 失敗：那唯一的名額會保留給即時請求，所以永遠不會有任何一行開始執行；`batch_max_inflight` 為 0 只是暫停批次）；不能有任何一行要求 `stream: true`；內容只能是文字（聊天裡不能有圖片、音訊或檔案，嵌入只能是字串或 token id：推論引擎絕不會拿到要它自己下載的網址）。有問題的批次會變成 `failed`，前 100 個問題列在 `errors`（`code`、`message`、`param`、`line`）；沒有問題就變成 `in_progress`。
 
 **狀態。** `validating` → `in_progress` → `finalizing` → `completed`。`failed`：驗證發現問題。`expired`：期限先到了；執行中的請求會做完並保留，其餘的列在錯誤檔案，代碼 `batch_expired`。`cancelling` → `cancelled`：呼叫 `POST /v1/batches/{id}/cancel` 之後；不再開始新的請求，執行中的做完並保留，其餘的代碼是 `batch_cancelled`。取消已經結束的批次會回應 409 `batch_not_cancellable`。API 金鑰被撤銷、過期，或擁有者被停用時，伺服器會在幾秒內取消它的批次：剩下的請求列上金鑰的錯誤代碼（`revoked_api_key` 等），`errors` 會說明原因。
 
@@ -1056,7 +1056,7 @@ rm fy.cookies
 
 ### 回 410 的位址
 
-下面這些位址從 1.5.3 起都回 **410 Gone**（1.6.7 也是），讓還在呼叫它們的腳本或程式知道原因。之後的某個 1.6.x 版會改回一般的 404，屆時的版本說明會寫出來。
+下面這些位址從 1.5.3 起都回 **410 Gone**（1.6.8 也是），讓還在呼叫它們的腳本或程式知道原因。之後的某個 1.6.x 版會改回一般的 404，屆時的版本說明會寫出來。
 
 | 位址 | 原本是 |
 |---|---|
@@ -1877,7 +1877,7 @@ Variant 的欄位：`name`、`when`（`vendor`：`nvidia`、`amd` 或 `cpu`；`a
 | `docker.io/tonyhuang1101/forgeyard` | 伺服器（`Dockerfile.server`） | linux/amd64、linux/arm64 |
 | `docker.io/tonyhuang1101/forgeyard-agent` | agent（`Dockerfile.agent`） | linux/amd64、linux/arm64（AMD 顯示卡只支援 amd64） |
 
-- **tag**：`1.6.7`（就是那個版本）、`1.6`（它最新的修補版本）、`latest`（最新的正式版本）。預發布版本只會有它自己的版本號。每個映像檔都帶有 OCI 標籤（原始碼、授權、版本、revision）、建置來源證明（provenance）和 SBOM。
+- **tag**：`1.6.8`（就是那個版本）、`1.6`（它最新的修補版本）、`latest`（最新的正式版本）。預發布版本只會有它自己的版本號。每個映像檔都帶有 OCI 標籤（原始碼、授權、版本、revision）、建置來源證明（provenance）和 SBOM。
 - **伺服器映像檔**以帳號 `forgeyard`（uid 10001）執行 `python main.py`，設定 `DATA_DIR=/data`（一個 volume）、`HOST=0.0.0.0` 和 `PORT=7860`（對外公開），並有針對 `/api/health` 的健康檢查。見[用 Docker 執行伺服器](how-to.md#run-the-server-in-docker)。
 - **agent 映像檔**在 `tini` 底下執行 `forgeyard agent`，身分是 root（它要操作主機的 Docker），設定 `FORGEYARD_LIMITS=rlimit`、執行行程的帳號 `forgeyard-run`（uid 990），以及掛載在 `/var/lib/forgeyard-agent` 的 volume。見[用 Docker 執行 agent](how-to.md#run-the-agent-in-docker)。
 - **伺服器指定哪個 agent 映像檔**：[`AGENT_IMAGE`](#machines)，否則就是伺服器版本的已發布映像檔。還沒有任何發布（`forgeyard/install/images.py` 裡的 namespace 是空的）而且沒有設定 `AGENT_IMAGE` 時，會指定本機建置的 `forgeyard-agent:<version>`，**加入機器** 會說明怎麼建置。

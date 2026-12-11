@@ -15,6 +15,9 @@ vi.mock("../ext", () => ({
   routes: [{ path: "/quotas", feature: "quotas", element: createElement("p", null, "the quotas page") }],
   navItems: [{ to: "/quotas", feature: "quotas", label: () => "Quotas" },
     { to: "/licence", feature: "quotas", admin: true, label: () => "Licence" }],
+  // 1.6.8: a link in the account menu, admins only.
+  userMenuItems: [{ to: "/subscription", feature: "quotas", admin: true, label: () => "Subscription",
+    icon: createElement("svg", { "data-testid": "sub-icon" }) }],
   usageTabs: [{ id: "reports", feature: "reports", label: () => "Reports", render: () => createElement("p", null, "the reports tab") }],
   setupHealthCards: [{ id: "licence", feature: "quotas", render: () => createElement("p", null, "licence valid until 2027-11-26") }],
   teamPageTabs: [{ id: "team-quotas", feature: "quotas", label: () => "Team quotas",
@@ -66,6 +69,30 @@ afterEach(() => {
 });
 
 describe("extension slots", () => {
+  it("FY-WEB-1202 an account-menu link of a listed feature shows, with its icon, in the account menu and the narrow menu, to admins only; unlisted or for a user, it is in neither", async () => {
+    server(["quotas"]);
+    mount("/machines");
+    fireEvent.click(await screen.findByRole("button", { name: /owner/ }));
+    const menu = await screen.findByRole("menu");
+    const link = await within(menu).findByRole("menuitem", { name: "Subscription" });
+    expect(link.getAttribute("href")).toBe("/subscription");
+    expect(within(link).getByTestId("sub-icon")).toBeTruthy();
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    expect(within(nav).getByRole("link", { name: "Subscription" }).getAttribute("href")).toBe("/subscription");
+    for (const [features, user] of [[[], OWNER], [["quotas"], USER]] as const) {
+      cleanup();
+      server([...features], user);
+      mount("/machines");
+      fireEvent.click(await screen.findByRole("button", { name: new RegExp(user.username) }));
+      const m = await screen.findByRole("menu");
+      // The account menu has rendered its own entries, and /api/info has been answered.
+      await within(m).findByRole("menuitem", { name: "Sign out" });
+      await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledWith("/api/info", expect.anything()));
+      expect(within(m).queryByRole("menuitem", { name: "Subscription" })).toBeNull();
+      expect(within(screen.getByRole("navigation", { name: "Main" })).queryByRole("link", { name: "Subscription" })).toBeNull();
+    }
+  });
+
   it("FY-WEB-1031 a listed feature brings its menu link (admin-only ones to admins), its page and its Setup health card", async () => {
     server(["quotas"]);
     mount("/quotas");
@@ -102,11 +129,12 @@ describe("extension slots", () => {
     expect(within(panel).queryByText("licence valid until 2027-11-26")).toBeNull();
   });
 
-  it("FY-WEB-1033 a Usage tab of a listed feature follows the community's tabs (Requests, Cost, GPU hours) and shows its own panel", async () => {
+  it("FY-WEB-1033 a Usage tab of a listed feature follows the community's tabs (Overview, Cost, GPU hours), before Request log and Batches, and shows its own panel", async () => {
     server(["reports"]);
     mount("/usage");
     const tab = await screen.findByRole("tab", { name: "Reports" });
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Requests", "Cost", "GPU hours", "Reports"]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Overview", "Cost", "GPU hours", "Reports", "Request log", "Batches"]);
+    expect(tab.getAttribute("href")).toBe("/usage?tab=reports");
     fireEvent.click(tab);
     expect(await screen.findByText("the reports tab")).toBeTruthy();
     expect(screen.getByRole("tabpanel").textContent).toBe("the reports tab");

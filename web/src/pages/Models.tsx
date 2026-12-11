@@ -9,6 +9,7 @@ import { DownloadDialog, DownloadList, useDownloads } from "../components/Downlo
 import { CheckBar, UpdateBadge } from "../components/EngineUpdates";
 import { EngineImage } from "../components/EngineImage";
 import { HelpLink, HelpLinks } from "../components/HelpLink";
+import { RowMenu } from "../components/Menu";
 import { CopyBlock, CopyBox, Notice, PageHeader } from "../components/ui";
 import { useT } from "../i18n/react";
 import { AddModel } from "./AddModel";
@@ -218,15 +219,15 @@ function ModelRow({ m, canManage, canDeploy, reload, downloads, onDownload, onCh
       <td data-label={t("library.col.engines")} className="mono small cat-engines">{m.recipes.length
         ? m.recipes.map((r, i) => <span key={r}>{i ? ", " : ""}<Link to={engineHref(r)}>{r}</Link></span>) : t("library.noneFits")}</td>
       <td className="cell-actions">
-        {/* One column of actions at desktop widths, so the table never clips them (1.4, #92). */}
-        <div className="catalog-actions" role="group" aria-label={t("library.actionsFor", { name: m.name })}>
+                <div className="catalog-actions" role="group" aria-label={t("library.actionsFor", { name: m.name })}>
         {canDeploy && m.recipes.length > 0 && <Link className="btn btn-small" to={`/serving/deploy?model=${encodeURIComponent(m.name)}`}>{t("library.deployShort")}</Link>}
-        {canDeploy && m.kind !== "local" && (
-          <button type="button" className="btn btn-quiet btn-small" onClick={onDownload}
-            title={t("library.downloadToTitle", { name: m.name })}>{t("library.downloadTo")}</button>
-        )}
-        {canManage && <button type="button" className="btn btn-quiet btn-small" disabled={m.deployments > 0}
-          title={m.deployments ? t("library.deployedFirst") : undefined} onClick={() => void remove()}>{t("library.remove")}</button>}
+        {/* 1.6 (#407): Download to… and Remove are in the row's "⋯" menu, for the same people as before. */}
+        <RowMenu label={t("library.moreFor", { name: m.name })} items={[
+          ...(canDeploy && m.kind !== "local" ? [{ key: "download", label: t("library.downloadTo"), onSelect: onDownload,
+            title: t("library.downloadToTitle", { name: m.name }) }] : []),
+          ...(canManage ? [{ key: "remove", label: t("library.remove"), onSelect: () => void remove(),
+            disabledReason: m.deployments > 0 ? t("library.deployedFirst") : undefined }] : []),
+        ]} />
         </div>
       </td>
     </tr>

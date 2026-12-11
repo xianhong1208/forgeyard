@@ -77,24 +77,30 @@ There is nothing to set; see [Deployments and the gateway](concepts.md#deploymen
 | `RATE_LIMIT_PER_MINUTE` | `600` | Requests per minute per address to the web UI's API, `/api` (0: no limit). The gateway, `/v1`, has per-key limits instead |
 | `LOGIN_FREE_FAILURES` | `5` | Failed sign-ins per account before each further try waits (2 s, doubling, at most 5 min) |
 | `LOGIN_IP_FAILURES` | `30` | Failed sign-ins per address within 15 minutes before that address waits |
-| `SSO_CA_FILE` | empty | Single sign-on (1.6.0): a CA file to trust for the identity provider on top of the system's, for a provider inside your network with your own CA (a company CA). Calls to the provider go out directly, never through `EGRESS_PROXY`. The provider itself is set on **Users** |
+| `SSO_CA_FILE` | empty | Single sign-on (1.6.0): a CA file to trust for the identity provider on top of the system's, for a provider inside your network with your own CA (a company CA). Calls to the provider go out directly, never through `EGRESS_PROXY`. The provider itself is set on **Users → Sign-in** |
 
-Required two-factor sign-in (1.6.0) is not an environment setting: admins set it on **Users** (`GET` / `PUT
+Required two-factor sign-in (1.6.0) is not an environment setting: admins set it on **Users → Sign-in** (`GET` / `PUT
 /api/users/mfa-policy` with `mfa_required` = `off`, `admins` or `everyone`, and `mfa_grace_days`, 0 to 90, default
 7). While a person's setup is overdue, the console's API answers `403 mfa_enrolment_required` to everything but
 `GET /api/auth/state`, `GET /api/auth/me`, `POST /api/auth/logout`, `GET /api/auth/mfa/factors`, `POST
 /api/auth/mfa/totp/start` and `POST /api/auth/mfa/totp`. Each user carries `mfa_enrolment`: `null`, or `{"by": …,
 "due": …}` while it is required of them and they have no authenticator. API keys (`/v1`) are not affected.
 
-Single sign-on (1.6.0) is not an environment setting either, apart from `SSO_CA_FILE`: admins set the one identity
-provider on **Users** (`GET` / `PUT` / `DELETE /api/identity-provider`, and `POST /api/identity-provider/check` with
+Single sign-on (1.6.0) is not an environment setting either, apart from `SSO_CA_FILE`: admins set the identity
+provider on **Users → Sign-in** (`GET` / `PUT` / `DELETE /api/identity-provider`, and `POST /api/identity-provider/check` with
 `{"issuer"}` to read its discovery document). `client_secret` is write-only: left out of a `PUT` it is kept, `""`
 removes it, and answers only say `has_client_secret`. Left out of a `PUT` that moves the issuer to another origin
 (scheme, host or port), it is removed instead (1.6.5): the answer's `dropped_secrets` is then `["client_secret"]`. `new_accounts` is `approve` (default) or `automatic`, which
 needs `allowed_domains`; `role_claim` with `role_mapping` (`{"<claim value>": "admin" | "operator" | "user"}`) sets
-roles at each sign-in. The sign-in itself is `POST /api/auth/sso/start` (`purpose`: `login`, `link` or `reauth`)
+roles at each sign-in. Since 1.6.8 every provider has an id: `GET /api/identity-provider` also lists `providers` and
+`max_providers` (1 in the community edition, an extension may allow more), `POST /api/identity-provider` adds one
+(`409 provider_limit` past the limit), and `PUT` / `DELETE /api/identity-provider/<id>` change and remove one; the
+routes without an id work on the first provider, as before. The sign-in itself is `POST /api/auth/sso/start`
+(`purpose`: `login`, `link` or `reauth`; `provider_id`, which may be left out while one provider is enabled, else
+`422 provider_required`)
 and `POST /api/auth/sso/finish` from the web UI's `/sso/callback` page; `GET /api/auth/sso/identities` and `POST
-/api/auth/sso/unlink` are My account's. `GET /api/auth/state` carries `sso` (`{"name"}` or `null`) and `session`
+/api/auth/sso/unlink` are My account's. `GET /api/auth/state` carries `sso` (`{"name"}` of the first enabled provider, or `null`), `sso_providers` (1.6.8:
+`[{"id", "name"}]`, every enabled provider) and `session`
 (`auth_method`: `password` or `sso`, and `fresh_until`). Error codes: `sso_not_configured`, `sso_unavailable`,
 `sso_provider_unreachable`, `sso_state_invalid`, `sso_denied`, `sso_token_failed`, `sso_token_invalid` (with
 `reason`: `alg`, `signature`, `iss`, `aud`, `exp`, `iat`, `nonce` or `sub`), `sso_not_fresh`, `sso_domain_not_allowed`,
@@ -909,7 +915,10 @@ error files are kept after each is made; the server's `retention_days` still cap
 
 **Validation** reads every line: its `url` is the batch's endpoint; every line names the same `model`; that model is
 one the key may call at that endpoint and one a deployment of this server serves (a model only cloud providers serve
-fails with `no_local_target`); no line asks for `stream: true`; lines carry text only (no images, audio or files in
+fails with `no_local_target`) and that can take batch lines (a model whose deployments all answer one request at a time, a concurrency of 1, fails
+with `no_batch_slots`: the reserve keeps that slot for live requests, so no line would ever start; `batch_max_inflight`
+0 only pauses batches there);
+no line asks for `stream: true`; lines carry text only (no images, audio or files in
 chat, only strings or token ids to embed: the engine never gets a URL to fetch). A batch with problems ends `failed`,
 with the first 100 in `errors` (`code`, `message`, `param`, `line`); otherwise it is `in_progress`.
 
@@ -1397,7 +1406,7 @@ A request refused before its key was checked (401 `missing_api_key`, `invalid_ap
 0, `user_id` 0 and no team: only admins see it, in everyone's rows, by its id and with `key=none`. At most 60 such
 rows are kept in each minute for the whole server (a fixed limit, not a setting); the requests over it are counted per
 minute (`unkeyed_not_logged` below, the metric `forgeyard_request_log_unkeyed_not_logged_total`, a line on the
-Requests page). The limit never slows down or refuses a request, and a flood of bad keys can never push other rows out
+request log page). The limit never slows down or refuses a request, and a flood of bad keys can never push other rows out
 of the memory queue. A request whose key was accepted and that ended in an error before the gateway read its model
 (413 `request_too_large`, 400 `invalid_json`, a model `GET /v1/models/<model>` does not know, …) gets a row with its
 key, outside that limit, like the key's other rows.
@@ -1485,7 +1494,7 @@ detection, segmentation, depth and image classification models deployed from **M
 
 ### What answers 410
 
-These addresses answer **410 Gone** in 1.5.3 and later, 1.6.7 included, so a script or program that still calls them
+These addresses answer **410 Gone** in 1.5.3 and later, 1.6.8 included, so a script or program that still calls them
 learns why. A later 1.6.x release makes them ordinary 404s; its release notes will say so.
 
 | Address | Was |
@@ -2777,7 +2786,7 @@ pins by digest):
 | `docker.io/tonyhuang1101/forgeyard` | The server (`Dockerfile.server`) | linux/amd64, linux/arm64 |
 | `docker.io/tonyhuang1101/forgeyard-agent` | The agent (`Dockerfile.agent`) | linux/amd64, linux/arm64 (AMD GPUs: amd64 only) |
 
-- **Tags**: `1.6.7` (exactly that release), `1.6` (its newest patch release), `latest` (the newest
+- **Tags**: `1.6.8` (exactly that release), `1.6` (its newest patch release), `latest` (the newest
   release). A pre-release only gets its own version. Each image carries OCI labels (source,
   licence, version, revision), its build provenance and an SBOM.
 - **The server image** runs `python main.py` as the account `forgeyard` (uid 10001), with

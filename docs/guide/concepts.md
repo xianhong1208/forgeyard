@@ -567,7 +567,7 @@ answer of `/v1` carries an `X-Request-Id` that names its row, so a person can qu
   200,000 wait in memory and then the oldest are dropped, counted and shown in Setup health. Usage still counts every
   request, so totals, budgets and quotas are never affected.
 
-**Requests** (next to Usage) shows the rows newest first with filters, every field of one request, a box that finds
+**Request log**, a tab of **Usage**, shows the rows newest first with filters, every field of one request, a box that finds
 a request by its `X-Request-Id`, and a download of the current filter as CSV or JSON lines (at most 100,000 rows; each
 download is in the audit log). An API key, a deployment, a machine and a team's keys link to their own recent
 requests. How to use it: [Find a request](how-to.md#find-a-request).
@@ -582,7 +582,7 @@ free: a quarter of each replica's concurrent requests stays for live traffic, no
 waits, and the batch share halves while live requests keep waiting. Lines never go to a cloud provider and do not make
 a deployment scale up. A batch that does not finish within its completion window ends `expired` with what it finished.
 
-Each line is a request in Usage and the request log (source `batch`). The **Batches** page shows your batches (admins:
+Each line is a request in Usage and the request log (source `batch`). The **Batches** tab of **Usage** shows your batches (admins:
 everyone's; a team's managers: the team's); the results hold prompts and answers, so only the person whose key made
 the batch downloads them. See [Send a batch](how-to.md#send-a-batch) and [Batches](reference.md#batches).
 
@@ -717,7 +717,7 @@ deployment's page shows its GPU hours and busy share this month.
   [Turn on two-factor sign-in](how-to.md#turn-on-two-factor-sign-in) and
   [Require two-factor for everyone](how-to.md#require-two-factor-for-everyone).
 - **Single sign-on** (1.6.0): an admin can set one OpenID Connect identity provider (Keycloak, Authentik, Entra ID,
-  Google) on **Users**, and people then also sign in through it. Its accounts are matched by the provider's issuer and
+  Google) on **Users → Sign-in**, and people then also sign in through it. Its accounts are matched by the provider's issuer and
   subject, never by e-mail; someone new waits for approval (or gets an account at once from allowed e-mail domains),
   and an existing account is linked by its owner in **My account**. The provider does its own two-factor sign-in. See
   [Sign in with single sign-on (OIDC)](how-to.md#sign-in-with-single-sign-on-oidc).

@@ -162,7 +162,7 @@ describe("Usage over time (1.4)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Weekly" }));
     expect(await screen.findByText(/No cost in the last 13 weeks: local replicas cost nothing/)).toBeTruthy();
     expect(fetch.mock.calls.every(([u]) => !String(u).includes("everyone"))).toBe(true);
-    fireEvent.click(screen.getByRole("tab", { name: "Requests" }));            // the view stays
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));            // the view stays
     expect(await screen.findByRole("group", { name: /Requests per week/ })).toBeTruthy();
   });
 

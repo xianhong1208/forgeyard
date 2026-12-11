@@ -5,6 +5,9 @@ export default {
   // Users
   "admin.users.index": "08 · Users",
   "admin.users.title": "Users",
+  "admin.users.tabs": "Users and sign-in",
+  "admin.users.tab.users": "Users",
+  "admin.users.tab.signIn": "Sign-in",
   "admin.users.lead":
     "Who can sign in, and with which role. Admins manage users, machines and the model catalog; operators deploy models; users call the models with their own API keys and see their own usage.",
   "admin.users.add": "Add user",
@@ -27,6 +30,7 @@ export default {
   "admin.users.owner": "owner",
   "admin.users.you": "you",
   "admin.users.noPassword": "Has not set a password yet",
+  "admin.users.managedBy": "Managed by {source}: delete it there",
   "admin.users.roleOf": "Role of {name}",
   "admin.users.ownerAdmin": "The owner is always an admin",
   "admin.users.nowRole": "{name} is now {role}.",

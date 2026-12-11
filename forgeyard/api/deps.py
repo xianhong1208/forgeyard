@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session as DbSession, object_session
 
 from forgeyard.config import get_settings
 from forgeyard.db import Session, User, UserIdentity, get_db
+from forgeyard.extensions import registry as extensions
 from forgeyard.security import mfa, mfa_policy, sessions
 from forgeyard.security.client import client_ip
 
@@ -135,6 +136,9 @@ def user_out(u: User, has_mfa: Optional[bool] = None, policy: Optional[mfa_polic
         # 1.6.0 (#39): {"by", "due"} while two-factor sign-in is required of this account and it has no
         # authenticator; due: the grace period is over and its sessions reach only the setup.
         "mfa_enrolment": enrolment,
+        # 1.6.8 (#336): what manages this account (an extension's directory), else None: its e-mail is changed and the
+        # account removed there.
+        "managed_by": extensions.managed_by(db, u) if db is not None and u.id is not None else None,
         "created_at": u.created_at,
         "last_login_at": u.last_login_at,
     }

@@ -6,6 +6,73 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.6.8] — 2026-12-11
+
+What the enterprise edition's directory sync and sign-in through SSO only need, and a shorter console menu. The
+extension interface gains identity hooks, and single sign-on takes identity providers by id, up to a limit an
+extension can raise (1 in the community edition). Users has a Users tab and a Sign-in tab; Usage, the request log and
+Batches are tabs of one Usage page; the model catalog's Download to… and Remove moved into a ⋯ menu. Single sign-on with
+one identity provider and no extension works as before.
+
+**Upgrade note.** No migration runs. Agents need no update: nothing under `forgeyard/agent/` or `images/` changed
+since 1.6.7. Bookmarks to `/requests`, `/batches` and `/batches/<id>` keep working.
+
+### Added
+
+- **Identity hooks in the extension interface (#336).** Four hooks for an extension (the enterprise edition's SCIM
+  and SSO-only sign-in): `sso_resolve` links a first single sign-on to an existing account, `sso_signed_in` runs after
+  each single sign-on in a savepoint of its own, `login_check` can refuse password sign-in, the two-factor step and
+  self-registration with a 403 and its own code, and `user_lock` names what manages an account, whose e-mail and
+  deletion the users API then refuses with 409 `managed_by_directory`. `forgeyard.accounts.set_status` disables an
+  account (ending its sessions) the way the users API does and never changes the owner's status. The users API answers
+  a new field, `managed_by` (`null` without an extension). Nothing else changes in the community edition.
+- **An account-menu slot for extensions.** The console's extension slots gain `userMenuItems`: links after
+  Notifications in the account menu (and in the narrow screens' menu), shown while `GET /api/info` lists their feature,
+  admin-only ones to admins. The enterprise edition puts its licence page there. Empty in the community edition.
+
+### Changed
+
+- **Users has two tabs (#407).** *Users* lists the people; *Sign-in* holds the two-factor policy and single sign-on
+  (`/users?tab=sign-in`). With a provider limit above 1 (an extension), single sign-on shows each provider in a list,
+  edits the one opened and adds more up to the limit; the console saves and removes providers by id.
+- **Users shows which accounts a directory manages (#336).** An account with `managed_by` (an extension's directory)
+  says "Managed by <directory>: delete it there" under its name and has no Delete button; the 409
+  `managed_by_directory` reads in Traditional Chinese too. Nothing changes without an extension.
+- **The sign-in page follows an extension's refusals (#336).** While an extension's login check refuses
+  self-registration (the enterprise edition's SSO-only sign-in), `GET /api/auth/state` answers `registration: "off"`,
+  so the sign-in page no longer offers a sign-up form that is always refused. The 403 `sso_only` reads in Traditional
+  Chinese. Nothing changes without an extension.
+- **Usage, Requests and Batches are one Usage page (#407).** The main menu loses two entries (13 to 11 for admins in
+  the enterprise edition, 12 to 10 in the community edition): one **Usage** entry, shown as current on all three. One
+  tab row on each: **Overview** (the Usage tab that was called Requests), **Cost**, **GPU hours**, an extension's tabs,
+  **Request log** and **Batches**. Each tab is a link: Cost and GPU hours open at `/usage?tab=cost` and
+  `/usage?tab=gpu`, and `/requests` (with its filter), `/batches` and `/batches/<id>` keep their addresses, so links
+  from keys, deployments, machines and teams open the same rows. Who sees which tab does not change. The Requests page
+  is now titled **Request log**.
+- **The request log shows 50 rows at a time** instead of 100 (the console asks for `limit=50`; the API's default stays
+  100), and its settings (admins) open from a **Settings** button by the page title instead of sitting under the rows.
+- **Identity providers by id (#336).** Every single sign-on path now takes a provider id instead of "the first
+  provider". The sign-in page offers each enabled provider, My account links any of them, and the admin API adds
+  (`POST /api/identity-provider`), changes and removes (`PUT` / `DELETE /api/identity-provider/<id>`) providers by id
+  up to a limit: 1 in the community edition, raised by the new extension hook `identity_provider_limit`.
+  `POST /api/auth/sso/start` takes `provider_id`, which may be left out while one provider is enabled. A server with
+  one provider behaves as before; `GET /api/auth/state` keeps `sso` and adds `sso_providers`.
+- **The model catalog's rows are shorter (#407).** Each row keeps **Deploy**; **Download to…** and **Remove** moved
+  into a **⋯** menu on the row, shown to the same people as before. A greyed-out **Remove** (the model is deployed)
+  says why under its name. The menu works with the keyboard: the arrow keys, Home, End and Escape.
+
+### Fixed
+
+- **A batch that could never run now fails at once (#418).** A batch for a model whose every deployment answers one
+  request at a time (a concurrency of 1, as the transformers server for image embeddings and classification has) used
+  to stay `in_progress` with no line started until its window ended: the reserve keeps the only slot for live
+  requests. Validation now fails it with `no_batch_slots` on `body.model`. A deployment with `batch_max_inflight` 0
+  still pauses batches (they wait). Present since the Batch API (1.6.6).
+
+- A model whose own context is below an engine's smallest context (a 128-token GGUF on llama-cpp, which needs 256) no
+  longer lists that engine in the catalog, on its page or when it is added, and a deploy of it answers 422
+  `incompatible` with both numbers. Before, the engine was offered and every deploy failed on the estimate (#342).
+
 ## [1.6.7] — 2026-12-09
 
 An agent-ready gateway. vLLM deployments of Qwen3, Qwen3-VL, gpt-oss, Gemma 4 and Llama 3.x call tools, and Qwen3 and

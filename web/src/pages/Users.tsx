@@ -1,5 +1,6 @@
 import { IconPlus } from "@tabler/icons-react";
 import { useState, type FormEvent } from "react";
+import { useSearchParams } from "react-router";
 
 import { AdvisorBanner } from "../components/Advisor";
 import { MfaPolicyPanel } from "../components/MfaRequired";
@@ -26,6 +27,9 @@ export function UsersPage() {
   // No email field (1.3.1, D11): nothing sends mail. The API still takes one, and the list shows it.
   const [form, setForm] = useState({ username: "", role: "user" as Role });
   const [busy, setBusy] = useState(false);
+  // 1.6.8 (#407): two tabs, the people and how they sign in (two-factor policy, identity providers).
+  const [search, setSearch] = useSearchParams();
+  const tab = search.get("tab") === "sign-in" ? "sign-in" : "users";
 
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     setMessage(null);
@@ -85,15 +89,27 @@ export function UsersPage() {
         index={t("admin.users.index")}
         title={t("admin.users.title")}
         lead={t("admin.users.lead")}
-        actions={
+        actions={tab === "users" && (
           <button type="button" className="btn btn-primary" onClick={() => setAdding((v) => !v)} aria-expanded={adding}>
             <IconPlus size={16} aria-hidden="true" /> {t("admin.users.add")}
           </button>
-        }
+        )}
       />
       <AdvisorBanner pages={["users"]} />
       {loadError && <Notice tone="error">{loadError}</Notice>}
       {message && <Notice tone={message.tone}>{message.text}</Notice>}
+      <div className="tabs" role="tablist" aria-label={t("admin.users.tabs")}>
+        <button type="button" role="tab" aria-selected={tab === "users"} className={tab === "users" ? "on" : ""}
+          onClick={() => setSearch({})}>{t("admin.users.tab.users")}</button>
+        <button type="button" role="tab" aria-selected={tab === "sign-in"} className={tab === "sign-in" ? "on" : ""}
+          onClick={() => setSearch({ tab: "sign-in" })}>{t("admin.users.tab.signIn")}</button>
+      </div>
+      {tab === "sign-in" ? (
+        <div role="tabpanel">
+          <MfaPolicyPanel say={(m) => { setMessage(m); load(); }} />
+          <SsoProviderPanel say={(m) => { setMessage(m); load(); }} />
+        </div>
+      ) : (<div role="tabpanel">
       {link && (
         <section className="panel panel-link">
           <h2>{t("admin.users.linkFor", { name: link.username })}</h2>
@@ -158,6 +174,7 @@ export function UsersPage() {
                     </div>
                     {u.email && <div className="muted small">{u.email}</div>}
                     {u.sso_linked && <div className="muted small">{t("sso.users.linked")}</div>}
+                    {u.managed_by && <div className="muted small">{t("admin.users.managedBy", { source: u.managed_by })}</div>}
                     {!u.has_password && !u.sso_linked && u.status !== "pending" && <div className="muted small">{t("admin.users.noPassword")}</div>}
                     </div>
                   </td>
@@ -207,7 +224,10 @@ export function UsersPage() {
                                 u.status === "disabled" ? t("admin.users.enabled", { name: u.username }) : t("admin.users.disabled", { name: u.username }))}>
                               {u.status === "disabled" ? t("admin.users.enable") : t("admin.users.disable")}
                             </button>
-                            <button type="button" className="btn btn-danger btn-small" onClick={() => remove(u)}>{t("admin.users.delete")}</button>
+                            {!u.managed_by && (
+                              // A managed account is deleted at its directory; the server refuses it here (409).
+                              <button type="button" className="btn btn-danger btn-small" onClick={() => remove(u)}>{t("admin.users.delete")}</button>
+                            )}
                           </>
                         )}
                       </>
@@ -219,8 +239,7 @@ export function UsersPage() {
           </tbody>
         </table>
       </div>
-      <MfaPolicyPanel say={(m) => { setMessage(m); load(); }} />
-      <SsoProviderPanel say={(m) => { setMessage(m); load(); }} />
+      </div>)}
     </>
   );
 }

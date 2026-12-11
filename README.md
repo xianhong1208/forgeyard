@@ -119,7 +119,7 @@ them where they fit, and every program calls them at `/v1` with an API key.
   the machine and replica or the provider that answered, the tier and why it spilled, the status and Forgeyard's own
   error code, tokens and timings. Every `/v1` answer carries an `X-Request-Id` that finds its row. Metadata only: never
   the prompt, the output, headers or error text, and the client's address only if an admin turns it on. Who sees which
-  rows follows Usage, and requests never wait for the log. **Requests** finds one request by its id, filters by key,
+  rows follows Usage, and requests never wait for the log. **Usage → Request log** finds one request by its id, filters by key,
   model, deployment, machine or error, and downloads the rows as CSV or JSON lines
   ([what it records](docs/guide/concepts.md#the-request-log), [find a request](docs/guide/how-to.md#find-a-request)).
 - **Notifications (1.6.4).** Admins add channels on **Notifications** (account menu): Discord, Slack, Microsoft
@@ -199,6 +199,12 @@ recommended list adds Qwen3-Coder 30B-A3B, **API keys** shows the settings for c
 ([guide](docs/guide/connect-a-tool.md)), and one script installs the server and an agent on one host ([quick
 start](docs/guide/quick-start.md#on-one-host-with-docker)). No migration runs, and agents need no update; vLLM
 deployments get the new flags at their next start ([release notes](CHANGELOG.md#167--2026-12-09)).
+
+1.6.8 makes the console shorter and adds what the enterprise edition's directory sync needs. **Users** has a Users tab
+and a Sign-in tab; **Usage**, the request log and **Batches** are tabs of one Usage page, with their addresses kept;
+the model catalog's Download to… and Remove moved into a ⋯ menu. The extension interface gains identity hooks, and
+single sign-on takes identity providers by id. With one identity provider and no extension, sign-in works as before.
+No migration runs, and agents need no update ([release notes](CHANGELOG.md#168--2026-12-11)).
 
 ## What's new in 1.5
 
@@ -282,8 +288,8 @@ The server and an agent for the same Linux host, joined automatically (CPU, NVID
 
 ```bash
 mkdir forgeyard && cd forgeyard
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.7/compose/compose.yaml
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.7/compose/install.sh
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.8/compose/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.8/compose/install.sh
 sudo sh install.sh
 ```
 
@@ -299,7 +305,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.7
+  docker.io/tonyhuang1101/forgeyard:1.6.8
 sudo docker logs forgeyard
 ```
 
@@ -345,7 +351,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.7
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.8
 ```
 
 The join token works once, within 15 minutes. AMD, CPU-only and Windows machines:

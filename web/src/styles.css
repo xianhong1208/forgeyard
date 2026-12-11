@@ -217,6 +217,16 @@ select:disabled { color: var(--muted); background-color: var(--surface-2); }
 .catalog-actions { display: flex; flex-wrap: wrap; gap: 4px 6px; justify-content: flex-end; }
 .catalog-actions .btn { justify-content: center; white-space: nowrap; }
 .catalog-actions .btn + .btn { margin-left: 0; }
+/* A row's "⋯" menu (components/Menu.tsx): the account menu's panel, fixed at its button so a table that
+   scrolls sideways does not clip it. */
+.rowmenu { display: inline-flex; }
+.rowmenu-button { padding-left: 6px; padding-right: 6px; }
+.usermenu-panel.rowmenu-panel { position: fixed; top: auto; right: auto; min-width: 200px; max-width: min(320px, calc(100vw - 16px)); z-index: 50; }
+.rowmenu-item { display: flex; flex-direction: column; gap: 2px; }
+.rowmenu-why { font-size: 12.5px; color: var(--muted); white-space: normal; }
+.rowmenu-panel [aria-disabled="true"] { color: var(--muted); cursor: not-allowed; }
+.rowmenu-panel [aria-disabled="true"]:hover { background: none; }
+.rowmenu-panel [role=menuitem]:focus-visible { outline: 2px solid var(--heat); outline-offset: -2px; }
 .audit-table td { font-size: 13px; }
 .action { font-family: var(--mono); font-size: 11.5px; padding: 2px 6px; border-radius: 4px; background: var(--surface-2); border: 1px solid var(--line); white-space: nowrap; }
 .action-user { background: var(--info-soft); border-color: #c7d9eb; color: var(--info); }
@@ -405,10 +415,10 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
 
 /* ---------------------------------------------------------------- models (M3) */
 .tabs { display: flex; gap: 2px; margin: -8px 0 18px; border-bottom: 1px solid var(--line); overflow-x: auto; }
-.tabs button { padding: 9px 14px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ink-2); font: inherit;
+.tabs button, .tabs a { padding: 9px 14px; text-decoration: none; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ink-2); font: inherit;
   font-size: 14px; font-weight: 550; cursor: pointer; white-space: nowrap; }
-.tabs button.on { color: var(--ink); border-bottom-color: var(--heat); }
-.tabs button:focus-visible { outline: 2px solid var(--heat); outline-offset: -2px; }
+.tabs button.on, .tabs a.on { color: var(--ink); border-bottom-color: var(--heat); }
+.tabs button:focus-visible, .tabs a:focus-visible { outline: 2px solid var(--heat); outline-offset: -2px; }
 .linklike { border: 0; background: none; padding: 0 4px; color: var(--info); font: inherit; font-family: var(--mono); font-size: 12px;
   text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .examples { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin: 0 0 6px; color: var(--muted); }
@@ -1271,7 +1281,7 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
   white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
 .copyblock .btn { position: absolute; top: 5px; right: 5px; }
 .add-machine .tabs { margin: 0 0 16px; flex-wrap: wrap; overflow: visible; }
-.tabs button:hover { color: var(--ink); }
+.tabs button:hover, .tabs a:hover { color: var(--ink); }
 .tab-badge { margin-left: 6px; font-family: var(--mono); font-size: 10px; color: var(--heat-ink); text-transform: uppercase; letter-spacing: 0.06em; }
 .choice-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
 .choice-row button { padding: 6px 12px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface);
@@ -1744,9 +1754,9 @@ a.chip-update:hover { border-color: var(--heat-ink); }
   .catalog-table td.cat-licence .nowrap { white-space: normal; overflow-wrap: anywhere; }
   .catalog-table td.cat-licence { min-width: 88px; }
   .catalog-table td.cat-engines { min-width: 110px; }
-  /* The actions stack in one column: three side by side were clipped at the table's edge at 1440 px. */
-  .catalog-table td.cell-actions { white-space: normal; width: 1%; }
-  .catalog-table .catalog-actions { flex-direction: column; align-items: stretch; }
+  /* Deploy and the "⋯" menu side by side (1.6, #407: three stacked buttons made every row tall). */
+  .catalog-table td.cell-actions { width: 1%; }
+  .catalog-table .catalog-actions { flex-wrap: nowrap; align-items: center; }
 }
 
 @media (max-width: 760px) {
@@ -2109,7 +2119,8 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .req-facts { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px 20px; }
 .req-fact { display: grid; gap: 2px; min-width: 0; }
 .req-fact dd { overflow-wrap: anywhere; font-size: 13px; }
-.req-download, .req-settings { margin-top: 18px; }
+.req-download { margin-top: 18px; }
+.req-settings { margin: 0 0 18px; }
 .req-download h2, .req-settings h2 { margin-top: 0; font-size: 16px; }
 .req-settings-form { display: grid; gap: 12px; max-width: 640px; }
 .req-settings-form .check { align-items: flex-start; }

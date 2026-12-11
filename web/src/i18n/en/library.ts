@@ -43,6 +43,7 @@ export default {
   "library.gated": "gated",
   "library.noneFits": "none fits",
   "library.actionsFor": "Actions for {name}",
+  "library.moreFor": "More actions for {name}",
   "library.deployShort": "Deploy",
   "library.downloadTo": "Download to…",
   "library.downloadToTitle": "Download {name} to machines now, so a deployment there starts without waiting",

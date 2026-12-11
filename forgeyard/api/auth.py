@@ -24,6 +24,7 @@ from forgeyard.api.deps import (
 )
 from forgeyard.config import get_settings
 from forgeyard.db import Session, User, get_db, utcnow
+from forgeyard.extensions import registry as extensions
 from forgeyard.security import mfa, passwords, secrets_store, sessions, sso
 from forgeyard.security.client import client_ip
 from forgeyard.security.ratelimit import limiter, retry_after
@@ -91,6 +92,22 @@ def start_session(request: Request, response: Response, db: DbSession, user: Use
     )
 
 
+def _refused_by_extension(db: DbSession, user: Optional[User], method: str, attempt, ip: str, *,
+                          name: Optional[str] = None, challenge=None) -> None:
+    """1.6.8 (#336): an extension's login check (SSO-only accounts, ...). A refusal is not a failed try: it is
+    audited and answered 403 with the extension's code."""
+    why = extensions.login_refused(db, user, method)
+    if why is None:
+        return
+    attempt.not_counted()
+    if challenge is not None:  # the two-factor step: this sign-in is over
+        mfa.finish_challenge(db, challenge)
+    audit.record(db, "auth.login_refused", actor=user, actor_name=None if user else name, ip=ip, method=method,
+                 code=why[0])
+    db.commit()
+    raise fail(403, why[0], why[1])
+
+
 def _check_password(password: str, username: str) -> None:
     problem = passwords.policy_error(password, username)
     if problem:
@@ -105,7 +122,10 @@ def state(request: Request, db: DbSession = Depends(get_db)):
     ended = None if row is not None or reason == "no_session" else reason
     return {
         "needs_setup": not has_users(db),
-        "registration": get_settings().registration,
+        # 1.6.8 (#336): "off" when an extension's login check would refuse self-registration (SSO-only), so the sign-in
+        # page does not offer a form that is always refused.
+        "registration": "off" if get_settings().registration == "approval"
+        and extensions.login_refused(db, None, "register") else get_settings().registration,
         "user": user_out(user, via_sso=row.auth_method == "sso") if row is not None else None,
         # 1.6.0 (#39): how this browser signed in (password | sso), and until when it counts as freshly signed in
         # through the identity provider (stands in for the password where one is asked again).
@@ -114,8 +134,10 @@ def state(request: Request, db: DbSession = Depends(get_db)):
         "ended": ended,
         # HTTPS or not: admins get a warning while the server speaks plain HTTP.
         "tls": tls_state(request),
-        # 1.6.0 (#39): {"name": …} when people can sign in through an identity provider, else None.
+        # 1.6.0 (#39): {"name"} of the first enabled identity provider, else None (unchanged for older clients).
         "sso": sso.public_info(db),
+        # 1.6.8 (#336): every enabled provider, in order; the sign-in page offers each.
+        "sso_providers": sso.public_providers(db),
     }
 
 
@@ -173,6 +195,7 @@ def login(body: LoginIn, request: Request, response: Response, db: DbSession = D
         raise fail(403, "account_disabled", "This account is disabled. Ask an admin.")
     if passwords.needs_rehash(user.password_hash):
         user.password_hash = passwords.hash_password(body.password)
+    _refused_by_extension(db, user, "password", attempt, ip)
     if two_factor:
         # 1.6.0 (#39): the password was right; a code from the account's authenticator (or a recovery code) is
         # still to come, at POST /api/auth/mfa. No session yet.
@@ -206,6 +229,7 @@ def login_code(body: LoginCodeIn, request: Request, response: Response, db: DbSe
         mfa.finish_challenge(db, row)
         db.commit()
         raise fail(403, "account_disabled", "This account is disabled. Ask an admin.")
+    _refused_by_extension(db, user, "code", attempt, ip, challenge=row)
     # Take one of the challenge's tries before the code is checked, and keep it taken whatever the check does.
     if not mfa.take_try(db, row):
         attempt.not_counted()
@@ -269,6 +293,7 @@ def register(body: RegisterIn, request: Request, db: DbSession = Depends(get_db)
                                     get_settings().login_ip_failures)
     if attempt.wait:
         raise fail(429, "rate_limited", "Too many tries. Wait a moment.", retry_after=retry_after(attempt.wait))
+    _refused_by_extension(db, None, "register", attempt, ip, name=username)
     if db.scalar(select(User).where(User.username == username)):  # stays counted
         raise fail(409, "username_taken", "That username is taken.")
     attempt.not_counted()

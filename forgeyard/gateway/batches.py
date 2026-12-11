@@ -15,7 +15,10 @@ the API key that made it: another key's id answers 404 `batch_not_found`, the sa
 
 **Validating** (the dispatcher, in a worker thread) reads the input file: every line's `url` is the batch's endpoint,
 every line names the same `model`, that model is one this key may call at this endpoint (the key's allowlist, as a live
-request) and one a local deployment serves, no line asks for `stream: true`, and lines carry text only (chat content
+request) and one a local deployment serves (`no_local_target` otherwise) that can take batch lines (`no_batch_slots`
+when every one has a concurrency of 1, whose only slot the reserve keeps for live requests; 1.6.8, #418;
+`batch_max_inflight` 0 is a pause, not this: the batch waits), no
+line asks for `stream: true`, and lines carry text only (chat content
 parts of type `text`, embeddings of strings or token ids: the gateway fetches media for live requests, and a batch line
 must not make an engine fetch a URL). The first 100 problems go into `errors` (with their line numbers) and the batch
 is `failed`; otherwise it is `in_progress`.
@@ -895,6 +898,11 @@ class Dispatcher:
                 if not any(t.locals for t in route.tiers):
                     _problem(problems, None, "no_local_target", f"{model!r} is served here only by providers; batch "
                                                                 "lines run on this server's deployments only.",
+                             "body.model")
+                elif not any(batch_cap(g.concurrency) >= 1 for t in route.tiers for g in t.locals):
+                    _problem(problems, None, "no_batch_slots",
+                             f"{model!r} is served here only by deployments that answer one request at a time, and "
+                             "the reserve keeps that slot for live requests: no batch line would ever start.",
                              "body.model")
             except GatewayError as e:
                 _problem(problems, None, e.code, e.message, "body.model")

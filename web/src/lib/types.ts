@@ -17,6 +17,9 @@ export type User = {
   mfa_enrolment?: { by: string; due: boolean } | null;
   // 1.6.0 (#39, PR 3): linked to an account at the identity provider. Older servers leave it out.
   sso_linked?: boolean;
+  // 1.6.8 (#336): what manages the account (an extension's directory, e.g. "Contoso Entra"); its e-mail cannot be
+  // changed nor the account deleted here. null when nothing does; older servers leave it out.
+  managed_by?: string | null;
   created_at: string;
   last_login_at: string | null;
 };
@@ -30,6 +33,8 @@ export type AuthState = {
   tls?: { mode: TlsMode; https: boolean };
   // 1.6.0 (#39, PR 3): the identity provider people can sign in through (its name), or null. Older servers leave it out.
   sso?: { name: string } | null;
+  // 1.6.8 (#336): every enabled identity provider, in order (the sign-in page offers each).
+  sso_providers?: { id: number; name: string }[];
   // How this browser signed in, and until when it counts as freshly signed in through the identity provider.
   session?: { auth_method: "password" | "sso"; fresh_until: string | null } | null;
 };

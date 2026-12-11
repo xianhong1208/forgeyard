@@ -80,12 +80,19 @@ names the one Forgeyard version it was built for, and the server refuses to star
   gateway request (from memory, before the rate limits), an observer of the usage the recorder writes, Setup health
   findings, the features and audit prefixes `GET /api/info` lists, the engine-switch policy, background jobs and a
   retention floor for the request log (1.6.3), and notification kinds for its own findings with a route and a hold
-  hook (1.6.4). Without an extension every hook gives the community default, `GET /api/info` says `"edition": "community"` and nothing else changes. A
+  hook (1.6.4), and identity hooks (1.6.8): the existing account a first single sign-on belongs to, a hook after each
+  single sign-on, a check of password sign-in, the two-factor step and self-registration, and which accounts a
+  directory manages (`managed_by` in the users API; their e-mail and deletion are refused there), and how many
+  identity providers admins may set up (`identity_provider_limit`; 1 without an extension). A directory sync
+  changes an account's status with `forgeyard.accounts.set_status`, as the users API does. Without an extension
+  every hook gives the community default, `GET /api/info` says `"edition": "community"` and nothing else changes. A
   hook that raises is logged and allows: an extension's bug never stops models from serving.
 - **Console** (`web/src/ext/index.ts`): empty lists of pages, menu links, Usage tabs, team page sections, Setup
   health cards and (1.6.4) Notifications tabs, which the community pages render. A Notifications tab
   (`notifyTabs`: `{ id, feature, admin?, label: (t) => string, render: () => ReactNode }`, like a Usage tab) comes
-  after Channels, Events and Sent and opens by `/notifications?tab=<id>`. An extension's build replaces that file;
+  after Channels, Events and Sent and opens by `/notifications?tab=<id>`. An account-menu link (1.6.8,
+  `userMenuItems`: `{ to, feature, admin?, label: (t) => string, icon: ReactNode }`) comes after Notifications in the
+  account menu, and in the narrow screens' menu, for a page set up once (the enterprise licence page). An extension's build replaces that file;
   each entry names a feature and shows only while `GET /api/info` lists it. Since 1.6.4, `findingTexts` gives an extension's own Setup
   health findings in the console's language: per finding id, `title(lang, facts)` and `detail(lang, facts)`, built from
   the `facts` the finding sends. Setup health and the alerts on Notifications → Events use them; `null`, or an entry
