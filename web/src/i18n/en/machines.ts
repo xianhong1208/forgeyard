@@ -51,6 +51,7 @@ export default {
   "machines.memoryPerCard": "Memory per card",
   "machines.ram": "RAM",
   "machines.slotTitle": "{label}: {free} free of {total}",
+  "machines.slotTitleRam": "{label}: {free} free of {total}. CPU models run on this machine's CPU and share its RAM.",
   "machines.slotLabel": "{label}: {memory}",
   "machines.free": "<strong>{free}</strong> free of {total}",
   "machines.freeRam": "<strong>{free}</strong> free of {total} RAM",
