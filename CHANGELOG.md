@@ -56,6 +56,11 @@ version until 1.0.
 
 ### Fixed
 
+- **A batch that could never run now fails at once (#418).** A batch for a model whose every deployment keeps all its
+  request slots for live requests (a concurrency of 1, as the transformers server for image embeddings and
+  classification has, or `batch_max_inflight` 0) used to stay `in_progress` with no line started until its window
+  ended. Validation now fails it with `no_batch_slots` on `body.model`. Present since the Batch API (1.6.6).
+
 - A model whose own context is below an engine's smallest context (a 128-token GGUF on llama-cpp, which needs 256) no
   longer lists that engine in the catalog, on its page or when it is added, and a deploy of it answers 422
   `incompatible` with both numbers. Before, the engine was offered and every deploy failed on the estimate (#342).

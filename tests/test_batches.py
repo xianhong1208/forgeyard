@@ -255,6 +255,25 @@ def test_fy_batch_004_validation_fails_a_batch_with_its_lines(farm):
     assert farm.engine.posts() == []
 
 
+def test_fy_batch_035_a_model_no_deployment_can_batch_on_fails_validation(farm):
+    """FY-BATCH-035 (#418): a model whose every deployment keeps all its slots for live requests (a concurrency of 1,
+    as the transformers server has, or batch_max_inflight 0) fails validation with `no_batch_slots` on body.model
+    instead of waiting in_progress until its window ends; nothing reaches the engine. A model with a deployment that
+    can take batch lines still runs."""
+    api = farm.api
+    deploy(farm.owner, "one-at-a-time", "qwen3-1.7b-gguf", "llama-cpp",
+           params={"gpus": 0, "threads": 2, "concurrency": 1}, wait=True)
+    deploy(farm.owner, "no-batches", "qwen3-1.7b-gguf", "llama-cpp",
+           params={"gpus": 0, "threads": 2, "batch_max_inflight": 0}, wait=True)
+    for model in ("one-at-a-time", "no-batches"):
+        b = until_status(api, create(api, upload(api, [line("a", model=model)])).json()["id"], "failed")
+        assert [(e["code"], e["param"]) for e in b["errors"]["data"]] == [("no_batch_slots", "body.model")], model
+        assert b["failed_at"] and b["output_file_id"] is None
+    assert farm.engine.posts() == []
+    b = until_status(api, create(api, upload(api, [line("a")])).json()["id"], "completed")
+    assert b["request_counts"]["completed"] == 1
+
+
 def test_fy_batch_005_only_the_key_that_made_a_batch_sees_it(farm):
     """FY-BATCH-005: another key of the same person and another person's key get 404 batch_not_found for a batch's id,
     as for an id that never existed, cannot cancel it, list none of it and cannot page after it."""

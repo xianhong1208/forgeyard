@@ -915,7 +915,9 @@ error files are kept after each is made; the server's `retention_days` still cap
 
 **Validation** reads every line: its `url` is the batch's endpoint; every line names the same `model`; that model is
 one the key may call at that endpoint and one a deployment of this server serves (a model only cloud providers serve
-fails with `no_local_target`); no line asks for `stream: true`; lines carry text only (no images, audio or files in
+fails with `no_local_target`) and that can take batch lines (a model whose deployments all keep every slot for live
+requests, with a concurrency of 1 or `batch_max_inflight` 0, fails with `no_batch_slots`: no line would ever start);
+no line asks for `stream: true`; lines carry text only (no images, audio or files in
 chat, only strings or token ids to embed: the engine never gets a URL to fetch). A batch with problems ends `failed`,
 with the first 100 in `errors` (`code`, `message`, `param`, `line`); otherwise it is `in_progress`.
 

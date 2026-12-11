@@ -13,8 +13,10 @@ order:
    line asking for more tokens than the context gets the engine's 400 in its line), and `request_counts` match the
    files; a batch whose lines name a model nobody serves, or whose third line names another model, ends `failed` with
    the problem (and the line) in `errors`;
-3. an embeddings batch on --cpu-machine when a small embedding model (CLIP ViT-B/32, the transformers recipe) can be
-   placed there; otherwise its deploy is a SKIP with the server's reason;
+3. an embeddings batch for a small embedding model on --cpu-machine (CLIP ViT-B/32, the transformers recipe, when it
+   can be placed there; otherwise its deploy is a SKIP with the server's reason) ends `failed` with `no_batch_slots`:
+   the transformers server answers one request at a time and the reserve keeps that slot for live requests (#418); the
+   deployment is removed at once, so the CPU machine's ports are free for the next groups;
 4. live traffic first: while a batch of long lines runs, live requests to the same deployment are answered, and the
    batch lines in flight (the server's `forgeyard_batch_slots_in_flight`, and the replica's own in-flight count when
    no live request is out) never exceed `concurrency` minus the reserve (25 %, at least 1); the live latency with and
@@ -76,6 +78,7 @@ CHAT_LINES = 20
 LOAD = {"gpu": {"lines": 60, "max_tokens": 3000}, "cpu": {"lines": 12, "max_tokens": 96}}
 LIVE_SAMPLES = 20
 RESERVE_SHARE = 0.25          # #192: a quarter of concurrency (at least 1) stays free for live requests
+VALIDATE_WAIT = 60.0          # timing: validation reads a 3-line file; the dispatcher looks every few seconds
 BATCH_WAIT = 900.0            # timing: 20 short lines take under a minute on the GPU; the CPU model answers 1 at a time
 CANCEL_WAIT = 300.0           # timing: the lines in flight finish first (3000 tokens on the GPU, 96 on the CPU model)
 WINDOW_WATCH = 15.0           # timing: the dispatcher reads the settings every 2 s and looks for slots every 1 s
@@ -478,12 +481,13 @@ class Batches:
         if c.status != 200:
             run.check("an embeddings batch is made", False, f"{c.status} {c.code()}")
             return
-        b = self.wait_status(key, c.data["id"], A_FINAL, BATCH_WAIT)
-        out = self.content(key, b.get("output_file_id")) if b["status"] == "completed" else []
-        dims = [len((((x.get("response") or {}).get("body") or {}).get("data") or [{}])[0].get("embedding") or [])
-                for x in out]
-        run.check("an embeddings batch completes: one vector per line", b["status"] == "completed"
-                  and len(out) == len(texts) and all(d > 0 for d in dims), f"{b['status']}, dims {dims}")
+        try:
+            b = self.wait_status(key, c.data["id"], A_FINAL, VALIDATE_WAIT)
+            codes = [e.get("code") for e in ((b.get("errors") or {}).get("data") or [])]
+            run.check("an embeddings batch for a model served one request at a time fails with no_batch_slots",
+                      b["status"] == "failed" and codes == ["no_batch_slots"], f"{b['status']}, errors {codes}")
+        finally:
+            A._delete_deployment(self.c, d0["id"])
 
     # ---------------------------------------------------------------- 4. live traffic first, 5. cancel
     def live_latency(self, n: int) -> tuple[list[float], list[int]]:
