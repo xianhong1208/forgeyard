@@ -6,6 +6,17 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.6.8] — 2026-12-11
+
+What the enterprise edition's directory sync and sign-in through SSO only need, and a shorter console menu. The
+extension interface gains identity hooks, and single sign-on takes identity providers by id, up to a limit an
+extension can raise (1 in the community edition). Users has a Users tab and a Sign-in tab; Usage, the request log and
+Batches are tabs of one Usage page; the model catalog's Download to… and Remove moved into a ⋯ menu. Single sign-on with
+one identity provider and no extension works as before.
+
+**Upgrade note.** No migration runs. Agents need no update: nothing under `forgeyard/agent/` or `images/` changed
+since 1.6.7. Bookmarks to `/requests`, `/batches` and `/batches/<id>` keep working.
+
 ### Added
 
 - **Identity hooks in the extension interface (#336).** Four hooks for an extension (the enterprise edition's SCIM
@@ -40,16 +51,12 @@ version until 1.0.
   is now titled **Request log**.
 - **The request log shows 50 rows at a time** instead of 100 (the console asks for `limit=50`; the API's default stays
   100), and its settings (admins) open from a **Settings** button by the page title instead of sitting under the rows.
-
 - **Identity providers by id (#336).** Every single sign-on path now takes a provider id instead of "the first
   provider". The sign-in page offers each enabled provider, My account links any of them, and the admin API adds
   (`POST /api/identity-provider`), changes and removes (`PUT` / `DELETE /api/identity-provider/<id>`) providers by id
   up to a limit: 1 in the community edition, raised by the new extension hook `identity_provider_limit`.
   `POST /api/auth/sso/start` takes `provider_id`, which may be left out while one provider is enabled. A server with
   one provider behaves as before; `GET /api/auth/state` keeps `sso` and adds `sso_providers`.
-
-### Changed
-
 - **The model catalog's rows are shorter (#407).** Each row keeps **Deploy**; **Download to…** and **Remove** moved
   into a **⋯** menu on the row, shown to the same people as before. A greyed-out **Remove** (the model is deployed)
   says why under its name. The menu works with the keyboard: the arrow keys, Home, End and Escape.

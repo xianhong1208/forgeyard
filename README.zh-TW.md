@@ -61,6 +61,8 @@
 
 1.6.7 讓 gateway 可以直接給 agent 和寫程式的工具使用。Qwen3、Gemma 4、gpt-oss 和 Llama 3.x 的 vLLM 部署可以呼叫工具，升級後才加入目錄、會思考的 Qwen3 和 Gemma 4 模型，會把思考過程和答案分開回傳。gateway 支援 Anthropic 的 Messages API（`/v1/messages`，轉給本機副本和 Anthropic 供應商）和 OpenAI 的 Responses API（`/v1/responses`，轉給本機副本和 OpenAI、Azure OpenAI 供應商）。推薦清單加入 Qwen3-Coder 30B-A3B；**API 金鑰** 頁面列出常用工具的設定（[說明](docs/guide/zh-TW/connect-a-tool.md)）；一個腳本就能在一台主機上裝好伺服器和 agent（[快速開始](docs/guide/zh-TW/quick-start.md#on-one-host-with-docker)）。不會跑 migration，agent 也不用更新；vLLM 部署在下次啟動時套用新的參數（[版本說明](CHANGELOG.md#167--2026-12-09)）。
 
+1.6.8 讓主控台更精簡，也加入企業版目錄同步需要的功能。**使用者** 頁面分成「使用者」和「登入方式」兩個分頁；**用量**、請求紀錄和 **批次** 合併成用量頁面的分頁，原本的網址都保留；模型目錄的「下載到…」和「移除」移到 ⋯ 選單裡。擴充介面新增身分相關的 hook，單一登入改用 id 指定身分提供者。只有一個身分提供者又沒有擴充功能時，登入方式和以前一樣。不會跑 migration，agent 也不用更新（[版本說明](CHANGELOG.md#168--2026-12-11)）。
+
 ## 1.5 的新功能
 
 1.5.0 只在需要時使用 GPU。部署可以**閒置時休眠**，把記憶體還回來；下一個請求會喚醒它，不論同時來了多少個請求都只喚醒一次，
@@ -102,8 +104,8 @@ API 已標為淘汰（1.5.3 移除）。1.4.1 讓這種機器可以從另一台�
 
 ```bash
 mkdir forgeyard && cd forgeyard
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.7/compose/compose.yaml
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.7/compose/install.sh
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.8/compose/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.8/compose/install.sh
 sudo sh install.sh
 ```
 
@@ -118,7 +120,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.7
+  docker.io/tonyhuang1101/forgeyard:1.6.8
 sudo docker logs forgeyard
 ```
 
@@ -161,7 +163,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.7
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.8
 ```
 
 加入權杖只能用一次，而且 15 分鐘內有效。AMD、純 CPU 與 Windows 機器：
