@@ -263,7 +263,7 @@ CONSOLE_PAGES = [
     ("/start", None), ("/machines", "Machines"),
     ("/serving", "Serving"), ("/serving/deploy", "Deploy a model"), ("/models", "Models"), ("/models/engines", "Models"),
     ("/cloud", "Cloud"),
-    ("/playground", "Playground"), ("/keys", "API keys"), ("/usage", "Usage"), ("/requests", "Requests"), ("/account", None),
+    ("/playground", "Playground"), ("/keys", "API keys"), ("/usage", "Usage"), ("/requests", "Request log"), ("/account", None),
     ("/users", "Users"), ("/audit", "Audit log"), ("/trust", "Trust this server"), ("/guide/en/how-to", "How-to"),
 ]
 ADMIN_PAGES = ("/cloud", "/users", "/audit")
