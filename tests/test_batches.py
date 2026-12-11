@@ -255,6 +255,25 @@ def test_fy_batch_004_validation_fails_a_batch_with_its_lines(farm):
     assert farm.engine.posts() == []
 
 
+def test_fy_batch_035_a_model_no_deployment_can_batch_on_fails_validation(farm):
+    """FY-BATCH-035 (#418): a model whose every deployment answers one request at a time (a concurrency of 1, as the
+    transformers server has) fails validation with `no_batch_slots` on body.model instead of waiting in_progress until
+    its window ends; nothing reaches the engine. batch_max_inflight 0 is a pause, not this: that batch waits in
+    progress (FY-BATCH-024). A model with a deployment that can take batch lines still runs."""
+    api = farm.api
+    deploy(farm.owner, "one-at-a-time", "qwen3-1.7b-gguf", "llama-cpp",
+           params={"gpus": 0, "threads": 2, "concurrency": 1}, wait=True)
+    deploy(farm.owner, "paused", "qwen3-1.7b-gguf", "llama-cpp",
+           params={"gpus": 0, "threads": 2, "batch_max_inflight": 0}, wait=True)
+    b = until_status(api, create(api, upload(api, [line("a", model="one-at-a-time")])).json()["id"], "failed")
+    assert [(e["code"], e["param"]) for e in b["errors"]["data"]] == [("no_batch_slots", "body.model")]
+    assert b["failed_at"] and b["output_file_id"] is None
+    until_status(api, create(api, upload(api, [line("a", model="paused")])).json()["id"], "in_progress")
+    assert farm.engine.posts() == []
+    b = until_status(api, create(api, upload(api, [line("a")])).json()["id"], "completed")
+    assert b["request_counts"]["completed"] == 1
+
+
 def test_fy_batch_005_only_the_key_that_made_a_batch_sees_it(farm):
     """FY-BATCH-005: another key of the same person and another person's key get 404 batch_not_found for a batch's id,
     as for an id that never existed, cannot cancel it, list none of it and cannot page after it."""
@@ -436,14 +455,14 @@ def test_fy_batch_011_the_reserve(farm):
 
 
 def test_fy_batch_012_a_deployment_of_one_slot_runs_no_batch_line(fast, owner):
-    """FY-BATCH-012: concurrency 1: the reserve takes the only slot, so the batch stays in progress and no line reaches
-    the engine, however many rounds pass."""
+    """FY-BATCH-012: concurrency 1: the reserve takes the only slot, so no batch line could ever start; validation
+    fails the batch with no_batch_slots (#418, 1.6.8; it waited in progress before) and no line reaches the engine."""
     farm = _farm(owner, concurrency=1)
     try:
-        b = start(farm.api, 2)
-        until_status(farm.api, b["id"], "in_progress")
+        b = until_status(farm.api, start(farm.api, 2)["id"], "failed")
+        assert [(e["code"], e["param"]) for e in b["errors"]["data"]] == [("no_batch_slots", "body.model")]
         rounds_pass(5)
-        assert farm.engine.posts() == [] and get(farm.api, b["id"])["status"] == "in_progress"
+        assert farm.engine.posts() == []
     finally:
         farm.engine.close()
 
