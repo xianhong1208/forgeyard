@@ -1547,7 +1547,7 @@ agent 遇到 401、403 和 404 會停止（並顯示伺服器的說明），遇�
 `notify.alert_muted`。
 
 事件種類（預設值請見[警示](notifications.md#alerts)）：`machine.offline`、`machine.gpu_lost`、`machine.gpus_changed`、
-`machine.agent_outdated`、`gpu.temperature`、`deployment.failing`、`deployment.cannot_place`、`deployment.slow_wake`、
+`machine.agent_outdated`、`gpu.temperature`、`gpu.ecc` 與 `gpu.xid`（1.6.9）、`deployment.failing`、`deployment.cannot_place`、`deployment.slow_wake`、
 `cache.full`、`budget.80`、`budget.100`、`provider.errors`、`gateway.error_rate`、`setup.error`、`setup.warning`、
 `notify.channel_failing`、`batch.expired`（1.6.6）。警示的鍵是 `<kind>@<scope>`；設定健康檢查結果的 scope 是該結果自己的鍵（`<id>@<scope>`）。
 

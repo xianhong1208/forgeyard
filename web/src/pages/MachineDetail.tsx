@@ -21,6 +21,7 @@ import {
 import { exact } from "../lib/format";
 import { requestsLink } from "../lib/requests";
 import { censusLines, changeText, recentChanges } from "../lib/gpuChanges";
+import { memoryProblems, recentXids } from "../lib/gpuHealth";
 import { ageSeconds, ago, archLabel, bytes, replicaAddressNote } from "../lib/machines";
 import { tlsLine } from "../lib/replicaTls";
 import { useDocumentTitle } from "../lib/title";
@@ -243,6 +244,8 @@ function MapRow({ m, a, p, restricted }: { m: Machine; a: Accelerator; p: Placem
   const cpu = a.vendor === "cpu";
   const arch = archLabel(a);
   const label = cpu ? "RAM" : `GPU #${a.index}`;
+  const memory = cpu ? [] : memoryProblems(a);
+  const xids = cpu ? null : recentXids(a);
   const sub = cpu
     ? [a.detail.cores ? t("machine.map.cores", { n: String(a.detail.cores) }) : null,
       a.detail.threads ? t("machine.map.threads", { n: String(a.detail.threads) }) : null].filter(Boolean).join(" · ") || a.model
@@ -255,6 +258,9 @@ function MapRow({ m, a, p, restricted }: { m: Machine; a: Accelerator; p: Placem
         <span className="maprow-tags">
           {a.unified_memory && <span className="chip chip-unified" title={t("machine.map.unifiedTitle")}>{t("machine.map.unified")}</span>}
           {!cpu && a.assigned_to && held.length === 0 && <span className="chip chip-tone-run">{t("machine.inUse", { name: a.assigned_to })}</span>}
+          {memory.length > 0 && <span className="chip chip-tone-bad" title={memory.join("\n")}>{t("machine.health.memory")}</span>}
+          {xids && <span className="chip chip-tone-wait" title={t("machine.health.xidTitle", { when: xids.newest })}>
+            {t("machine.health.xid", { xids: xids.xids.slice(0, 3).join(", ") + (xids.xids.length > 3 ? " …" : "") })}</span>}
           {!cpu && restricted && a.allowed === false && <span className="chip chip-off" title={t("machine.map.offTitle")}><IconLock size={11} aria-hidden="true" /> {t("machine.map.off")}</span>}
         </span>
       </span>

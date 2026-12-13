@@ -31,7 +31,8 @@ LABELS = {
     "en": {
         "machine.offline": "Machine offline", "machine.gpu_lost": "GPUs cannot be opened",
         "machine.gpus_changed": "GPUs changed", "machine.agent_outdated": "Agent out of date",
-        "gpu.temperature": "GPU temperature", "deployment.failing": "Deployment failing",
+        "gpu.temperature": "GPU temperature", "gpu.ecc": "GPU memory errors", "gpu.xid": "GPU driver errors (Xid)",
+        "deployment.failing": "Deployment failing",
         "deployment.cannot_place": "Deployment cannot be placed", "deployment.slow_wake": "Slow wake",
         "cache.full": "Model cache nearly full", "budget.80": "Budget at 80%", "budget.100": "Budget used up",
         "provider.errors": "Provider errors", "gateway.error_rate": "Gateway error rate",
@@ -41,7 +42,8 @@ LABELS = {
     "zh-TW": {
         "machine.offline": "機器離線", "machine.gpu_lost": "GPU 無法開啟",
         "machine.gpus_changed": "GPU 有變動", "machine.agent_outdated": "agent 版本過舊",
-        "gpu.temperature": "GPU 溫度", "deployment.failing": "部署一直失敗",
+        "gpu.temperature": "GPU 溫度", "gpu.ecc": "GPU 記憶體錯誤", "gpu.xid": "GPU 驅動程式錯誤（Xid）",
+        "deployment.failing": "部署一直失敗",
         "deployment.cannot_place": "部署無法放置", "deployment.slow_wake": "喚醒太慢",
         "cache.full": "模型快取快滿了", "budget.80": "預算已用 80%", "budget.100": "預算已用完",
         "provider.errors": "供應商出錯", "gateway.error_rate": "閘道錯誤率",
@@ -93,6 +95,37 @@ TEMPLATES: dict[str, dict[str, dict[str, str]]] = {
                   "text": "已經連續 5 分鐘在 {threshold} °C 以上，請檢查散熱和負載。",
                   "resolve": "{machine} 的 GPU #{gpu} 已降到 {clear} °C 以下",
                   "resolve_text": "已經連續 5 分鐘低於 {clear} °C。"},
+    },
+    "gpu.ecc": {
+        "en": {"fire": "GPU #{gpu} on {machine} has memory errors",
+               "text": "",
+               "text_ecc": "{ecc} uncorrectable ECC errors since its driver loaded.",
+               "text_rows_pending": "A memory row remap is pending: reset the GPU (or restart the machine) when no "
+                                    "model runs on it.",
+               "text_rows_failed": "A memory row could not be remapped: the card needs replacing.",
+               "resolve": "GPU #{gpu} on {machine} reports no memory errors",
+               "resolve_text": "The counter is back to 0 (the driver was reloaded or the machine restarted)."},
+        "zh-TW": {"fire": "{machine} 的 GPU #{gpu} 出現記憶體錯誤",
+                  "text": "",
+                  "text_ecc": "驅動程式載入以來有 {ecc} 個無法修正的 ECC 錯誤。",
+                  "text_rows_pending": "有記憶體列等待重新對應：請在這張卡沒有執行模型時重設 GPU（或重新開機）。",
+                  "text_rows_failed": "有記憶體列無法重新對應：這張卡需要更換。",
+                  "resolve": "{machine} 的 GPU #{gpu} 已沒有記憶體錯誤",
+                  "resolve_text": "計數已歸零（驅動程式重新載入或機器重新開機）。"},
+    },
+    "gpu.xid": {
+        "en": {"fire": "GPU #{gpu} on {machine} raised Xid {xids}",
+               "text": "",
+               "text_action": "NVIDIA's guidance for it: {action}. See NVIDIA's Xid catalog for the steps.",
+               "text_unlisted": "Xid {unlisted} is not in NVIDIA's catalog: check the machine's kernel log.",
+               "resolve": "GPU #{gpu} on {machine}: no driver error for an hour",
+               "resolve_text": ""},
+        "zh-TW": {"fire": "{machine} 的 GPU #{gpu} 發生 Xid {xids}",
+                  "text": "",
+                  "text_action": "NVIDIA 建議的處置：{action}。詳細步驟見 NVIDIA 的 Xid 目錄。",
+                  "text_unlisted": "NVIDIA 的目錄沒有 Xid {unlisted}：請看這台機器的核心日誌。",
+                  "resolve": "{machine} 的 GPU #{gpu} 已一小時沒有驅動程式錯誤",
+                  "resolve_text": ""},
     },
     "deployment.failing": {
         "en": {"fire": "deployment {deployment} keeps failing",
@@ -320,7 +353,7 @@ def lines(alert: NotifyAlert, event: str, lang: str, now: datetime, kinds: Optio
     if not resolved:
         if alert.kind == "deployment.failing" and facts.get("failed"):
             parts = [t.get("text_failed", "")]
-        for optional in ("deployments", "reason"):
+        for optional in ("deployments", "reason", "ecc", "rows_pending", "rows_failed", "action", "unlisted"):
             if facts.get(optional) and t.get(f"text_{optional}"):
                 parts.append(t[f"text_{optional}"])
     text = " ".join(p.format_map(v) for p in parts if p)
@@ -394,6 +427,9 @@ def sample_facts(kind: str) -> dict[str, Any]:
         "machine.gpus_changed": {"machine": "gpu-01"},
         "machine.agent_outdated": {"machine": "gpu-01"},
         "gpu.temperature": {"machine": "gpu-01", "gpu": 2, "celsius": 93, "threshold": 90, "clear": 85},
+        "gpu.ecc": {"machine": "gpu-01", "gpu": 2, "ecc": 3, "rows_pending": True},
+        "gpu.xid": {"machine": "gpu-01", "gpu": 2, "xids": "79 (ROBUST_CHANNEL_GPU_HAS_FALLEN_OFF_THE_BUS)",
+                    "action": "CONTACT_SUPPORT"},
         "deployment.failing": {"deployment": "chat-small", "restarts": 4, "reason": "exited with code 1"},
         "deployment.cannot_place": {"deployment": "chat-small"},
         "deployment.slow_wake": {"deployment": "chat-small", "seconds": 240, "usual": 60},

@@ -77,6 +77,25 @@ from typing import Any, Callable, Iterable, Optional
 from forgeyard.agent.inventory.base import Result, error_text, integer, number, text
 
 KFD_ROOT = "/sys/class/kfd/kfd/topology/nodes"
+# 1.6.9 (#191): the amdgpu driver's RAS counters, per card by its PCI address. `umc_err_count` (memory controller,
+# cards with ECC memory such as Instinct) reads "ue: <uncorrectable>\nce: <correctable>" since the driver loaded;
+# cards without RAS (Radeon, APUs) have no such file. Linux docs: gpu/amdgpu/ras.rst.
+PCI_ROOT = "/sys/bus/pci/devices"
+
+
+def ras_uncorrected(bdf: Optional[str], root: str | Path = PCI_ROOT) -> Optional[int]:
+    """Uncorrectable memory errors of the card at `bdf` since the driver loaded; None without a RAS counter."""
+    if not bdf:
+        return None
+    try:
+        lines = (Path(root) / bdf / "ras" / "umc_err_count").read_text().splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        name, _, value = line.partition(":")
+        if name.strip() == "ue" and value.strip().isdigit():
+            return int(value.strip())
+    return None
 CPUINFO = "/proc/cpuinfo"
 MIB = 1024 * 1024
 
@@ -672,7 +691,9 @@ class AmdCollector:
 
     def __init__(self, amdsmi: Any = None, run: Optional[Runner] = None, kfd_root: str | Path = KFD_ROOT,
                  which: Callable[[str], Optional[str]] = shutil.which, rocm_root: Optional[Iterable[str | Path]] = None,
-                 cpuinfo: str | Path = CPUINFO, importer: Callable[[str], Any] = importlib.import_module):
+                 cpuinfo: str | Path = CPUINFO, importer: Callable[[str], Any] = importlib.import_module,
+                 pci_root: str | Path = PCI_ROOT):
+        self._pci_root = pci_root
         self._lib_module = amdsmi
         self._run = run or run_command
         self._kfd_root = kfd_root
@@ -901,7 +922,14 @@ class AmdCollector:
             cards = self._cards(readings)
         except Exception:
             return []
-        return [{k: c[k] for k in ("key", "vram_free", "vram_used", "utilization", "temperature")} for c in cards]
+        out = []
+        for c in cards:
+            m = {k: c[k] for k in ("key", "vram_free", "vram_used", "utilization", "temperature")}
+            ecc = ras_uncorrected((c.get("detail") or {}).get("pci_bus_id"), self._pci_root)
+            if ecc is not None:
+                m["ecc_uncorrected"] = ecc
+            out.append(m)
+        return out
 
     def close(self) -> None:
         if self._lib_started:

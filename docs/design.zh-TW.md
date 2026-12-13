@@ -23,7 +23,7 @@ server 不需要能連到機器。
    否則 `~/.local/state/forgeyard-agent`；可用 `--state-dir` 指定），權限 0600；server 只存它的 SHA-256。
    之後啟動不需要 token：`python -m forgeyard agent`。
 3. agent 以 `Authorization: Bearer <credential>` 開 WebSocket 到 `/agent/v1/stream`，先送完整 inventory，之後每 10 秒
-   送一次 heartbeat，只帶會變的值（可用／已用記憶體、使用率、溫度）。硬體有變動時再送一次完整 inventory。
+   送一次 heartbeat，只帶會變的值（可用／已用記憶體、使用率、溫度；1.6.9 起另有無法修正的 ECC 錯誤、記憶體列重新對應與新的 NVIDIA Xid 錯誤）。硬體有變動時再送一次完整 inventory。
 
 - **Inventory：** NVIDIA 用 NVML（`nvidia-ml-py`）：型號、UUID、compute capability 當作 `arch`（`8.0`）、記憶體、
   driver。AMD 用 ROCm 附的 `amdsmi` 函式庫，沒有時退回 `amd-smi` CLI，再退回 `rocm-smi`；`arch` 是 gfx target

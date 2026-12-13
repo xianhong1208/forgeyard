@@ -6,6 +6,19 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Added
+
+- Two alerts about failing GPU hardware, on by default (#191). **GPU memory errors** (`gpu.ecc`, an error): a card
+  reports uncorrectable ECC errors since its driver loaded, a pending row remap or a failed one; NVIDIA cards
+  through NVML, AMD cards through the amdgpu RAS counter. **GPU driver errors (Xid)** (`gpu.xid`): an NVIDIA Xid that
+  NVIDIA's Xid catalog says needs a reset, a restart, support or a new driver is an error, an Xid outside the
+  catalog a warning; Xids the catalog leaves to the program (13, 31, 43, 45) send nothing. The agent sends the
+  readings with each heartbeat (`ecc_uncorrected`, `rows_pending`, `rows_failed`, `xid`); the server keeps them in the
+  card's `detail.health` with a week of Xids (at most 20), so no migration.
+
+  **Upgrade:** both alerts need **agent 1.6.9**: older agents send no readings and the alerts stay quiet for their
+  machines. Older servers ignore the new heartbeat fields.
+
 ### Fixed
 
 - A machine's page says that CPU models may use its CPU and RAM whatever its GPU access (or that nothing can run
