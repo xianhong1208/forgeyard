@@ -156,7 +156,8 @@ be taken off the list (stop its workload first), and every change is audited wit
   `--workload-user` (an unprivileged account, e.g. `nobody` or a dedicated user); without it,
   process workloads are refused and the Machines page says why. An agent that is not root runs
   processes as its own user. Containers run with the engine's defaults plus
-  `--security-opt no-new-privileges`, never `--privileged`.
+  `--security-opt no-new-privileges`, never `--privileged`, and (1.6.9) a 2 GiB `/dev/shm` (`--shm-size`; an engine
+  on several GPUs needs more than the default 64 MiB).
 - **Limits.** Processes run in their own process group. On a systemd host with a root agent they get
   a transient scope with `MemoryMax` and `CPUQuota`; otherwise only rlimits: no core dumps, and an
   address-space cap for memory on workloads without GPUs (GPU runtimes reserve huge address

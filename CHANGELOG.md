@@ -21,6 +21,10 @@ version until 1.0.
 
 ### Fixed
 
+- A deployment on more than one GPU (vLLM with tensor parallel) never started: the container had the default 64 MiB
+  `/dev/shm`, and vLLM 0.32 refused to start with "Insufficient space in /dev/shm" (160 MiB needed on 2 GPUs). The
+  agent now starts every container with `--shm-size 2g`, a limit that uses memory only when the engine writes there
+  (#428). **Upgrade:** needs agent 1.6.9.
 - A machine's page says that CPU models may use its CPU and RAM whatever its GPU access (or that nothing can run
   there when neither runtime works), and a GPU machine's summary shows GPU memory and RAM apart; on **Machines**, a
   GPU machine's RAM cell says CPU models share it (#417).
