@@ -20,4 +20,5 @@ export const SAME_IN_BOTH: readonly string[] = [
   "keys.connect.block.llamaindex",
   "keys.connect.block.agents",
   "keys.connect.block.codexConfig",
+  "machine.health.xid", // 1.6.9 (#191): "Xid 79, 48", NVIDIA's name for the error
 ];
