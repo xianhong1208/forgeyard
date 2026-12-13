@@ -2239,7 +2239,7 @@ replaced or removed, never their values), `notify.channel_deleted`, `notify.chan
 (a kind's on/off, threshold and channels), `notify.alert_muted`.
 
 Event kinds (their defaults: [Alerts](notifications.md#alerts)): `machine.offline`, `machine.gpu_lost`,
-`machine.gpus_changed`, `machine.agent_outdated`, `gpu.temperature`, `deployment.failing`, `deployment.cannot_place`,
+`machine.gpus_changed`, `machine.agent_outdated`, `gpu.temperature`, `gpu.ecc` and `gpu.xid` (1.6.9), `deployment.failing`, `deployment.cannot_place`,
 `deployment.slow_wake`, `cache.full`, `budget.80`, `budget.100`, `provider.errors`, `gateway.error_rate`,
 `setup.error`, `setup.warning`, `notify.channel_failing`, `batch.expired` (1.6.6). An alert's key is `<kind>@<scope>`; a Setup health finding's
 scope is the finding's own key (`<id>@<scope>`).

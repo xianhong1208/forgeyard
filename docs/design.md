@@ -29,7 +29,8 @@ agent dials out to the server, so the server never needs to reach the machine.
    `python -m forgeyard agent`.
 3. The agent opens a WebSocket to `/agent/v1/stream` with `Authorization: Bearer <credential>`,
    sends its full inventory, then a heartbeat every 10 s with the values that change (free and
-   used memory, utilisation, temperature). It sends the full inventory again when the hardware
+   used memory, utilisation, temperature; since 1.6.9 also uncorrectable ECC errors, row remapping and new
+   NVIDIA Xid errors). It sends the full inventory again when the hardware
    changes.
 
 - **Inventory:** NVIDIA through NVML (`nvidia-ml-py`): model, UUID, compute capability as `arch`

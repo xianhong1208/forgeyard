@@ -245,7 +245,9 @@ def apply_inventory(db: DbSession, node: Node, inventory: InventoryIn) -> None:
         row.driver = item.driver
         row.utilization = item.utilization
         row.temperature = item.temperature
-        row.detail = item.detail
+        # The card's health (heartbeats since 1.6.9) is not part of an inventory: keep it across one.
+        health = (row.detail or {}).get("health")
+        row.detail = {**item.detail, "health": health} if health else item.detail
         row.updated_at = now
     for key, row in existing.items():
         if key not in seen:
@@ -305,5 +307,35 @@ def apply_heartbeat(db: DbSession, node: Node, metrics: list[MetricIn], ip: Opti
             value = getattr(m, field)
             if value is not None:
                 setattr(row, field, value)
+        health = card_health((row.detail or {}).get("health"), m, now)
+        if health != (row.detail or {}).get("health"):
+            row.detail = {**(row.detail or {}), "health": health}   # a new dict: JSON columns track assignment
         row.updated_at = now
     db.flush()
+
+
+XID_KEEP = timedelta(days=7)   # Xid errors shown on the machine's page and read by the alerts
+XID_MAX = 20
+
+
+def card_health(old: Optional[dict], m: MetricIn, now: datetime) -> Optional[dict]:
+    """A card's `detail.health` after one heartbeat (1.6.9, #191): the last ECC and row-remap readings, and the Xid
+    errors of the last 7 days (at most 20, newest last). None while the agent reports none of these."""
+    h = dict(old or {})
+    for field in ("ecc_uncorrected", "rows_pending", "rows_failed"):
+        value = getattr(m, field)
+        if value is not None:
+            h[field] = value
+    cutoff = now - XID_KEEP
+    xids = [x for x in h.get("xid") or [] if isinstance(x, dict) and _when(x.get("at")) and _when(x["at"]) >= cutoff]
+    xids += [{"xid": n, "at": now.isoformat()} for n in m.xid]
+    if xids or "xid" in h:
+        h["xid"] = xids[-XID_MAX:]
+    return h or None
+
+
+def _when(value) -> Optional[datetime]:
+    try:
+        return as_utc(datetime.fromisoformat(value))
+    except (TypeError, ValueError):
+        return None

@@ -19,7 +19,9 @@ def load(name: str):
 
 class FakeNvml:
     NVML_TEMPERATURE_GPU = 0
-    READ_ONLY = ("nvmlInit", "nvmlShutdown", "nvmlSystemGet", "nvmlDeviceGet")
+    # Registering for events and reading them (Xid errors, 1.6.9) only watches the cards: allowed too.
+    READ_ONLY = ("nvmlInit", "nvmlShutdown", "nvmlSystemGet", "nvmlDeviceGet", "nvmlDeviceRegisterEvents",
+                 "nvmlEventSet")
 
     def __init__(self, data: dict, *, bytes_strings: bool = False, v2: bool = True, init_error: str | None = None):
         self._data = data
@@ -30,9 +32,13 @@ class FakeNvml:
             self.nvmlMemory_v2 = 0x02000028
         if "cuda_driver" in data:
             self.nvmlSystemGetCudaDriverVersion_v2 = self._cuda
+        if "events" in data:   # a driver with the event API: data["events"] is a list of (device index, Xid)
+            self.nvmlEventTypeXidCriticalError = 0x8
+        self.registered: list[int] = []
+        self.event_sets = 0
 
     def __getattribute__(self, name):
-        if name.startswith("nvml") and not name.startswith("nvmlMemory"):
+        if name.startswith("nvml") and not name.startswith(("nvmlMemory", "nvmlEventType")):   # constants
             if not name.startswith(FakeNvml.READ_ONLY):
                 raise AssertionError(f"the collector called {name}, which is not read-only")
             object.__getattribute__(self, "calls").append(name)
@@ -91,6 +97,37 @@ class FakeNvml:
 
     def nvmlDeviceGetPciInfo(self, h):
         return SimpleNamespace(busId=self._s(self._dev(h)["pci_bus_id"]))
+
+    # Health (1.6.9): absent keys behave like a card without ECC or without row remapping (NOT_SUPPORTED).
+    def nvmlDeviceGetTotalEccErrors(self, h, error_type, counter_type):
+        assert (error_type, counter_type) == (1, 0), "uncorrected errors, volatile counter"
+        if "ecc_uncorrected" not in self._dev(h):
+            raise RuntimeError("Not Supported")
+        return self._dev(h)["ecc_uncorrected"]
+
+    def nvmlDeviceGetRemappedRows(self, h):
+        if "rows" not in self._dev(h):
+            raise RuntimeError("Not Supported")
+        return tuple(self._dev(h)["rows"])
+
+    def nvmlEventSetCreate(self):
+        self.event_sets += 1
+        return "set"
+
+    def nvmlEventSetFree(self, events):
+        self.event_sets -= 1
+
+    def nvmlDeviceRegisterEvents(self, h, kind, events):
+        if self._dev(h).get("no_events"):
+            raise RuntimeError("Not Supported")
+        self.registered.append(h)
+
+    def nvmlEventSetWait_v2(self, events, timeout_ms):
+        assert timeout_ms == 0, "never blocks the heartbeat"
+        if not self._data["events"]:
+            raise RuntimeError("Timeout")
+        index, xid = self._data["events"].pop(0)
+        return SimpleNamespace(device=index, eventData=xid, eventType=0x8)
 
 
 class FakeAmdsmi:
