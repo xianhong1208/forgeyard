@@ -220,6 +220,13 @@ def container_name(workload: str, replica_id: str) -> str:
     return f"fy-{workload}-{replica_id[:12]}"
 
 
+# 1.6.9 (#428): /dev/shm for every container. Docker and Podman give 64 MiB by default; vLLM on 2 GPUs needs 160 MiB
+# of shared memory between its processes and refuses to start without it. A tmpfs limit, not a reservation: memory is
+# used only when the engine writes there. 2 GiB leaves room for more GPUs; --ipc=host would share the host's IPC
+# namespace instead, which we do not want.
+SHM_SIZE = "2g"
+
+
 def container_run_argv(engine: str, *, name: str, image: str, command: Optional[list[str]], args: list[str],
                        env_file: str, labels: dict[str, str], ports: list[dict], bind: str,
                        cpu: Optional[float], memory: Optional[int], gpus: list[dict], gpu_mode: Optional[str],
@@ -230,7 +237,7 @@ def container_run_argv(engine: str, *, name: str, image: str, command: Optional[
     cards; host ports bound to one address (the agent's own on the network to the server), or, for
     a guarded replica, to loopback on its internal port (the agent's guard holds the published one).
     The volumes mounted are a model's cache entry, read-only (M3), and (1.5.0) at most one writable
-    directory, the replica's own engine cache (`cache_mount`, agent/workloads/enginecache.py)."""
+    directory, the replica's own engine cache (`cache_mount`, agent/workloads/enginecache.py). /dev/shm is SHM_SIZE."""
     argv = [engine, "run", "-d", "--name", name, "--security-opt", "no-new-privileges", "--restart", "no",
             "--env-file", env_file]
     for key, value in sorted(labels.items()):
@@ -240,6 +247,7 @@ def container_run_argv(engine: str, *, name: str, image: str, command: Optional[
         argv += ["--log-driver", "k8s-file", "--log-opt", f"max-size={size}"]
     else:
         argv += ["--log-driver", "json-file", "--log-opt", f"max-size={size}", "--log-opt", "max-file=2"]
+    argv += ["--shm-size", SHM_SIZE]
     for p in ports:
         if p.get("internal"):
             argv += ["-p", f"{LOOPBACK}:{p['internal']}:{p['port']}/tcp"]

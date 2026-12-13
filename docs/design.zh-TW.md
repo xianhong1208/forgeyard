@@ -114,7 +114,7 @@ replica 會停在 *pending* 並寫明原因，一有空間就自動放上去。w
   為 `void`），因為 CUDA image 預設寫 `all`，而主機 Docker 的預設 runtime 若是 `nvidia`，不覆寫就會看到全部的卡。
 - **預設不用 root 跑。** agent 以 root 執行時，行程 workload 以 `--workload-user`（無特權帳號，例如 `nobody` 或
   專用帳號）執行；沒設就拒絕執行行程 workload，Machines 頁會寫原因。agent 不是 root 時，行程以 agent 自己的身分
-  執行。容器用引擎預設值，加上 `--security-opt no-new-privileges`，絕不用 `--privileged`。
+  執行。容器用引擎預設值，加上 `--security-opt no-new-privileges`，絕不用 `--privileged`；1.6.9 起 `/dev/shm` 設為 2 GiB（`--shm-size`；引擎用多張 GPU 時，預設的 64 MiB 不夠）。
 - **資源限制。** 行程在自己的 process group。systemd 主機上、agent 為 root 時，放進有 `MemoryMax` 與 `CPUQuota`
   的 transient scope；否則只有 rlimit：不產生 core dump，沒有 GPU 的 workload 用位址空間上限限制記憶體（GPU
   runtime 會保留很大的位址空間）。這時 CPU 不會被限制，只在放置時計算。容器用 `--cpus` 與 `--memory`。
