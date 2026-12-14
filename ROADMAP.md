@@ -695,7 +695,7 @@ Prometheus metrics, and TLS between the gateway and the machines.
 Some features for larger organisations are planned for a separate **enterprise edition**: SAML,
 SCIM, group-to-team sync, sign-in through SSO only, more than one identity provider, team quotas (GPU hours, tokens), machine pools per team, priced cost
 reports per team, organisations above teams, sending the request log and the audit log to other
-systems with tamper evidence, notification routing rules, maintenance windows and escalation, PII masking, tunnels for machines at other sites, more than one server for high
+systems with tamper evidence, notification routing rules, maintenance windows and escalation, PII masking, more than one server for high
 availability, and extended support (longer support periods, with fixes back-ported to older releases). They
 are marked *(enterprise edition)* in the table below.
 Nothing that is in the community edition today moves to the enterprise edition.
@@ -715,7 +715,7 @@ the rest one release at a time.
 | Version | What you get |
 |---|---|
 | **1.7.0: PII masking** *(enterprise edition)* | Personal data is masked in requests that go to a cloud tier, by a built-in filter or your own DLP hook. An optional, encrypted audit of request content (#193). |
-| **1.7.1: machines behind NAT** *(enterprise edition)* | A machine with no inbound ports serves through a **reverse tunnel**: requests travel over the agent's own outbound connection, so machines at other sites can join. Machines on the server's network keep being reached directly, as today, in the community edition (#194). |
+| **1.7.1: machines behind NAT** | A machine with no inbound ports serves through a **reverse tunnel**: requests travel over the agent's own outbound connection, so a server in the cloud can use GPU machines at home or at other sites. Machines on the server's network keep being reached directly, as today. In the community edition (#194). |
 | **1.7.2: backups and safe upgrades** | Scheduled backup and restore of the server's data, and a check before an upgrade that says what it will change (migrations, agents to update; #195). |
 | **1.7.3: dev environments** | Jupyter or VS Code on a GPU machine, handed back when you are done (#38). |
 | **1.8.0: high availability** *(enterprise edition)* | **More than one server:** limits, budgets and the balancer share their state (for example in Redis), and one server is elected to schedule, so the gateway keeps answering when a server stops (#196). |
