@@ -36,6 +36,7 @@ name machines and networks. Only the hardware models and the counts are.
 |---|---|
 | NVIDIA A100 80GB PCIe, an 8-GPU host shared with other work (Forgeyard limited to its cards by a GPU allowlist) | GPU engines: vLLM, vLLM-Omni, llama.cpp (CUDA), stable-diffusion.cpp (CUDA), speaches, the vision image |
 | AMD Ryzen AI MAX+ 395 with Radeon 8060S (Strix Halo APU) | Vulkan builds of llama.cpp and stable-diffusion.cpp, vLLM's ROCm image, and the CPU; files and images through the server, for a machine without internet |
+| AMD Instinct MI210 64GB, a 2-GPU host (1.6.9) | vLLM's ROCm image on discrete AMD cards, tensor parallel over two cards, the AMD ECC reading |
 | x86-64 machine without a GPU | CPU engines as processes and containers |
 | Google Gemini (`gemini-2.5-flash`) | the cloud tier: spill, cost and budgets |
 

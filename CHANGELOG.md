@@ -6,6 +6,18 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.6.9] — 2026-12-14
+
+Alerts for failing GPU hardware, the built-in vLLM engines on vLLM 0.35.0, and tensor-parallel deployments that start.
+The agent reads each card's uncorrectable ECC errors, row remaps and NVIDIA Xid events and sends them with its
+heartbeat; two new alerts, **GPU memory errors** and **GPU driver errors (Xid)**, use them. `vllm` and
+`vllm-pooling` move to vLLM 0.35.0, which takes audio in chat on AMD cards. A vLLM deployment on two or more GPUs no
+longer stops on a full `/dev/shm`.
+
+**Upgrade note.** No migration runs. **Update the agents to 1.6.9**: the GPU alerts and the `/dev/shm` fix are in
+the agent. A 1.6.8 agent keeps working with a 1.6.9 server, without the new readings. The vLLM 0.35.0 images are
+about 10 GB to pull on each machine that starts a `vllm` or `vllm-pooling` deployment.
+
 ### Added
 
 - Two alerts about failing GPU hardware, on by default (#191). **GPU memory errors** (`gpu.ecc`, an error): a card
@@ -34,6 +46,7 @@ version until 1.0.
   **Upgrade:** a deployment of these engines gets the 0.35.0 image at its next start (about 10 GB to pull per
   machine). vLLM 0.35 no longer runs `JambaForSequenceClassification` as a text classifier, and its `llama3_json` tool
   parser sends a tool call's arguments whole instead of piece by piece when streaming.
+
 ### Fixed
 
 - A deployment on more than one GPU (vLLM with tensor parallel) never started: the container had the default 64 MiB

@@ -28,6 +28,7 @@
 |---|---|
 | NVIDIA A100 80GB PCIe，與其他工作共用的 8 卡主機（以 GPU 允許清單限制 Forgeyard 使用的卡） | GPU 推論引擎：vLLM、vLLM-Omni、llama.cpp（CUDA）、stable-diffusion.cpp（CUDA）、speaches、視覺映像檔 |
 | AMD Ryzen AI MAX+ 395 與 Radeon 8060S（Strix Halo APU） | llama.cpp 與 stable-diffusion.cpp 的 Vulkan 版本、vLLM 的 ROCm 映像檔，以及 CPU；檔案與映像檔經由伺服器取得，代表沒有網際網路的機器 |
+| AMD Instinct MI210 64GB，兩張 GPU 的主機（1.6.9） | 獨立 AMD 顯示卡上的 vLLM ROCm 映像檔、跨兩張卡的張量平行、AMD 的 ECC 讀數 |
 | 沒有 GPU 的 x86-64 機器 | 以行程與容器執行的 CPU 推論引擎 |
 | Google Gemini（`gemini-2.5-flash`） | 雲端層：溢出、費用與預算 |
 

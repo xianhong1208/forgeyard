@@ -671,6 +671,17 @@ stalls answers 422, not 500 (#396); a machine stays connected when a deployment 
 Also: an account-menu slot for extensions (#406); a model below an engine's smallest context no longer lists that
 engine (#404). No migration; agents need no update.
 
+## Shipped: 1.6.9 (2026-12-14), GPU hardware alerts and vLLM 0.35
+
+1. ✅ **GPU hardware alerts** (#191, #426): the agent sends each card's uncorrectable ECC errors, row remaps and NVIDIA
+   Xid events with its heartbeat; **GPU memory errors** and **GPU driver errors (Xid)** alert on them, with Xids
+   classified by NVIDIA's catalog. Needs agent 1.6.9.
+2. ✅ **vLLM 0.35.0** (#386, #431) in the built-in `vllm` and `vllm-pooling` engines: audio in chat works on AMD cards;
+   the `cuda-12.9` variant stays on 0.32.0.
+3. ✅ **Tensor parallel starts** (#428, #429): containers get a 2 GB `/dev/shm`, so vLLM on two or more GPUs starts.
+
+Also: a machine's page says what CPU models may use there (#417). No migration; update agents to 1.6.9.
+
 ## Community and enterprise editions
 
 Forgeyard is open source under the Apache License 2.0, and this repository is its **community edition**.
