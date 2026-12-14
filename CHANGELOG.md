@@ -19,6 +19,21 @@ version until 1.0.
   **Upgrade:** both alerts need **agent 1.6.9**: older agents send no readings and the alerts stay quiet for their
   machines. Older servers ignore the new heartbeat fields.
 
+
+### Changed
+
+- The built-in `vllm` and `vllm-pooling` engines run vLLM **0.35.0** (was 0.32.0). The 0.32.0 ROCm image answered
+  500 "Please install vllm[audio]" to every chat request with audio; 0.35.0 takes it (checked on an AMD MI210 with
+  Gemma 4 E2B, #386). The `cuda-12.9` variant stays on 0.32.0 for NVIDIA drivers 575-579: vLLM published no CUDA 12.9
+  image after 0.33. The 0.35 variants run with `--no-enable-extensible-kv-cache`, so a replica's reservation stays a
+  hard budget: since 0.34 vLLM sizes its KV cache from the card's free memory and may grow past
+  `--gpu-memory-utilization` (on a shared card, into memory reserved for other replicas). The estimate of a
+  sliding-window layer counts one of vLLM's new 64-token blocks (was 16). Text classifiers on `vllm-pooling` are
+  the architectures both 0.35.0 and 0.32.0 run.
+
+  **Upgrade:** a deployment of these engines gets the 0.35.0 image at its next start (about 10 GB to pull per
+  machine). vLLM 0.35 no longer runs `JambaForSequenceClassification` as a text classifier, and its `llama3_json` tool
+  parser sends a tool call's arguments whole instead of piece by piece when streaming.
 ### Fixed
 
 - A deployment on more than one GPU (vLLM with tensor parallel) never started: the container had the default 64 MiB

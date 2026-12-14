@@ -96,9 +96,10 @@ image is the loaded tag without the digest; Docker then finds it locally and doe
 > inventory (through the `amdsmi` library, `amd-smi` and `rocm-smi`), joining, the GPU allowlist,
 > and models served through `/v1` with llama.cpp's Vulkan build, first as a custom recipe (build
 > b11977), then with the built-in Vulkan variant (build b12242) from an image loaded from a file; and the
-> `vllm` recipe's ROCm image (vLLM 0.32, Qwen3-VL-8B with an image in chat, 1.6.6). Not checked on real
+> `vllm` recipe's ROCm image (vLLM 0.32, Qwen3-VL-8B with an image in chat, 1.6.6). The `vllm` recipe's
+> vLLM 0.35.0 ROCm image was checked on an AMD MI210 (Gemma 4 E2B, audio in chat, 1.6.9). Not checked on real
 > hardware yet: the built-in Vulkan variant on llama.cpp 1.0.0, the ROCm image of the `llama-cpp` recipe,
-> and discrete AMD cards (recorded data only). Report anything that
+> and other discrete AMD cards (recorded data only). Report anything that
 > looks wrong with the output of `forgeyard agent inventory --json --raw`.
 
 ## Add a CPU-only machine
@@ -795,7 +796,7 @@ print(call.function.name, call.function.arguments)    # get_weather {"city": "Pa
 ```
 
 Streamed, the call comes as `delta.tool_calls` pieces: the first names the function, the next ones carry its
-arguments.
+arguments. Llama 3.x on vLLM 0.35 (`llama3_json`) sends the arguments whole, in one piece.
 
 **Thinking** (Qwen3; Gemma 4 when asked with `reasoning_effort` or `chat_template_kwargs: {"enable_thinking":
 true}`) comes apart from the answer: in `reasoning` on vLLM and `reasoning_content` on llama.cpp. `content` holds
@@ -2771,7 +2772,7 @@ newer image).
 
 ## See whether an engine has a newer version
 
-Forgeyard pins each built-in engine to one version (vLLM 0.32.0, llama.cpp 1.0.0, …) and moves it only with
+Forgeyard pins each built-in engine to one version (vLLM 0.35.0, llama.cpp 1.0.0, …) and moves it only with
 its own releases, after testing. To see whether upstream has published something newer meanwhile, an admin
 opens **Models → Engines** and clicks **Check for newer versions**. Nothing runs on a timer and nothing
 changes: the check only reads.
@@ -2782,20 +2783,21 @@ on Docker Hub or GHCR for its tags, and GitHub for the release notes of what it 
 minute (at most a minute and a half). The result is kept until the next check, with when it ran and who ran
 it, and everyone signed in sees it; the check is in the audit log.
 
-- **The cards** get a badge: *0.34.0 available*, *Newer build*, *Up to date* or *Could not check* (when a
+- **The cards** get a badge: *0.36.0 available*, *Newer build*, *Up to date* or *Could not check* (when a
   registry or GitHub could not be reached; the badge's tooltip says why, and the other engines are still
   checked). The badge opens the engine's page.
 - **An engine's page** has a **Newer versions** section, one block per newer version, newest first:
   - which variants have an image of that version, with its tag and the digest it has now, and why the others
-    do not (for example *No v0.34.0-cu129 image in docker.io/vllm/vllm-openai; this variant's images stop at
-    0.32.0*: vLLM stopped publishing CUDA 12.9 images). A process variant (`cpu-process`) is included only
+    do not (for example *No v0.36.0-cu129 image in docker.io/vllm/vllm-openai; this variant's images stop at
+    0.32.0*: vLLM published no CUDA 12.9 image after 0.33). A process variant (`cpu-process`) is included only
     when the release publishes the same archive with its SHA-256;
   - a link to the release notes, and the flags and settings this engine passes that the notes mention (for
-    vLLM 0.34.0: `--gpu-memory-utilization`, whose default and meaning changed). Read those first: a newer
-    version can change defaults and memory use, and Forgeyard's estimates were measured on the pinned one.
+    vLLM 0.34.0, found while 0.32.0 was pinned: `--gpu-memory-utilization`, whose default and meaning changed).
+    Read those first: a newer version can change defaults and memory use, and Forgeyard's estimates were measured
+    on the pinned one.
 
 What counts as newer: a **stable** release published as an image, in the same form as the built-in's tag
-(`v0.34.0-cu129` for a `v0.32.0-cu129` variant). Release candidates, nightly builds and model-specific images
+(`v0.36.0-cu129` for a `v0.32.0-cu129` variant). Release candidates, nightly builds and model-specific images
 are never offered, and a GitHub release whose images are not out yet is only mentioned. Every newer version
 is listed, so you can take the smaller step. An engine published only under moving tags (stable-diffusion.cpp's
 `master-cuda`) shows a **newer build** when its tag points at a later image. Forgeyard's own vision image is
@@ -2805,13 +2807,13 @@ not checked: it moves with Forgeyard.
 
 When a check found a newer version, an admin can try it without touching the built-in engine. On the engine's page,
 each version in **Newer versions** has **Try this version**. It makes a **custom engine**: a copy of the built-in
-with that version's images, named `<engine>-x-y-z` (`vllm-0-34-0`; you can change the name). Nothing else changes:
+with that version's images, named `<engine>-x-y-z` (`vllm-0-36-0`; you can change the name). Nothing else changes:
 the built-in stays as it is, and no deployment moves to the copy until you choose it.
 
 The dialog says, before anything is made:
 
 - **which variants the copy has**: those with an image of the new version. A variant without one is left out with
-  the reason (vLLM 0.34.0 has no CUDA 12.9 image); machines that need it keep using the built-in. A process
+  the reason (vLLM 0.36.0 has no CUDA 12.9 image); machines that need it keep using the built-in. A process
   variant (`cpu-process`) is included when the release publishes the same archive with its SHA-256.
 - **signatures**: llama.cpp signs its images and release archives (GitHub artifact attestations). Forgeyard checks
   each signature while it makes the copy, and makes no copy when one does not verify or is missing. When the
@@ -2894,7 +2896,7 @@ From a script: `POST /api/recipes/{name}/trials` ([reference](reference.md#trial
 ## Move a deployment to another engine version
 
 A deployment can move between a built-in engine and its copies made with [Try this version](#try-a-newer-version-of-an-engine),
-for example from `vllm` (vLLM 0.32.0) to `vllm-0-34-0` and back. Its name, served model name, API keys and routes stay,
+for example from `vllm` (vLLM 0.35.0) to `vllm-0-36-0` and back. Its name, served model name, API keys and routes stay,
 so clients see only the restart.
 
 1. On the deployment's page choose **Edit** (admins and operators).
@@ -2923,7 +2925,7 @@ the card, which a shared GPU often does not have, so Forgeyard does not do it fo
 
 To go back, choose the built-in engine again. The change is in the audit log as `deployment.changed`, with `recipe`
 (from and to), both versions and the dropped parameters, and the deployment's events say *engine vllm →
-vllm-0-34-0*. A deployment's page says when it runs a copy (*Runs a copy: vLLM 0.34.0 (based on vllm)*). When a
+vllm-0-36-0*. A deployment's page says when it runs a copy (*Runs a copy: vLLM 0.36.0 (based on vllm)*). When a
 later Forgeyard release moves the built-in engine to the copy's version or past it, the copy's page says so: move the
 deployments back, then delete the copy. Nothing moves by itself.
 

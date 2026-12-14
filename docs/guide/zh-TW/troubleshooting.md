@@ -65,7 +65,7 @@ sudo forgeyard agent config
 
 **做法：** 如果還是失敗（私有映像檔，或機器無法連上網路）：
 
-- 自己在機器上拉取一次映像檔：`docker pull vllm/vllm-openai:v0.32.0`；之後 agent 就會在本機找到它；
+- 自己在機器上拉取一次映像檔：`docker pull vllm/vllm-openai:v0.35.0`；之後 agent 就會在本機找到它；
 - 或修好輔助程式（`docker-credential-<name> list` 必須能以 agent 執行時的使用者身分正常執行）。
 
 ## 拉不到 Forgeyard 的映像檔
@@ -176,7 +176,7 @@ HTTP 錯誤（檔案不存在、受限模型回 401）、checksum 不符或磁�
 
 **你會看到：** vLLM 副本啟動後不久就失敗，輸出的最後類似 `ValueError: Free memory on device (…) is less than desired GPU memory utilization (…)`。
 
-**原因：** vLLM 的 `--gpu-memory-utilization` 是卡片**總**記憶體的比例，而 vLLM 要求這麼多記憶體是**可用**的才肯啟動。Forgeyard 會根據副本自己保留的記憶體量計算這個值，讓它能和別人的使用並存；但如果在放置和啟動之間，有其他人佔用了這張卡的記憶體，就會不夠用。
+**原因：** vLLM 的 `--gpu-memory-utilization` 是卡片**總**記憶體的比例，而 vLLM 要求這麼多記憶體是**可用**的才肯啟動。Forgeyard 會根據副本自己保留的記憶體量計算這個值，讓它能和別人的使用並存（Forgeyard 也會用 `--no-enable-extensible-kv-cache` 啟動 vLLM 0.35，讓副本執行後不會超出這個保留量）；但如果在放置和啟動之間，有其他人佔用了這張卡的記憶體，就會不夠用。
 
 **做法：**
 
