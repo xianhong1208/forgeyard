@@ -10,8 +10,10 @@ with only a CPU. Each one runs the **agent**, a small program that:
 
 - reports the machine's hardware: every GPU (model, memory, driver, load, temperature), the CPU and
   the RAM;
-- keeps one connection to the server, which **the agent opens**: the server never needs to reach
-  the machine, so a machine behind a firewall or NAT works as long as it can reach the server;
+- keeps one connection to the server, which **the agent opens**: a machine behind a firewall or NAT
+  joins, reports and takes orders as long as it can reach the server. Model replicas are different:
+  the gateway connects to them on the machine's port range, so the server must reach those ports
+  ([how](how-to.md#join-it)). Until it can, requests to them fail with 502;
 - starts, watches and stops what the server asks it to run there.
 
 A machine **joins** once, with a **join token** from **Machines** → **Add a machine**: it works once,
@@ -60,6 +62,11 @@ card outside the list is never given to anything Forgeyard runs.
   its own memory reservation, so several fit on one card.
 - Memory is what the card reports **free** right now, so memory others use is respected, minus a
   safety margin (512 MiB).
+- GPU access is about cards only. A model on the CPU can run on any machine's CPU and RAM, a GPU
+  machine's too, whatever its GPU access; each replica takes the CPU threads and memory it asks for.
+  The machine's page says so under **GPU access and runtimes**, and its summary shows GPU memory and
+  RAM apart. In `GET /api/machines`, a card's `allowed` says whether Forgeyard may assign that card;
+  the CPU row's `allowed` is always `false`, as it is not a card.
 - A process gets only its cards' IDs in `CUDA_VISIBLE_DEVICES` (NVIDIA) or `ROCR_VISIBLE_DEVICES`
   (AMD); a container gets only its cards passed in. A card in use cannot be taken off the list.
 

@@ -170,13 +170,13 @@ def audit_actions() -> list[str]:
 # ------------------------------------------------------------------ the catalog
 def test_fy_nte_001_the_decided_defaults():
     """FY-NTE-001: the kinds and their defaults as decided on #191 (2026-11-30): on for machine offline (2 min), GPU
-    lost or changed, temperature, failing deployments, cannot place, cache full, budgets at 80/100 %, provider errors,
+    lost or changed, temperature, GPU memory errors and Xid errors (#191, 1.6.9), failing deployments, cannot place, cache full, budgets at 80/100 %, provider errors,
     the gateway's error rate, Setup health errors and a failing channel; off for outdated agents, slow wakes and
     warnings. Errors repeat every 24 h; budgets never repeat and resolve silently."""
     k = kinds.catalog()
     on = {n for n, x in k.items() if x.on}
     assert on == {"machine.offline", "machine.gpu_lost", "machine.gpus_changed", "gpu.temperature",
-                  "deployment.failing", "deployment.cannot_place", "cache.full", "budget.80", "budget.100",
+                  "gpu.ecc", "gpu.xid", "deployment.failing", "deployment.cannot_place", "cache.full", "budget.80", "budget.100",
                   "provider.errors", "gateway.error_rate", "setup.error", "notify.channel_failing"}
     assert set(k) - on == {"machine.agent_outdated", "deployment.slow_wake", "setup.warning", "batch.expired"}
     assert k["machine.offline"].wait == 120 and k["gpu.temperature"].wait == 300
@@ -1036,3 +1036,80 @@ def test_fy_batch_033_batch_expired(owner, slack):
         ev(T0 + timedelta(minutes=minutes))
         send(T0 + timedelta(minutes=minutes, seconds=31))
     assert len(texts(slack)) == 1                                     # never repeated, resolved silently
+
+
+def set_health(node_id: int, index: int, health: dict) -> None:
+    from forgeyard.db import Accelerator
+
+    db = new_session()
+    try:
+        a = db.scalar(select(Accelerator).where(Accelerator.node_id == node_id, Accelerator.index == index,
+                                                Accelerator.vendor != "cpu"))
+        a.detail = {**(a.detail or {}), "health": health}
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_fy_nte_030_gpu_memory_errors(owner, slack):
+    """FY-NTE-030 (#191): uncorrectable ECC errors, a pending row remap or a failed one fire at once as an error that
+    says what to do; a machine gone offline holds it (no new reading); a reading with none of them resolves it."""
+    started(T0 - timedelta(hours=1))
+    slack_channel(owner, slack)
+    node = make_node("ecc")
+    key = f"gpu.ecc@gpu:{node}:1"
+    set_health(node, 0, {"ecc_uncorrected": 0, "rows_pending": False, "rows_failed": False})
+    set_health(node, 1, {"ecc_uncorrected": 3, "rows_pending": True, "rows_failed": False})
+    online(node, T0)
+    ev(T0)
+    a = alerts()
+    assert a[key].state == "firing" and a[key].severity == "error" and not any(k.endswith(":0") for k in a)
+    offline(node, T0 + timedelta(minutes=1))
+    set_health(node, 1, {"ecc_uncorrected": 0, "rows_pending": False, "rows_failed": False})
+    ev(T0 + timedelta(minutes=2))
+    assert alerts()[key].state == "firing"
+    online(node, T0 + timedelta(minutes=3))
+    ev(T0 + timedelta(minutes=3))
+    assert alerts()[key].state == "resolved"
+    send(T0 + timedelta(minutes=4))
+    first = texts(slack)[0]
+    assert "GPU #1 on ecc has memory errors" in first and "3 uncorrectable ECC errors" in first
+    assert "remap is pending" in first and "could not be remapped" not in first
+    assert "reports no memory errors" in texts(slack)[-1]
+    set_health(node, 0, {"rows_failed": True})
+    ev(T0 + timedelta(minutes=5))
+    assert alerts()[f"gpu.ecc@gpu:{node}:0"].state == "firing"
+
+
+def test_fy_nte_031_gpu_xid_errors_by_nvidias_guidance(owner, slack):
+    """FY-NTE-031 (#191): an Xid NVIDIA says needs a reset or support fires as an error, one it does not list as a
+    warning, one it says only the program has to handle (13, 31, 43, 45) not at all; the alert resolves an hour after
+    the last Xid that counts."""
+    started(T0 - timedelta(hours=1))
+    slack_channel(owner, slack)
+    node = make_node("xid")
+    at = lambda m: (T0 + timedelta(minutes=m)).isoformat()   # noqa: E731
+    set_health(node, 0, {"xid": [{"xid": 13, "at": at(0)}, {"xid": 31, "at": at(0)}, {"xid": 43, "at": at(0)},
+                                 {"xid": 45, "at": at(0)}]})
+    set_health(node, 1, {"xid": [{"xid": 13, "at": at(0)}, {"xid": 79, "at": at(0)}]})
+    set_health(node, 2, {"xid": [{"xid": 99999, "at": at(0)}]})
+    set_health(node, 3, {"xid": [{"xid": 79, "at": (T0 - timedelta(minutes=61)).isoformat()}]})
+    online(node, T0)
+    ev(T0)
+    a = {k: v for k, v in alerts().items() if k.startswith("gpu.xid")}
+    assert set(a) == {f"gpu.xid@gpu:{node}:1", f"gpu.xid@gpu:{node}:2"}
+    assert a[f"gpu.xid@gpu:{node}:1"].severity == "error" and a[f"gpu.xid@gpu:{node}:2"].severity == "warning"
+    assert a[f"gpu.xid@gpu:{node}:1"].state == "firing"
+    online(node, T0 + timedelta(minutes=59))
+    ev(T0 + timedelta(minutes=59))
+    assert alerts()[f"gpu.xid@gpu:{node}:1"].state == "firing"
+    online(node, T0 + timedelta(minutes=61))
+    ev(T0 + timedelta(minutes=61))
+    assert alerts()[f"gpu.xid@gpu:{node}:1"].state == "resolved"
+    send(T0 + timedelta(minutes=62))
+    assert texts(slack)[0].splitlines()[1:] == [
+        "- GPU #1 on xid raised Xid 79 (ROBUST_CHANNEL_GPU_HAS_FALLEN_OFF_THE_BUS)", "- GPU #2 on xid raised Xid 99999"]
+    title, text = templates.lines(alerts()[f"gpu.xid@gpu:{node}:1"], "fire", "en", T0)
+    assert text.startswith("NVIDIA's guidance for it: CONTACT_SUPPORT.")
+    title, text = templates.lines(alerts()[f"gpu.xid@gpu:{node}:2"], "fire", "zh-TW", T0)
+    assert (title, text) == ("xid 的 GPU #2 發生 Xid 99999", "NVIDIA 的目錄沒有 Xid 99999：請看這台機器的核心日誌。")

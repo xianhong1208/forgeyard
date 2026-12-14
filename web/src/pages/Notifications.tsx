@@ -697,6 +697,7 @@ export function alertSubject(t: Translator, a: Pick<Alert, "kind" | "facts">): s
   if (own !== null) return own;
   switch (a.kind) {
     case "gpu.temperature": return t("notify.subject.gpu", { machine: s("machine"), gpu: s("gpu"), celsius: s("celsius") });
+    case "gpu.ecc": case "gpu.xid": return t("notify.subject.card", { machine: s("machine"), gpu: s("gpu") });
     case "budget.80": case "budget.100": return t("notify.subject.budget", { name: s("name"), percent: s("percent") });
     case "provider.errors": return t("notify.subject.rate", { name: s("provider"), percent: s("percent") });
     case "gateway.error_rate": return t("notify.subject.rate", { name: "/v1", percent: s("percent") });

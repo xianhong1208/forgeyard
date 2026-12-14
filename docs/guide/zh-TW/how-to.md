@@ -57,7 +57,7 @@ sudo docker save ghcr.io/ggml-org/llama.cpp:server-vulkan-v1.0.0-b12359-b1b770d 
 
 把檔案複製過去，在那裡用 `gunzip -c llama-vulkan.tar.gz | sudo docker load` 載入。配方寫的映像檔是 `tag@sha256:digest`，Docker 會用 digest 找它。Docker 用傳統的映像檔儲存方式時（`docker info` 顯示的 storage driver 是 `overlay2` 之類），載入的映像檔保留 tag，但不保留拉取時的 digest（`docker images --digests` 顯示 `<none>`）：`docker run` 找不到它，會試著從 `ghcr.io` 拉取，副本就帶著這個錯誤失敗。用 containerd 映像檔儲存時（`docker info` 裡有 `driver-type: io.containerd.snapshotter.v1`），載入後用 `docker images --digests` 檢查。沒有 digest 的話，就用一個自訂配方，映像檔寫載入的 tag、不加 digest：Docker 會在本機找到它，不會去拉取。
 
-> AMD 的支援已經在實際的 Strix Halo（Radeon 8060S，gfx1151）、ROCm 7.0.2 上檢查過：硬體偵測（透過 `amdsmi` 函式庫、`amd-smi` 和 `rocm-smi`）、加入伺服器、GPU 允許清單，以及用 llama.cpp 的 Vulkan 版本透過 `/v1` 提供模型：先是自訂配方（build b11977），後來是內建的 Vulkan variant（build b12242），映像檔從檔案載入；以及 `vllm` 配方的 ROCm 映像檔（vLLM 0.32，Qwen3-VL-8B 讀對話中的圖片，1.6.6）。還沒在實際硬體上檢查的：llama.cpp 1.0.0 上的內建 Vulkan variant、`llama-cpp` 配方的 ROCm 映像檔，以及獨立 AMD 顯示卡（目前只用錄下來的資料驗證過）。如果看到任何看起來不對的地方，請附上 `forgeyard agent inventory --json --raw` 的輸出回報。
+> AMD 的支援已經在實際的 Strix Halo（Radeon 8060S，gfx1151）、ROCm 7.0.2 上檢查過：硬體偵測（透過 `amdsmi` 函式庫、`amd-smi` 和 `rocm-smi`）、加入伺服器、GPU 允許清單，以及用 llama.cpp 的 Vulkan 版本透過 `/v1` 提供模型：先是自訂配方（build b11977），後來是內建的 Vulkan variant（build b12242），映像檔從檔案載入；以及 `vllm` 配方的 ROCm 映像檔（vLLM 0.32，Qwen3-VL-8B 讀對話中的圖片，1.6.6）。`vllm` 配方的 vLLM 0.35.0 ROCm 映像檔也在 AMD MI210 上檢查過（Gemma 4 E2B，對話中的音訊，1.6.9）。還沒在實際硬體上檢查的：llama.cpp 1.0.0 上的內建 Vulkan variant、`llama-cpp` 配方的 ROCm 映像檔，以及其他獨立 AMD 顯示卡（目前只用錄下來的資料驗證過）。如果看到任何看起來不對的地方，請附上 `forgeyard agent inventory --json --raw` 的輸出回報。
 
 ## 加入純 CPU 機器
 
@@ -101,7 +101,7 @@ sudo docker save ghcr.io/ggml-org/llama.cpp:server-vulkan-v1.0.0-b12359-b1b770d 
      -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
      -e FORGEYARD_JOIN_TOKEN=fyj_… \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.8
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.9
    ```
 
    它就是 NVIDIA 的指令少了 `$(for d in /dev/nvidia…)` 那一行：WSL2 透過 `/dev/dxg` 提供 GPU，沒有 `/dev/nvidia*` 裝置。模型目錄請放在發行版自己的磁碟上（預設的 `/srv/forgeyard-models`）。放在 `/mnt/c` 底下也能用，但每個檔案都要經過 WSL 的檔案共用，慢上好幾倍；輸入這種目錄時，頁面會提醒你。
@@ -144,7 +144,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.8
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.9
 ```
 
 `$(for d in …)` 那一行會再用 `--device` 傳入主機上每個 NVIDIA 裝置節點（`/dev/nvidiactl`、`/dev/nvidia-uvm`、`/dev/nvidia-uvm-tools`、`/dev/nvidia-modeset` 和每個 `/dev/nvidiaN`），主機沒有的會跳過。Docker 可以同時接受它們和 `--gpus all`，而且這很重要：`--gpus` 給的裝置是在 Docker 和 systemd 不知道的情況下設定的，主機下一次執行 `systemctl daemon-reload` 時，容器裡的新行程就會失去它們；用 `--device` 給的則會留著（[機器上的新行程打不開它的 GPU](troubleshooting.md#new-processes-on-a-machine-cannot-open-its-gpus)）。如果還沒有 `/dev/nvidia-uvm`（主機開機後還沒跑過 CUDA 程式），先執行 `sudo nvidia-modprobe -u -c=0`。設定好 CDI（`sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`）的話，可以改用 `--device nvidia.com/gpu=all` 取代這兩者：CDI 會宣告這些裝置，所以它們也會留著。
@@ -178,7 +178,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.8
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.9
 ```
 
 主機的 ROCm 以唯讀方式掛載，讓 agent 可以用 `amdsmi`、`amd-smi` 和 `rocm-smi` 讀取顯示卡資訊。群組要用主機上的**編號**指定：Docker 會到映像檔裡查群組*名稱*，而映像檔裡沒有 `render` 群組（`Unable to find group render`）。如果是沒有 `render` 群組的舊系統（`getent group render` 什麼都沒印），就把那個 `--group-add` 拿掉。
@@ -189,7 +189,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
 sudo docker run --rm --device /dev/kfd --device /dev/dri \
   --group-add "$(getent group video | cut -d: -f3)" --group-add "$(getent group render | cut -d: -f3)" \
   -v /opt/rocm:/opt/rocm:ro \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.8 inventory
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.9 inventory
 ```
 
 ### 純 CPU
@@ -203,7 +203,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.8
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.9
 ```
 
 ### 為什麼要用這些選項
@@ -221,8 +221,8 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
 頁面把這些放在 **進階／離線** 底下。連不到 Docker Hub 的機器（沒有網路，或被 DNS 過濾），可以用檔案取得映像檔。在連得到的機器上拉取並存成檔案：
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.8 && \
-  sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.8 | gzip > forgeyard-agent.tar.gz
+sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.9 && \
+  sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.9 | gzip > forgeyard-agent.tar.gz
 ```
 
 把 `forgeyard-agent.tar.gz` 複製到新機器（`scp` 或 USB 隨身碟），在那裡載入：
@@ -236,16 +236,16 @@ gunzip -c forgeyard-agent.tar.gz | sudo docker load
 或者在那台機器上，用和伺服器同版本的 Forgeyard 原始碼，以相同名稱建置映像檔：
 
 ```bash
-sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent:1.6.8 .
+sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent:1.6.9 .
 ```
 
-沒有指定已發布映像檔的伺服器（見[容器映像檔](reference.md#container-images)）會在指令裡使用本機建置的 `forgeyard-agent:1.6.8`，頁面的第一步就是這個 `docker build`。
+沒有指定已發布映像檔的伺服器（見[容器映像檔](reference.md#container-images)）會在指令裡使用本機建置的 `forgeyard-agent:1.6.9`，頁面的第一步就是這個 `docker build`。
 
 ### 把已安裝的 agent 搬到 Docker
 
 已經加入的機器，只要容器拿到它的狀態目錄，就能保留原本的身分：
 
-1. 拉取映像檔：`sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.8`（或像上面那樣用檔案帶過去）。
+1. 拉取映像檔：`sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.9`（或像上面那樣用檔案帶過去）。
 2. 停止舊的 agent：`sudo systemctl disable --now forgeyard-agent`（安裝版），或停止你自己啟動的行程。它在容器裡的模型會繼續執行。
 3. 用舊的狀態目錄和同一個模型快取啟動容器，而且**不要**帶加入用的變數：
 
@@ -256,7 +256,7 @@ sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent
      -v /var/lib/forgeyard-agent:/var/lib/forgeyard-agent \
      -v /srv/forgeyard-models:/srv/forgeyard-models \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.8
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.9
    ```
 
 4. `sudo docker logs -f forgeyard-agent` 會為每個正在執行的模型顯示 `Adopted replica …`：新的 agent 會接手舊 agent 啟動的容器（容器上帶有 agent 的 id，而這個 id 存在狀態目錄裡）。
@@ -325,8 +325,8 @@ sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent
 伺服器升級後，機器的頁面會在 **更新 agent** 顯示完整的指令（[更新 agent](#update-an-agent)）。設成 **一律經由伺服器** 的機器，指令會改為搬運 agent 映像檔，而不是拉取。在連得到 Docker Hub 的機器上執行第一步（把 `USER` 換掉；如果你用別的名稱連到那台機器，主機名稱也要換）：
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.8 && \
-sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.8 | gzip | ssh USER@amd-01 'gunzip -c | sudo docker load'
+sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.9 && \
+sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.9 | gzip | ssh USER@amd-01 'gunzip -c | sudo docker load'
 ```
 
 再到 `amd-01` 上執行第二步：`docker rm -f`，然後用載入的映像檔執行同樣的 `docker run`。沒有 `ssh` 連得到那台機器？把映像檔存成檔案帶過去（[離線機器，或自己建置映像檔](#offline-machines-or-build-it-yourself)）。1.4.2 之前的 agent 不會回報它的執行方式：請先用這種方式手動更新一次，之後它的頁面就會顯示指令。
@@ -525,7 +525,7 @@ call = out.choices[0].message.tool_calls[0]
 print(call.function.name, call.function.arguments)    # get_weather {"city": "Paris"}
 ```
 
-串流時，呼叫會分成好幾段 `delta.tool_calls`：第一段是函式名稱，後面幾段是它的參數。
+串流時，呼叫會分成好幾段 `delta.tool_calls`：第一段是函式名稱，後面幾段是它的參數。Llama 3.x 在 vLLM 0.35 上（`llama3_json`）會把參數一次整段送出。
 
 **思考內容**（Qwen3；Gemma 4 要用 `reasoning_effort` 或 `chat_template_kwargs: {"enable_thinking": true}` 要求）和答案分開：vLLM 放在 `reasoning`，llama.cpp 放在 `reasoning_content`，`content` 只有答案。不要 Qwen3 思考的話，送 `chat_template_kwargs: {"enable_thinking": false}`。試用區兩個欄位都會顯示。
 
@@ -1351,7 +1351,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.8
+  docker.io/tonyhuang1101/forgeyard:1.6.9
 sudo docker logs forgeyard
 ```
 
@@ -1369,7 +1369,7 @@ sudo docker logs forgeyard
 ```bash
 sudo docker stop forgeyard
 sudo docker run --rm --user 0 -v forgeyard-data:/data:ro -v "$PWD":/backup \
-  docker.io/tonyhuang1101/forgeyard:1.6.8 tar czf /backup/forgeyard-data.tar.gz -C /data .
+  docker.io/tonyhuang1101/forgeyard:1.6.9 tar czf /backup/forgeyard-data.tar.gz -C /data .
 sudo docker start forgeyard
 ```
 
@@ -1377,7 +1377,7 @@ sudo docker start forgeyard
 
 ```bash
 sudo docker run --rm --user 0 -v forgeyard-data:/data -v "$PWD":/backup \
-  docker.io/tonyhuang1101/forgeyard:1.6.8 tar xzf /backup/forgeyard-data.tar.gz -C /data
+  docker.io/tonyhuang1101/forgeyard:1.6.9 tar xzf /backup/forgeyard-data.tar.gz -C /data
 ```
 
 在原本的伺服器旁邊執行的還原複本，請加上 `-e FORGEYARD_NOTIFY=off`，否則它會送出原本伺服器的警示和心跳偵測（[原因](notifications.md#copies-of-a-server)）。
@@ -1387,13 +1387,13 @@ sudo docker run --rm --user 0 -v forgeyard-data:/data -v "$PWD":/backup \
 **升級**靠 tag。先備份，再拉取新版本，用它執行同一個指令；volume 會保留所有資料，資料庫的變更會在啟動時執行：
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard:1.6.8
+sudo docker pull docker.io/tonyhuang1101/forgeyard:1.6.9
 sudo docker rm -f forgeyard
 sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.8
+  docker.io/tonyhuang1101/forgeyard:1.6.9
 ```
 
 `1.6.5` 就是那個版本；`1.6` 會跟著它最新的修補版本；`latest` 則是最新的正式版本。建議指定完整版本：agent 的指令使用伺服器的版本，所以升級伺服器後要接著升級 agent（[做法](#upgrade-the-server-and-the-agents)）。
@@ -1401,12 +1401,12 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
 **釘選 digest**：當某個 tag 絕對不能在你不知情時改變。先查出 digest：
 
 ```bash
-sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.6.8
+sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.6.9
 ```
 
 輸出裡有一行 `Digest: sha256:…`：改用 `docker.io/tonyhuang1101/forgeyard@sha256:…` 取代 tag。agent 的部分，在伺服器上設定 `AGENT_IMAGE=docker.io/tonyhuang1101/forgeyard-agent@sha256:…`：**機器** 就會在每台 agent 的指令裡使用這個 digest。每個映像檔也附有建置來源證明（provenance）和 SBOM（`docker buildx imagetools inspect --format '{{ json .SBOM }}' …`）。
 
-**自己建置**，從原始碼：`sudo docker build -f Dockerfile.server -t forgeyard:1.6.8 .`
+**自己建置**，從原始碼：`sudo docker build -f Dockerfile.server -t forgeyard:1.6.9 .`
 
 ## 把伺服器當成服務執行
 
@@ -1499,7 +1499,7 @@ Backed up the database to data/backups/forgeyard-before-1.6.5-20261201T080000Z.d
 
 ```bash
 docker stop forgeyard
-docker run --rm -v forgeyard-data:/data --entrypoint sh tonyhuang1101/forgeyard:1.6.8 -c \
+docker run --rm -v forgeyard-data:/data --entrypoint sh tonyhuang1101/forgeyard:1.6.9 -c \
   'rm -f /data/forgeyard.db-wal /data/forgeyard.db-shm && cp /data/backups/forgeyard-before-1.6.5-20261201T080000Z.db /data/forgeyard.db'
 ```
 
@@ -1517,7 +1517,7 @@ pg_restore --clean --if-exists -d forgeyard forgeyard-before-1.6.5.dump
 - **在 Docker 裡執行**：agent 透過它本來就在用的容器引擎讀取自己的容器：名稱、映像檔、網路、重新啟動政策、GPU（`--gpus`）、裝置與群組 ID（AMD 的 `/dev/kfd`、`/dev/dri` 與數字形式的 `--group-add`）、掛載，以及用 `-e` 給它的變數。指令會拉取伺服器版本的 agent 映像檔，移除舊容器，再用新映像檔啟動同樣的容器：
 
    ```bash
-   sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.8 && \
+   sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.9 && \
    sudo docker rm -f forgeyard-agent && \
    sudo docker run -d \
      --name forgeyard-agent \
@@ -1532,7 +1532,7 @@ pg_restore --clean --if-exists -d forgeyard forgeyard-before-1.6.5.dump
      -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
      -e HF_TOKEN="$HF_TOKEN" \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.8
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.9
    ```
 
    在 NVIDIA 機器上，指令還會在 `--gpus all` 旁邊用 `--device` 傳入 GPU 的裝置節點，所以主機執行 `systemctl daemon-reload` 時，agent 不會失去它的 GPU。從 1.5.4 起，這些節點是在你執行指令時才從主機上找出來的，用的是和[新增機器](#run-the-agent-in-docker)的 Docker 指令同一行 `$(for d in …)`：當下主機上有的每個 `/dev/nvidia*` 節點都會傳入，所以 agent 啟動後才裝上的 GPU 也包含在內，同一個指令在 1 張或 8 張 GPU 的機器上都能用。shell 會在 Docker 啟動前把這一行展開成一般的 `--device /dev/nvidiaN` 選項，所以 Docker 記錄每個裝置的方式和手動輸入時一樣，這正是 `daemon-reload` 之後裝置還在的原因。傳入每個裝置並不會擴大 Forgeyard 使用的範圍：它可以分配哪些 GPU，仍然由這台機器的 [GPU 存取](#restrict-gpus-on-a-shared-machine)設定決定。只用部分 GPU 啟動的 agent（`--gpus "device=0,2"`）會保留它回報的那些節點，逐一列出名稱；agent 回報、但這一行找不到的節點（其他 `/dev/nvidia…` 名稱）也一樣。
@@ -1762,24 +1762,24 @@ uv run --no-sync python -m forgeyard secrets reset --yes
 
 ## 查看推論引擎有沒有新版本
 
-Forgeyard 把每個內建推論引擎釘選在一個版本（vLLM 0.32.0、llama.cpp 1.0.0…），只在自己的版本裡、測試過後才更新。想知道上游這段期間有沒有發布更新的版本，管理員可以打開 **模型 → 推論引擎**，按 **檢查推論引擎有沒有新版本**。這個檢查不會定時執行，也不會改變任何東西：它只讀取資料。
+Forgeyard 把每個內建推論引擎釘選在一個版本（vLLM 0.35.0、llama.cpp 1.0.0…），只在自己的版本裡、測試過後才更新。想知道上游這段期間有沒有發布更新的版本，管理員可以打開 **模型 → 推論引擎**，按 **檢查推論引擎有沒有新版本**。這個檢查不會定時執行，也不會改變任何東西：它只讀取資料。
 
 伺服器會透過自己的[網路規則](reference.md#models)（只連 https 和公開位址；你網路裡的鏡像站用 `MODEL_ALLOW_PRIVATE_HOSTS`），向每個內建變體**自己的**映像檔儲存庫（Docker Hub 或 GHCR）查詢它的標籤，再向 GitHub 讀取找到的版本的版本說明。大約要半分鐘（最多一分半鐘）。結果會保留到下次檢查，並記下檢查的時間和執行的人，所有登入的人都看得到；每次檢查都會記在稽核紀錄裡。
 
-- **卡片** 會加上標記：*有新版 0.34.0*、*有較新的建置*、*已是最新* 或 *無法檢查*（registry 或 GitHub 連不上時；滑鼠移到標記上會說明原因，其他推論引擎照樣會檢查）。點標記會打開那個推論引擎的頁面。
+- **卡片** 會加上標記：*有新版 0.36.0*、*有較新的建置*、*已是最新* 或 *無法檢查*（registry 或 GitHub 連不上時；滑鼠移到標記上會說明原因，其他推論引擎照樣會檢查）。點標記會打開那個推論引擎的頁面。
 - **推論引擎頁面** 有一個 **新版本** 區段，每個較新的版本一塊，最新的在最前面：
-  - 哪些變體有那個版本的映像檔，附上它的標籤和現在的 digest，以及其他變體為什麼沒有（例如 *docker.io/vllm/vllm-openai 沒有 v0.34.0-cu129 映像檔；這個變體的映像檔只到 0.32.0*：vLLM 已經不再發布 CUDA 12.9 的映像檔）。行程變體（`cpu-process`）只有在發布版本提供同一種壓縮檔和它的 SHA-256 時才會包含；
-  - 版本說明的連結，以及說明裡提到的、這個推論引擎會傳入的參數和設定（vLLM 0.34.0 提到 `--gpu-memory-utilization`，它的預設值和意義都變了）。請先讀這些：新版本可能改變預設值和記憶體用量，而 Forgeyard 的估算是用目前釘選的版本量測的。
+  - 哪些變體有那個版本的映像檔，附上它的標籤和現在的 digest，以及其他變體為什麼沒有（例如 *docker.io/vllm/vllm-openai 沒有 v0.36.0-cu129 映像檔；這個變體的映像檔只到 0.32.0*：vLLM 在 0.33 之後就沒有再發布 CUDA 12.9 的映像檔）。行程變體（`cpu-process`）只有在發布版本提供同一種壓縮檔和它的 SHA-256 時才會包含；
+  - 版本說明的連結，以及說明裡提到的、這個推論引擎會傳入的參數和設定（釘選 0.32.0 時找到的 vLLM 0.34.0 提到 `--gpu-memory-utilization`，它的預設值和意義都變了）。請先讀這些：新版本可能改變預設值和記憶體用量，而 Forgeyard 的估算是用目前釘選的版本量測的。
 
-怎樣算是較新的版本：以映像檔發布的**穩定**版本，而且標籤形式和內建的一樣（`v0.32.0-cu129` 變體對應 `v0.34.0-cu129`）。候選版本（rc）、每日建置和特定模型專用的映像檔一律不列；GitHub 上已發布、但映像檔還沒出來的版本只會提一下。每個較新的版本都會列出，你可以選跨度比較小的那個。只用會移動的標籤發布的推論引擎（stable-diffusion.cpp 的 `master-cuda`），在標籤指向較新的映像檔時會顯示**有較新的建置**。Forgeyard 自己的視覺映像檔不檢查：它跟著 Forgeyard 的版本一起更新。
+怎樣算是較新的版本：以映像檔發布的**穩定**版本，而且標籤形式和內建的一樣（`v0.32.0-cu129` 變體對應 `v0.36.0-cu129`）。候選版本（rc）、每日建置和特定模型專用的映像檔一律不列；GitHub 上已發布、但映像檔還沒出來的版本只會提一下。每個較新的版本都會列出，你可以選跨度比較小的那個。只用會移動的標籤發布的推論引擎（stable-diffusion.cpp 的 `master-cuda`），在標籤指向較新的映像檔時會顯示**有較新的建置**。Forgeyard 自己的視覺映像檔不檢查：它跟著 Forgeyard 的版本一起更新。
 
 ## 試用推論引擎的新版本
 
-檢查找到較新的版本之後，管理員可以在不動到內建推論引擎的情況下試用它。在推論引擎的頁面上，**新版本** 裡的每個版本都有 **試用這個版本** 按鈕。它會建立一個**自訂推論引擎**：內建推論引擎的複本，改用那個版本的映像檔，名稱是 `<推論引擎>-x-y-z`（例如 `vllm-0-34-0`，名稱可以修改）。其他都不會變：內建推論引擎維持原樣，在你自己選擇之前，不會有任何部署改用這個複本。
+檢查找到較新的版本之後，管理員可以在不動到內建推論引擎的情況下試用它。在推論引擎的頁面上，**新版本** 裡的每個版本都有 **試用這個版本** 按鈕。它會建立一個**自訂推論引擎**：內建推論引擎的複本，改用那個版本的映像檔，名稱是 `<推論引擎>-x-y-z`（例如 `vllm-0-36-0`，名稱可以修改）。其他都不會變：內建推論引擎維持原樣，在你自己選擇之前，不會有任何部署改用這個複本。
 
 建立之前，對話框會先說明：
 
-- **複本包含哪些變體**：有新版本映像檔的變體。沒有映像檔的變體不會包含，並附上原因（vLLM 0.34.0 沒有 CUDA 12.9 的映像檔）；需要那個變體的機器會繼續使用內建推論引擎。行程變體（`cpu-process`）只有在發布版本提供同一種壓縮檔和它的 SHA-256 時才會包含。
+- **複本包含哪些變體**：有新版本映像檔的變體。沒有映像檔的變體不會包含，並附上原因（vLLM 0.36.0 沒有 CUDA 12.9 的映像檔）；需要那個變體的機器會繼續使用內建推論引擎。行程變體（`cpu-process`）只有在發布版本提供同一種壓縮檔和它的 SHA-256 時才會包含。
 - **簽章**：llama.cpp 會為它的映像檔和發布壓縮檔簽章（GitHub 建置證明，artifact attestation）。Forgeyard 建立複本時會逐一檢查簽章；只要有一個驗證不過或找不到，就不會建立複本。如果完全無法檢查簽章（伺服器連不到 GitHub 或 Sigstore），對話框會說明原因，並提供 **不驗證，照樣建立**：這樣建立的複本，在所有顯示簽章的地方都會標示為 *未驗證*，稽核紀錄也會記下是誰做的選擇。vLLM、vLLM-Omni 和 speaches 沒有提供簽章，stable-diffusion.cpp 只附上沒有簽章的建置紀錄：它們的複本只以 digest 釘選，對話框和頁面都會清楚說明。
 - **要先讀什麼**：新版本可能改變參數、預設值和記憶體用量。複本會沿用內建推論引擎原本的參數，而 Forgeyard 的估算是以內建的版本量測的。對話框會再列一次版本說明提到的參數，並附上版本說明的連結。
 
@@ -1818,7 +1818,7 @@ Forgeyard 把每個內建推論引擎釘選在一個版本（vLLM 0.32.0、llama
 
 ## 把部署換到推論引擎的其他版本
 
-部署可以在內建推論引擎和用[試用這個版本](#try-a-newer-version-of-an-engine)建立的複本之間切換，例如從 `vllm`（vLLM 0.32.0）換到 `vllm-0-34-0`，之後再換回來。部署的名稱、提供服務的模型名稱、API 金鑰和路由都不變，用戶端只會遇到一次重新啟動。
+部署可以在內建推論引擎和用[試用這個版本](#try-a-newer-version-of-an-engine)建立的複本之間切換，例如從 `vllm`（vLLM 0.35.0）換到 `vllm-0-36-0`，之後再換回來。部署的名稱、提供服務的模型名稱、API 金鑰和路由都不變，用戶端只會遇到一次重新啟動。
 
 1. 在部署的頁面選擇 **編輯**（管理員和操作員）。
 2. 在 **推論引擎** 底下的 **推論引擎版本** 選擇版本：內建的版本，以及每個用同樣方式提供這個模型的複本。沒有複本的推論引擎只會列出自己，並附上它頁面的連結，可以在那裡檢查有沒有新版本。
@@ -1833,7 +1833,7 @@ Forgeyard 把每個內建推論引擎釘選在一個版本（vLLM 0.32.0、llama
 
 它只是說明：儲存後的行為和以前一樣。要在舊版本旁邊先啟動新版本，卡上必須放得下兩份，共用的 GPU 常常沒有這個空間，所以 Forgeyard 不會替你這樣做。
 
-要換回來，再選一次內建推論引擎就好。這次變更會以 `deployment.changed` 記入稽核紀錄，包含 `recipe`（換之前和換之後）、兩個版本和被拿掉的參數；部署的事件會寫 *engine vllm → vllm-0-34-0*。部署的頁面會註明它執行的是複本（*執行的是複本：vLLM 0.34.0（以 vllm 為基礎）*）。之後的 Forgeyard 版本把內建推論引擎升到複本的版本或更新時，複本的頁面會說明：先把部署換回來，再刪除複本。不會有任何東西自動切換。
+要換回來，再選一次內建推論引擎就好。這次變更會以 `deployment.changed` 記入稽核紀錄，包含 `recipe`（換之前和換之後）、兩個版本和被拿掉的參數；部署的事件會寫 *engine vllm → vllm-0-36-0*。部署的頁面會註明它執行的是複本（*執行的是複本：vLLM 0.36.0（以 vllm 為基礎）*）。之後的 Forgeyard 版本把內建推論引擎升到複本的版本或更新時，複本的頁面會說明：先把部署換回來，再刪除複本。不會有任何東西自動切換。
 
 用程式修改：`PATCH /api/deployments/{id}` 加上 `"recipe"`（[參考](reference.md#change-a-deployment-through-the-api)）。
 

@@ -839,7 +839,9 @@ export type ReplicaTls = {
 export type AgentBehind = { agent: string | null; server: string; older: boolean; old_protocol: boolean; missing: string[] };
 
 // 1.4.2 (#121): GET /api/machines/{id}/agent-update (admins): the command that updates a machine's agent.
-export type UpdateStep = { title: string; command: string };
+// 1.6.9 (#417): `code` and `params` name the text (machine.update.code.<code>); `title` is the server's English.
+export type UpdateCoded = { code?: string; params?: Record<string, string> };
+export type UpdateStep = { title: string; command: string } & UpdateCoded;
 // 1.5.4: the host's GPUs (from its PCI bus) next to the ones the agent sees, per vendor.
 export type GpuCensus = {
   host_gpus: number;
@@ -867,11 +869,15 @@ export type AgentUpdate = {
   method: "container" | "install.sh" | "manual" | "unknown" | null;
   known: boolean;
   reason: string | null;
+  reason_code?: string | null;
+  reason_params?: Record<string, string>;
   image: string;
   offline: boolean;
   steps: UpdateStep[];
-  alternative: { title: string; steps: UpdateStep[] } | null;
+  alternative: ({ title: string; steps: UpdateStep[] } & UpdateCoded) | null;
   notes: string[];
+  // 1.6.9 (#417): the same notes as codes, in the same order. Absent from older servers.
+  note_codes?: { code: string; params: Record<string, string> }[];
   guide: string;
   // 1.5.4: how an NVIDIA agent's device nodes are passed: "host" = the shell lists the host's when the command runs
   // (explained under the command), "listed" = by name (an agent limited to some GPUs). Absent from older servers.

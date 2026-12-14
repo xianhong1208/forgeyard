@@ -52,7 +52,7 @@ from forgeyard.db import (
     Team, User, Workload, WorkloadEvent, as_utc, new_session, utcnow,
 )
 from forgeyard import notify
-from forgeyard.notify import heartbeat, kinds as kinds_mod
+from forgeyard.notify import heartbeat, kinds as kinds_mod, xid as xid_mod
 from forgeyard.gateway.outcomes import counters
 
 log = logging.getLogger("forgeyard")
@@ -197,7 +197,54 @@ def _machines(db: DbSession, on: kinds_mod.Settings, now: datetime) -> dict[str,
                                                          "path": f"/machines/{n.id}"})
                 elif a.temperature >= limit - TEMPERATURE_CLEAR:
                     seen.holding.add(scope)
+    if on.on("gpu.ecc"):
+        seen = out["gpu.ecc"] = Seen()
+        for n in nodes:
+            for a in n.accelerators:
+                h = (a.detail or {}).get("health") or {}
+                if a.vendor == "cpu" or not h:
+                    continue
+                scope = f"gpu:{n.id}:{a.index}"
+                bad = (h.get("ecc_uncorrected") or 0) > 0 or h.get("rows_pending") or h.get("rows_failed")
+                if bad:
+                    seen.conds[scope] = Cond("error", {"machine": n.name, "gpu": a.index,
+                                                       "ecc": int(h.get("ecc_uncorrected") or 0),
+                                                       "rows_pending": bool(h.get("rows_pending")),
+                                                       "rows_failed": bool(h.get("rows_failed")),
+                                                       "path": f"/machines/{n.id}"})
+                elif n.status != "online":
+                    seen.holding.add(scope)   # no new reading
+    if on.on("gpu.xid"):
+        seen = out["gpu.xid"] = Seen()
+        since = now - XID_WINDOW
+        for n in nodes:
+            for a in n.accelerators:
+                recent = []
+                for x in ((a.detail or {}).get("health") or {}).get("xid") or []:
+                    at = _iso(x.get("at")) if isinstance(x, dict) else None
+                    if at is not None and at >= since and isinstance(x.get("xid"), int):
+                        recent.append(x["xid"])
+                levels = {xid: xid_mod.severity(xid) for xid in dict.fromkeys(recent)}
+                levels = {xid: lv for xid, lv in levels.items() if lv}
+                if not levels:
+                    continue
+                worst = "error" if "error" in levels.values() else "warning"
+                actions = sorted({xid_mod.CATALOG[x][1] for x in levels if x in xid_mod.CATALOG})
+                unlisted = [str(x) for x in levels if x not in xid_mod.CATALOG]
+                seen.conds[f"gpu:{n.id}:{a.index}"] = Cond(worst, {
+                    "machine": n.name, "gpu": a.index, "xids": ", ".join(xid_mod.label(x) for x in levels),
+                    "action": ", ".join(actions), "unlisted": ", ".join(unlisted), "path": f"/machines/{n.id}"})
     return out
+
+
+XID_WINDOW = timedelta(hours=1)   # an Xid alert resolves an hour after the last Xid that needs action
+
+
+def _iso(value) -> Optional[datetime]:
+    try:
+        return as_utc(datetime.fromisoformat(value))
+    except (TypeError, ValueError):
+        return None
 
 
 def _deployments(db: DbSession, on: kinds_mod.Settings, now: datetime) -> dict[str, Seen]:

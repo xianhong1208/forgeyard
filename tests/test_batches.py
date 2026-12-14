@@ -1001,6 +1001,9 @@ def test_fy_batch_028_a_batch_wakes_its_deployment_again_at_each_opening_of_the_
         assert "chat" in sleep.sweep_once(later(31))
         set_replica("chat", 0, state="stopped")
         assert workload("chat").desired_state == "asleep"
+        # #381: the dispatcher works from the route it read at its last sync. Until it reads the stopped replica, a
+        # clock moved into an open window let it start lines on the replica (this test's engine still answers).
+        rounds_pass(2)
 
     nap(farm.owner, "chat", replicas=1)
     set_window(farm.owner, {"start": hhmm(-1), "end": hhmm(1)})       # open now, for 2 hours

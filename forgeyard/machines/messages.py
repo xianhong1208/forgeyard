@@ -499,6 +499,13 @@ class MetricIn(_Msg):
     vram_used: Bytes = None
     utilization: Percent = None
     temperature: Celsius = None
+    # 1.6.9 (#191), from agents 1.6.9 on (older servers ignore them, older agents leave them out): uncorrectable ECC
+    # errors since the driver loaded, a pending or failed row remap (NVIDIA A100 and later), and the Xid errors the
+    # NVIDIA driver raised since the last heartbeat.
+    ecc_uncorrected: Optional[int] = Field(default=None, ge=0, le=2**53)
+    rows_pending: Optional[bool] = None
+    rows_failed: Optional[bool] = None
+    xid: list[Annotated[int, Field(ge=1, le=100000)]] = Field(default_factory=list, max_length=32)
 
 
 class HeartbeatIn(_Msg):

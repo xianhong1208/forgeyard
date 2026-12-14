@@ -597,3 +597,24 @@ def test_fy_art_028_vulkan_amd_container_gets_the_render_node_only(tmp_path, mon
     assert "/dev/kfd" in argv
     assert plan.needs_kfd([dict(amd_card(1), kfd=False)]) is False and plan.needs_kfd([]) is False
     assert plan.needs_kfd([amd_card(1)]) is True and plan.needs_kfd([dict(amd_card(1), kfd=True)]) is True
+
+
+def test_fy_art_030_containers_get_room_in_dev_shm(tmp_path):
+    """FY-ART-030 (#428): every container, Docker or Podman, starts with a 2 GiB /dev/shm instead of the engine's
+    64 MiB (vLLM on 2 GPUs needs 160 MiB), and never shares the host's IPC namespace."""
+    fake = FakeDocker(tmp_path / "bin")
+    rt = _ctr(tmp_path, fake)
+
+    async def scenario():
+        sup = Supervisor(tmp_path / "state", {"container": rt}, tick=0.05, bind_address="127.0.0.1")
+        sup.set_desired(desired(replica("abcdef0123456789", container())))
+        await converge(sup, lambda s: s.records["abcdef0123456789"].state == "running")
+
+    asyncio.run(scenario())
+    [run] = fake.runs()
+    assert run[run.index("--shm-size") + 1] == "2g" and run.index("--shm-size") < run.index("python:3.13-slim")
+    assert not any(a == "--ipc" or a.startswith("--ipc=") for a in run)
+    argv = plan.container_run_argv("/usr/bin/podman", name="n", image="i", command=None, args=[], env_file="e",
+                                   labels={}, ports=[], bind="127.0.0.1", cpu=None, memory=None, gpus=[],
+                                   gpu_mode=None, render_devices=[], render_gids=[], log_max_bytes=1024**2)
+    assert argv[argv.index("--shm-size") + 1] == "2g"

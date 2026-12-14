@@ -12,10 +12,10 @@ import pytest
 
 from forgeyard.config import get_settings
 from forgeyard.models import engineversions as ev, fetch
-from forgeyard.models.recipes import builtin_recipes
+from forgeyard.models.recipes import builtin_recipes, parse_recipe
 from forgeyard.workloads import registry as oci
 from tests.conftest import OWNER, add_user, sign_in
-from tests.engineupdate_helpers import SD_REPO, FakeUpstream, Image, real_tags, sha, tag_digest
+from tests.engineupdate_helpers import SD_REPO, FakeUpstream, Image, as_of_2026_11_23, real_tags, sha, tag_digest
 
 LLAMA = "ggml-org/llama.cpp"
 
@@ -45,7 +45,7 @@ def test_fy_eup_001_tag_rule_on_the_real_tag_lists():
     0.8.3 in all three forms (its 0.9.0 rcs never match); llama.cpp's server tags of 1.0.0 (with -b<build>-<sha>)
     and none of its nightlies; vLLM-Omni stops at 0.32.0."""
     tags = real_tags()
-    rec = {n: r for n, (r, _) in builtin_recipes().items()}
+    rec = {n: parse_recipe(as_of_2026_11_23(n, t), builtin=True) for n, (_, t) in builtin_recipes().items()}
 
     def versions(recipe, variant):
         v = rec[recipe].variant(variant)

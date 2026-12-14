@@ -87,6 +87,10 @@ BUILT_IN: tuple[Kind, ...] = (
     Kind("machine.agent_outdated", "machines", "info", False, findings=("agent-outdated",)),
     Kind("gpu.temperature", "machines", "warning", True, wait=5 * MINUTE, clear_wait=5 * MINUTE,
          threshold=Threshold(90, 60, 120, "celsius")),
+    # 1.6.9 (#191): uncorrectable ECC errors or a row remap pending or failed; Xid errors NVIDIA says need action
+    # (forgeyard/notify/xid.py), resolved an hour after the last one.
+    Kind("gpu.ecc", "machines", "error", True),
+    Kind("gpu.xid", "machines", "error", True),
     Kind("deployment.failing", "deployments", "error", True, clear_wait=5 * MINUTE,
          threshold=Threshold(3, 1, 100, "restarts")),
     Kind("deployment.cannot_place", "deployments", "warning", True, findings=("deployment-waiting",)),

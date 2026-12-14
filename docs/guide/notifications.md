@@ -67,6 +67,8 @@ the kinds of event, each with its setting.
 | GPUs changed | a machine's GPUs were added, removed, or wait to be allowed | on |
 | Agent out of date | an agent is older than the server (fires after every update) | off |
 | GPU temperature | 90 °C or more for 5 minutes (the threshold); resolves under 85 °C for 5 minutes | on |
+| GPU memory errors | 1.6.9: a GPU reports uncorrectable ECC errors since its driver loaded, a pending row remap (reset the GPU when nothing runs on it) or a failed one (replace the card); an error, sent at once; resolves when a reading shows none. NVIDIA through NVML, AMD through the amdgpu RAS counter; needs agent 1.6.9 | on |
+| GPU driver errors (Xid) | 1.6.9, NVIDIA: the driver raised an Xid that [NVIDIA's Xid catalog](https://docs.nvidia.com/deploy/xid-errors/analyzing-xid-catalog.html) says needs a GPU reset, a restart, support or a new driver (an error, with NVIDIA's guidance in the message), or an Xid not in the catalog (a warning). Xids the catalog leaves to the program (13, 31, 43, 45) send nothing. Resolves an hour after the last one; the machine page keeps a week of them. Needs agent 1.6.9 | on |
 | Deployment keeps failing | a replica in back-off with 3 restarts in 15 minutes (the threshold), or one that failed for good; resolves when every replica is healthy for 5 minutes | on |
 | Deployment cannot be placed | replicas found no machine for 15 minutes | on |
 | Slow wake | a wake took more than twice the start before it | off |

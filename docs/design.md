@@ -29,7 +29,8 @@ agent dials out to the server, so the server never needs to reach the machine.
    `python -m forgeyard agent`.
 3. The agent opens a WebSocket to `/agent/v1/stream` with `Authorization: Bearer <credential>`,
    sends its full inventory, then a heartbeat every 10 s with the values that change (free and
-   used memory, utilisation, temperature). It sends the full inventory again when the hardware
+   used memory, utilisation, temperature; since 1.6.9 also uncorrectable ECC errors, row remapping and new
+   NVIDIA Xid errors). It sends the full inventory again when the hardware
    changes.
 
 - **Inventory:** NVIDIA through NVML (`nvidia-ml-py`): model, UUID, compute capability as `arch`
@@ -155,7 +156,8 @@ be taken off the list (stop its workload first), and every change is audited wit
   `--workload-user` (an unprivileged account, e.g. `nobody` or a dedicated user); without it,
   process workloads are refused and the Machines page says why. An agent that is not root runs
   processes as its own user. Containers run with the engine's defaults plus
-  `--security-opt no-new-privileges`, never `--privileged`.
+  `--security-opt no-new-privileges`, never `--privileged`, and (1.6.9) a 2 GiB `/dev/shm` (`--shm-size`; an engine
+  on several GPUs needs more than the default 64 MiB).
 - **Limits.** Processes run in their own process group. On a systemd host with a root agent they get
   a transient scope with `MemoryMax` and `CPUQuota`; otherwise only rlimits: no core dumps, and an
   address-space cap for memory on workloads without GPUs (GPU runtimes reserve huge address
@@ -323,7 +325,7 @@ page shows that name, its usage, each replica and a small **Try it** that checks
 
   | Recipe | Serves | Runs | Pinned |
   |---|---|---|---|
-  | `vllm` | chat (safetensors) | NVIDIA, AMD | `vllm/vllm-openai:v0.32.0` (CUDA 13.0, driver ≥ 580), `-cu129` (≥ 575), `vllm/vllm-openai-rocm:v0.32.0` |
+  | `vllm` | chat (safetensors) | NVIDIA, AMD | `vllm/vllm-openai:v0.35.0` (CUDA 13.0, driver ≥ 580), `v0.32.0-cu129` (driver 575–579: vLLM published no `-cu129` image after 0.33), `vllm/vllm-openai-rocm:v0.35.0` |
   | `vllm-pooling` | embeddings, rerank | NVIDIA, AMD, shares a GPU by default | the same images, `--runner pooling` |
   | `llama-cpp` | chat (GGUF) | NVIDIA, AMD (ROCm for Instinct and the discrete cards its image is built for, Vulkan for APUs and every other AMD GPU, with the render node only), CPU (container or process) | `ghcr.io/ggml-org/llama.cpp:server-{cuda,rocm,vulkan}-v1.0.0-b12359-b1b770d` and `server-v1.0.0-b12359-b1b770d` (llama.cpp 1.0.0, 1.3.1; b12242 before), release `b12359` for the process |
   | `faster-whisper` | speech to text | NVIDIA, CPU, shares a GPU by default | `ghcr.io/speaches-ai/speaches:0.8.3-cuda` / `-cuda-12.4.1` / `-cpu` |
@@ -393,7 +395,9 @@ page shows that name, its usage, each replica and a small **Try it** that checks
   reservation; a shared card is never shared with an exclusive replica. vLLM's
   `--gpu-memory-utilization` is a fraction of the card's **total** memory and vLLM refuses to start
   unless that much is **free**, so a fixed 0.9 never starts on a shared card: Forgeyard sets it to
-  (reservation − CUDA context) / total, rounded down. Replicas on one card start one at a time (the
+  (reservation − CUDA context) / total, rounded down. Since 0.34 vLLM can grow its KV cache past that
+  fraction when the card has free memory, so Forgeyard starts vLLM 0.35 with `--no-enable-extensible-kv-cache`
+  and the reservation stays a hard budget. Replicas on one card start one at a time (the
   next once the previous is healthy), so two engines never size themselves against the same free
   memory.
 - **Model cache** on each machine (`agent --model-cache DIR`): keyed by source and revision, laid out
@@ -488,7 +492,7 @@ page contain these lines whenever the server uses its own CA.
   and before a read, one row per UTC day, source, key, person, model and target. A client that went
   away (499) is not an error. Everyone sees their own; admins everyone's. A deployment's page shows
   its last 7 days.
-- **Images, audio and video in chat (1.3,** forgeyard/gateway/media.py**).** vLLM 0.32 and llama-server
+- **Images, audio and video in chat (1.3,** forgeyard/gateway/media.py**).** vLLM 0.35 and llama-server
   (b11977, b12242) download any http(s) URL they find in a media part, with no private-address filter (vLLM
   also follows redirects), from inside your network; llama-server 1.0.0 refuses private addresses, which is
   a further layer, not the protection. So:
@@ -644,7 +648,7 @@ page contain these lines whenever the server uses its own CA.
     the gateway know) and passes a request on only with `Authorization: Bearer <internal key>`, on
     **every path and method** (key compared in constant time); everything else gets 401
     `replica_key_required` and never reaches the engine. This closes what the engines leave open:
-    vLLM 0.32 checks its own key only on `/v1`, `/v2`, `/inference` and `/cohere`, so its
+    vLLM 0.35 checks its own key only on `/v1`, `/v2`, `/inference` and `/cohere`, so its
     `/invocations`, `/rerank`, `/score`, `/pooling`, `/classify` and `/tokenize` would answer anyone.
   - Bodies stream both ways as they come (SSE, chunked and multipart uploads, large answers); a client
     that disconnects closes the engine's connection; hop-by-hop headers are dropped. If the engine is

@@ -14,7 +14,7 @@ import json
 import pytest
 
 from forgeyard.models import gguf, inspect, kvlayout, recipes
-from forgeyard.models.estimate import (LLAMA_UBATCH, VLLM_BATCH_TOKENS, VLLM_BLOCK, VLLM_STATE_COPIES, estimate,
+from forgeyard.models.estimate import (LLAMA_UBATCH, VLLM_BATCH_TOKENS, VLLM_STATE_COPIES, estimate,
                                        gguf_swa_cells)
 from tests.model_helpers import FIX
 
@@ -54,8 +54,9 @@ def kv(meta: dict, recipe: str, **params) -> dict:
 
 def swa(window: int, context: int, batch: int = VLLM_BATCH_TOKENS) -> int:
     """What vLLM keeps per sequence of a sliding-window layer: the window and two batches in flight (the vllm recipe
-    passes --max-num-batched-tokens: 2,048 for a text-only deployment, 1.4.5 #201)."""
-    return min(window - 1 + 2 * batch + VLLM_BLOCK, context)
+    passes --max-num-batched-tokens: 2,048 for a text-only deployment, 1.4.5 #201) and one 64-token block (vLLM
+    0.35's default --block-size; 16 up to 0.33)."""
+    return min(window - 1 + 2 * batch + 64, context)
 
 
 # ------------------------------------------------------------------ config.json
@@ -124,10 +125,10 @@ def test_fy_kvl_004_vllm_kv_by_layer_kind():
     what vLLM has in flight, MLA's latent without V, a recurrent state per sequence (two with prefix caching) that
     does not grow with the context."""
     g3 = {"config": summary("gemma-3-27b-it"), "weights": W}
-    # At the default context the window plus two batches of 2,048 (5,135 tokens) is less than the context (1.4.5, #201;
-    # with vLLM's 8,192 of an H100 it covered it all).
+    # At the default context the window plus two batches of 2,048 and a block (5,183 tokens) is less than the context
+    # (1.4.5, #201; with vLLM's 8,192 of an H100 it covered it all).
     assert kv(g3, "vllm", context=8192, concurrency=4)["KV cache"] == \
-        (10 * 16 * 256 * 8192 + 52 * 16 * 256 * 5135) * 4 * 2 and swa(1024, 8192) == 5135
+        (10 * 16 * 256 * 8192 + 52 * 16 * 256 * 5183) * 4 * 2 and swa(1024, 8192) == 5183
     long = kv(g3, "vllm", context=131072, concurrency=1)["KV cache"]
     assert long == (10 * 16 * 256 * 131072 + 52 * 16 * 256 * swa(1024, 131072)) * 2
     assert long < 2 * 62 * 16 * 128 * 131072 * 2 * 0.3
@@ -262,22 +263,23 @@ def test_fy_kvl_010_batch_tokens_are_vllms_a100_choice():
 
 
 def test_fy_kvl_011_estimate_matches_vllm_on_an_a100():
-    """FY-KVL-011: the measured case of #201 (A100 80GB, vLLM 0.32.0, Gemma 4 12B, context 16,384 x 1, the recipe's
-    defaults: images on): vLLM logged max_num_batched_tokens=2496, 7.25 GiB of KV cache and a maximum concurrency of
-    3.47x, i.e. 2.089 GiB a request; the estimate now counts the same 2 x 2,496 in flight (it said 5.25 GiB with
+    """FY-KVL-011: the measured case of #201 (A100 80GB, Gemma 4 12B, context 16,384 x 1, the recipe's defaults:
+    images on), measured again on vLLM 0.35.0 (#386): vLLM logged max_num_batched_tokens=2496, 4.31 GiB of KV cache
+    and a maximum concurrency of 2.05x, i.e. 2.102 GiB a request (0.32.0 with 16-token blocks: 7.25 GiB / 3.47x =
+    2.089 GiB); the estimate counts the same 2 x 2,496 in flight and one 64-token block (it said 5.25 GiB with
     8,192). gpt-oss and Gemma 3 count 2 x 2,048; extra engine arguments that set the flag are counted (they come
     last); a recipe that leaves it to vLLM is counted with vLLM's H100 default, 8,192."""
     g4 = {"config": summary("gemma-4-12b-it"), "weights": W}
     p = kv(g4, "vllm", context=16384, concurrency=1, images=4)["KV cache"]
-    assert p == (8 * 1 * 1024 * 16384 + 40 * 8 * 512 * (1024 - 1 + 2 * 2496 + VLLM_BLOCK)) * 2
-    measured = 7.25 * GIB / 3.47
+    assert p == (8 * 1 * 1024 * 16384 + 40 * 8 * 512 * (1024 - 1 + 2 * 2496 + 64)) * 2
+    measured = 4.31 * GIB / 2.05
     assert abs(p - measured) / measured < 0.005 and p >= measured * 0.999
     e = estimate(g4, R["vllm"], {"dtype": "auto", "quantization": "none", "gpus": 1, "context": 16384,
                                  "concurrency": 1, "images": 4, "videos": 0}, device="gpu", gpu_context=0)
     assert "2 x 2,496 in flight" in next(x.detail for x in e.parts if x.label == "KV cache")
     oss = {"config": summary("gpt-oss-20b"), "weights": W}
     assert kv(oss, "vllm", context=32768, concurrency=2)["KV cache"] == \
-        (12 * 8 * 128 * 32768 + 12 * 8 * 128 * (128 - 1 + 2 * 2048 + VLLM_BLOCK)) * 2 * 2
+        (12 * 8 * 128 * 32768 + 12 * 8 * 128 * swa(128, 32768)) * 2 * 2
     g3 = {"config": summary("gemma-3-12b-it"), "weights": W}
     assert kv(g3, "vllm", context=32768, concurrency=1, images=4)["KV cache"] == \
         (8 * 8 * 512 * 32768 + 40 * 8 * 512 * swa(1024, 32768)) * 2

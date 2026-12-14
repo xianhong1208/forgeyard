@@ -15,6 +15,18 @@ driver 580.178.04):
   nvmlDeviceGetUtilizationRates(h).gpu      -> percent
   nvmlDeviceGetTemperature(h, NVML_TEMPERATURE_GPU) -> degrees C
   nvmlDeviceGetPciInfo(h).busId             -> "00000000:17:00.0"
+
+Health (1.6.9, #191), read with each heartbeat:
+  nvmlDeviceGetTotalEccErrors(h, NVML_MEMORY_ERROR_TYPE_UNCORRECTED, NVML_VOLATILE_ECC)
+                                            -> uncorrectable ECC errors since the driver loaded (NOT_SUPPORTED
+                                               on cards without ECC or with ECC off: left out)
+  nvmlDeviceGetRemappedRows(h)              -> (corrected rows, uncorrected rows, isPending, failureOccurred):
+                                               A100 and later; a pending remap needs a GPU reset, a failure a
+                                               replacement card
+  nvmlEventSetCreate(), nvmlDeviceRegisterEvents(h, nvmlEventTypeXidCriticalError, set),
+  nvmlEventSetWait_v2(set, 0)               -> the Xid errors the driver raised since the last read, without
+                                               waiting (NVML_ERROR_TIMEOUT when there is none). The agent sends
+                                               the numbers; the server decides which need a person.
 """
 
 from __future__ import annotations
@@ -34,6 +46,8 @@ class NvidiaCollector:
         self._nvml = nvml  # tests pass a fake module
         self._started = False
         self._handles: dict[str, Any] = {}
+        self._events: Any = None             # the NVML event set for Xid errors, when the driver offers one
+        self._by_uuid: dict[str, str] = {}   # card UUID -> key, to name the card an event came from
 
     def _start(self) -> tuple[Any, Optional[str]]:
         try:
@@ -96,6 +110,7 @@ class NvidiaCollector:
         cuda = f"{cuda_raw // 1000}.{(cuda_raw % 1000) // 10}" if isinstance(cuda_raw, int) and cuda_raw > 0 else None
         cards, skipped, raw_cards = [], [], []
         self._handles = {}
+        self._by_uuid = {}
         for i in range(count):
             try:
                 h = nv.nvmlDeviceGetHandleByIndex(i)
@@ -108,6 +123,8 @@ class NvidiaCollector:
             mem = self._memory(nv, h)
             key = f"nvidia:{uuid or i}"
             self._handles[key] = h
+            if uuid:
+                self._by_uuid[uuid] = key
             detail = {"sm": f"sm_{cc[0]}{cc[1]}" if arch else None, "cuda": cuda,
                       "pci_bus_id": text(getattr(self._call(nv.nvmlDeviceGetPciInfo, h), "busId", None)),
                       "vram_reserved": mem["reserved"]}
@@ -121,22 +138,85 @@ class NvidiaCollector:
             cards.append(card)
             if raw:
                 raw_cards.append({"index": i, "uuid": uuid, "compute_capability": list(cc) if cc else None, **mem})
+        self._watch_xid(nv)
         reason = "; ".join(skipped) if skipped else (None if cards else "NVML found no GPUs")
         return Result(accelerators=cards, ok=bool(cards), source="nvml", reason=reason,
                       raw={"driver": driver, "cuda_driver": cuda_raw, "count": count, "devices": raw_cards} if raw else None)
+
+    def _watch_xid(self, nv) -> None:
+        """(Re)register every card for Xid events. Without the event API (an old driver, a vGPU) there is no Xid
+        report; ECC counts still come."""
+        if self._events is not None:
+            self._call(nv.nvmlEventSetFree, self._events)
+            self._events = None
+        kind = getattr(nv, "nvmlEventTypeXidCriticalError", None)
+        if kind is None or not self._handles:
+            return
+        events = self._call(nv.nvmlEventSetCreate)
+        if events is None:
+            return
+        watched = 0
+        for h in self._handles.values():
+            try:
+                nv.nvmlDeviceRegisterEvents(h, kind, events)
+                watched += 1
+            except Exception:
+                pass   # NOT_SUPPORTED on this card: no Xid report for it
+        if watched:
+            self._events = events
+        else:
+            self._call(nv.nvmlEventSetFree, events)
+
+    def _xids(self, nv) -> dict[str, list[int]]:
+        """The Xid errors raised since the last call, by card key (a few per heartbeat at most)."""
+        out: dict[str, list[int]] = {}
+        if self._events is None:
+            return out
+        for _ in range(64):
+            try:
+                ev = nv.nvmlEventSetWait_v2(self._events, 0)
+            except Exception:
+                break   # NVML_ERROR_TIMEOUT: nothing more
+            xid = integer(getattr(ev, "eventData", None))
+            uuid = text(self._call(nv.nvmlDeviceGetUUID, getattr(ev, "device", None)))
+            key = self._by_uuid.get(uuid or "")
+            if key and xid is not None and xid > 0:
+                out.setdefault(key, []).append(xid)
+        return out
+
+    def _health(self, nv, handle) -> dict:
+        out: dict = {}
+        unc = getattr(nv, "NVML_MEMORY_ERROR_TYPE_UNCORRECTED", 1)
+        vol = getattr(nv, "NVML_VOLATILE_ECC", 0)
+        ecc = integer(self._call(nv.nvmlDeviceGetTotalEccErrors, handle, unc, vol))
+        if ecc is not None and ecc >= 0:
+            out["ecc_uncorrected"] = ecc
+        rows = self._call(getattr(nv, "nvmlDeviceGetRemappedRows", lambda h: None), handle)
+        if isinstance(rows, (tuple, list)) and len(rows) >= 4:
+            out["rows_pending"] = bool(rows[2])
+            out["rows_failed"] = bool(rows[3])
+        return out
 
     def metrics(self) -> list[dict]:
         if not self._handles:
             return []
         nv = self._nvml or importlib.import_module("pynvml")
+        xids = self._xids(nv)
         out = []
         for key, h in self._handles.items():
             mem = self._memory(nv, h)
-            out.append({"key": key, "vram_free": mem["vram_free"], "vram_used": mem["vram_used"], **self._live(nv, h)})
+            m = {"key": key, "vram_free": mem["vram_free"], "vram_used": mem["vram_used"], **self._live(nv, h),
+                 **self._health(nv, h)}
+            if xids.get(key):
+                m["xid"] = xids[key][:32]
+            out.append(m)
         return out
 
     def close(self) -> None:
         if self._started:
             nv = self._nvml or importlib.import_module("pynvml")
+            if self._events is not None:
+                self._call(nv.nvmlEventSetFree, self._events)
+                self._events = None
             self._call(nv.nvmlShutdown)
             self._started = False

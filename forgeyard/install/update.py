@@ -111,7 +111,23 @@ def _host(node: Node) -> str:
     return "HOST"
 
 
-def run_flags(c: dict, notes: list[str]) -> list[str]:
+class Notes:
+    """The notes under the update command. `texts` is the English text (the API's `notes` since 1.4.2); 1.6.9 (#417):
+    `codes` is the same notes as codes with their parameters (`note_codes`), which the console translates."""
+
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+        self.codes: list[dict] = []
+
+    def add(self, code: str, text: str, **params: str) -> None:
+        self.texts.append(text)
+        self.codes.append({"code": code, "params": params})
+
+    def out(self) -> dict:
+        return {"notes": self.texts, "note_codes": self.codes}
+
+
+def run_flags(c: dict, notes: Notes) -> list[str]:
     """The options of the reported `docker run`, quoted, without the image and its arguments. Anything that
     does not check out is left out and named in `notes`."""
     skipped: list[str] = []
@@ -201,12 +217,14 @@ def run_flags(c: dict, notes: list[str]) -> list[str]:
             continue
         flags.append(f"-e {_q(f'{name}={value}')}")
     if exports:
-        notes.append("The agent does not report secrets. Before you run it, set "
-                     + ", ".join(exports) + " in your shell (export NAME=…), or the new container starts without "
-                     + ("it." if len(exports) == 1 else "them."))
+        names = ", ".join(exports)
+        notes.add("exportSecrets", "The agent does not report secrets. Before you run it, set " + names
+                  + " in your shell (export NAME=…), or the new container starts without "
+                  + ("it." if len(exports) == 1 else "them."), names=names)
     if skipped:
-        notes.append("Left out, as the agent reported them in a form that cannot be repeated safely: "
-                     + ", ".join(skipped) + ". Add them by hand if the agent needs them.")
+        what = ", ".join(skipped)
+        notes.add("leftOut", "Left out, as the agent reported them in a form that cannot be repeated safely: " + what
+                  + ". Add them by hand if the agent needs them.", what=what)
     return flags
 
 
@@ -223,7 +241,7 @@ def every_gpu(c: dict) -> bool:
     return not visible or visible[-1] in (None, "all")
 
 
-def nvidia_device_flags(c: dict, notes: list[str], loop: bool) -> list[str]:
+def nvidia_device_flags(c: dict, notes: Notes, loop: bool) -> list[str]:
     """`--device` for the NVIDIA device nodes (1.4.5, #202). Every GPU: the host's, listed by the shell when the
     command runs (1.5.4), plus any node the agent reported that the shell would not find. Some GPUs: the nodes the
     agent reported, by name, or a note when it reported none."""
@@ -235,16 +253,24 @@ def nvidia_device_flags(c: dict, notes: list[str], loop: bool) -> list[str]:
         return [f"--device {_q(d)}" for d in nodes if d not in given]
     if any(isinstance(h, str) and NVIDIA_NODE.match(h) for h in given):
         return []  # already passed by hand
-    notes.append("Add --device for /dev/nvidiactl, /dev/nvidia-uvm and each /dev/nvidiaN of the GPUs it uses (ls "
-                 "/dev/nvidia*), so that the agent keeps its GPUs when the host runs `systemctl daemon-reload`.")
+    notes.add("nvidiaDevices", "Add --device for /dev/nvidiactl, /dev/nvidia-uvm and each /dev/nvidiaN of the GPUs it "
+              "uses (ls /dev/nvidia*), so that the agent keeps its GPUs when the host runs `systemctl daemon-reload`.")
     return []
+
+
+def _step(code: str, title: str, command: str, **params) -> dict:
+    """A step of the update command. `title` is the English text older consoles show; 1.6.9 (#417): the console
+    shows `code` (machine.update.code.<code>) with `params` in the reader's language."""
+    return {"title": title, "command": command, "code": code, "params": params}
+
+
 
 
 def container_plan(node: Node, report: dict, image: images.AgentImage, version: str, offline: bool) -> dict:
     c = report.get("container") if isinstance(report.get("container"), dict) else {}
     engine = report.get("engine") if report.get("engine") in ENGINES else "docker"
     cli = f"sudo {engine}"
-    notes: list[str] = []
+    notes = Notes()
     flags = run_flags(c, notes)
     name = flags[1].split(" ", 1)[1]
     devices = "host" if NVIDIA_DEVICES_SHELL in flags else ("listed" if any(
@@ -252,12 +278,13 @@ def container_plan(node: Node, report: dict, image: images.AgentImage, version: 
     args = [_q(a) for a in (_clean(x, 1024) for x in _list(c.get("args"))) if a]
     hidden = [h for h in _list(c.get("hidden_args")) if isinstance(h, str)]
     if hidden:
-        notes.append("Arguments with secrets were not reported (" + ", ".join(sorted(set(hidden)))
-                     + "); add them back after the image name if the agent still needs them.")
+        names = ", ".join(sorted(set(hidden)))
+        notes.add("hiddenArgs", f"Arguments with secrets were not reported ({names}); add them back after "
+              "the image name if the agent still needs them.", names=names)
     if c.get("state_kept") is False:
-        notes.append("The agent's state directory (its machine credential) is not on a volume or a host directory: a "
-                     "new container would have to join again with a new token. Keep the old container until the new "
-                     "one shows online, or add -v forgeyard-agent:/var/lib/forgeyard-agent and join again.")
+        notes.add("stateNotKept", "The agent's state directory (its machine credential) is not on a volume or "
+              "a host directory: a new container would have to join again with a new token. Keep the old container "
+              "until the new one shows online, or add -v forgeyard-agent:/var/lib/forgeyard-agent and join again.")
 
     def replace(ref: str) -> str:
         run = " \\\n  ".join([f"{cli} run {flags[0]}", *flags[1:], " ".join([ref, *args])])
@@ -269,26 +296,32 @@ def container_plan(node: Node, report: dict, image: images.AgentImage, version: 
     steps: list[dict] = []
     alternative = None
     if not image.published:
-        steps.append({"title": f"Build the agent image {version} from a Forgeyard checkout of v{version} "
-                               "(nothing is published for this server)",
-                      "command": f"git checkout v{version} && \\\n{cli} build -f Dockerfile.agent -t {image.local_tag} ."})
-        steps.append({"title": f"On {node.name}: replace the container", "command": replace(image.local_tag)})
+        steps.append(_step("build", f"Build the agent image {version} from a Forgeyard checkout of v{version} "
+                                    "(nothing is published for this server)",
+                           f"git checkout v{version} && \\\n{cli} build -f Dockerfile.agent -t {image.local_tag} .",
+                           version=version))
+        steps.append(_step("replace", f"On {node.name}: replace the container", replace(image.local_tag), name=node.name))
     elif offline:
-        steps.append({"title": f"On a machine that can reach the registry: copy the image to {node.name} (replace USER, "
-                               "and the host if you reach it by another name; or save the image to a file and "
-                               "carry it)", "command": carry})
-        steps.append({"title": f"On {node.name}: replace the container", "command": replace(image.local_tag)})
+        steps.append(_step("carry", f"On a machine that can reach the registry: copy the image to {node.name} (replace "
+                                    "USER, and the host if you reach it by another name; or save the image to a file "
+                                    "and carry it)", carry, name=node.name))
+        steps.append(_step("replace", f"On {node.name}: replace the container", replace(image.local_tag), name=node.name))
     else:
-        steps.append({"title": f"On {node.name}", "command": f"{cli} pull {image.reference} && \\\n{replace(image.reference)}"})
-        alternative = {"title": f"{node.name} cannot reach the registry?", "steps": [
-            {"title": "On a machine that can reach it (replace USER, and the host if you reach it by another name; or "
-                      "save the image to a file and carry it)",
-             "command": carry},
-            {"title": f"On {node.name}", "command": replace(image.local_tag)},
+        steps.append(_step("on", f"On {node.name}", f"{cli} pull {image.reference} && \\\n{replace(image.reference)}",
+                           name=node.name))
+        alternative = {"title": f"{node.name} cannot reach the registry?", "code": "noRegistry",
+                       "params": {"name": node.name}, "steps": [
+            _step("carryFromReachable", "On a machine that can reach it (replace USER, and the host if you reach it by "
+                  "another name; or save the image to a file and carry it)", carry),
+            _step("on", f"On {node.name}", replace(image.local_tag), name=node.name),
         ]}
-    notes.append("Its models keep running while the agent is replaced"
-                 + (f"; the volume keeps the machine ({node.name})." if c.get("state_kept") is not False else "."))
-    return {"steps": steps, "alternative": alternative, "notes": notes, "nvidia_devices": devices}
+    if c.get("state_kept") is not False:
+        notes.add("keepsRunningVolume",
+              f"Its models keep running while the agent is replaced; the volume keeps the machine ({node.name}).",
+              name=node.name)
+    else:
+        notes.add("keepsRunning", "Its models keep running while the agent is replaced.")
+    return {"steps": steps, "alternative": alternative, **notes.out(), "nvidia_devices": devices}
 
 
 def install_plan(node: Node, report: dict, server: str, fingerprint: Optional[str]) -> dict:
@@ -297,26 +330,32 @@ def install_plan(node: Node, report: dict, server: str, fingerprint: Optional[st
     reported = report.get("server")
     target = reported if isinstance(reported, str) and safe_server(reported) else server
     command = update_command(target, fingerprint)
+    notes = Notes()
     if command is None:
-        return {"steps": [], "alternative": None,
-                "notes": ["install.sh is served over HTTPS only, and this server answers over plain HTTP: update "
-                          "the agent by hand (see the guide)."]}
-    notes = ["It installs the server's version and keeps the settings and the machine's credential."]
+        notes.add("httpOnly", "install.sh is served over HTTPS only, and this server answers over plain "
+              "HTTP: update the agent by hand (see the guide).")
+        return {"steps": [], "alternative": None, **notes.out()}
+    notes.add("installKeeps", "It installs the server's version and keeps the settings and the machine's "
+          "credential.")
     if report.get("service"):
-        notes.append(f"It restarts the service {report['service']}; its models keep running.")
-    return {"steps": [{"title": f"On {node.name}", "command": command}], "alternative": None, "notes": notes}
+        notes.add("restartsService", f"It restarts the service {report['service']}; its models keep running.",
+              service=str(report["service"]))
+    return {"steps": [_step("on", f"On {node.name}", command, name=node.name)], "alternative": None,
+            **notes.out()}
 
 
 def manual_plan(node: Node, report: dict, version: str) -> dict:
     checkout = _clean(report.get("checkout"), 512)
+    notes = Notes()
     if checkout:
-        return {"steps": [{"title": f"On {node.name}, in the Forgeyard checkout the agent runs from",
-                           "command": f"cd {_q(checkout)} && \\\ngit fetch --tags && git checkout v{version} && \\\nuv sync"}],
-                "alternative": None,
-                "notes": ["Then restart the agent the way you started it; its models keep running."]}
-    return {"steps": [], "alternative": None,
-            "notes": ["This agent was installed by hand, not with install.sh or the agent image. Install the server's "
-                      "version the same way, or switch to install.sh or Docker (see the guide)."]}
+        notes.add("restartManual", "Then restart the agent the way you started it; its models keep running.")
+        return {"steps": [_step("checkout", f"On {node.name}, in the Forgeyard checkout the agent runs from",
+                                f"cd {_q(checkout)} && \\\ngit fetch --tags && git checkout v{version} && \\\nuv sync",
+                                name=node.name)],
+                "alternative": None, **notes.out()}
+    notes.add("byHand", "This agent was installed by hand, not with install.sh or the agent image. Install "
+          "the server's version the same way, or switch to install.sh or Docker (see the guide).")
+    return {"steps": [], "alternative": None, **notes.out()}
 
 
 def plan(node: Node, *, server: str, fingerprint: Optional[str], image: images.AgentImage,
@@ -328,17 +367,19 @@ def plan(node: Node, *, server: str, fingerprint: Optional[str], image: images.A
     offline = (node.fetch_via or "auto") == "server"
     out = {"machine_id": node.id, "name": node.name, "agent_version": node.agent_version, "server_version": version,
            "behind": behind(node, version), "method": report.get("method") if report else None,
-           "known": bool(report and report.get("known")), "reason": None, "image": image.reference,
-           "offline": offline, "steps": [], "alternative": None, "notes": [], "guide": GUIDE,
+           "known": bool(report and report.get("known")), "reason": None, "reason_code": None, "reason_params": {}, "image": image.reference,
+           "offline": offline, "steps": [], "alternative": None, "notes": [], "note_codes": [], "guide": GUIDE,
            # 1.5.4: how an NVIDIA agent's device nodes are passed: "host" (the shell lists the host's when the command
            # runs; the console explains it under the command), "listed" (by name: an agent limited to some GPUs), None
            "nvidia_devices": None}
     if report is None:
+        out["reason_code"] = "notReported"
         out["reason"] = ("This agent does not say how it runs (agents before 1.4.2 do not). Update it by hand once, "
                          "as the guide shows; from then on this page shows the exact command.")
         return out
     if not report.get("known"):
         reason = _clean(report.get("reason"), 300) or "it could not tell how it runs"
+        out["reason_code"], out["reason_params"] = "agentSaid", {"reason": reason}
         out["reason"] = f"The agent could not describe how it runs: {reason}. Update it as the guide shows."
         return out
     method = report.get("method")
@@ -350,5 +391,6 @@ def plan(node: Node, *, server: str, fingerprint: Optional[str], image: images.A
         out.update(manual_plan(node, report, version))
     else:
         out["known"] = False
+        out["reason_code"] = "cannotDescribe"
         out["reason"] = "The agent could not describe how it runs. Update it as the guide shows."
     return out

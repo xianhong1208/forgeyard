@@ -6,6 +6,61 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.6.9] — 2026-12-14
+
+Alerts for failing GPU hardware, the built-in vLLM engines on vLLM 0.35.0, and tensor-parallel deployments that start.
+The agent reads each card's uncorrectable ECC errors, row remaps and NVIDIA Xid events and sends them with its
+heartbeat; two new alerts, **GPU memory errors** and **GPU driver errors (Xid)**, use them. `vllm` and
+`vllm-pooling` move to vLLM 0.35.0, which takes audio in chat on AMD cards. A vLLM deployment on two or more GPUs no
+longer stops on a full `/dev/shm`.
+
+**Upgrade note.** No migration runs. **Update the agents to 1.6.9**: the GPU alerts and the `/dev/shm` fix are in
+the agent. A 1.6.8 agent keeps working with a 1.6.9 server, without the new readings. The vLLM 0.35.0 images are
+about 10 GB to pull on each machine that starts a `vllm` or `vllm-pooling` deployment.
+
+### Added
+
+- Two alerts about failing GPU hardware, on by default (#191). **GPU memory errors** (`gpu.ecc`, an error): a card
+  reports uncorrectable ECC errors since its driver loaded, a pending row remap or a failed one; NVIDIA cards
+  through NVML, AMD cards through the amdgpu RAS counter. **GPU driver errors (Xid)** (`gpu.xid`): an NVIDIA Xid that
+  NVIDIA's Xid catalog says needs a reset, a restart, support or a new driver is an error, an Xid outside the
+  catalog a warning; Xids the catalog leaves to the program (13, 31, 43, 45) send nothing. The agent sends the
+  readings with each heartbeat (`ecc_uncorrected`, `rows_pending`, `rows_failed`, `xid`); the server keeps them in the
+  card's `detail.health` with a week of Xids (at most 20), so no migration.
+
+  **Upgrade:** both alerts need **agent 1.6.9**: older agents send no readings and the alerts stay quiet for their
+  machines. Older servers ignore the new heartbeat fields.
+
+
+### Changed
+
+- The built-in `vllm` and `vllm-pooling` engines run vLLM **0.35.0** (was 0.32.0). The 0.32.0 ROCm image answered
+  500 "Please install vllm[audio]" to every chat request with audio; 0.35.0 takes it (checked on an AMD MI210 with
+  Gemma 4 E2B, #386). The `cuda-12.9` variant stays on 0.32.0 for NVIDIA drivers 575-579: vLLM published no CUDA 12.9
+  image after 0.33. The 0.35 variants run with `--no-enable-extensible-kv-cache`, so a replica's reservation stays a
+  hard budget: since 0.34 vLLM sizes its KV cache from the card's free memory and may grow past
+  `--gpu-memory-utilization` (on a shared card, into memory reserved for other replicas). The estimate of a
+  sliding-window layer counts one of vLLM's new 64-token blocks (was 16). Text classifiers on `vllm-pooling` are
+  the architectures both 0.35.0 and 0.32.0 run.
+
+  **Upgrade:** a deployment of these engines gets the 0.35.0 image at its next start (about 10 GB to pull per
+  machine). vLLM 0.35 no longer runs `JambaForSequenceClassification` as a text classifier, and its `llama3_json` tool
+  parser sends a tool call's arguments whole instead of piece by piece when streaming.
+
+### Fixed
+
+- A deployment on more than one GPU (vLLM with tensor parallel) never started: the container had the default 64 MiB
+  `/dev/shm`, and vLLM 0.32 refused to start with "Insufficient space in /dev/shm" (160 MiB needed on 2 GPUs). The
+  agent now starts every container with `--shm-size 2g`, a limit that uses memory only when the engine writes there
+  (#428). **Upgrade:** needs agent 1.6.9.
+- A machine's page says that CPU models may use its CPU and RAM whatever its GPU access (or that nothing can run
+  there when neither runtime works), and a GPU machine's summary shows GPU memory and RAM apart; on **Machines**, a
+  GPU machine's RAM cell says CPU models share it (#417).
+- The agent update section is in the reader's language: `GET /api/machines/{id}/agent-update` sends a `code` and
+  `params` with each step and with the alternative, `note_codes` beside `notes`, and `reason_code` /
+  `reason_params` beside `reason`. The English fields stay as they were, so older consoles show what they showed
+  (#417).
+
 ## [1.6.8] — 2026-12-11
 
 What the enterprise edition's directory sync and sign-in through SSO only need, and a shorter console menu. The

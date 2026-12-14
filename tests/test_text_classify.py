@@ -105,7 +105,7 @@ def test_fy_tcls_001_the_rules_on_real_configs():
         assert why.startswith("This is a zero-shot (NLI) model") and "transformers server" in why
     why = textcls.vllm_refusal(textcls.summary(config("distilbert-sst-2")))
     assert textcls.refusal(textcls.summary(config("distilbert-sst-2"))) is None
-    assert why.startswith("vLLM 0.32.0 cannot run DistilBertForSequenceClassification") and "transformers server" in why
+    assert why.startswith("vLLM 0.35.0 cannot run DistilBertForSequenceClassification") and "transformers server" in why
     assert textcls.vllm_refusal(s := textcls.summary(config("bert-multilingual-sentiment"))) is None and "zero_shot" not in s
     qwen = json.loads((FIX / "qwen3-reranker-0.6b.config.json").read_text())
     assert textcls.summary(qwen) is None and textcls.refusal(None).startswith("This is not a text classifier")
@@ -113,12 +113,16 @@ def test_fy_tcls_001_the_rules_on_real_configs():
 
 
 def test_fy_tcls_002_the_architectures_follow_the_pinned_vllm():
-    """FY-TCLS-002: the architectures accepted are vLLM 0.32.0's native sequence classifiers, the version the
-    vllm-pooling recipe pins; when the recipe moves, check the list again (registry.py)."""
+    """FY-TCLS-002: the architectures accepted are the native sequence classifiers of every vLLM the
+    vllm-pooling recipe pins: 0.35.0 (cuda, rocm) and 0.32.0 (cuda-12.9); when the recipe moves, check the list
+    again (registry.py). Jamba, which 0.35 dropped, is refused."""
     r = recipes.builtin_recipes()["vllm-pooling"][0]
-    assert r.version == textcls.VLLM_CHECKED_WITH == "0.32.0"
-    assert all(f":v{textcls.VLLM_CHECKED_WITH}" in v.image for v in r.variants)
+    assert r.version == textcls.VLLM_CHECKED_WITH == "0.35.0"
+    pinned = {v.name: v.image.split(":v", 1)[1].split("@")[0] for v in r.variants}
+    assert pinned == {"cuda": "0.35.0", "rocm": "0.35.0", "cuda-12.9": "0.32.0-cu129"}
     assert "DebertaV2ForSequenceClassification" not in textcls.VLLM_ARCHITECTURES
+    assert "JambaForSequenceClassification" not in textcls.VLLM_ARCHITECTURES
+    assert "GteForSequenceClassification" not in textcls.VLLM_ARCHITECTURES      # 0.35 only
     assert {"BertForSequenceClassification", "XLMRobertaForSequenceClassification",
             "ModernBertForSequenceClassification"} <= set(textcls.VLLM_ARCHITECTURES)
 

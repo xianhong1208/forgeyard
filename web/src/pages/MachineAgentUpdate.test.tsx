@@ -211,4 +211,47 @@ describe("updating an agent", () => {
       cleanup();
     }
   });
+
+  it("FY-WEB-1237 (#417) in zh-TW the steps, the alternative, the notes and the reason are Chinese by their codes; an older server's or an unknown code's text is shown as sent", async () => {
+    const coded = {
+      ...UPDATE,
+      steps: [{ title: "On a100-box", command: RUN, code: "on", params: { name: "a100-box" } }],
+      alternative: { ...UPDATE.alternative, code: "noRegistry", params: { name: "a100-box" },
+        steps: [{ ...UPDATE.alternative.steps[0], code: "carryFromReachable", params: {} }] },
+      notes: [...UPDATE.notes, "Its models keep running while the agent is replaced; the volume keeps the machine (a100-box).",
+        "A note from a newer server."],
+      note_codes: [{ code: "exportSecrets", params: { names: "HF_TOKEN" } },
+        { code: "keepsRunningVolume", params: { name: "a100-box" } }, { code: "fromTheFuture", params: {} }],
+    };
+    server((url) => (url === "/api/machines" ? { status: 200, body: machines() }
+      : url === "/api/machines/1/agent-update" ? { status: 200, body: coded } : undefined));
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    mount("/machines/1");
+    const zh = await screen.findByRole("region", { name: "更新 agent" });
+    await within(zh).findByLabelText("更新指令：在 a100-box 上");
+    expect(within(zh).getByText("a100-box 連不到映像檔倉庫？")).toBeTruthy();
+    expect(within(zh).getByLabelText(/^更新指令：在連得到映像檔倉庫的機器上/)).toBeTruthy();
+    expect(within(zh).getByText(/執行前請先在 shell 設定 HF_TOKEN/)).toBeTruthy();
+    expect(within(zh).getByText("替換 agent 期間，它的模型會繼續執行；volume 會保留這台機器（a100-box）的身分。")).toBeTruthy();
+    expect(within(zh).getByText("A note from a newer server.")).toBeTruthy();
+    expect(within(zh).queryByText(/cannot reach the registry|keep running while/)).toBeNull();
+    cleanup();
+    // An older server sends no codes: its English text, as before.
+    server((url) => (url === "/api/machines" ? { status: 200, body: machines() }
+      : url === "/api/machines/1/agent-update" ? { status: 200, body: UPDATE } : undefined));
+    mount("/machines/1");
+    const old = await screen.findByRole("region", { name: "更新 agent" });
+    await within(old).findByLabelText("更新指令：On a100-box");
+    expect(within(old).getByText("a100-box cannot reach the registry?")).toBeTruthy();
+    cleanup();
+    // Not known: the reason by its code.
+    const unknown = { ...UPDATE, known: false, steps: [], alternative: null, notes: [], note_codes: [],
+      reason: "The agent could not describe how it runs: no engine. Update it as the guide shows.",
+      reason_code: "agentSaid", reason_params: { reason: "no engine" } };
+    server((url) => (url === "/api/machines" ? { status: 200, body: machines() }
+      : url === "/api/machines/1/agent-update" ? { status: 200, body: unknown } : undefined));
+    mount("/machines/1");
+    const why = await screen.findByRole("region", { name: "更新 agent" });
+    expect(await within(why).findByText("agent 無法說明它的執行方式：no engine。請照說明文件更新。")).toBeTruthy();
+  });
 });

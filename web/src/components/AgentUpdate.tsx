@@ -9,6 +9,7 @@ import { behindDetail, behindText, methodLine } from "../lib/agentUpdate";
 import { onWsl } from "../lib/dockerAgent";
 import { tlsChip } from "../lib/replicaTls";
 import type { AgentUpdate, Machine, UpdateStep } from "../lib/types";
+import { tMaybe } from "../i18n/core";
 import { useT } from "../i18n/react";
 import { useApi } from "../lib/useApi";
 import { HelpLink } from "./HelpLink";
@@ -46,14 +47,20 @@ export function TlsChip({ m }: { m: Machine }) {
   );
 }
 
+// 1.6.9 (#417): a text of the update command in the reader's language, by its code; the server's English without one
+// (an older server, or a code this console does not know).
+function coded(code: string | null | undefined, sent: string, params?: Record<string, string>): string {
+  return code ? tMaybe(`machine.update.code.${code}`, sent, params) : sent;
+}
+
 function Steps({ steps }: { steps: UpdateStep[] }) {
   const t = useT();
   return (
     <ol className="update-steps">
       {steps.map((s, i) => (
         <li key={i}>
-          <p className="update-step-title">{s.title}</p>
-          <CopyBlock value={s.command} label={t("machine.update.commandLabel", { title: s.title })} />
+          <p className="update-step-title">{coded(s.code, s.title, s.params)}</p>
+          <CopyBlock value={s.command} label={t("machine.update.commandLabel", { title: coded(s.code, s.title, s.params) })} />
         </li>
       ))}
     </ol>
@@ -106,7 +113,7 @@ export function AgentUpdateSection({ m, canManage }: { m: Machine; canManage: bo
       {canManage && error && <Notice tone="error">{error}</Notice>}
       {canManage && !data && !error && <p className="muted small">{t("common.loading")}</p>}
       {data && !data.known && (
-        <Notice>{data.reason ?? t("machine.methodLine.unknown")}</Notice>
+        <Notice>{data.reason ? coded(data.reason_code, data.reason, data.reason_params) : t("machine.methodLine.unknown")}</Notice>
       )}
       {data && data.known && (
         <>
@@ -120,14 +127,16 @@ export function AgentUpdateSection({ m, canManage }: { m: Machine; canManage: bo
           )}
           {data.alternative && (
             <details className="update-alt">
-              <summary>{data.alternative.title}</summary>
+              <summary>{coded(data.alternative.code, data.alternative.title, data.alternative.params)}</summary>
               <Steps steps={data.alternative.steps} />
             </details>
           )}
         </>
       )}
       {data && data.notes.length > 0 && (
-        <ul className="update-notes">{data.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
+        <ul className="update-notes">{data.notes.map((n, i) => (
+          <li key={i}>{coded(data.note_codes?.[i]?.code, n, data.note_codes?.[i]?.params)}</li>
+        ))}</ul>
       )}
       {canManage && <HelpLink page="how-to" anchor="update-an-agent">{t("machine.help.update")}</HelpLink>}
     </section>

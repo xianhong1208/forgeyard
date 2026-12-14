@@ -186,7 +186,7 @@ def vllm_batch_size(meta: dict, recipe: Recipe, params: dict) -> int:
     return n
 
 
-VLLM_BLOCK = 16
+VLLM_BLOCK = 64   # vLLM's default --block-size since 0.34 (#63231; was 16)
 # vLLM keeps two states per sequence of a recurrent layer with prefix caching on (mamba_cache_mode "align":
 # MambaSpec.max_memory_usage_bytes); llama.cpp one, in 32-bit floats (llama_memory_recurrent, GGML_TYPE_F32).
 VLLM_STATE_COPIES = 2
