@@ -29,6 +29,27 @@ SD_PINNED = {"sha256:34f70088fe3902d985d5fffa9a947d94ab67c62b8afbcc7bd0448bea3c9
              "sha256:7911e3788c6c7570e1ec4d89c535cfe6f2e990a21474449e71e8ac291b8b6be0":
              ("32d516c0197ed5ca31305b8575e14eb1451fad33", "2026-11-10T17:25:06.301Z")}
 
+# vLLM as the built-in recipes pinned it on 2026-11-23 (0.32.0), the day the tag lists were recorded: the check's
+# golden answer (0.33.0 and 0.34.0 found) is relative to that pin, not to whatever the recipes pin now.
+VLLM_PINNED_0_32 = {
+    "vllm/vllm-openai:v0.35.0@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56":
+        "vllm/vllm-openai:v0.32.0@sha256:befccf0e7e4089aa23926bb6f887a85c0d46c2a99e6de5c5ffdf5cb7957c5b34",
+    "vllm/vllm-openai-rocm:v0.35.0@sha256:6735b43d690efc66934ccd55485913b68350de626b832b07cd27f53763256ea7":
+        "vllm/vllm-openai-rocm:v0.32.0@sha256:14f6a575e1fb0a580b0f633c09e06f648709d60405b85f6a7ff3f80d49f39905",
+    'version: "0.35.0"': 'version: "0.32.0"',
+}
+
+
+def as_of_2026_11_23(name: str, text: str) -> str:
+    """A built-in recipe's YAML as it was pinned on 2026-11-23 (vllm and vllm-pooling at 0.32.0; the rest as now).
+    Fails loudly once the recipes move again, so this table is updated with them."""
+    if name not in ("vllm", "vllm-pooling"):
+        return text
+    for now, then in VLLM_PINNED_0_32.items():
+        assert now in text, f"{name}: {now} is no longer pinned; update VLLM_PINNED_0_32"
+        text = text.replace(now, then)
+    return text
+
 
 def sha(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
@@ -240,6 +261,7 @@ class FakeUpstream:
 
         out = {}
         for name, (_, text) in recipes.builtin_recipes().items():
+            text = as_of_2026_11_23(name, text)
             if name == "sd-cpp":
                 for real, fake in self.sd_pins.items():
                     text = text.replace(real, fake)

@@ -41,16 +41,16 @@ API = "classify"                 # the route's protocol: /v1/classify (forgeyard
 LABEL = "Text classification"
 PIPELINE_TAGS = ("text-classification",)
 
-# vLLM 0.32.0's text-only sequence classifiers (vllm/model_executor/models/registry.py,
-# _SEQUENCE_CLASSIFICATION_MODELS): the architectures it runs natively with a classification head. Decoder
-# models it would convert (`--convert classify`) and the multimodal ones are left out. Check the list again
-# when the pinned vLLM moves (FY-TCLS-002 names the version).
-VLLM_CHECKED_WITH = "0.32.0"
+# vLLM 0.35.0's text-only sequence classifiers (vllm/model_executor/models/registry.py,
+# _SEQUENCE_CLASSIFICATION_MODELS) that 0.32.0 also runs: the cuda-12.9 variant stays on 0.32.0, so a model
+# accepted here must run on both (0.35 dropped Jamba; its new GteForSequenceClassification is left out until
+# every variant has it). Decoder models it would convert (`--convert classify`) and the multimodal ones are
+# left out. Check the list again when the pinned vLLM moves (FY-TCLS-002 names the versions).
+VLLM_CHECKED_WITH = "0.35.0"
 VLLM_ARCHITECTURES = (
     "BertForSequenceClassification",
     "GPT2ForSequenceClassification",
     "GteNewForSequenceClassification",
-    "JambaForSequenceClassification",
     "LlamaBidirectionalForSequenceClassification",
     "ModernBertForSequenceClassification",
     "RobertaForSequenceClassification",
@@ -142,7 +142,7 @@ def vllm_refusal(s: Optional[dict]) -> Optional[str]:
     arch = s.get("architecture")
     if arch not in VLLM_ARCHITECTURES:
         return (f"vLLM {VLLM_CHECKED_WITH} cannot run {arch} as a text classifier: it runs BERT, RoBERTa, "
-                "XLM-RoBERTa, ModernBERT, GTE, GPT-2 and Jamba classifiers. Deploy it on Forgeyard's transformers "
+                "XLM-RoBERTa, ModernBERT, GTE and GPT-2 classifiers. Deploy it on Forgeyard's transformers "
                 "server (transformers), which runs DeBERTa, DistilBERT, BART and the others.")
     return None
 

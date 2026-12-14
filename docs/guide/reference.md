@@ -1028,7 +1028,7 @@ output line is written once.
 ### Anthropic's Messages API
 
 `POST /v1/messages` and `POST /v1/messages/count_tokens` (1.6.7) take Anthropic's Messages request for a chat model
-(a route at `/v1/chat/completions`) and pass it to a local replica, which answers it itself (vLLM 0.32 and llama.cpp
+(a route at `/v1/chat/completions`) and pass it to a local replica, which answers it itself (vLLM 0.35 and llama.cpp
 1.0.0 both serve these paths), or to an Anthropic provider's own Messages API. The body goes as you sent it with only
 `model` replaced, and the answer or stream comes back as the engine or Anthropic sends it. The how-to [Use the Anthropic Messages API](how-to.md#use-the-anthropic-messages-api)
 shows the Anthropic Python SDK.
@@ -1058,7 +1058,7 @@ shows the Anthropic Python SDK.
   only deployments that take that many images get the request (400 `media_not_supported`, `too_many_media_items`
   otherwise). A `base64` source goes as sent (its `media_type` must be an image type); a `url` source is fetched by
   the gateway, never by the engine, and sent as a `data:` URI in the same source. Any other source is 400
-  `invalid_content_part`. Each engine decides what else it takes: vLLM 0.32 refuses `document` blocks.
+  `invalid_content_part`. Each engine decides what else it takes: vLLM 0.35 refuses `document` blocks.
 - **Usage:** a plain answer's `usage`; a stream's input tokens from `message_start` and output tokens from
   `message_delta`. `cache_read_input_tokens` counts as cached prompt tokens. From Anthropic, the prompt is
   `input_tokens` plus `cache_read_input_tokens` plus `cache_creation_input_tokens`, and the cost uses the model's input,
@@ -1084,7 +1084,7 @@ shows the Anthropic Python SDK.
 ### OpenAI's Responses API
 
 `POST /v1/responses` (1.6.7) takes OpenAI's Responses request for a chat model (a route at `/v1/chat/completions`)
-and passes it to a local replica, which answers it itself (vLLM 0.32 serves the path, and llama.cpp 1.0.0 turns it
+and passes it to a local replica, which answers it itself (vLLM 0.35 serves the path, and llama.cpp 1.0.0 turns it
 into a chat completion inside the engine), or to an OpenAI or Azure OpenAI provider's own Responses API. The body goes
 as you sent it with only `model` replaced and `store` set to `false`, and the answer or stream comes back as the engine
 or provider sends it. Errors have OpenAI's shape, as on
@@ -2418,7 +2418,7 @@ recipe with only the variants you want can.
 
 | Recipe | Variant | Runs on | Image or release |
 |---|---|---|---|
-| `vllm`, `vllm-pooling` | `cuda`, `cuda-12.9`, `rocm` | NVIDIA (compute capability 7.0+, driver 580+, or 575+ for `cuda-12.9`); AMD `gfx90a`, `gfx942`, `gfx950`, `gfx1100`, `gfx1101`, `gfx1150`, `gfx1151`, `gfx1200`, `gfx1201` | `vllm/vllm-openai:v0.32.0`, `-cu129`, `vllm/vllm-openai-rocm:v0.32.0` |
+| `vllm`, `vllm-pooling` | `cuda`, `cuda-12.9`, `rocm` | NVIDIA (compute capability 7.0+, driver 580+, or 575+ for `cuda-12.9`); AMD `gfx90a`, `gfx942`, `gfx950`, `gfx1100`, `gfx1101`, `gfx1150`, `gfx1151`, `gfx1200`, `gfx1201` | `vllm/vllm-openai:v0.35.0` (CUDA 13); `cuda-12.9` stays on `vllm/vllm-openai:v0.32.0-cu129` (vLLM published no `-cu129` image after 0.33); `vllm/vllm-openai-rocm:v0.35.0` |
 | `llama-cpp` | `cuda` | NVIDIA, compute capability 5.0+, driver 570+ | `ghcr.io/ggml-org/llama.cpp:server-cuda-v1.0.0-b12359-b1b770d` (CUDA 12.8) |
 | | `rocm` | AMD `gfx908`, `gfx90a`, `gfx942`, `gfx1030`, `gfx1100`, `gfx1101`, `gfx1102`, `gfx1200`, `gfx1201` | `…:server-rocm-v1.0.0-b12359-b1b770d` (ROCm 7.2.1) |
 | | `vulkan` | any other AMD GPU: APUs (`gfx1151`, `gfx1150`, `gfx1103`, …) and cards the ROCm image lacks. Only the card's render node, no `/dev/kfd` | `…:server-vulkan-v1.0.0-b12359-b1b770d` (Mesa RADV) |
@@ -2447,13 +2447,13 @@ when it has one output, as vLLM decides: `id2label` in its `config.json` has one
 it as a reranker answers 422 `cannot_inspect` with its labels. A reranker that is a language model
 (Qwen3-Reranker) is not affected.
 
-As a text classifier (1.4.4, #144), `vllm-pooling` takes an architecture vLLM 0.32.0 runs natively with a
-classification head: `BertForSequenceClassification`, `RobertaForSequenceClassification`,
+As a text classifier (1.4.4, #144), `vllm-pooling` takes an architecture that vLLM 0.35.0 and 0.32.0 (the `cuda-12.9`
+variant) both run natively with a classification head: `BertForSequenceClassification`, `RobertaForSequenceClassification`,
 `XLMRobertaForSequenceClassification`, `ModernBertForSequenceClassification`,
-`GteNewForSequenceClassification`, `GPT2ForSequenceClassification`, `JambaForSequenceClassification`,
-`LlamaBidirectionalForSequenceClassification`. vLLM's pooling runner picks the classify task by itself for
-them (no flag). Refused when added, with the reason (422 `cannot_inspect`): one output (a reranker) and a
-regression head. Since 1.5.4 a zero-shot (NLI) model (labels such as entailment and contradiction) and any other
+`GteNewForSequenceClassification`, `GPT2ForSequenceClassification`,
+`LlamaBidirectionalForSequenceClassification` (vLLM 0.35 dropped `JambaForSequenceClassification`, and its new `GteForSequenceClassification` waits until every variant has it). vLLM's
+pooling runner picks the classify task by itself for them (no flag). Refused when added, with the reason (422
+`cannot_inspect`): one output (a reranker) and a regression head. Since 1.5.4 a zero-shot (NLI) model (labels such as entailment and contradiction) and any other
 architecture (DeBERTa, DistilBERT, BART) are added and served by the `transformers` recipe only (`vllm-pooling` is
 not offered for them, and deploying one on it answers 422 `incompatible`). A repository without a
 `config.json` to read (GGUF, ONNX) answers 422 `not_a_text_classifier`. A model added as another kind
@@ -2632,13 +2632,13 @@ check is audited as `recipe.updates_checked` with the newer versions per recipe.
 
 ```json
 {"checked_at": "…", "checked_by": "admin", "seconds": 21.4, "github_requests": 5,
- "engines": {"vllm": {"recipe": "vllm", "version": "0.32.0", "kind": "release", "status": "newer",
-   "newest": "0.34.0", "errors": [], "candidates": [
-     {"version": "0.34.0", "kind": "release",
-      "release": {"tag": "v0.34.0", "url": "https://github.com/vllm-project/vllm/releases/tag/v0.34.0", "published_at": "…"},
+ "engines": {"vllm": {"recipe": "vllm", "version": "0.35.0", "kind": "release", "status": "newer",
+   "newest": "0.36.0", "errors": [], "candidates": [
+     {"version": "0.36.0", "kind": "release",
+      "release": {"tag": "v0.36.0", "url": "https://github.com/vllm-project/vllm/releases/tag/v0.36.0", "published_at": "…"},
       "variants": [
-        {"name": "cuda", "available": true, "tag": "v0.34.0", "digest": "sha256:…", "image": "vllm/vllm-openai:v0.34.0@sha256:…"},
-        {"name": "cuda-12.9", "available": false, "why": {"code": "no_image", "tag": "v0.34.0-cu129", "last": "0.32.0", "text": "…"}}],
+        {"name": "cuda", "available": true, "tag": "v0.36.0", "digest": "sha256:…", "image": "vllm/vllm-openai:v0.36.0@sha256:…"},
+        {"name": "cuda-12.9", "available": false, "why": {"code": "no_image", "tag": "v0.36.0-cu129", "last": "0.32.0", "text": "…"}}],
       "mentions": [{"flag": "--gpu-memory-utilization", "lines": 5, "excerpts": ["…"]}]}]}}}
 ```
 
@@ -2656,7 +2656,7 @@ check is audited as `recipe.updates_checked` with the newer versions per recipe.
 
 #### Trying a version: engine copies
 
-`POST /api/recipes/{name}/try {"version": "0.34.0", "name": "vllm-0-34-0"}` (admins; `name` optional) makes a custom
+`POST /api/recipes/{name}/try {"version": "0.36.0", "name": "vllm-0-36-0"}` (admins; `name` optional) makes a custom
 recipe from the built-in `{name}` for a version the last check found, and answers 201 with the new recipe, the
 variants left out and the signatures. It takes a version, never an image: each variant's tag comes from the stored
 result, checked again against the built-in variant's own tag form; the registry and repository always come from
@@ -2678,7 +2678,7 @@ while `can_override` is true): each signed image and archive records `{"status":
 true` and the variants (`not_verified`). A signature that fails, or is missing for a project that signs, is never
 overridden.
 
-The copy is the built-in's YAML text with a header comment, `name`, `title` (`vLLM 0.34.0`), `version`, the new
+The copy is the built-in's YAML text with a header comment, `name`, `title` (`vLLM 0.36.0`), `version`, the new
 images (`repo:tag@sha256:…`) and archives, the left-out variants removed, and two fields (custom recipes only):
 
 | Field | Meaning |
@@ -2736,7 +2736,7 @@ model), `invalid_params`; 409 `machine_offline`, `does_not_fit` (with `machines`
 its model answers 409 `trial_running`.
 
 ```json
-{"trial": {"id": 7, "recipe": "vllm-0-34-0", "builtin": "vllm", "engine_version": "0.34.0",
+{"trial": {"id": 7, "recipe": "vllm-0-36-0", "builtin": "vllm", "engine_version": "0.36.0",
   "model": {"id": 1, "name": "qwen3-0.6b", "task": "chat"}, "machine": {"id": 2, "name": "gpu-01"},
   "gpus": [{"key": "nvidia:GPU-…", "index": 4, "model": "NVIDIA A100 80GB PCIe"}],
   "params": {"context": 4096, "concurrency": 4, "gpus": 1, "share": "vram"}, "params_from": "chat",

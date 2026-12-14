@@ -92,7 +92,7 @@ enough for every built-in engine image, since they are all public.
 
 **Do,** if it still fails (a private image, or no internet on the machine):
 
-- pull the image on the machine yourself, once: `docker pull vllm/vllm-openai:v0.32.0`; the agent
+- pull the image on the machine yourself, once: `docker pull vllm/vllm-openai:v0.35.0`; the agent
   then finds it locally;
 - or fix the helper (`docker-credential-<name> list` must work for the user the agent runs as).
 
@@ -302,7 +302,8 @@ counted: another machine would get the same answer.
 
 **Why:** vLLM's `--gpu-memory-utilization` is a fraction of the card's **total** memory, and vLLM
 refuses to start unless that much is **free**. Forgeyard computes it from the replica's own
-reservation, so it fits next to what others use; but if someone else took memory on the card
+reservation, so it fits next to what others use (and starts vLLM 0.35 with `--no-enable-extensible-kv-cache`, so
+the replica stays within that reservation once it runs); but if someone else took memory on the card
 between placing and starting, there is no longer enough.
 
 **Do:**

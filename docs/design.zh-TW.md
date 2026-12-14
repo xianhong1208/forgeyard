@@ -190,7 +190,7 @@ Cloud、Playground、API keys、Usage、Users、Audit log，各頁編號 01 到 
 
   | 配方 | 服務 | 執行在 | 固定版本 |
   |---|---|---|---|
-  | `vllm` | chat（safetensors） | NVIDIA、AMD | `vllm/vllm-openai:v0.32.0`（CUDA 13.0，driver ≥ 580）、`-cu129`（≥ 575）、`vllm/vllm-openai-rocm:v0.32.0` |
+  | `vllm` | chat（safetensors） | NVIDIA、AMD | `vllm/vllm-openai:v0.35.0`（CUDA 13.0，driver ≥ 580）、`v0.32.0-cu129`（driver 575–579：vLLM 在 0.33 之後沒有再發布 `-cu129` 映像檔）、`vllm/vllm-openai-rocm:v0.35.0` |
   | `vllm-pooling` | embeddings、rerank | NVIDIA、AMD，預設共用 GPU | 同樣的映像，`--runner pooling` |
   | `llama-cpp` | chat（GGUF） | NVIDIA、AMD（Instinct 與 ROCm 映像有編譯的獨立顯示卡用 ROCm；APU 與其他 AMD GPU 用 Vulkan，只給 render node）、CPU（容器或行程） | `ghcr.io/ggml-org/llama.cpp:server-{cuda,rocm,vulkan}-v1.0.0-b12359-b1b770d` 與 `server-v1.0.0-b12359-b1b770d`（llama.cpp 1.0.0，1.3.1；之前是 b12242），行程用 release `b12359` |
   | `faster-whisper` | 語音轉文字 | NVIDIA、CPU，預設共用 GPU | `ghcr.io/speaches-ai/speaches:0.8.3-cuda` / `-cuda-12.4.1` / `-cpu` |
@@ -221,7 +221,8 @@ Cloud、Playground、API keys、Usage、Users、Audit log，各頁編號 01 到 
   讓 gateway 能在它們之間分流與容錯。這是預設行為，一直開著；只有在沒有別台機器放得下時，replica 才會放在同一台。
 - **共用 GPU**（`share: vram`）：同一張卡上多個 replica，各自被限制在自己的保留量內；共用的卡不會再給獨占的 replica。
   vLLM 的 `--gpu-memory-utilization` 是卡**總**記憶體的比例，而且**空閒**量不夠就拒絕啟動，所以在共用卡上固定 0.9 永遠起不來：
-  Forgeyard 把它設成（保留量 − CUDA context）÷ 總量，無條件捨去。同一張卡上的 replica 一個一個啟動（前一個 healthy 才啟動下一個），
+  Forgeyard 把它設成（保留量 − CUDA context）÷ 總量，無條件捨去。vLLM 從 0.34 起會在卡上還有空閒記憶體時讓 KV cache 超出這個比例，
+  所以 Forgeyard 啟動 vLLM 0.35 時會加上 `--no-enable-extensible-kv-cache`，讓保留量維持硬性上限。同一張卡上的 replica 一個一個啟動（前一個 healthy 才啟動下一個），
   避免兩個引擎同時依同一份空閒量決定自己的大小。
 - **模型快取**在每台機器上（`agent --model-cache DIR`）：以來源 + revision 為 key，目錄結構同 Hugging Face cache，該機器上所有 replica
   共用；由 agent 下載（可續傳、每個檔案以 SHA-256 或 git blob id 驗證、頁面顯示進度），以**唯讀**方式掛進容器（只掛該模型的目錄）；
@@ -286,7 +287,7 @@ client.chat.completions.create(model="qwen3-4b", messages=[{"role": "user", "con
   可依日期、模型、key、人、來源（API key 或 playground）或本機與雲端分組；**Cost** 分頁再依日期、key、人、模型或供應商顯示費用
   （見〈費用〉）。在記憶體裡計數，每 5 秒（`usage.FLUSH_SECONDS`）、關機時與讀取前寫入，每個 UTC 日期、來源、key、人、模型與目標
   一列。client 中途離開（499）不算錯誤。每個人看自己的，admin 看全部。部署頁顯示最近 7 天。
-- **對話中的圖片、音訊與影片（1.3，** forgeyard/gateway/media.py**）。** vLLM 0.32 與 llama-server（b11977、b12242）會自己下載媒體區塊裡的任何 http(s) 網址，沒有私有位址過濾（vLLM 還會跟隨轉址），而且是從你的網路內部連出去；llama-server 1.0.0 會拒絕私有位址，但那只是多一層保護，不是主要的防護。所以：
+- **對話中的圖片、音訊與影片（1.3，** forgeyard/gateway/media.py**）。** vLLM 0.35 與 llama-server（b11977、b12242）會自己下載媒體區塊裡的任何 http(s) 網址，沒有私有位址過濾（vLLM 還會跟隨轉址），而且是從你的網路內部連出去；llama-server 1.0.0 會拒絕私有位址，但那只是多一層保護，不是主要的防護。所以：
   - gateway 走過 `messages[].content[]`，把每個媒體區塊**重建**成同一種形式（`image_url` 與 `video_url` 帶 `data:` URI，`input_audio` 帶 base64），只保留檢查過的欄位；接受 `input_image`、`input_video` 與 `audio_url` 並轉換。文字區塊不變；其他類型與 `*_embeds` 一律拒絕（`invalid_content_part`）；
   - `http(s)` 網址**由 gateway 下載**，用 egress client（forgeyard/gateway/egress.py：`EGRESS_PROXY`、`EGRESS_CA_FILE`、`EGRESS_ALLOWED_HOSTS`）：名稱解析出的每個位址都要檢查，除非 `MEDIA_ALLOW_PRIVATE_HOSTS` 否則只接受公開位址，link-local 與 metadata 位址一律拒絕；連線直接連到檢查過的位址；轉址由 gateway 自己跟隨（最多 3 次），每次重新檢查；每個項目 `MEDIA_FETCH_MAX_MB`、20 秒；內容類型必須與區塊相符（以 `application/octet-stream` 回傳的圖片用 magic number 辨識）。資料取代網址。`file://` 與其他所有 scheme：`media_url_refused`；
   - 引擎本身也加固：`vllm` 與 `vllm-pooling` 帶 `--allowed-media-domains forgeyard.invalid`（清單為空時 vLLM 什麼主機都抓；一個什麼都比對不到的清單就全部拒絕）與 `VLLM_MEDIA_URL_ALLOW_REDIRECTS=0`，且不設 `--allowed-local-media-path`；llama-server 沒有這種開關，只能經由 key guard、以 gateway 送來的資料存取；
@@ -315,7 +316,7 @@ client.chat.completions.create(model="qwen3-4b", messages=[{"role": "user", "con
   - **引擎只聽 loopback**，用只有 agent 知道的 port：行程綁 `127.0.0.1`（配方的 `{host}`），容器發布在 `127.0.0.1:<internal port>`。
   - agent 自己聽 replica **對外公布**的位址與 port（server 與 gateway 知道的那個），只有帶 `Authorization: Bearer <internal key>`
     的請求才轉給引擎，**每個路徑、每個 method** 都一樣（以固定時間比對 key）；其他一律 401 `replica_key_required`，到不了引擎。
-    這補上引擎自己沒擋的地方：vLLM 0.32 只在 `/v1`、`/v2`、`/inference`、`/cohere` 檢查自己的 key，`/invocations`、`/rerank`、
+    這補上引擎自己沒擋的地方：vLLM 0.35 只在 `/v1`、`/v2`、`/inference`、`/cohere` 檢查自己的 key，`/invocations`、`/rerank`、
     `/score`、`/pooling`、`/classify`、`/tokenize` 原本誰都能用。
   - 內容雙向串流、不暫存（SSE、chunked 與 multipart 上傳、大型回應）；client 斷線就關掉往引擎的連線；hop-by-hop header 會拿掉。
     引擎沒起來時 guard 直接關掉連線不回應，gateway 就改試下一個 replica。

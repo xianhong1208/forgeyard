@@ -17,7 +17,7 @@ description: >-
   Embedding, reranker and text classification models on vLLM's pooling runner. Small enough to share one GPU:
   each replica reserves its estimate and vLLM is held to it.
 engine: vllm
-version: "0.32.0"
+version: "0.35.0"
 tasks: [embed, rerank, classify]
 formats: [safetensors]
 api: {embed: openai-embeddings, rerank: rerank, classify: classify}
@@ -35,7 +35,8 @@ params:
   dtype: {type: choice, default: auto, choices: [auto, bfloat16, float16], label: Weights dtype}
 args: ["{model_path}", --runner, pooling, --served-model-name, "{served_name}", --host, "{host}", --port, "{port}",
        --max-model-len, "{context}", --max-num-seqs, "{concurrency}",
-       --gpu-memory-utilization, "{gpu_util}", --tensor-parallel-size, "{gpus}", --dtype, "{dtype}",
+       --gpu-memory-utilization, "{gpu_util}", --no-enable-extensible-kv-cache,
+       --tensor-parallel-size, "{gpus}", --dtype, "{dtype}",
        --allowed-media-domains, forgeyard.invalid]
 # The engine never fetches a URL itself (1.3): vLLM's pooling endpoints also read image URLs, and
 # a non-empty --allowed-media-domains that matches nothing (.invalid never resolves) refuses them;
@@ -60,15 +61,21 @@ variants:
   - name: cuda
     when: {vendor: nvidia, compute_capability: ">=7.0", driver: ">=580"}
     runtime: container
-    image: vllm/vllm-openai:v0.32.0@sha256:befccf0e7e4089aa23926bb6f887a85c0d46c2a99e6de5c5ffdf5cb7957c5b34
+    image: vllm/vllm-openai:v0.35.0@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56
     entrypoint: [vllm, serve]
   - name: cuda-12.9
     when: {vendor: nvidia, compute_capability: ">=7.0", driver: ">=575"}
     runtime: container
     image: vllm/vllm-openai:v0.32.0-cu129@sha256:bc0445dac61accbf1c3b17fbb524a71eee0b1b32f55ba45952095e3be8991c3f
     entrypoint: [vllm, serve]
+    # vLLM 0.32 does not know --no-enable-extensible-kv-cache: the recipe's args without it (FY-REC-012 keeps
+    # the two in step).
+    args: ["{model_path}", --runner, pooling, --served-model-name, "{served_name}", --host, "{host}", --port, "{port}",
+          --max-model-len, "{context}", --max-num-seqs, "{concurrency}",
+          --gpu-memory-utilization, "{gpu_util}", --tensor-parallel-size, "{gpus}", --dtype, "{dtype}",
+          --allowed-media-domains, forgeyard.invalid]
   - name: rocm
     when: {vendor: amd, arch: [gfx90a, gfx942, gfx950, gfx1100, gfx1101, gfx1150, gfx1151, gfx1200, gfx1201]}
     runtime: container
-    image: vllm/vllm-openai-rocm:v0.32.0@sha256:14f6a575e1fb0a580b0f633c09e06f648709d60405b85f6a7ff3f80d49f39905
+    image: vllm/vllm-openai-rocm:v0.35.0@sha256:6735b43d690efc66934ccd55485913b68350de626b832b07cd27f53763256ea7
     entrypoint: [vllm, serve]

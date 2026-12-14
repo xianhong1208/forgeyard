@@ -7,6 +7,13 @@
 # four model kinds. AMD: the official ROCm image of the same release, built for gfx90a, gfx942,
 # gfx950, gfx1100, gfx1101, gfx1150, gfx1151, gfx1200 and gfx1201 (docker/Dockerfile.rocm_base).
 #
+# 1.6.9 (#386): vLLM 0.35.0 (CUDA 13 image, driver >= 580; ROCm image). The cuda-12.9 variant
+# stays on 0.32.0: vLLM published no -cu129 image after 0.33, and drivers 575-579 keep working on
+# it. The args add --no-enable-extensible-kv-cache (the cuda-12.9 variant has its own args without
+# it: 0.32 does not know it). Since 0.34 vLLM sizes the KV cache after warmup from the card's free
+# memory and lets PyTorch grow past the budget (vllm/v1/worker/utils.py request_memory,
+# config/cache.py at v0.35.0), which would take memory reserved for other replicas on a shared
+# card. With it off the reservation stays a hard budget, as calibrated on 0.32.
 # --gpu-memory-utilization is a fraction of the card's TOTAL memory, and vLLM refuses to start
 # unless that much is free (vllm/v1/worker/utils.py: request_memory). On a card shared with other
 # people's work a fixed 0.9 would never start, so Forgeyard computes {gpu_util} from this
@@ -40,7 +47,7 @@ description: >-
   with an OpenAI-compatible API. Memory is reserved from the estimate and enforced through
   --gpu-memory-utilization.
 engine: vllm
-version: "0.32.0"
+version: "0.35.0"
 tasks: [chat]
 formats: [safetensors]
 api: {chat: openai-chat}
@@ -82,7 +89,8 @@ params:
                   a third larger than the files."}
 args: ["{model_path}", --served-model-name, "{served_name}", --host, "{host}", --port, "{port}",
        --max-model-len, "{context}", --max-num-seqs, "{concurrency}", --max-num-batched-tokens, "{batch_tokens}",
-       --gpu-memory-utilization, "{gpu_util}", --tensor-parallel-size, "{gpus}", --dtype, "{dtype}",
+       --gpu-memory-utilization, "{gpu_util}", --no-enable-extensible-kv-cache,
+       --tensor-parallel-size, "{gpus}", --dtype, "{dtype}",
        --limit-mm-per-prompt, '{"image":{images},"audio":{images},"video":{videos}}',
        --allowed-media-domains, forgeyard.invalid, --enable-prompt-tokens-details]
 media: {inputs: [image, audio, video], files: false}
@@ -142,15 +150,22 @@ variants:
   - name: cuda
     when: {vendor: nvidia, compute_capability: ">=7.0", driver: ">=580"}
     runtime: container
-    image: vllm/vllm-openai:v0.32.0@sha256:befccf0e7e4089aa23926bb6f887a85c0d46c2a99e6de5c5ffdf5cb7957c5b34
+    image: vllm/vllm-openai:v0.35.0@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56
     entrypoint: [vllm, serve]
   - name: cuda-12.9
     when: {vendor: nvidia, compute_capability: ">=7.0", driver: ">=575"}
     runtime: container
     image: vllm/vllm-openai:v0.32.0-cu129@sha256:bc0445dac61accbf1c3b17fbb524a71eee0b1b32f55ba45952095e3be8991c3f
     entrypoint: [vllm, serve]
+    # vLLM 0.32 does not know --no-enable-extensible-kv-cache: the recipe's args without it (FY-REC-012 keeps
+    # the two in step).
+    args: ["{model_path}", --served-model-name, "{served_name}", --host, "{host}", --port, "{port}",
+          --max-model-len, "{context}", --max-num-seqs, "{concurrency}", --max-num-batched-tokens, "{batch_tokens}",
+          --gpu-memory-utilization, "{gpu_util}", --tensor-parallel-size, "{gpus}", --dtype, "{dtype}",
+          --limit-mm-per-prompt, '{"image":{images},"audio":{images},"video":{videos}}',
+          --allowed-media-domains, forgeyard.invalid, --enable-prompt-tokens-details]
   - name: rocm
     when: {vendor: amd, arch: [gfx90a, gfx942, gfx950, gfx1100, gfx1101, gfx1150, gfx1151, gfx1200, gfx1201]}
     runtime: container
-    image: vllm/vllm-openai-rocm:v0.32.0@sha256:14f6a575e1fb0a580b0f633c09e06f648709d60405b85f6a7ff3f80d49f39905
+    image: vllm/vllm-openai-rocm:v0.35.0@sha256:6735b43d690efc66934ccd55485913b68350de626b832b07cd27f53763256ea7
     entrypoint: [vllm, serve]

@@ -731,13 +731,13 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 
 ### Anthropic 的 Messages API
 
-`POST /v1/messages` 和 `POST /v1/messages/count_tokens`（1.6.7）接受送給聊天模型（在 `/v1/chat/completions` 提供的路由）的 Anthropic Messages 請求，轉給本機副本由引擎自己回答（vLLM 0.32 和 llama.cpp 1.0.0 都提供這兩個路徑），或轉給 Anthropic 供應商自己的 Messages API。請求內容照你送出的樣子轉過去，只換掉 `model`；回應或串流也照引擎或 Anthropic 送回的樣子傳回來。做法 [使用 Anthropic Messages API](how-to.md#use-the-anthropic-messages-api) 有 Anthropic Python SDK 的範例。
+`POST /v1/messages` 和 `POST /v1/messages/count_tokens`（1.6.7）接受送給聊天模型（在 `/v1/chat/completions` 提供的路由）的 Anthropic Messages 請求，轉給本機副本由引擎自己回答（vLLM 0.35 和 llama.cpp 1.0.0 都提供這兩個路徑），或轉給 Anthropic 供應商自己的 Messages API。請求內容照你送出的樣子轉過去，只換掉 `model`；回應或串流也照引擎或 Anthropic 送回的樣子傳回來。做法 [使用 Anthropic Messages API](how-to.md#use-the-anthropic-messages-api) 有 Anthropic Python SDK 的範例。
 
 - **金鑰：** `x-api-key: fyk_…`（Anthropic 的 SDK 送的就是這個）或 `Authorization: Bearer fyk_…`。只有這兩個路徑接受 `x-api-key`。你的金鑰絕不會送出 Forgeyard。本機副本不會收到你的任何標頭。
 - **和聊天請求一樣：** 金鑰的模型清單和雲端政策、每分鐘的請求數和 token 數（計入 `max_tokens`）、部署忙碌時排隊、喚醒休眠的部署、在副本間分配、在本機層級間溢出，以及 **提示詞太長時溢出**（估算計入 `messages`、`system` 和 `max_tokens`）。
 - **供應商只有 Anthropic：** 類型為 **Anthropic** 的供應商會在它自己的 `/v1/messages` 收到請求（不是聊天請求用的 OpenAI 相容端點），所以提示快取、thinking 和 `document` 區塊都照 Anthropic 文件的說明運作。送出時帶的是供應商的金鑰（放在 `x-api-key`）、你的 `anthropic-version`（沒送就用 `2023-06-01`）和你的 `anthropic-beta`（加在供應商額外標頭設定的 `anthropic-beta` 之後，如果有設定的話）；你的其他東西都不送。請求內容照你送出的樣子：只換掉 `model`，並拿掉這個供應商模型自己的排除參數（列在 `X-Forgeyard-Dropped-Params`）；引擎參數不會移除，因為 `top_k` 本來就是 Anthropic 的參數。規則和送到供應商的聊天請求一樣：金鑰的雲端政策（**關閉**：絕不送；**備援**：只在本機層級之後；**允許**：只有供應商提供的模型也可以）、`X-Forgeyard-Local-Only`、**只用本機** 的路由、層級順序與層級間溢出、預算、冷卻，以及圖片不送供應商（帶 `image` 區塊的請求只送本機部署；只有供應商提供的模型回 400 `media_local_only`）。其他類型的供應商（OpenAI、Azure、Gemini、OpenRouter、OpenAI 相容伺服器，包括你網路內的）一律略過：只有它們提供的模型回 400 `endpoint_local_only`，備援金鑰的請求也不會溢出到它們。
 - **工具：** 帶 `tools`（且 `tool_choice` 不是 `{"type": "none"}`）的請求只送給能呼叫工具的部署，和 `/v1/chat/completions` 一樣；沒有的話回 400 `tools_not_supported`。`count_tokens` 也一樣，因為 vLLM 在那裡同樣會檢查工具。
-- **圖片：** `image` 區塊（也包括 `tool_result` 裡的）依照[媒體規則](#images-audio-and-video-in-chat)處理：只有能接受這麼多張圖片的部署會收到請求（否則回 400 `media_not_supported`、`too_many_media_items`）。`base64` 來源照原樣送出（`media_type` 必須是圖片類型）；`url` 來源由閘道下載，絕不由引擎下載，再以 `data:` URI 放回同一個來源。其他來源回 400 `invalid_content_part`。其餘內容由引擎決定：vLLM 0.32 不接受 `document` 區塊。
+- **圖片：** `image` 區塊（也包括 `tool_result` 裡的）依照[媒體規則](#images-audio-and-video-in-chat)處理：只有能接受這麼多張圖片的部署會收到請求（否則回 400 `media_not_supported`、`too_many_media_items`）。`base64` 來源照原樣送出（`media_type` 必須是圖片類型）；`url` 來源由閘道下載，絕不由引擎下載，再以 `data:` URI 放回同一個來源。其他來源回 400 `invalid_content_part`。其餘內容由引擎決定：vLLM 0.35 不接受 `document` 區塊。
 - **用量：** 一般回應看它的 `usage`；串流的輸入 token 來自 `message_start`，輸出 token 來自 `message_delta`。`cache_read_input_tokens` 算成快取的提示 token。來自 Anthropic 的回應，提示 token 是 `input_tokens` 加 `cache_read_input_tokens` 加 `cache_creation_input_tokens`，費用用模型的輸入、快取讀取、快取寫入和輸出價格計算（是算出來的，不是估計：Messages API 會回報快取，相容端點不會）。`count_tokens` 會記錄並計為一個請求，token 數為 0；在 Anthropic 那邊它是免費的，所以不預留預算，費用為 0。[請求紀錄](#the-request-log)的端點欄位是 `messages` 或 `messages/count_tokens`。
 - **錯誤** 採用 Anthropic 的格式，Forgeyard 的 `code`（有的話還有 `param`）放在 `error` 裡：
 
@@ -750,7 +750,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 
 ### OpenAI 的 Responses API
 
-`POST /v1/responses`（1.6.7）接受送給聊天模型（在 `/v1/chat/completions` 提供的路由）的 OpenAI Responses 請求，轉給本機副本由引擎自己回答（vLLM 0.32 直接提供這個路徑，llama.cpp 1.0.0 則在引擎裡把它轉成聊天請求），或轉給 OpenAI、Azure OpenAI 供應商自己的 Responses API。請求內容照你送出的樣子轉過去，只換掉 `model`，並把 `store` 設成 `false`；回應或串流也照引擎或供應商送回的樣子傳回來。錯誤採用 OpenAI 的格式，和 `/v1/chat/completions` 一樣。做法 [使用 Responses API](how-to.md#use-the-responses-api) 有 OpenAI Python SDK 的範例。
+`POST /v1/responses`（1.6.7）接受送給聊天模型（在 `/v1/chat/completions` 提供的路由）的 OpenAI Responses 請求，轉給本機副本由引擎自己回答（vLLM 0.35 直接提供這個路徑，llama.cpp 1.0.0 則在引擎裡把它轉成聊天請求），或轉給 OpenAI、Azure OpenAI 供應商自己的 Responses API。請求內容照你送出的樣子轉過去，只換掉 `model`，並把 `store` 設成 `false`；回應或串流也照引擎或供應商送回的樣子傳回來。錯誤採用 OpenAI 的格式，和 `/v1/chat/completions` 一樣。做法 [使用 Responses API](how-to.md#use-the-responses-api) 有 OpenAI Python SDK 的範例。
 
 - **無狀態：** Forgeyard 不保留任何回應或對話，所以用戶端每次都要在 `input` 送出完整對話：先前的訊息、模型的輸出項目、函式呼叫和它們的結果（OpenAI 稱為重送輸入，Codex 透過 HTTP 就是這樣做）。以下會回 400 `response_state_not_supported` 並指出欄位：`previous_response_id`、`conversation`、`background: true`（之後再取回的回應），以及 `input` 裡的 `item_reference`。`store` 可以送，但會被忽略：引擎或供應商一律收到 `store: false`，所以它們也不會保留（OpenAI 和 Azure 預設會把儲存的回應保留 30 天）。取回、刪除或取消回應，以及列出它的輸入項目（`GET`/`DELETE /v1/responses/{id}`、`POST /v1/responses/{id}/cancel`、`GET /v1/responses/{id}/input_items`）回 404 `response_not_stored`；`/v1/responses/` 底下的其他路徑（例如 `input_tokens`）回 404 `unknown_endpoint`。回應的 `id` 是引擎給的，Forgeyard 無法用它再找到什麼。
 - **和聊天請求一樣：** 金鑰的模型清單、每分鐘的請求數和 token 數（`max_output_tokens` 和 `max_tokens` 一樣計入）、部署忙碌時排隊、喚醒休眠的部署、在副本間分配、在本機層級間溢出，以及 **提示詞太長時溢出**（估算計入 `input`、`instructions` 和 `max_output_tokens`）。
@@ -1693,7 +1693,7 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 
 | 配方 | Variant | 執行在 | 映像檔或 release |
 |---|---|---|---|
-| `vllm`、`vllm-pooling` | `cuda`、`cuda-12.9`、`rocm` | NVIDIA（compute capability 7.0 以上，driver 580 以上；`cuda-12.9` 為 575 以上）；AMD `gfx90a`、`gfx942`、`gfx950`、`gfx1100`、`gfx1101`、`gfx1150`、`gfx1151`、`gfx1200`、`gfx1201` | `vllm/vllm-openai:v0.32.0`、`-cu129`、`vllm/vllm-openai-rocm:v0.32.0` |
+| `vllm`、`vllm-pooling` | `cuda`、`cuda-12.9`、`rocm` | NVIDIA（compute capability 7.0 以上，driver 580 以上；`cuda-12.9` 為 575 以上）；AMD `gfx90a`、`gfx942`、`gfx950`、`gfx1100`、`gfx1101`、`gfx1150`、`gfx1151`、`gfx1200`、`gfx1201` | `vllm/vllm-openai:v0.35.0`（CUDA 13）；`cuda-12.9` 維持 `vllm/vllm-openai:v0.32.0-cu129`（vLLM 在 0.33 之後沒有再發布 `-cu129` 映像檔）；`vllm/vllm-openai-rocm:v0.35.0` |
 | `llama-cpp` | `cuda` | NVIDIA，compute capability 5.0 以上，driver 570 以上 | `ghcr.io/ggml-org/llama.cpp:server-cuda-v1.0.0-b12359-b1b770d`（CUDA 12.8） |
 | | `rocm` | AMD `gfx908`、`gfx90a`、`gfx942`、`gfx1030`、`gfx1100`、`gfx1101`、`gfx1102`、`gfx1200`、`gfx1201` | `…:server-rocm-v1.0.0-b12359-b1b770d`（ROCm 7.2.1） |
 | | `vulkan` | 其他所有 AMD GPU：APU（`gfx1151`、`gfx1150`、`gfx1103`…）與 ROCm 映像檔沒有編譯的卡。只給那張卡的 render node，不給 `/dev/kfd` | `…:server-vulkan-v1.0.0-b12359-b1b770d`（Mesa RADV） |
@@ -1714,7 +1714,7 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 
 `vllm-pooling` 只有在序列分類模型（`…ForSequenceClassification`）只有一個輸出時才把它當 reranker 服務，和 vLLM 的判斷一樣：`config.json` 的 `id2label` 只有一項，或 `num_labels` 為 1（1.4.3，#147）。兩個以上標籤的是文字分類模型（任務 `classify`，1.4.4）：用 reranker 檢查或加入它會回 422 `cannot_inspect`，訊息列出它的標籤。語言模型型的 reranker（Qwen3-Reranker）不受影響。
 
-當作文字分類模型時（1.4.4，#144），`vllm-pooling` 接受 vLLM 0.32.0 原生支援、附分類頭的架構：`BertForSequenceClassification`、`RobertaForSequenceClassification`、`XLMRobertaForSequenceClassification`、`ModernBertForSequenceClassification`、`GteNewForSequenceClassification`、`GPT2ForSequenceClassification`、`JambaForSequenceClassification`、`LlamaBidirectionalForSequenceClassification`。vLLM 的 pooling runner 會自己為它們選 classify 任務（不需要參數）。加入時會被拒絕並說明原因（422 `cannot_inspect`）的有：只有一個輸出（reranker）和迴歸頭。1.5.4 起，零樣本（NLI）模型（標籤像 entailment、contradiction）和其他架構（DeBERTa、DistilBERT、BART）可以加入，只由 `transformers` 配方提供（不會提供 `vllm-pooling` 給它們，部署到它上面回 422 `incompatible`）。沒有 `config.json` 可讀的儲存庫（GGUF、ONNX）回 422 `not_a_text_classifier`。以其他種類加入的模型不能改成文字分類模型（它的標籤沒有被讀取：請重新加入），文字分類模型也不能改成 reranker。
+當作文字分類模型時（1.4.4，#144），`vllm-pooling` 接受 vLLM 0.35.0 原生支援、附分類頭的架構：`BertForSequenceClassification`、`RobertaForSequenceClassification`、`XLMRobertaForSequenceClassification`、`ModernBertForSequenceClassification`、`GteNewForSequenceClassification`、`GPT2ForSequenceClassification`、`LlamaBidirectionalForSequenceClassification`，也就是 `cuda-12.9` 變體的 0.32.0 同樣能跑的架構（vLLM 0.35 已拿掉 `JambaForSequenceClassification`；它新增的 `GteForSequenceClassification` 要等每個變體都支援才會加入）。vLLM 的 pooling runner 會自己為它們選 classify 任務（不需要參數）。加入時會被拒絕並說明原因（422 `cannot_inspect`）的有：只有一個輸出（reranker）和迴歸頭。1.5.4 起，零樣本（NLI）模型（標籤像 entailment、contradiction）和其他架構（DeBERTa、DistilBERT、BART）可以加入，只由 `transformers` 配方提供（不會提供 `vllm-pooling` 給它們，部署到它上面回 422 `incompatible`）。沒有 `config.json` 可讀的儲存庫（GGUF、ONNX）回 422 `not_a_text_classifier`。以其他種類加入的模型不能改成文字分類模型（它的標籤沒有被讀取：請重新加入），文字分類模型也不能改成 reranker。
 
 部署沒有指定 context 時，如果模型本身的最大長度比配方的預設短，就從模型的最大值開始（1.4.4）：512 個 token 的 BERT 分類模型會得到 `--max-model-len 512`，而不是 8192。RoBERTa 和 XLM-RoBERTa 模型的位置從 padding index 之後開始算，所以 514 個位置嵌入只放得下 512 個 token（BGE-M3：8192）。
 
@@ -1772,13 +1772,13 @@ Variant 的欄位：`name`、`when`（`vendor`：`nvidia`、`amd` 或 `cpu`；`a
 
 ```json
 {"checked_at": "…", "checked_by": "admin", "seconds": 21.4, "github_requests": 5,
- "engines": {"vllm": {"recipe": "vllm", "version": "0.32.0", "kind": "release", "status": "newer",
-   "newest": "0.34.0", "errors": [], "candidates": [
-     {"version": "0.34.0", "kind": "release",
-      "release": {"tag": "v0.34.0", "url": "https://github.com/vllm-project/vllm/releases/tag/v0.34.0", "published_at": "…"},
+ "engines": {"vllm": {"recipe": "vllm", "version": "0.35.0", "kind": "release", "status": "newer",
+   "newest": "0.36.0", "errors": [], "candidates": [
+     {"version": "0.36.0", "kind": "release",
+      "release": {"tag": "v0.36.0", "url": "https://github.com/vllm-project/vllm/releases/tag/v0.36.0", "published_at": "…"},
       "variants": [
-        {"name": "cuda", "available": true, "tag": "v0.34.0", "digest": "sha256:…", "image": "vllm/vllm-openai:v0.34.0@sha256:…"},
-        {"name": "cuda-12.9", "available": false, "why": {"code": "no_image", "tag": "v0.34.0-cu129", "last": "0.32.0", "text": "…"}}],
+        {"name": "cuda", "available": true, "tag": "v0.36.0", "digest": "sha256:…", "image": "vllm/vllm-openai:v0.36.0@sha256:…"},
+        {"name": "cuda-12.9", "available": false, "why": {"code": "no_image", "tag": "v0.36.0-cu129", "last": "0.32.0", "text": "…"}}],
       "mentions": [{"flag": "--gpu-memory-utilization", "lines": 5, "excerpts": ["…"]}]}]}}}
 ```
 
@@ -1795,7 +1795,7 @@ Variant 的欄位：`name`、`when`（`vendor`：`nvidia`、`amd` 或 `cpu`；`a
 
 #### 試用版本：推論引擎的複本
 
-`POST /api/recipes/{name}/try {"version": "0.34.0", "name": "vllm-0-34-0"}`（管理員；`name` 可省略）會以內建配方 `{name}` 為基礎，為上次檢查找到的版本建立一個自訂配方，回傳 201，附上新配方、未包含的變體和簽章。它只接受版本，不接受映像檔：每個變體的標籤取自儲存的檢查結果，並再次比對內建變體自己的標籤形式；registry 和儲存庫一律取自內建變體的映像檔。每個包含的映像檔都會重新查詢 digest（檢查之後標籤移動了就回 409 `digest_moved`），用 digest 從 registry 讀取它的 ID，做法和 `scripts/pin_images.py` 為 lock 檔案做的一樣（`forgeyard/workloads/pinning.py`），專案有提供簽章時也會驗證。行程壓縮檔的 SHA-256 會再向 GitHub 讀一次。
+`POST /api/recipes/{name}/try {"version": "0.36.0", "name": "vllm-0-36-0"}`（管理員；`name` 可省略）會以內建配方 `{name}` 為基礎，為上次檢查找到的版本建立一個自訂配方，回傳 201，附上新配方、未包含的變體和簽章。它只接受版本，不接受映像檔：每個變體的標籤取自儲存的檢查結果，並再次比對內建變體自己的標籤形式；registry 和儲存庫一律取自內建變體的映像檔。每個包含的映像檔都會重新查詢 digest（檢查之後標籤移動了就回 409 `digest_moved`），用 digest 從 registry 讀取它的 ID，做法和 `scripts/pin_images.py` 為 lock 檔案做的一樣（`forgeyard/workloads/pinning.py`），專案有提供簽章時也會驗證。行程壓縮檔的 SHA-256 會再向 GitHub 讀一次。
 
 | 回應 | 代碼 | 什麼時候 |
 |---|---|---|
@@ -1806,7 +1806,7 @@ Variant 的欄位：`name`、`when`（`vendor`：`nvidia`、`amd` 或 `cpu`；`a
 
 加上 `"allow_unverified": true` 時，即使簽章無法檢查也會建立複本（只限 `cannot_verify`，而且 `can_override` 為 true 時）：每個有簽章的映像檔和壓縮檔都會記下 `{"status": "not_verified", "reason", "overridden_by", "at"}`，主控台會標示為 *未驗證*，`recipe.created` 也會附上 `"unverified_override": true` 和那些變體（`not_verified`）。簽章驗證不過，或是會簽章的專案找不到簽章時，一律不能略過。
 
-複本就是內建配方的 YAML 文字，加上開頭的註解，換掉 `name`、`title`（`vLLM 0.34.0`）、`version`、新的映像檔（`repo:tag@sha256:…`）和壓縮檔，刪掉未包含的變體，再加上兩個欄位（只用於自訂配方）：
+複本就是內建配方的 YAML 文字，加上開頭的註解，換掉 `name`、`title`（`vLLM 0.36.0`）、`version`、新的映像檔（`repo:tag@sha256:…`）和壓縮檔，刪掉未包含的變體，再加上兩個欄位（只用於自訂配方）：
 
 | 欄位 | 意思 |
 |---|---|
@@ -1841,7 +1841,7 @@ Variant 的欄位：`name`、`when`（`vendor`：`nvidia`、`amd` 或 `cpu`；`a
 拒絕的情況：404 `not_found`、`model_not_found`、`machine_not_found`；422 `incompatible`（推論引擎無法提供這個模型）、`invalid_params`；409 `machine_offline`、`does_not_fit`（附上 `machines` 和 `estimate`，和部署時一樣）、`trial_running`（每個推論引擎一個）、`too_many_trials`（一台伺服器四個）。試跑進行期間，`DELETE` 它的配方或模型會回傳 409 `trial_running`。
 
 ```json
-{"trial": {"id": 7, "recipe": "vllm-0-34-0", "builtin": "vllm", "engine_version": "0.34.0",
+{"trial": {"id": 7, "recipe": "vllm-0-36-0", "builtin": "vllm", "engine_version": "0.36.0",
   "model": {"id": 1, "name": "qwen3-0.6b", "task": "chat"}, "machine": {"id": 2, "name": "gpu-01"},
   "gpus": [{"key": "nvidia:GPU-…", "index": 4, "model": "NVIDIA A100 80GB PCIe"}],
   "params": {"context": 4096, "concurrency": 4, "gpus": 1, "share": "vram"}, "params_from": "chat",
