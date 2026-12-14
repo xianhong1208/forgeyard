@@ -20,7 +20,7 @@ from forgeyard.models import engineversions as ev, enginetry, fetch, recipes, re
 from forgeyard.models.recipes import RecipeError, parse_recipe
 from forgeyard.workloads import images, pinning, pins, registry as oci
 from tests.conftest import add_user, sign_in
-from tests.engineupdate_helpers import SD_REPO as SD, FakeUpstream, Image, real_attestations, real_llama_blobs, sha
+from tests.engineupdate_helpers import SD_REPO as SD, FakeUpstream, Image, as_of_2026_11_23, real_attestations, real_llama_blobs, sha
 
 LLAMA = "ggml-org/llama.cpp"
 VULKAN_1 = "sha256:784bb87c7b22cf8653322f3680f33e1fd013d122d817441d5d2fc6410dee68da"
@@ -76,6 +76,7 @@ def up(monkeypatch):
     # The built-in recipes as the check and Try see them: sd-cpp pinned to the fake's copies, llama-cpp at "0.5.0".
     texts = {}
     for name, (_, text) in recipes.builtin_recipes().items():
+        text = as_of_2026_11_23(name, text)
         if name == "sd-cpp":
             for real, fake in server.sd_pins.items():
                 text = text.replace(real, fake)

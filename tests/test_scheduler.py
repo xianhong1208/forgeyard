@@ -99,7 +99,8 @@ def test_fy_sch_001_four_gpu_models_share_card_4(fleet):
     args = row.spec["runtime"]["args"]
     image = row.spec["runtime"]["image"]
     assert image == recipes.builtin_recipes()["vllm"][0].variant("cuda").image  # the agent is sent the digest
-    assert image.startswith("vllm/vllm-openai:v0.32.0@sha256:") and row.spec["runtime"]["command"] == ["vllm", "serve"]
+    assert image.startswith("vllm/vllm-openai:v0.35.0@sha256:") and row.spec["runtime"]["command"] == ["vllm", "serve"]
+    assert "--no-enable-extensible-kv-cache" in args      # the reservation stays a hard budget (#386)
     assert args[args.index("--gpu-memory-utilization") + 1] == "0.174"
     assert args[0] == "${MODEL_PATH}" and args[args.index("--served-model-name") + 1] == "chat"
     assert row.vram == 15443688448 and row.spec["resources"]["gpus"]["share"] == "vram"

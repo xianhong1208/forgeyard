@@ -53,7 +53,7 @@ def test_fy_rec_001_builtins_load_and_are_pinned():
                 assert ":" in tag.split("/")[-1] and not tag.endswith(":latest"), v.image
             if v.engine:
                 assert len(v.engine.sha256) == 64
-    assert rs["vllm"][0].variant("cuda").image.startswith("vllm/vllm-openai:v0.32.0@sha256:")
+    assert rs["vllm"][0].variant("cuda").image.startswith("vllm/vllm-openai:v0.35.0@sha256:")
     assert rs["vllm-pooling"][0].share == "vram" and rs["faster-whisper"][0].upstream_model == "repo"
 
 
@@ -227,3 +227,19 @@ def test_fy_rec_011_llama_cpp_is_one_build_everywhere():
                      "llama-b12359-bin-ubuntu-x64.tar.gz")
     assert e.binary == "llama-b12359/llama-server" and re.fullmatch(r"[0-9a-f]{64}", e.sha256)
     assert r.variant("vulkan").image.startswith("ghcr.io/ggml-org/llama.cpp:server-vulkan-v1.0.0-b12359-b1b770d@sha256:")
+
+@pytest.mark.parametrize("name", ["vllm", "vllm-pooling"])
+def test_fy_rec_012_vllm_035_keeps_its_budget_and_the_cu129_variant_stays_on_032(name):
+    """FY-REC-012 (#386): the 0.35 variants run with --no-enable-extensible-kv-cache (the reservation stays a hard
+    budget); the cuda-12.9 variant stays on vLLM 0.32, which does not know that flag, and its own args are the recipe's
+    without it, nothing else."""
+    r, _ = recipes.builtin_recipes()[name]
+    assert r.version == "0.35.0"
+    flag = "--no-enable-extensible-kv-cache"
+    assert flag in r.args
+    by = {v.name: v for v in r.variants}
+    for v in ("cuda", "rocm"):
+        assert ":v0.35.0@sha256:" in by[v].image and by[v].args is None, v
+    old = by["cuda-12.9"]
+    assert ":v0.32.0-cu129@sha256:" in old.image
+    assert old.args == [a for a in r.args if a != flag]
