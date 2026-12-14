@@ -104,8 +104,8 @@ API 已標為淘汰（1.5.3 移除）。1.4.1 讓這種機器可以從另一台�
 
 ```bash
 mkdir forgeyard && cd forgeyard
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.8/compose/compose.yaml
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.8/compose/install.sh
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.9rc1/compose/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.9rc1/compose/install.sh
 sudo sh install.sh
 ```
 
