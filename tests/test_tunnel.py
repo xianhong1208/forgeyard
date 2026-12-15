@@ -50,7 +50,9 @@ class FarAgent:
         tasks = set()
         async with connect(f"ws://127.0.0.1:{self.port}/agent/v1/stream",
                            additional_headers={"Authorization": f"Bearer {self.credential}"}) as ws:
-            await ws.send(json.dumps(hello(features=self.features)))
+            tunnel_on = "tunnel" in self.features   # declared as an agent does it (runtime_info, not features)
+            await ws.send(json.dumps(hello(features=[f for f in self.features if f != "tunnel"],
+                                           runtime_info={"tunnel": True} if tunnel_on else {})))
             assert json.loads(await ws.recv())["type"] == "welcome"
             self.ready.set()
             while not self.stop.is_set():
@@ -288,9 +290,11 @@ def test_fy_tun_009_the_agent_lists_the_tunnel_and_opens_one_only_for_a_server_t
     monkeypatch.setenv(SIMULATION_ENV, "1")
     agent = Agent("http://127.0.0.1:1", "cred-0123456789abcdef", SimulatedInventory("nvidia-rtx4090x2"),
                   supervisor=supervisor(tmp_path, ModelCache(tmp_path / "c")))
-    assert "tunnel" in agent.hello({"accelerators": [], "collectors": {}})["features"]
+    msg = agent.hello({"accelerators": [], "collectors": {}})
+    # In runtime_info, not features: those stay at the 16 servers up to 1.4.0 accept.
+    assert msg["runtime_info"]["tunnel"] is True and "tunnel" not in msg["features"] and len(msg["features"]) <= 16
     bare = Agent("http://127.0.0.1:1", "cred-0123456789abcdef", SimulatedInventory("nvidia-rtx4090x2"))
-    assert "tunnel" not in (bare.hello({"accelerators": [], "collectors": {}}).get("features") or [])
+    assert "tunnel" not in (bare.hello({"accelerators": [], "collectors": {}}).get("runtime_info") or {})
     opened = []
 
     async def fake_open(tid):

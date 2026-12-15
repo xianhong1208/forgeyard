@@ -310,6 +310,8 @@ ENGINE_CACHE_PREFIX_RE = re.compile(r"^[0-9]{1,12}-[0-9a-f]{1,16}$")
 # only to its own replicas' guards, which check the internal key as for a direct request. A tunnel that finished
 # its exchange waits for the next request (the server keeps a few per machine); an idle one is closed after
 # TUNNEL_IDLE_SECONDS. An agent without the feature, or a server without it, keeps the direct connection.
+# The agent declares it as hello's `runtime_info.tunnel: true`, not in `features`: those stay at the 16 servers up to
+# 1.4.0 accept. The server (messages.HelloIn) then treats it as the feature "tunnel"; older servers drop the key.
 FEATURE_TUNNEL = "tunnel"
 TUNNEL_PATH = "/agent/v1/tunnel"
 TUNNEL_IDLE_SECONDS = 90.0

@@ -195,9 +195,11 @@ class Agent:
             msg["install"] = self.install
         if self.supervisor is not None:
             msg["features"] = [FEATURE_WORKLOADS, FEATURE_REPLICA_KEYS, FEATURE_REPLICA_GUARD, FEATURE_IMAGE_IDS,
-                               FEATURE_ENGINE_ZIP, FEATURE_WORKLOAD_GUARD, FEATURE_TUNNEL]
+                               FEATURE_ENGINE_ZIP, FEATURE_WORKLOAD_GUARD]
             msg["runtimes"] = self.supervisor.available()
             msg["runtime_info"] = self.supervisor.runtime_info()
+            # 1.7.0 (#194): the reverse tunnel, outside `features` (at most 16, what servers up to 1.4.0 accept).
+            msg["runtime_info"]["tunnel"] = True
             tls = self._tls()
             if tls is not None:
                 # 1.4.5 (#163): the guards serve TLS to a server that lists it too, and this is what they serve now.
