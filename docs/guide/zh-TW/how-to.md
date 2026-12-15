@@ -339,6 +339,51 @@ sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.9 | gzip | ssh USER
 - 副本說它的映像檔不在這台機器上：[replica 失敗：映像檔不在這台機器上](troubleshooting.md#a-replica-fails-the-image-is-not-on-this-machine)。
 - 機器顯示離線：檢查它和伺服器之間的 tunnel 或防火牆（[agent 顯示離線](troubleshooting.md#an-agent-shows-offline)）。
 
+## 伺服器和 GPU 在不同網路
+
+連線是由 agent 主動連到伺服器的，所以在 NAT 或防火牆後面的機器也能加入、回報狀態、接收指令。閘道的方向則相反：每個模型副本都在 agent 連接埠範圍（預設 `30000-32767`）裡的一個主機連接埠上等待連線，每個請求都由伺服器連到那個連接埠。伺服器連不到時（例如伺服器放在雲端，GPU 在辦公室的路由器後面），副本仍然顯示健康，但送給它的請求會在連線逾時後回 `502 upstream_unreachable`。伺服器前面的公開入口（Cloudflare Tunnel、ngrok、反向代理）只負責**連到**伺服器的連線，也就是使用者和 agent 的連線，不會幫伺服器連到機器。
+
+有三種方式讓伺服器連得到機器：
+
+- **VPN 疊加網路**（WireGuard、Tailscale 之類）把伺服器和機器連起來。機器那邊不用開放任何對內的連接埠：VPN 和 agent 一樣是往外連。步驟如下。
+- **開放或轉送連接埠範圍**到那台機器，只允許伺服器的位址。機器那邊需要有公開位址。
+- 從伺服器的主機開 **SSH tunnel**，轉送一個小範圍裡的每個連接埠：請看[加入](#join-it)。
+
+### 透過 VPN 疊加網路
+
+伺服器和每台機器在疊加網路上各有一個位址。下面的例子用 WireGuard，網段 `198.51.100.0/24`，伺服器是 `198.51.100.1`，機器是 `198.51.100.2`。Tailscale 會給每台裝置一個 `100.x.y.z` 的位址（用 `tailscale ip -4` 查看），步驟相同。
+
+1. **把伺服器的 VPN 位址加進憑證。** Forgeyard 自己產生的憑證只包含 `PUBLIC_URL` 的主機和伺服器在預設路由上的位址，不包含 VPN 介面的位址。把位址加進伺服器的 `.env`，再重新啟動伺服器：
+
+   ```bash
+   TLS_EXTRA_NAMES=198.51.100.1
+   ```
+
+   如果用的是自己的憑證，憑證裡必須有這個位址。
+2. **讓 agent 連伺服器的 VPN 位址。** 在 **機器** → **加入機器**，把 **伺服器位址（那台機器連過來用的）** 設成 `https://198.51.100.1:7860`。agent 會把副本發布在這條連線自己這一端的位址，也就是它的 VPN 位址，伺服器就連那個位址，其他都不用設定。
+3. **確認。** 在這台機器上部署一個模型並送出請求。部署頁面上，副本的位址會是機器的 VPN 位址。
+
+機器上的 WireGuard 設定（`/etc/wireguard/wg0.conf`）大致如下：
+
+```ini
+[Interface]
+Address = 198.51.100.2/24
+PrivateKey = <this machine's private key>
+
+[Peer]
+PublicKey = <the server's public key>
+Endpoint = <the server's public address>:51820
+AllowedIPs = 198.51.100.0/24
+PersistentKeepalive = 25
+```
+
+`PersistentKeepalive` 讓路由器的 NAT 對應一直保留，伺服器隨時都能透過通道連到機器。伺服器的 `wg0.conf` 設定 `ListenPort = 51820`，每台機器各一段 `[Peer]`，`AllowedIPs = <機器的 VPN 位址>/32`；並對它開放 UDP 51820。
+
+**如果 agent 要繼續連伺服器的公開位址**，只讓副本的流量走 VPN，就不做步驟 1 和 2，改設定這兩項：
+
+- 機器上設 `FORGEYARD_BIND_ADDRESS=198.51.100.2`（`--bind-address`；Docker 裡的 agent 就在它的 `docker run` 加上 `-e FORGEYARD_BIND_ADDRESS=198.51.100.2`），讓副本在 VPN 位址上等待連線；
+- 伺服器的 `.env` 設 `REPLICA_NETWORKS=198.51.100.0/24`，再重新啟動。少了這項，伺服器不會連一個和機器連線來源不同的位址（[伺服器拒絕了機器回報的位址](troubleshooting.md#the-server-refuses-the-address-a-machine-reported)）。
+
 ## 離線機器
 
 從加入這種機器到部署好模型的完整流程，請看[讓沒有網路的機器執行模型](#run-a-machine-without-internet-access)。
