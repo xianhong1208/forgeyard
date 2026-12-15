@@ -215,6 +215,11 @@ NVIDIA Xid events, and **GPU memory errors** and **GPU driver errors (Xid)** ale
 more GPUs starts. No migration runs; update the agents to 1.6.9 for the alerts and the multi-GPU fix ([release
 notes](CHANGELOG.md#169--2026-12-14)).
 
+1.6.10 says when the server cannot reach a replica: every 15 s it connects to each ready replica's port, and after two
+failures Setup health, the deployment's page and the gateway's 502 name the address. A new how-to covers running the
+server and the GPUs on different networks over a VPN. No migration runs, and agents need no update ([release
+notes](CHANGELOG.md#1610--2026-12-15)).
+
 ## What's new in 1.5
 
 1.5.0 uses GPUs only while they are needed. A deployment can **sleep when idle** and give its memory back; the
@@ -297,8 +302,8 @@ The server and an agent for the same Linux host, joined automatically (CPU, NVID
 
 ```bash
 mkdir forgeyard && cd forgeyard
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.9/compose/compose.yaml
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.9/compose/install.sh
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.10/compose/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.10/compose/install.sh
 sudo sh install.sh
 ```
 
@@ -314,7 +319,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.9
+  docker.io/tonyhuang1101/forgeyard:1.6.10
 sudo docker logs forgeyard
 ```
 
@@ -360,7 +365,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.9
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.10
 ```
 
 The join token works once, within 15 minutes. AMD, CPU-only and Windows machines:

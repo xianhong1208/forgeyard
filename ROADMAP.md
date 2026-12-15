@@ -682,6 +682,16 @@ engine (#404). No migration; agents need no update.
 
 Also: a machine's page says what CPU models may use there (#417). No migration; update agents to 1.6.9.
 
+## Shipped: 1.6.10 (2026-12-15), the server says when it cannot reach a replica
+
+1. ✅ **Replica reachability** (#437, #439): every 15 s the server opens a TCP connection to each ready replica's
+   port; after two failures, Setup health shows `replica-unreachable`, the deployment's page marks the replica and
+   the gateway's 502 names the address.
+2. ✅ **Server and GPUs on different networks** (#438): a how-to for a VPN overlay (WireGuard, Tailscale) and a
+   troubleshooting entry for a healthy replica that answers 502.
+
+No migration; agents need no update.
+
 ## Community and enterprise editions
 
 Forgeyard is open source under the Apache License 2.0, and this repository is its **community edition**.
