@@ -537,7 +537,8 @@ The agent opens its connection to the server, so a machine behind NAT or a firew
 takes orders. The gateway works the other way: each model replica listens on a host port of its agent's
 port range (default `30000-32767`), and the server connects to that port for every request. When the server
 cannot reach it (the server runs at a cloud provider, the GPUs sit behind an office router), the replica
-still shows healthy, and requests to it answer `502 upstream_unreachable` after the connection times out.
+still shows healthy, and requests to it answer `502 upstream_unreachable` after the connection times out (from
+1.6.10, Setup health also says so: `replica-unreachable`).
 A public front for the server (Cloudflare Tunnel, ngrok, a reverse proxy) carries connections **to** the
 server only: people's and agents'. It does not carry the server's connections to the machines.
 
