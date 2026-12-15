@@ -65,6 +65,8 @@
 
 1.6.9 新增 GPU 硬體故障的警示：agent 會回報每張卡無法修正的 ECC 錯誤、記憶體列重映射和 NVIDIA Xid 事件，**GPU 記憶體錯誤** 和 **GPU 驅動程式錯誤（Xid）** 兩種警示會依這些資料發出。內建的 `vllm` 和 `vllm-pooling` 推論引擎改用 vLLM 0.35.0，AMD 顯示卡上的對話可以帶語音；用兩張以上 GPU 的 vLLM 部署也能正常啟動。不會跑 migration；要有警示和多 GPU 的修正，請把 agent 更新到 1.6.9（[版本說明](CHANGELOG.md#169--2026-12-14)）。
 
+1.6.10 會指出伺服器連不到的副本：伺服器每 15 秒連一次每個就緒副本的連接埠，連續失敗兩次後，設定健康檢查、部署頁面和閘道的 502 都會寫出位址。新的操作說明介紹伺服器和 GPU 在不同網路時，怎麼用 VPN 連起來。不需要資料庫遷移，agent 也不用更新（[版本說明](CHANGELOG.md#1610--2026-12-15)）。
+
 ## 1.5 的新功能
 
 1.5.0 只在需要時使用 GPU。部署可以**閒置時休眠**，把記憶體還回來；下一個請求會喚醒它，不論同時來了多少個請求都只喚醒一次，
@@ -106,8 +108,8 @@ API 已標為淘汰（1.5.3 移除）。1.4.1 讓這種機器可以從另一台�
 
 ```bash
 mkdir forgeyard && cd forgeyard
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.9/compose/compose.yaml
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.9/compose/install.sh
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.10/compose/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.10/compose/install.sh
 sudo sh install.sh
 ```
 
@@ -122,7 +124,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.9
+  docker.io/tonyhuang1101/forgeyard:1.6.10
 sudo docker logs forgeyard
 ```
 
@@ -165,7 +167,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.9
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.10
 ```
 
 加入權杖只能用一次，而且 15 分鐘內有效。AMD、純 CPU 與 Windows 機器：
