@@ -166,6 +166,7 @@ export default {
   "admin.action.model.removed": "模型已移除",
   "admin.action.model_sources.changed": "模型來源已變更",
   "admin.action.node.fetch_via_changed": "機器取得檔案的方式已變更",
+  "admin.action.node.reach_via_changed": "閘道連到機器的方式已變更",
   "admin.action.node.image_copied": "映像檔已複製",
   "admin.action.node.image_removed": "映像檔已移除",
   "admin.action.node.image_uploaded": "映像檔已上傳",

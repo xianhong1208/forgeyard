@@ -113,6 +113,20 @@ def dial(replica, port: dict) -> Optional[tuple[str, Optional[str]]]:
     return str(url).rstrip("/"), name
 
 
+def reach(replica, port: Optional[dict]) -> Optional[tuple[str, Optional[str]]]:
+    """`dial` for the replica's first published port, or (1.7.0, #194) the URL of its agent's tunnel when the gateway
+    goes through it (machines/tunnel.py `use_tunnel`); None when it cannot be reached at all."""
+    from forgeyard.machines import tunnel
+
+    if not port or not port.get("host_port"):
+        return None
+    if tunnel.use_tunnel(replica, port):
+        return f"http://{tunnel.host_for(replica.node_id, replica.uid)}", None
+    if not port.get("address"):
+        return None
+    return dial(replica, port)
+
+
 def ext(name: Optional[str]) -> dict:
     """The request extensions for a replica: its binding name as the TLS host name (SNI and hostname check)."""
     return {"sni_hostname": name} if name else {}
@@ -336,6 +350,9 @@ class ReplicaTransport(httpx.AsyncBaseTransport):
         self._plain = httpx.AsyncHTTPTransport(limits=limits, trust_env=False)
         self._tls: dict[str, tuple[tuple, httpx.AsyncHTTPTransport]] = {}
         self._old: list[httpx.AsyncHTTPTransport] = []
+        from forgeyard.machines.tunnel import TunnelTransport
+
+        self._tunnel = TunnelTransport()
 
     def _for(self, name: str) -> httpx.AsyncHTTPTransport:
         try:
@@ -352,6 +369,10 @@ class ReplicaTransport(httpx.AsyncBaseTransport):
         return t
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        from forgeyard.machines import tunnel
+
+        if request.url.host.endswith("." + tunnel.TUNNEL_HOST):   # 1.7.0 (#194): through the machine's agent
+            return await self._tunnel.handle_async_request(request)
         if request.url.scheme == "http":
             return await self._plain.handle_async_request(request)
         if request.url.scheme != "https":
@@ -372,8 +393,14 @@ class ReplicaTransport(httpx.AsyncBaseTransport):
 def request_sync(method: str, url: str, name: Optional[str], *, headers: dict, content: Optional[bytes] = None,
                  timeout: float = 30.0, limit: int = 2 * 1024**2, error_limit: int = 64 * 1024) -> tuple[int, bytes]:
     """One request to a replica from a worker thread (the console's Try it), the same way the gateway makes it:
-    plain HTTP for an agent before 1.4.5, otherwise TLS with the machine binding. (status, the first `limit` bytes of
-    the answer, `error_limit` for an error status). Raises httpx.HTTPError when it cannot be made."""
+    plain HTTP for an agent before 1.4.5, otherwise TLS with the machine binding, or (1.7.0) its agent's tunnel.
+    (status, the first `limit` bytes of the answer, `error_limit` for an error status). Raises httpx.HTTPError when it
+    cannot be made."""
+    from forgeyard.machines import tunnel
+
+    if httpx.URL(url).host.endswith("." + tunnel.TUNNEL_HOST):
+        return tunnel.request_sync(method, url, headers=headers, content=content, timeout=timeout, limit=limit,
+                                   error_limit=error_limit)
     if url.startswith("https://"):
         probe = httpx.Request(method, url, extensions=ext(name))
         _binding_of(probe)

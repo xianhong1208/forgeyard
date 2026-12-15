@@ -372,7 +372,7 @@ def test_fy_sid_009_a_reference_broken_before_the_upgrade_does_not_stop_it(team)
     upgrade()
     with get_engine().connect() as conn:
         assert conn.exec_driver_sql("SELECT count(*) FROM team_members WHERE team_id = 777").scalar() == 1
-        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar() == "0027_batches"
+        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar() == "0028_reach_via"
 
 
 @sqlite_only

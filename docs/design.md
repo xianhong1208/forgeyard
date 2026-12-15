@@ -167,6 +167,15 @@ be taken off the list (stop its workload first), and every change is audited wit
   server (`--bind-address` to change it). The server dials a replica only on its machine's own connection address
   (or one inside `REPLICA_NETWORKS`) and on a port of the range the agent announced (1.6.5,
   `forgeyard/machines/replica_address.py`): the agent reports the address, the server decides.
+- **The reverse tunnel** (1.7.0, #194, `forgeyard/machines/tunnel.py`, `forgeyard/agent/tunnel.py`). When the server
+  does not dial a replica (its address refused) or cannot connect to it (`machines/reachability.py`), and the agent
+  lists `tunnel`, the gateway's requests to it go back over WebSockets the agent opens: the server sends
+  `tunnel_open {tunnel: <id>}` on the stream, the agent connects to `/agent/v1/tunnel/<id>` with its credential, and
+  each connection carries one HTTP exchange at a time (a JSON head, the body in binary frames, an `end` frame), kept
+  idle for reuse up to 60 s, at most 4 idle per machine. The agent hands a request only to that replica's own key
+  guard, by replica id. A machine's `reach_via` (auto, tunnel, direct) overrides the choice. Rejected: multiplexing
+  over the control stream (a large answer would hold up heartbeats and orders) and a raw TCP tunnel (a second
+  protocol through proxies that pass only HTTP and WebSocket).
 - Anyone who can create a workload can run code on the machines. That is why only admins and
   operators can.
 

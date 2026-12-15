@@ -542,13 +542,33 @@ still shows healthy, and requests to it answer `502 upstream_unreachable` after 
 A public front for the server (Cloudflare Tunnel, ngrok, a reverse proxy) carries connections **to** the
 server only: people's and agents'. It does not carry the server's connections to the machines.
 
-Three ways to give the server that path:
+From 1.7.0 the agent carries them itself, with nothing to set up: see [Through the agent's
+tunnel](#through-the-agents-tunnel). With an older agent, or when you want the gateway to connect directly, there
+are three other ways to give the server that path:
 
 - **A VPN overlay** (WireGuard, Tailscale or similar) between the server and the machines. Nothing opens
   inbound at the machines' site: the VPN connects out, like the agent. The steps follow.
 - **Open or forward the port range** to the machine, allowing only the server's address. This needs a
   public address at the machines' site.
 - **An SSH tunnel** from the server's host, which forwards each port of a small range: [Join it](#join-it).
+
+### Through the agent's tunnel
+
+From 1.7.0, when the server does not accept a replica's address (the agent seems to connect from a proxy's
+address, `replica-address-refused`) or cannot connect to its port (`replica-unreachable`), the gateway sends that
+replica's requests back over connections the machine's agent opens to the server, like its own connection. Server
+and agent must both be 1.7.0 or later; nothing else needs setting, and nothing opens at the machines' site.
+
+- The machine's page, **Agent**, has **How the gateway reaches replicas**: **Auto** (the default: directly, and
+  through the agent while the direct way does not work), **Always through the agent's tunnel** (for a machine the
+  server can never connect to: the gateway then does not even try), or **Direct only**.
+- On the deployment's page a replica reached this way shows **through its agent** instead of an address. Setup
+  health shows `replica-via-tunnel` (information) instead of the two errors.
+- Each request still carries the replica's internal key, and the machine's key guard checks it: the tunnel
+  reaches only the replicas the agent runs, never another address or port on the machine.
+- The tunnel uses the agent's connection to the server, so requests take the same path as the agent's
+  traffic: through the proxy in front of the server, if there is one. A VPN or an open port is faster when the
+  server and the machines are far apart.
 
 ### Over a VPN overlay
 

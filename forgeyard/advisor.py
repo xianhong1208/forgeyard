@@ -855,12 +855,12 @@ def replica_address_refused(ctx: Context) -> Iterator[Finding]:
     """1.6.5: the server refused the address a machine's agent reported for a replica (machines/replica_address.py),
     so the gateway does not send it requests. Honest agents report the address they connect from; one that
     publishes on another address needs that address in REPLICA_NETWORKS."""
-    from forgeyard.machines import replica_address
+    from forgeyard.machines import replica_address, tunnel
 
     found: dict[int, list] = {}
     for r in ctx.db.scalars(select(Replica).where(Replica.node_id.is_not(None))).all():
         port = replica_address.refused(r.ports)
-        if port is not None:
+        if port is not None and not tunnel.use_tunnel(r, next(iter(r.ports or []), None)):  # 1.7.0: not if tunnelled
             found.setdefault(r.node_id, []).append(port)
     for n in ctx.nodes:
         ports = found.get(n.id)
@@ -872,7 +872,8 @@ def replica_address_refused(ctx: Context) -> Iterator[Finding]:
                       f"{p.get('host_port')}, and the server refused it: {p['refused']}. An agent publishes its "
                       "replicas on the address it connects to the server from, unless FORGEYARD_BIND_ADDRESS names "
                       "another. If that address is right, add it (or its network) to REPLICA_NETWORKS in the "
-                      "server's settings and restart the server. If it is not, check what runs on that machine.",
+                      "server's settings and restart the server. If it is not, check what runs on that machine."
+                      + _tunnel_hint(n),
                       "/guide/en/troubleshooting#the-server-refuses-the-address-a-machine-reported",
                       "What to do", scope=f"machine:{n.id}", pages=("machines",))
 
@@ -882,12 +883,12 @@ def replica_unreachable(ctx: Context) -> Iterator[Finding]:
     """1.6.10 (#437): the server's connections to a ready replica's port fail (machines/reachability.py), so the
     gateway's requests to it fail too while its agent reports it healthy: a firewall or NAT between the server and
     the machine, or a server on another network."""
-    from forgeyard.machines import reachability
+    from forgeyard.machines import reachability, tunnel
 
     found: dict[int, list] = {}
     for r in ctx.db.scalars(select(Replica).where(Replica.node_id.is_not(None))).all():
         c = reachability.unreachable(r.uid)
-        if c is not None:
+        if c is not None and not tunnel.use_tunnel(r, next(iter(r.ports or []), None)):  # 1.7.0: not if tunnelled
             found.setdefault(r.node_id, []).append(c)
     for n in ctx.nodes:
         checks = found.get(n.id)
@@ -899,9 +900,45 @@ def replica_unreachable(ctx: Context) -> Iterator[Finding]:
                       f"{c.address} port {c.port} ({c.error}, since {c.since:%Y-%m-%d %H:%M} UTC), so requests to "
                       "it fail with 502. The machine's agent connects out to the server; the gateway connects in to "
                       "the machine's port range. Open that range to the server, or connect the server and the "
-                      "machine with a VPN.",
+                      "machine with a VPN." + _tunnel_hint(n),
                       "/guide/en/troubleshooting#a-healthy-replica-answers-502",
                       "What to do", scope=f"machine:{n.id}", pages=("machines",))
+
+
+def _tunnel_hint(n) -> str:
+    """1.7.0 (#194): what else fixes a replica the server does not dial: the agent's tunnel."""
+    from forgeyard.machines.protocol import FEATURE_TUNNEL
+
+    if (n.reach_via or "auto") == "direct":
+        return (" Or set How the gateway reaches replicas to Auto on its page: the gateway then goes through "
+                "connections the agent opens to the server.")
+    if FEATURE_TUNNEL not in (n.features or []):
+        return (" Or update its agent: from 1.7.0 the gateway goes through connections the agent opens to the "
+                "server.")
+    return ""
+
+
+@check
+def replica_via_tunnel(ctx: Context) -> Iterator[Finding]:
+    """1.7.0 (#194): the gateway reaches a machine's replicas through its agent's tunnel. It works; the finding says
+    why requests take that way."""
+    from forgeyard.machines import tunnel
+
+    found: dict[int, int] = {}
+    for r in ctx.db.scalars(select(Replica).where(Replica.node_id.is_not(None))).all():
+        if r.state in ("healthy", "running") and tunnel.use_tunnel(r, next(iter(r.ports or []), None)):
+            found[r.node_id] = found.get(r.node_id, 0) + 1
+    for n in ctx.nodes:
+        count = found.get(n.id)
+        if not count:
+            continue
+        why = ("its page says so" if (n.reach_via or "auto") == "tunnel"
+               else "the server does not accept or cannot connect to their ports")
+        yield Finding("replica-via-tunnel", "info", f"The gateway reaches {n.name}'s replicas through its agent",
+                      f"Requests to {_plural(count, 'replica')} on {n.name} go over connections its agent opens to "
+                      f"the server, because {why}. Nothing needs doing.",
+                      "/guide/en/how-to#run-the-server-and-the-gpus-on-different-networks",
+                      "How it works", scope=f"machine:{n.id}", pages=("machines",))
 
 
 @check

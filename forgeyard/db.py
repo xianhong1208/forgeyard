@@ -310,6 +310,8 @@ class Node(Base):
     # the server after a network failure), "server" (always through the server) or "direct" (never through
     # it). Set by admins only. Stored now; relaying through the server comes in a later 1.4 change.
     fetch_via: Mapped[str] = mapped_column(String(16), default="auto", server_default="auto")
+    # 1.7.0 (#194): how the gateway reaches its replicas: "auto", "tunnel" or "direct" (protocol.REACH_VIA).
+    reach_via: Mapped[str] = mapped_column(String(16), default="auto", server_default="auto")
 
     accelerators: Mapped[list["Accelerator"]] = relationship(
         back_populates="node", cascade="all, delete-orphan", order_by="Accelerator.position"

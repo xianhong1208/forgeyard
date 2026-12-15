@@ -23,6 +23,7 @@ from forgeyard.agent import gpu_census, gpu_check, replica_tls, trust
 from forgeyard.agent.backoff import Backoff
 from forgeyard.agent.inventory import Inventory, fingerprint
 from forgeyard.agent.relay import RelayClient
+from forgeyard.agent.tunnel import TunnelClient
 from forgeyard.machines.protocol import (
     CLOSE_PROTOCOL,
     CLOSE_REPLACED,
@@ -41,6 +42,7 @@ from forgeyard.machines.protocol import (
     FEATURE_RELAY,
     FEATURE_RELAY_IMAGES,
     FEATURE_RELAY_SOURCE,
+    FEATURE_TUNNEL,
     FEATURE_REPLICA_GUARD,
     FEATURE_REPLICA_KEYS,
     FEATURE_WORKLOAD_GUARD,
@@ -160,6 +162,8 @@ class Agent:
             models.relay_client = self.relay_client
         self.server_features: set[str] = set()
         self._answers: set[asyncio.Task] = set()
+        # 1.7.0 (#194): requests from the server to this agent's replicas over connections the agent opens.
+        self.tunnels = TunnelClient(server, self.ssl_context, credential, supervisor) if supervisor is not None else None
         # 1.4.5 (#163): the binding name and CA the server gave in its welcome, and a wake-up for the certificate loop.
         self._tls_want: Optional[dict] = None
         self._tls_wake = asyncio.Event()
@@ -191,7 +195,7 @@ class Agent:
             msg["install"] = self.install
         if self.supervisor is not None:
             msg["features"] = [FEATURE_WORKLOADS, FEATURE_REPLICA_KEYS, FEATURE_REPLICA_GUARD, FEATURE_IMAGE_IDS,
-                               FEATURE_ENGINE_ZIP, FEATURE_WORKLOAD_GUARD]
+                               FEATURE_ENGINE_ZIP, FEATURE_WORKLOAD_GUARD, FEATURE_TUNNEL]
             msg["runtimes"] = self.supervisor.available()
             msg["runtime_info"] = self.supervisor.runtime_info()
             tls = self._tls()
@@ -406,6 +410,11 @@ class Agent:
                 self._certificate(data)
             elif kind == "relay_send" and self.workloads and FEATURE_RELAY_SOURCE in self.server_features:
                 task = asyncio.create_task(self._answer_relay_send(ws, data))
+                self._answers.add(task)
+                task.add_done_callback(self._answers.discard)
+            elif (kind == "tunnel_open" and self.workloads and FEATURE_TUNNEL in self.server_features
+                  and self.tunnels is not None and isinstance(data.get("tunnel"), str)):
+                task = asyncio.create_task(self.tunnels.open(data["tunnel"]))
                 self._answers.add(task)
                 task.add_done_callback(self._answers.discard)
 

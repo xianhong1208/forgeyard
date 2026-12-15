@@ -25,7 +25,7 @@ import { memoryProblems, recentXids } from "../lib/gpuHealth";
 import { ageSeconds, ago, archLabel, bytes, replicaAddressNote } from "../lib/machines";
 import { tlsLine } from "../lib/replicaTls";
 import { useDocumentTitle } from "../lib/title";
-import type { Accelerator, Machine, MachinesResponse } from "../lib/types";
+import type { Accelerator, Machine, MachinesResponse, ReachVia } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { AsleepHereLine } from "../components/Sleep";
 import { allowlistSummary, canRunWorkloads, gpuCards, runtimeLine } from "../lib/workloads";
@@ -213,6 +213,9 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
           {m.status !== "revoked" && tlsLine(m.replica_tls) && (
             <div className="fact"><dt>{t("machine.agent.replicaTraffic")}</dt><dd className={`tls-${m.replica_tls?.state}`}>{tlsLine(m.replica_tls)}</dd></div>
           )}
+          {m.status !== "revoked" && (m.features ?? []).includes("workloads") && !canManage && (
+            <div className="fact"><dt>{t("machine.reachVia.label")}</dt><dd>{t(`machine.reachVia.${m.reach_via ?? "auto"}`)}</dd></div>
+          )}
           {drivers.length > 0 && <div className="fact"><dt>{kind === "nvidia" ? t("machine.agent.driver") : "ROCm"}</dt><dd>{drivers.map((d) => (kind === "nvidia" ? t("machine.agent.driverVersion", { version: String(d) }) : `ROCm ${d}`)).join(", ")}</dd></div>}
           <div className="fact"><dt>{t("machine.agent.joined")}</dt><dd title={exact(m.joined_at)}>{exact(m.joined_at)}</dd></div>
         </dl>
@@ -221,6 +224,9 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
             <summary>{t("machine.agent.detection")}</summary>
             <ul>{failed.map(([name, s]) => <li key={name}><span className="mono">{name}</span>: {s.reason}</li>)}</ul>
           </details>
+        )}
+        {canManage && m.status !== "revoked" && (m.features ?? []).includes("workloads") && (
+          <ReachViaField m={m} onChanged={onChanged} onError={onError} />
         )}
       </section>
 
@@ -404,5 +410,37 @@ function GpuAccess({ m, ramFree, canManage, onChanged, onError }: {
         </fieldset>
       )}
     </section>
+  );
+}
+
+const REACH_VIA: ReachVia[] = ["auto", "tunnel", "direct"];
+
+// Admins only (1.7.0, #194): how the gateway reaches this machine's replicas.
+function ReachViaField({ m, onChanged, onError }: { m: Machine; onChanged: (text: string) => void; onError: (text: string) => void }) {
+  const t = useT();
+  const [saving, setSaving] = useState(false);
+  const value: ReachVia = m.reach_via ?? "auto";
+  const save = async (next: ReachVia) => {
+    setSaving(true);
+    try {
+      await api(`/machines/${m.id}/reach-via`, { method: "PUT", body: { reach_via: next } });
+      onChanged(t("machine.reachVia.saved", { name: m.name, value: t(`machine.reachVia.${next}`) }));
+    } catch (e) {
+      onError(errorText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="field mk-reachvia">
+      <label htmlFor={`reach-via-${m.id}`}>{t("machine.reachVia.label")}</label>
+      <select id={`reach-via-${m.id}`} value={value} disabled={saving} onChange={(e) => void save(e.target.value as ReachVia)}>
+        {REACH_VIA.map((k) => <option key={k} value={k}>{t(`machine.reachVia.${k}`)}</option>)}
+      </select>
+      <p className="field-hint">
+        {t(`machine.reachVia.hint.${value}`)}
+        {value !== "direct" && !m.tunnel && t("machine.reachVia.noTunnel")}
+      </p>
+    </div>
   );
 }

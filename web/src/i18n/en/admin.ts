@@ -169,6 +169,7 @@ export default {
   "admin.action.model.removed": "Model removed",
   "admin.action.model_sources.changed": "Model sources changed",
   "admin.action.node.fetch_via_changed": "How a machine gets files changed",
+  "admin.action.node.reach_via_changed": "How the gateway reaches a machine changed",
   "admin.action.node.image_copied": "Image copied",
   "admin.action.node.image_removed": "Image removed",
   "admin.action.node.image_uploaded": "Image uploaded",

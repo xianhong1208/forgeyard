@@ -39,7 +39,7 @@ from tests.workload_helpers import make_node
 
 GIB = 1024**3
 SAMPLE = EntryPoint("sample", "tests.fixtures.ext_sample:extension", extensions.GROUP)
-COMMUNITY_HEAD = "0027_batches"
+COMMUNITY_HEAD = "0028_reach_via"
 COMMUNITY_TABLE = "batches"           # made by the community head
 
 

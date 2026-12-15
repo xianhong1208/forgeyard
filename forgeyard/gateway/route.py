@@ -189,10 +189,8 @@ def local_group(t: RouteTarget, d: Deployment, recipes: Optional[dict] = None) -
     for r in w.replicas:
         if not _ready(r, w):
             continue
-        port = next(iter(r.ports or []), None)
-        if not port or not port.get("host_port") or not port.get("address"):
-            continue
-        dialed = replica_tls.dial(r, port)   # 1.4.5: https:// with the machine's binding, or an older agent's http://
+        # 1.4.5: https:// with the machine's binding, or an older agent's http://; 1.7.0: or the agent's tunnel
+        dialed = replica_tls.reach(r, next(iter(r.ports or []), None))
         if dialed is None:
             continue
         protected = bool(r.secret) and r.node is not None and FEATURE_REPLICA_KEYS in (r.node.features or [])

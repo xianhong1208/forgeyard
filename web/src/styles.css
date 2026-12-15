@@ -1838,7 +1838,7 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .cache-head-side { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; }
 .cache-downloads { display: grid; gap: 6px; margin: 4px 0 12px; }
 .cache-downloads h3 { margin: 0; font-family: var(--mono); font-size: 10.5px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.05em; }
-.cache-fetchvia { margin: 14px 0 0; max-width: 460px; }
+.cache-fetchvia, .mk-reachvia { margin: 14px 0 0; max-width: 460px; }
 @media (max-width: 760px) {
   .dlg-overlay { place-items: end center; padding: 12px 0 0; }
   .dlg { width: 100%; max-height: calc(100vh - 12px); border-radius: var(--radius) var(--radius) 0 0; }

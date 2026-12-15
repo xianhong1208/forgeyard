@@ -161,12 +161,10 @@ def where(db, uid: str, epoch: str) -> Where:
         gone = "replica_gone"          # placed again: a new replica under the same row
     elif now != epoch or r.state == "backoff":
         gone = "replica_restarted"
-    port = next(iter(r.ports or []), None)
     url = name = None
-    if port and port.get("host_port") and port.get("address"):
-        dialed = replica_tls.dial(r, port)   # 1.4.5: TLS with the machine's binding, or an older agent's plain HTTP
-        if dialed is not None:
-            url, name = dialed
+    dialed = replica_tls.reach(r, next(iter(r.ports or []), None))   # TLS, an older agent's HTTP, or the tunnel
+    if dialed is not None:
+        url, name = dialed
     return Where(url, r.secret, now, gone, name)
 
 

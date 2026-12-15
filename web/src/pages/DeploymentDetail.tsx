@@ -308,7 +308,9 @@ function Gateway({ d }: { d: Deployment }) {
                 <span className={`chip ${e.protected ? "chip-tone-ok" : "chip-tone-wait"}`} title={e.guarded
                   ? t("deployment.gw.guardedTitle") : e.protected ? t("deployment.gw.protectedTitle") : t("deployment.gw.openTitle")}>
                   {e.guarded ? t("deployment.gw.guarded") : e.protected ? t("deployment.gw.protected") : t("deployment.gw.open")}</span>
-                <span className="muted small mono gw-addr">{e.url}</span>
+                {e.tunnel
+                  ? <span className="muted small gw-addr" title={t("deployment.gw.tunnelTitle")}>{t("deployment.gw.tunnel")}</span>
+                  : <span className="muted small mono gw-addr">{e.url}</span>}
               </li>
             ))}
           </ul>
