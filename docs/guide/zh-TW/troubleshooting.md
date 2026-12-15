@@ -287,6 +287,21 @@ sudo forgeyard agent runtimes   # the last line shows the range the agent uses
 - 如果伺服器前面的反向代理讓每台機器看起來都從代理的位址連進來，就把 `TRUSTED_PROXIES` 設成代理的位址（[做法](how-to.md#use-your-own-certificate-or-a-reverse-proxy)）。
 - 如果那個位址出乎你的預期，先檢查那台機器上執行的東西：被改過的 agent 可以回報任何位址。
 
+## 副本顯示健康，請求卻回 502
+
+**你會看到：**部署頁面顯示副本健康，但送給它的請求回 `502`，訊息是 *No replica of 'chat' could be reached
+(ConnectTimeout).* 或 *(ConnectError)*，代碼 `upstream_unreachable`。
+
+**原因：**agent 是在自己的機器上檢查副本，閘道則是從伺服器連到副本，用的是部署頁面上這個副本的位址和連接埠。如果兩者之間有防火牆或 NAT，或伺服器在另一個網路（例如雲端），agent 往外的連線可以通過，伺服器往內的連線卻被擋住。副本在它的機器上是健康的，只是伺服器連不到它。從 1.6.10 起，伺服器會自己檢查：連續兩次連不到（每 15 秒檢查一次）之後，**設定健康檢查**會出現 *The server cannot reach gpu-02's replicas*，並寫出位址和連接埠；部署頁面會在副本旁標示「伺服器連不到」；502 的訊息也會寫出那個位址。
+
+**做法：**在伺服器的主機上，連那個位址和連接埠：
+
+```bash
+curl -sk -m 5 -o /dev/null -w '%{http_code}\n' https://192.168.1.21:30000/
+```
+
+逾時（`000`，結束代碼 28）或 *connection refused* 表示伺服器沒有路可以連到那台機器。對伺服器開放機器的連接埠範圍，或用 VPN 把兩者連起來（[伺服器和 GPU 在不同網路](how-to.md#run-the-server-and-the-gpus-on-different-networks)）。
+
 ## 機器上的新行程打不開它的 GPU
 
 **你會看到：** **開始使用 → 設定健康檢查** 和機器的頁面出現錯誤 *New processes on gpu-01 cannot open its GPUs

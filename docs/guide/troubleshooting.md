@@ -489,6 +489,29 @@ server's host's `127.0.0.1`, where its ports are forwarded). It does not hold fo
 - If you did not expect that address, check what runs on that machine before anything else: a changed agent can
   report any address.
 
+## A healthy replica answers 502
+
+**You see:** the deployment's page shows its replica healthy, and requests to it answer `502` with *No replica of
+'chat' could be reached (ConnectTimeout).* or *(ConnectError)*, code `upstream_unreachable`.
+
+**Why:** the agent checks its replicas on its own machine, while the gateway connects to them from the server, on
+the address and port the deployment's page shows for the replica. A firewall or NAT between the two, or a server on
+another network (at a cloud provider, say), lets the agent's connection out and stops the server's connection in.
+The replica is healthy where it runs, and the server cannot reach it. From 1.6.10 the server checks this itself:
+after two failed connections in a row (one check every 15 s), Setup health shows *The server cannot reach gpu-02's
+replicas* with the address and port, the deployment's page marks the replica *server cannot reach it*, and the 502
+names the address.
+
+**Do:** on the server's host, connect to that address and port:
+
+```bash
+curl -sk -m 5 -o /dev/null -w '%{http_code}\n' https://192.168.1.21:30000/
+```
+
+A timeout (`000`, exit code 28) or *connection refused* means the server has no path to the machine. Open the
+machine's port range to the server, or connect the two with a VPN
+([Run the server and the GPUs on different networks](how-to.md#run-the-server-and-the-gpus-on-different-networks)).
+
 ## New processes on a machine cannot open its GPUs
 
 **You see:** an error under **Get started → Setup health** and on the machine's page: *New processes on gpu-01 cannot

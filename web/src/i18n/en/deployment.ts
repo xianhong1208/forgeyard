@@ -86,6 +86,9 @@ export default {
     "Counted from the moment its engine starts until its replicas' cards are free again: not while they download, not while it is asleep, and not while the server is down. A shared card counts the reservation's share of the card's memory.",
   "deployment.gw.behind": "Replicas behind it",
   "deployment.gw.ready": "ready",
+  "deployment.gw.unreachable": "server cannot reach it",
+  "deployment.gw.unreachableTitle":
+    "The server cannot connect to this replica's port ({error}, since {since}), so requests to it fail with 502. A firewall or NAT stands between the server and its machine: see Setup health.",
   "deployment.gw.on": " on {machine}",
   "deployment.gw.served": "{count} requests",
   "deployment.gw.inFlight": " · {count} in flight",

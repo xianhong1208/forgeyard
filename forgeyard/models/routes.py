@@ -28,6 +28,7 @@ def _ready(r: Replica, w: Workload) -> bool:
 def endpoints(w: Workload, *, ready_only: bool = False, tls: bool = False) -> list[dict]:
     """Each replica's own address (its first port), ready or not: (1.4.5) https:// when its agent serves TLS, with the
     machine's binding name the certificate must carry (`tls_name`, with `tls`; security/replica_tls.py)."""
+    from forgeyard.machines import reachability
     from forgeyard.security import replica_tls
 
     out = []
@@ -45,6 +46,9 @@ def endpoints(w: Workload, *, ready_only: bool = False, tls: bool = False) -> li
              "ready": ready, "url": dialed[0] + "/"}
         if tls:  # the binding name, for those that dial it (deployments' Try it); never shown
             e["tls_name"] = dialed[1]
+        c = reachability.unreachable(r.uid)   # 1.6.10 (#437): the server's checks do not reach it
+        if c is not None:
+            e["unreachable"] = {"error": c.error, "since": c.since.isoformat()}
         out.append(e)
     return out
 

@@ -6,6 +6,30 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.6.10] — 2026-12-15
+
+The server says when it cannot reach a replica. A replica healthy on its machine, whose port the server cannot
+connect to (a firewall or NAT between them, a server at a cloud provider), used to look ready while every request to
+it timed out with 502. The server now checks each ready replica's port every 15 s and shows the problem in Setup
+health, on the deployment's page and in the 502 itself. A new how-to covers running the server and the GPUs on
+different networks over a VPN overlay.
+
+**Upgrade note.** No migration runs, and agents need no update: the checks run on the server.
+
+### Added
+
+- The server checks that it reaches each ready replica (#437). Every 15 s it opens a TCP connection to the address
+  and port the gateway dials. After two failures in a row: a **Setup health** error (`replica-unreachable`) naming the
+  machine, address and port; the replica marked *server cannot reach it* on the deployment's page (`unreachable` on
+  its endpoint); the gateway's `502 upstream_unreachable` names the address; one warning in the server log. Before,
+  such a replica (a firewall or NAT between the server and its machine) showed healthy while every request to it
+  timed out. Nothing changes where requests go, and nothing is stored: the checks start again after a restart.
+- How-to **Run the server and the GPUs on different networks**: the gateway connects to each replica's host port,
+  so a server in another network (at a cloud provider, behind a public tunnel) needs a path to the machines. Steps for
+  a VPN overlay (WireGuard; Tailscale the same way): the server's VPN address in `TLS_EXTRA_NAMES` and the agent
+  pointed at it, or `FORGEYARD_BIND_ADDRESS` with `REPLICA_NETWORKS`. Troubleshooting **A healthy replica answers
+  502** (#437).
+
 ## [1.6.9] — 2026-12-14
 
 Alerts for failing GPU hardware, the built-in vLLM engines on vLLM 0.35.0, and tensor-parallel deployments that start.

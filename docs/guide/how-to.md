@@ -155,7 +155,7 @@ command here runs in that distribution's shell (type `wsl` in PowerShell to open
      -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
      -e FORGEYARD_JOIN_TOKEN=fyj_… \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.9
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.10
    ```
 
    It is the NVIDIA command without the `$(for d in /dev/nvidia…)` line: WSL2 passes the GPU through
@@ -230,7 +230,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.9
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.10
 ```
 
 The `$(for d in …)` line passes each NVIDIA device node of the host (`/dev/nvidiactl`, `/dev/nvidia-uvm`,
@@ -272,7 +272,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.9
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.10
 ```
 
 The host's ROCm is mounted read-only so the agent can use `amdsmi`, `amd-smi` and `rocm-smi` to
@@ -287,7 +287,7 @@ To check what the agent sees before it joins, run its `inventory` command with t
 sudo docker run --rm --device /dev/kfd --device /dev/dri \
   --group-add "$(getent group video | cut -d: -f3)" --group-add "$(getent group render | cut -d: -f3)" \
   -v /opt/rocm:/opt/rocm:ro \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.9 inventory
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.10 inventory
 ```
 
 ### CPU only
@@ -301,7 +301,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.9
+  docker.io/tonyhuang1101/forgeyard-agent:1.6.10
 ```
 
 ### Why these options
@@ -334,8 +334,8 @@ internet access, or a DNS filter) gets the image as a file. On a machine that ca
 it:
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.9 && \
-  sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.9 | gzip > forgeyard-agent.tar.gz
+sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.10 && \
+  sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.10 | gzip > forgeyard-agent.tar.gz
 ```
 
 Copy `forgeyard-agent.tar.gz` to the new machine (`scp`, a USB disk) and load it there:
@@ -354,18 +354,18 @@ Or build the image on that machine, in a Forgeyard checkout of the server's vers
 name:
 
 ```bash
-sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent:1.6.9 .
+sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent:1.6.10 .
 ```
 
 A server that names no published image ([Container images](reference.md#container-images)) puts a
-local build, `forgeyard-agent:1.6.9`, in the command, and the page shows that `docker build` as its
+local build, `forgeyard-agent:1.6.10`, in the command, and the page shows that `docker build` as its
 first step.
 
 ### Move an installed agent into Docker
 
 A machine that already joined keeps its identity if the container gets its state directory:
 
-1. Pull the image: `sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.9` (or bring it
+1. Pull the image: `sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.10` (or bring it
    over, as above).
 2. Stop the old agent: `sudo systemctl disable --now forgeyard-agent` (installed), or stop the
    process you started. Its models in containers keep running.
@@ -379,7 +379,7 @@ A machine that already joined keeps its identity if the container gets its state
      -v /var/lib/forgeyard-agent:/var/lib/forgeyard-agent \
      -v /srv/forgeyard-models:/srv/forgeyard-models \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.9
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.10
    ```
 
 4. `sudo docker logs -f forgeyard-agent` shows `Adopted replica …` for every running model: the new
@@ -506,8 +506,8 @@ carries the agent image instead of pulling it. Run its first step on a machine t
 (replace `USER`, and the host name if you reach the machine by another):
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.9 && \
-sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.9 | gzip | ssh USER@amd-01 'gunzip -c | sudo docker load'
+sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.10 && \
+sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.10 | gzip | ssh USER@amd-01 'gunzip -c | sudo docker load'
 ```
 
 Then run its second step on `amd-01`: the `docker rm -f` and the same `docker run` on the loaded image.
@@ -530,6 +530,74 @@ does not report how it runs: update it that way by hand once, and its page shows
   [A replica fails: the image is not on this machine](troubleshooting.md#a-replica-fails-the-image-is-not-on-this-machine).
 - The machine shows offline: the tunnel or the firewall between it and the server
   ([An agent shows offline](troubleshooting.md#an-agent-shows-offline)).
+
+## Run the server and the GPUs on different networks
+
+The agent opens its connection to the server, so a machine behind NAT or a firewall joins, reports and
+takes orders. The gateway works the other way: each model replica listens on a host port of its agent's
+port range (default `30000-32767`), and the server connects to that port for every request. When the server
+cannot reach it (the server runs at a cloud provider, the GPUs sit behind an office router), the replica
+still shows healthy, and requests to it answer `502 upstream_unreachable` after the connection times out (from
+1.6.10, Setup health also says so: `replica-unreachable`).
+A public front for the server (Cloudflare Tunnel, ngrok, a reverse proxy) carries connections **to** the
+server only: people's and agents'. It does not carry the server's connections to the machines.
+
+Three ways to give the server that path:
+
+- **A VPN overlay** (WireGuard, Tailscale or similar) between the server and the machines. Nothing opens
+  inbound at the machines' site: the VPN connects out, like the agent. The steps follow.
+- **Open or forward the port range** to the machine, allowing only the server's address. This needs a
+  public address at the machines' site.
+- **An SSH tunnel** from the server's host, which forwards each port of a small range: [Join it](#join-it).
+
+### Over a VPN overlay
+
+Every machine and the server get an address on the overlay. The examples use WireGuard with the network
+`198.51.100.0/24`, the server on `198.51.100.1` and a machine on `198.51.100.2`. Tailscale gives each device a
+`100.x.y.z` address instead (`tailscale ip -4` prints it); the steps are the same.
+
+1. **Put the server's VPN address in its certificate.** Forgeyard's own certificate names `PUBLIC_URL`'s
+   host and the server's address on its default route, not the VPN interface. Add the address to the
+   server's `.env` and restart the server:
+
+   ```bash
+   TLS_EXTRA_NAMES=198.51.100.1
+   ```
+
+   With your own certificate, the certificate must name that address.
+2. **Point the agent at the server's VPN address.** In **Machines** → **Add a machine**, set **Server
+   address, as that machine reaches it** to `https://198.51.100.1:7860`. The agent publishes its replicas on
+   its own end of that connection, its VPN address, and the server dials that address. Nothing else needs
+   setting.
+3. **Check it.** Deploy a model on the machine and send it a request. On the deployment's page, the
+   replica's address is the machine's VPN address.
+
+On the machine, the WireGuard configuration (`/etc/wireguard/wg0.conf`) looks like this:
+
+```ini
+[Interface]
+Address = 198.51.100.2/24
+PrivateKey = <this machine's private key>
+
+[Peer]
+PublicKey = <the server's public key>
+Endpoint = <the server's public address>:51820
+AllowedIPs = 198.51.100.0/24
+PersistentKeepalive = 25
+```
+
+`PersistentKeepalive` keeps the router's NAT entry open, so the server's connections reach the machine
+through the tunnel at any time. On the server, `wg0.conf` has `ListenPort = 51820` and one `[Peer]` per
+machine with `AllowedIPs = <the machine's VPN address>/32`; open UDP port 51820 to it.
+
+**To keep agents on the server's public address**, and send only the replicas' traffic over the VPN, set
+two things instead of steps 1 and 2:
+
+- on the machine, `FORGEYARD_BIND_ADDRESS=198.51.100.2` (`--bind-address`; for the agent in Docker add
+  `-e FORGEYARD_BIND_ADDRESS=198.51.100.2` to its `docker run`), so its replicas listen on the VPN address;
+- on the server, `REPLICA_NETWORKS=198.51.100.0/24` in `.env`, then restart it. Without this the server does not
+  dial an address the machine does not connect from
+  ([The server refuses the address a machine reported](troubleshooting.md#the-server-refuses-the-address-a-machine-reported)).
 
 ## Offline machines
 
@@ -2115,7 +2183,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.9
+  docker.io/tonyhuang1101/forgeyard:1.6.10
 sudo docker logs forgeyard
 ```
 
@@ -2149,7 +2217,7 @@ To read the token again later: `sudo docker logs forgeyard 2>&1 | grep -A 2 "set
 ```bash
 sudo docker stop forgeyard
 sudo docker run --rm --user 0 -v forgeyard-data:/data:ro -v "$PWD":/backup \
-  docker.io/tonyhuang1101/forgeyard:1.6.9 tar czf /backup/forgeyard-data.tar.gz -C /data .
+  docker.io/tonyhuang1101/forgeyard:1.6.10 tar czf /backup/forgeyard-data.tar.gz -C /data .
 sudo docker start forgeyard
 ```
 
@@ -2158,7 +2226,7 @@ owner, the server's account):
 
 ```bash
 sudo docker run --rm --user 0 -v forgeyard-data:/data -v "$PWD":/backup \
-  docker.io/tonyhuang1101/forgeyard:1.6.9 tar xzf /backup/forgeyard-data.tar.gz -C /data
+  docker.io/tonyhuang1101/forgeyard:1.6.10 tar xzf /backup/forgeyard-data.tar.gz -C /data
 ```
 
 A restored copy that runs next to the original takes `-e FORGEYARD_NOTIFY=off`, or it sends the
@@ -2170,13 +2238,13 @@ As with any backup, keep `secret.key` apart from the database ([why](#back-up-an
 volume keeps everything, and database changes run on start:
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard:1.6.9
+sudo docker pull docker.io/tonyhuang1101/forgeyard:1.6.10
 sudo docker rm -f forgeyard
 sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.9
+  docker.io/tonyhuang1101/forgeyard:1.6.10
 ```
 
 `1.6.5` is exactly that release, `1.6` follows its newest patch release and `latest` the newest
@@ -2186,7 +2254,7 @@ right after it ([how](#upgrade-the-server-and-the-agents)).
 **Pin a digest** when a tag must never change under you. Look it up:
 
 ```bash
-sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.6.9
+sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.6.10
 ```
 
 It prints, among other lines, `Digest: sha256:…`: run `docker.io/tonyhuang1101/forgeyard@sha256:…` instead of the tag. For
@@ -2194,7 +2262,7 @@ the agents, set `AGENT_IMAGE=docker.io/tonyhuang1101/forgeyard-agent@sha256:…`
 digest in every agent's command. Each image also carries its build provenance and an SBOM
 (`docker buildx imagetools inspect --format '{{ json .SBOM }}' …`).
 
-**Build it yourself**, from a checkout: `sudo docker build -f Dockerfile.server -t forgeyard:1.6.9 .`
+**Build it yourself**, from a checkout: `sudo docker build -f Dockerfile.server -t forgeyard:1.6.10 .`
 
 ## Run the server as a service
 
@@ -2312,7 +2380,7 @@ start the previous tag with the same volume:
 
 ```bash
 docker stop forgeyard
-docker run --rm -v forgeyard-data:/data --entrypoint sh tonyhuang1101/forgeyard:1.6.9 -c \
+docker run --rm -v forgeyard-data:/data --entrypoint sh tonyhuang1101/forgeyard:1.6.10 -c \
   'rm -f /data/forgeyard.db-wal /data/forgeyard.db-shm && cp /data/backups/forgeyard-before-1.6.5-20261201T080000Z.db /data/forgeyard.db'
 ```
 
@@ -2336,7 +2404,7 @@ that machine's agent to the server's version, made from what the agent reported 
   of the server's version, removes the old container and starts the same one on the new image:
 
    ```bash
-   sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.9 && \
+   sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.10 && \
    sudo docker rm -f forgeyard-agent && \
    sudo docker run -d \
      --name forgeyard-agent \
@@ -2351,7 +2419,7 @@ that machine's agent to the server's version, made from what the agent reported 
      -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
      -e HF_TOKEN="$HF_TOKEN" \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.9
+     docker.io/tonyhuang1101/forgeyard-agent:1.6.10
    ```
 
    On an NVIDIA machine the command also passes the GPU device nodes with `--device` next to `--gpus all`, so the
