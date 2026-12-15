@@ -6,6 +6,14 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Added
+
+- How-to **Run the server and the GPUs on different networks**: the gateway connects to each replica's host port,
+  so a server in another network (at a cloud provider, behind a public tunnel) needs a path to the machines. Steps for
+  a VPN overlay (WireGuard; Tailscale the same way): the server's VPN address in `TLS_EXTRA_NAMES` and the agent
+  pointed at it, or `FORGEYARD_BIND_ADDRESS` with `REPLICA_NETWORKS`. Troubleshooting **A healthy replica answers
+  502** (#437).
+
 ## [1.6.9] — 2026-12-14
 
 Alerts for failing GPU hardware, the built-in vLLM engines on vLLM 0.35.0, and tensor-parallel deployments that start.
