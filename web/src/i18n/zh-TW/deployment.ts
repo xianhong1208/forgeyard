@@ -83,6 +83,9 @@ export default {
     "從推論引擎啟動起算，到副本釋出顯示卡為止：下載期間、部署休眠期間和伺服器停止運作的期間都不計算。共用的顯示卡依保留量占該卡記憶體的比例計算。",
   "deployment.gw.behind": "背後的副本",
   "deployment.gw.ready": "就緒",
+  "deployment.gw.unreachable": "伺服器連不到",
+  "deployment.gw.unreachableTitle":
+    "伺服器連不到這個副本的連接埠（{error}，從 {since} 起），送給它的請求會回 502。伺服器和那台機器之間有防火牆或 NAT：請看設定健康檢查。",
   "deployment.gw.on": "，在 {machine}",
   "deployment.gw.served": "{count} 個請求",
   "deployment.gw.inFlight": " · {count} 個進行中",

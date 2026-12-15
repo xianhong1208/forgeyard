@@ -52,7 +52,7 @@ from forgeyard.db import get_engine, new_session
 from forgeyard.gateway import (batches as gateway_batches, batchfiles, budgets as gateway_budgets,
                                egress as gateway_egress, proxy as gateway_proxy, requestlog, videojobs)
 from forgeyard.gateway.usage import FLUSH_SECONDS as USAGE_FLUSH_SECONDS, recorder as usage_recorder
-from forgeyard.machines import agent_api, imagecopy, liveness, peers, relay, upload
+from forgeyard.machines import agent_api, imagecopy, liveness, peers, reachability, relay, upload
 from forgeyard.machines.hub import hub
 from forgeyard.machines.protocol import CLOSE_RESTART
 from forgeyard.migrate import upgrade
@@ -127,6 +127,8 @@ async def lifespan(_app: FastAPI):
     # after this start at the earliest, since every machine is offline until its agent reconnects.
     notify_events.server_started()
     notify_evaluator = asyncio.create_task(notify_events.run_forever())
+    # 1.6.10 (#437): whether the server reaches each ready replica on the port the gateway dials
+    reach = asyncio.create_task(reachability.run_forever())
     # 1.6.3 (#40): an extension's jobs (exporters, checkpoints); none without one
     jobs = [asyncio.create_task(extensions.run_background(fn, seconds))
             for fn, seconds in extensions.registry.background_jobs]
@@ -136,6 +138,7 @@ async def lifespan(_app: FastAPI):
              "sleep": sleeper, "autoscale": scaler, "trials": trial_runs, "request log": request_prune,
              "batch files": batch_prune, "batches": batch_runs,
              "notifications sender": notify_sender, "notifications prune": notify_prune, "alerts": notify_evaluator,
+             "replica reachability": reach,
              **{f"extension job {i + 1}": job for i, job in enumerate(jobs)}}
     notify_heartbeat.watch(loops)
     pinger = asyncio.create_task(notify_heartbeat.run_forever())
@@ -144,7 +147,7 @@ async def lifespan(_app: FastAPI):
     finally:
         hub.close_all(CLOSE_RESTART, "server restarting")  # agents reconnect on their own
         for task in (sweeper, usage_writer, renewer, alerts, videos, sleeper, scaler, trial_runs, request_prune, batch_prune,
-                     batch_runs, notify_sender, notify_prune, notify_evaluator, pinger, *jobs):
+                     batch_runs, notify_sender, notify_prune, notify_evaluator, reach, pinger, *jobs):
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
