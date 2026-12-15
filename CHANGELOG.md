@@ -6,16 +6,6 @@ version until 1.0.
 
 ## [Unreleased]
 
-## [1.6.10] — 2026-12-15
-
-The server says when it cannot reach a replica. A replica healthy on its machine, whose port the server cannot
-connect to (a firewall or NAT between them, a server at a cloud provider), used to look ready while every request to
-it timed out with 502. The server now checks each ready replica's port every 15 s and shows the problem in Setup
-health, on the deployment's page and in the 502 itself. A new how-to covers running the server and the GPUs on
-different networks over a VPN overlay.
-
-**Upgrade note.** No migration runs, and agents need no update: the checks run on the server.
-
 ### Added
 
 - The gateway reaches replicas through their agent (#194). A server behind a proxy (Cloudflare, ngrok) or on another
@@ -29,6 +19,19 @@ different networks over a VPN overlay.
   agent*; Setup health shows `replica-via-tunnel` (information) instead of the errors. Server and agent must both be
   1.7.0: older agents are never asked, and their replicas are dialled as before. Migration `0028_reach_via` adds
   `nodes.reach_via` (default `auto`).
+
+## [1.6.10] — 2026-12-15
+
+The server says when it cannot reach a replica. A replica healthy on its machine, whose port the server cannot
+connect to (a firewall or NAT between them, a server at a cloud provider), used to look ready while every request to
+it timed out with 502. The server now checks each ready replica's port every 15 s and shows the problem in Setup
+health, on the deployment's page and in the 502 itself. A new how-to covers running the server and the GPUs on
+different networks over a VPN overlay.
+
+**Upgrade note.** No migration runs, and agents need no update: the checks run on the server.
+
+### Added
+
 - The server checks that it reaches each ready replica (#437). Every 15 s it opens a TCP connection to the address
   and port the gateway dials. After two failures in a row: a **Setup health** error (`replica-unreachable`) naming the
   machine, address and port; the replica marked *server cannot reach it* on the deployment's page (`unreachable` on
