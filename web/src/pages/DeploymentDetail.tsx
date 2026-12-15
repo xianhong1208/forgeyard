@@ -299,6 +299,10 @@ function Gateway({ d }: { d: Deployment }) {
             {d.endpoints.map((e) => (
               <li key={e.replica}>
                 <span className={`chip chip-tone-${e.ready ? "ok" : "wait"}`}>{e.ready ? t("deployment.gw.ready") : statusLabel(e.state)}</span>
+                {e.unreachable && (
+                  <span className="chip chip-tone-bad" title={t("deployment.gw.unreachableTitle", { error: e.unreachable.error, since: exact(e.unreachable.since) })}>
+                    {t("deployment.gw.unreachable")}</span>
+                )}
                 <span className="mono small">#{e.replica}{e.machine ? t("deployment.gw.on", { machine: e.machine }) : ""}</span>
                 <span className="small">{t("deployment.gw.served", { count: num(e.served ?? 0) })}{e.in_flight ? t("deployment.gw.inFlight", { count: e.in_flight }) : ""}</span>
                 <span className={`chip ${e.protected ? "chip-tone-ok" : "chip-tone-wait"}`} title={e.guarded

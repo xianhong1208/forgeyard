@@ -878,6 +878,33 @@ def replica_address_refused(ctx: Context) -> Iterator[Finding]:
 
 
 @check
+def replica_unreachable(ctx: Context) -> Iterator[Finding]:
+    """1.6.10 (#437): the server's connections to a ready replica's port fail (machines/reachability.py), so the
+    gateway's requests to it fail too while its agent reports it healthy: a firewall or NAT between the server and
+    the machine, or a server on another network."""
+    from forgeyard.machines import reachability
+
+    found: dict[int, list] = {}
+    for r in ctx.db.scalars(select(Replica).where(Replica.node_id.is_not(None))).all():
+        c = reachability.unreachable(r.uid)
+        if c is not None:
+            found.setdefault(r.node_id, []).append(c)
+    for n in ctx.nodes:
+        checks = found.get(n.id)
+        if not checks:
+            continue
+        c = checks[0]
+        yield Finding("replica-unreachable", "error", f"The server cannot reach {n.name}'s replicas",
+                      f"{n.name} reports {_plural(len(checks), 'healthy replica')}, but the server cannot connect to "
+                      f"{c.address} port {c.port} ({c.error}, since {c.since:%Y-%m-%d %H:%M} UTC), so requests to "
+                      "it fail with 502. The machine's agent connects out to the server; the gateway connects in to "
+                      "the machine's port range. Open that range to the server, or connect the server and the "
+                      "machine with a VPN.",
+                      "/guide/en/troubleshooting#a-healthy-replica-answers-502",
+                      "What to do", scope=f"machine:{n.id}", pages=("machines",))
+
+
+@check
 def offline_with_replicas(ctx: Context) -> Iterator[Finding]:
     """V25: a machine that has been offline for a while still holds replicas."""
     from forgeyard.workloads import placement

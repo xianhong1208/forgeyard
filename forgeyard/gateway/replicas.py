@@ -29,6 +29,19 @@ log = logging.getLogger("forgeyard.gateway")
 LOCAL_BUSY_RETRY_AFTER = 1   # seconds, on 503 local_busy: a slot of a text deployment frees up quickly (1.4.5)
 
 
+def unreachable_note(tried: list) -> str:
+    """1.6.10 (#437): why, when the server's own checks do not reach a replica whose connection failed."""
+    from forgeyard.machines import reachability
+
+    for t in tried:
+        c = reachability.unreachable(t.uid)
+        if c is not None:
+            return (f" The server has not reached replica {t.ordinal} at {c.address}:{c.port} since "
+                    f"{c.since:%H:%M} UTC ({c.error}): a firewall or NAT between the server and its machine "
+                    "(see Setup health).")
+    return ""
+
+
 class ReplicaSending:
     """`proxy.Job`'s local half: a tier's ready replicas tried in turn, and a stream's first answer awaited. Uses
     the job's request, route, parsed body, settings and bookkeeping (`gone`, `pause`, `headers`, `serve`)."""
@@ -169,6 +182,7 @@ class ReplicaSending:
         body_for: dict = {}
         speech_of = self._speech_of = {}
         last_exc: Optional[Exception] = None
+        unreached: list = []   # 1.6.10 (#437): the replicas whose connection failed
         refused: Optional[Response] = None
         deadline: Optional[float] = None
         while remaining:
@@ -301,6 +315,7 @@ class ReplicaSending:
                 balancer.release(pick.uid)
                 balancer.failed(pick.uid)
                 last_exc = e
+                unreached.append(pick)
                 log.warning("Replica %s of %s did not take the request (%s); trying the next one.",
                             pick.ordinal, g.name, type(e).__name__)
                 continue
@@ -360,7 +375,8 @@ class ReplicaSending:
             return Failed("refused", answer=refused)
         return Failed("unavailable", GatewayError(502, "upstream_unreachable",
                                                   f"No replica of {route.served_name!r} could be reached "
-                                                  f"({type(last_exc).__name__ if last_exc else 'none tried'})."))
+                                                  f"({type(last_exc).__name__ if last_exc else 'none tried'})."
+                                                  + unreachable_note(unreached)))
 
     async def speech_body(self, g: LocalGroup, pick: Target) -> tuple[bytes, bool]:
         """A speech request's body for this deployment; asks a replica for its voices (kept a while)

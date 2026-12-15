@@ -475,6 +475,8 @@ export type Endpoint = {
   // M4: whether the replica requires its internal key (guarded: on every path, by its agent's key
   // guard), and what the gateway sent it since the server started.
   protected?: boolean; guarded?: boolean; served?: number; in_flight?: number;
+  // 1.6.10 (#437): the server's own connections to this replica's port fail (a firewall or NAT in between).
+  unreachable?: { error: string; since: string };
 };
 
 export type LiveCard = { replica: number; machine: string | null; key: string; index: number | null; vendor: string; model: string; total: number | null; free: number | null; used: number | null; reserved: number | null; updated_at: string };

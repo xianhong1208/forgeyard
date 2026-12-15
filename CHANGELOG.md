@@ -8,6 +8,12 @@ version until 1.0.
 
 ### Added
 
+- The server checks that it reaches each ready replica (#437). Every 15 s it opens a TCP connection to the address
+  and port the gateway dials. After two failures in a row: a **Setup health** error (`replica-unreachable`) naming the
+  machine, address and port; the replica marked *server cannot reach it* on the deployment's page (`unreachable` on
+  its endpoint); the gateway's `502 upstream_unreachable` names the address; one warning in the server log. Before,
+  such a replica (a firewall or NAT between the server and its machine) showed healthy while every request to it
+  timed out. Nothing changes where requests go, and nothing is stored: the checks start again after a restart.
 - How-to **Run the server and the GPUs on different networks**: the gateway connects to each replica's host port,
   so a server in another network (at a cloud provider, behind a public tunnel) needs a path to the machines. Steps for
   a VPN overlay (WireGuard; Tailscale the same way): the server's VPN address in `TLS_EXTRA_NAMES` and the agent

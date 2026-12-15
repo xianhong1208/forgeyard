@@ -497,7 +497,10 @@ server's host's `127.0.0.1`, where its ports are forwarded). It does not hold fo
 **Why:** the agent checks its replicas on its own machine, while the gateway connects to them from the server, on
 the address and port the deployment's page shows for the replica. A firewall or NAT between the two, or a server on
 another network (at a cloud provider, say), lets the agent's connection out and stops the server's connection in.
-The replica is healthy where it runs, and the server cannot reach it. Setup health does not flag this.
+The replica is healthy where it runs, and the server cannot reach it. From 1.6.10 the server checks this itself:
+after two failed connections in a row (one check every 15 s), Setup health shows *The server cannot reach gpu-02's
+replicas* with the address and port, the deployment's page marks the replica *server cannot reach it*, and the 502
+names the address.
 
 **Do:** on the server's host, connect to that address and port:
 
