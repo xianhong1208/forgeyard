@@ -6,6 +6,20 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Added
+
+- The gateway reaches replicas through their agent (#194). A server behind a proxy (Cloudflare, ngrok) or on another
+  network than its machines could not connect to their replicas: the address was refused
+  (`replica-address-refused`) or the connection timed out (`replica-unreachable`), and requests answered 503 or 502.
+  From 1.7.0 the gateway then sends those requests over WebSocket connections the agent opens to the server
+  (`/agent/v1/tunnel/<id>`, with the machine's credential), one request at a time per connection, kept for reuse up
+  to 60 s. The machine's key guard still checks each request's internal key. A machine's page has **How the gateway
+  reaches replicas**: Auto (default), Always through the agent's tunnel, Direct only (`PUT
+  /api/machines/{id}/reach-via`, admins; audit `node.reach_via_changed`). The deployment's page shows *through its
+  agent*; Setup health shows `replica-via-tunnel` (information) instead of the errors. Server and agent must both be
+  1.7.0: older agents are never asked, and their replicas are dialled as before. Migration `0028_reach_via` adds
+  `nodes.reach_via` (default `auto`).
+
 ## [1.6.10] — 2026-12-15
 
 The server says when it cannot reach a replica. A replica healthy on its machine, whose port the server cannot

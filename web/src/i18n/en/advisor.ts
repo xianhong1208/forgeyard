@@ -89,6 +89,7 @@ export default {
   "advisor.finding.machine-loopback-address": "A machine publishes its replicas on a loopback address",
   "advisor.finding.replica-address-refused": "The gateway does not dial a machine's replicas",
   "advisor.finding.replica-unreachable": "The server cannot reach a machine's replicas",
+  "advisor.finding.replica-via-tunnel": "The gateway reaches a machine's replicas through its agent",
   "advisor.finding.machine-no-models": "A machine serves no models",
   "advisor.finding.machine-offline-with-replicas": "A machine is offline with replicas on it",
   "advisor.finding.machine-simulated": "A machine reports simulated hardware",

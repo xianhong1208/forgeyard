@@ -52,7 +52,7 @@ from forgeyard.db import get_engine, new_session
 from forgeyard.gateway import (batches as gateway_batches, batchfiles, budgets as gateway_budgets,
                                egress as gateway_egress, proxy as gateway_proxy, requestlog, videojobs)
 from forgeyard.gateway.usage import FLUSH_SECONDS as USAGE_FLUSH_SECONDS, recorder as usage_recorder
-from forgeyard.machines import agent_api, imagecopy, liveness, peers, reachability, relay, upload
+from forgeyard.machines import agent_api, imagecopy, liveness, peers, reachability, relay, tunnel, upload
 from forgeyard.machines.hub import hub
 from forgeyard.machines.protocol import CLOSE_RESTART
 from forgeyard.migrate import upgrade
@@ -238,6 +238,7 @@ def create_app() -> FastAPI:
     app.include_router(gateway.router)
     app.include_router(passthrough.router)  # /x/: 410 since 1.5.3 (#89, forgeyard/removed.py)
     app.include_router(agent_api.router)
+    app.include_router(tunnel.router)
     app.include_router(relay.router)
     app.include_router(peers.router)
     app.include_router(upload.router)

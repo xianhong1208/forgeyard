@@ -131,6 +131,9 @@ export type Machine = {
   features?: string[];
   // 1.4: how it fetches models, engines and images (admins set it): directly, through the server, or both.
   fetch_via?: FetchVia;
+  // 1.7.0 (#194): how the gateway reaches its replicas (admins set it), and whether its agent can open a tunnel.
+  reach_via?: ReachVia;
+  tunnel?: boolean;
   // 1.4: the largest image file an admin may upload to it (IMAGE_UPLOAD_MAX_GB).
   image_upload_max_bytes?: number;
   // 1.4.5 (#171): `address`, where its replicas are published (what the gateway dials); `same_host`, whether its
@@ -477,6 +480,8 @@ export type Endpoint = {
   protected?: boolean; guarded?: boolean; served?: number; in_flight?: number;
   // 1.6.10 (#437): the server's own connections to this replica's port fail (a firewall or NAT in between).
   unreachable?: { error: string; since: string };
+  // 1.7.0 (#194): the gateway reaches it through its agent's tunnel (`url` then names no address).
+  tunnel?: boolean;
 };
 
 export type LiveCard = { replica: number; machine: string | null; key: string; index: number | null; vendor: string; model: string; total: number | null; free: number | null; used: number | null; reserved: number | null; updated_at: string };
@@ -770,6 +775,7 @@ export type UpstreamModel = { id: string; owned_by: string | null; context_lengt
 
 // 1.4, "Download to…" (issue #35): a model (and by default its engine) downloaded to a machine ahead of a deployment.
 export type FetchVia = "auto" | "server" | "direct";
+export type ReachVia = "auto" | "tunnel" | "direct";
 
 export type DownloadProgress = {
   phase: "model" | "engine" | "image"; done: number; total: number; file?: string;

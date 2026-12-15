@@ -488,6 +488,10 @@ server's host's `127.0.0.1`, where its ports are forwarded). It does not hold fo
   `TRUSTED_PROXIES` to the proxy's address ([how](how-to.md#use-your-own-certificate-or-a-reverse-proxy)).
 - If you did not expect that address, check what runs on that machine before anything else: a changed agent can
   report any address.
+- From 1.7.0 this finding does not appear for a machine whose agent is 1.7.0 or later: the gateway reaches its
+  replicas through connections the agent opens ([Through the agent's tunnel](how-to.md#through-the-agents-tunnel)).
+  Update the agent, or set **How the gateway reaches replicas** back to **Auto** on the machine's page if it says
+  **Direct only**.
 
 ## A healthy replica answers 502
 
@@ -508,8 +512,10 @@ names the address.
 curl -sk -m 5 -o /dev/null -w '%{http_code}\n' https://192.168.1.21:30000/
 ```
 
-A timeout (`000`, exit code 28) or *connection refused* means the server has no path to the machine. Open the
-machine's port range to the server, or connect the two with a VPN
+A timeout (`000`, exit code 28) or *connection refused* means the server has no path to the machine. Update the
+machine's agent to 1.7.0 or later, and the gateway goes through connections the agent opens
+([Through the agent's tunnel](how-to.md#through-the-agents-tunnel)). Or open the machine's port range to the server,
+or connect the two with a VPN
 ([Run the server and the GPUs on different networks](how-to.md#run-the-server-and-the-gpus-on-different-networks)).
 
 ## New processes on a machine cannot open its GPUs

@@ -341,11 +341,15 @@ class Box:
             "FORGEYARD_INSTALL_ANY_USER": "1",  # CI runs the tests as a normal user
         }
         for key in ("UV_CACHE_DIR", "XDG_CACHE_HOME", "UV_PYTHON_DOWNLOADS", "UV_PYTHON_PREFERENCE", "UV_INDEX_URL",
-                    "PIP_INDEX_URL"):
+                    "PIP_INDEX_URL", "PIP_CACHE_DIR"):
             if os.environ.get(key):
                 self.env[key] = os.environ[key]
         if "UV_CACHE_DIR" not in self.env:
             self.env["UV_CACHE_DIR"] = str(Path.home() / ".cache" / "uv")
+        # Without uv the script installs with pip: share the machine's pip cache too, or every run downloads the
+        # agent's dependencies from PyPI again (a slow mirror then times the test out). Hashes are still checked.
+        if "PIP_CACHE_DIR" not in self.env:
+            self.env["PIP_CACHE_DIR"] = str(Path.home() / ".cache" / "pip")
         (root / "home").mkdir()
 
     def run(self, script: str, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:

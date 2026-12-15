@@ -84,6 +84,8 @@ export default {
   "deployment.gw.behind": "背後的副本",
   "deployment.gw.ready": "就緒",
   "deployment.gw.unreachable": "伺服器連不到",
+  "deployment.gw.tunnel": "經由 agent",
+  "deployment.gw.tunnelTitle": "閘道經由機器的 agent 主動連到伺服器的連線，把請求送給這個副本（原因見機器頁面）。",
   "deployment.gw.unreachableTitle":
     "伺服器連不到這個副本的連接埠（{error}，從 {since} 起），送給它的請求會回 502。伺服器和那台機器之間有防火牆或 NAT：請看設定健康檢查。",
   "deployment.gw.on": "，在 {machine}",

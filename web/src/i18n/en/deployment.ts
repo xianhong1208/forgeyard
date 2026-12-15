@@ -87,6 +87,8 @@ export default {
   "deployment.gw.behind": "Replicas behind it",
   "deployment.gw.ready": "ready",
   "deployment.gw.unreachable": "server cannot reach it",
+  "deployment.gw.tunnel": "through its agent",
+  "deployment.gw.tunnelTitle": "The gateway sends this replica's requests over connections the machine's agent opens to the server (the machine's page says why).",
   "deployment.gw.unreachableTitle":
     "The server cannot connect to this replica's port ({error}, since {since}), so requests to it fail with 502. A firewall or NAT stands between the server and its machine: see Setup health.",
   "deployment.gw.on": " on {machine}",

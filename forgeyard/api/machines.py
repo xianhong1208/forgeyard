@@ -25,7 +25,7 @@ from forgeyard.db import Accelerator, JoinToken, Node, get_db, new_session, utcn
 from forgeyard.install import commands as install_commands, update as agent_update
 from forgeyard.machines import cache, engineimages, imagecopy, store, upload
 from forgeyard.machines.hub import hub
-from forgeyard.machines.protocol import CLOSE_REVOKED, FEATURE_IMAGE_REMOVE, FETCH_VIA
+from forgeyard.machines.protocol import CLOSE_REVOKED, FEATURE_IMAGE_REMOVE, FEATURE_TUNNEL, FETCH_VIA, REACH_VIA
 from forgeyard.models import prefetch
 from forgeyard.security import replica_tls, tls
 from forgeyard.workloads import images, placement, state as wstate
@@ -71,6 +71,8 @@ def machine_out(n: Node, db: Optional[DbSession] = None) -> dict:
         # 1.4.5 (#163): how the gateway reaches its replicas: plain (an older agent) or TLS, and its certificate.
         "replica_tls": replica_tls.status(n),
         "fetch_via": n.fetch_via or "auto",
+        # 1.7.0 (#194): how the gateway reaches its replicas (auto / tunnel / direct), and whether its agent can tunnel.
+        "reach_via": n.reach_via or "auto", "tunnel": FEATURE_TUNNEL in (n.features or []),
         # 1.4: the largest image file an admin may upload to a machine (IMAGE_UPLOAD_MAX_GB).
         "image_upload_max_bytes": get_settings().image_upload_max_gb * upload.UNIT,
         # The per-model listing (1.4) is served by /api/machines/{id}/cache, not with every machine.
@@ -251,6 +253,30 @@ def set_fetch_via(machine_id: int, body: FetchViaIn, caller: Caller = Depends(re
         db.commit()
         hub.poke(node.id)  # its replicas' and downloads' blocks say how to fetch them
         placement.place_and_poke(db)  # a replica waiting for a machine that can fetch it may now go here
+    db.expire_all()
+    node = db.scalar(select(Node).where(Node.id == machine_id).options(selectinload(Node.accelerators)))
+    return {"machine": machine_out(node, db)}
+
+
+class ReachViaIn(BaseModel):
+    reach_via: str = Field(max_length=16)
+
+
+@router.put("/{machine_id}/reach-via")
+def set_reach_via(machine_id: int, body: ReachViaIn, caller: Caller = Depends(require_admin),
+                  db: DbSession = Depends(get_db)):
+    """How the gateway reaches this machine's replicas (1.7.0, #194; admins only): "auto" (directly, through the
+    agent's tunnel while the server does not or cannot connect to a replica's port), "tunnel" (always through it) or
+    "direct" (never). The gateway reads it with every request: nothing is sent to the agent."""
+    if body.reach_via not in REACH_VIA:
+        raise fail(422, "bad_reach_via", f"reach_via is one of: {', '.join(REACH_VIA)}.")
+    node = _get(db, machine_id)
+    before = node.reach_via or "auto"
+    if before != body.reach_via:
+        node.reach_via = body.reach_via
+        audit.record(db, "node.reach_via_changed", actor=caller.user, target=node.name, ip=caller.ip,
+                     machine_id=node.id, before=before, after=body.reach_via)
+        db.commit()
     db.expire_all()
     node = db.scalar(select(Node).where(Node.id == machine_id).options(selectinload(Node.accelerators)))
     return {"machine": machine_out(node, db)}

@@ -286,6 +286,7 @@ sudo forgeyard agent runtimes   # the last line shows the range the agent uses
 - 如果警告中的位址是對的（伺服器連得到的機器 LAN 或 VPN 位址），就把它或它所在的網段加進伺服器 `.env` 的 `REPLICA_NETWORKS`，例如 `REPLICA_NETWORKS=198.51.100.0/24`，然後重新啟動伺服器。agent 會重新連線，副本也會重新檢查。
 - 如果伺服器前面的反向代理讓每台機器看起來都從代理的位址連進來，就把 `TRUSTED_PROXIES` 設成代理的位址（[做法](how-to.md#use-your-own-certificate-or-a-reverse-proxy)）。
 - 如果那個位址出乎你的預期，先檢查那台機器上執行的東西：被改過的 agent 可以回報任何位址。
+- 從 1.7.0 起，agent 是 1.7.0 以上的機器不會出現這個結果：閘道會改用 agent 主動連到伺服器的連線連到它的副本（[經由 agent 的通道](how-to.md#through-the-agents-tunnel)）。請更新 agent；如果機器頁面的 **閘道連到副本的方式** 是 **只直接連線**，改回 **自動**。
 
 ## 副本顯示健康，請求卻回 502
 
@@ -300,7 +301,7 @@ sudo forgeyard agent runtimes   # the last line shows the range the agent uses
 curl -sk -m 5 -o /dev/null -w '%{http_code}\n' https://192.168.1.21:30000/
 ```
 
-逾時（`000`，結束代碼 28）或 *connection refused* 表示伺服器沒有路可以連到那台機器。對伺服器開放機器的連接埠範圍，或用 VPN 把兩者連起來（[伺服器和 GPU 在不同網路](how-to.md#run-the-server-and-the-gpus-on-different-networks)）。
+逾時（`000`，結束代碼 28）或 *connection refused* 表示伺服器沒有路可以連到那台機器。把機器的 agent 更新到 1.7.0 以上，閘道就會改用 agent 主動連到伺服器的連線（[經由 agent 的通道](how-to.md#through-the-agents-tunnel)）。或對伺服器開放機器的連接埠範圍，或用 VPN 把兩者連起來（[伺服器和 GPU 在不同網路](how-to.md#run-the-server-and-the-gpus-on-different-networks)）。
 
 ## 機器上的新行程打不開它的 GPU
 
