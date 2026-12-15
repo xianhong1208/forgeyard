@@ -531,6 +531,73 @@ does not report how it runs: update it that way by hand once, and its page shows
 - The machine shows offline: the tunnel or the firewall between it and the server
   ([An agent shows offline](troubleshooting.md#an-agent-shows-offline)).
 
+## Run the server and the GPUs on different networks
+
+The agent opens its connection to the server, so a machine behind NAT or a firewall joins, reports and
+takes orders. The gateway works the other way: each model replica listens on a host port of its agent's
+port range (default `30000-32767`), and the server connects to that port for every request. When the server
+cannot reach it (the server runs at a cloud provider, the GPUs sit behind an office router), the replica
+still shows healthy, and requests to it answer `502 upstream_unreachable` after the connection times out.
+A public front for the server (Cloudflare Tunnel, ngrok, a reverse proxy) carries connections **to** the
+server only: people's and agents'. It does not carry the server's connections to the machines.
+
+Three ways to give the server that path:
+
+- **A VPN overlay** (WireGuard, Tailscale or similar) between the server and the machines. Nothing opens
+  inbound at the machines' site: the VPN connects out, like the agent. The steps follow.
+- **Open or forward the port range** to the machine, allowing only the server's address. This needs a
+  public address at the machines' site.
+- **An SSH tunnel** from the server's host, which forwards each port of a small range: [Join it](#join-it).
+
+### Over a VPN overlay
+
+Every machine and the server get an address on the overlay. The examples use WireGuard with the network
+`198.51.100.0/24`, the server on `198.51.100.1` and a machine on `198.51.100.2`. Tailscale gives each device a
+`100.x.y.z` address instead (`tailscale ip -4` prints it); the steps are the same.
+
+1. **Put the server's VPN address in its certificate.** Forgeyard's own certificate names `PUBLIC_URL`'s
+   host and the server's address on its default route, not the VPN interface. Add the address to the
+   server's `.env` and restart the server:
+
+   ```bash
+   TLS_EXTRA_NAMES=198.51.100.1
+   ```
+
+   With your own certificate, the certificate must name that address.
+2. **Point the agent at the server's VPN address.** In **Machines** → **Add a machine**, set **Server
+   address, as that machine reaches it** to `https://198.51.100.1:7860`. The agent publishes its replicas on
+   its own end of that connection, its VPN address, and the server dials that address. Nothing else needs
+   setting.
+3. **Check it.** Deploy a model on the machine and send it a request. On the deployment's page, the
+   replica's address is the machine's VPN address.
+
+On the machine, the WireGuard configuration (`/etc/wireguard/wg0.conf`) looks like this:
+
+```ini
+[Interface]
+Address = 198.51.100.2/24
+PrivateKey = <this machine's private key>
+
+[Peer]
+PublicKey = <the server's public key>
+Endpoint = <the server's public address>:51820
+AllowedIPs = 198.51.100.0/24
+PersistentKeepalive = 25
+```
+
+`PersistentKeepalive` keeps the router's NAT entry open, so the server's connections reach the machine
+through the tunnel at any time. On the server, `wg0.conf` has `ListenPort = 51820` and one `[Peer]` per
+machine with `AllowedIPs = <the machine's VPN address>/32`; open UDP port 51820 to it.
+
+**To keep agents on the server's public address**, and send only the replicas' traffic over the VPN, set
+two things instead of steps 1 and 2:
+
+- on the machine, `FORGEYARD_BIND_ADDRESS=198.51.100.2` (`--bind-address`; for the agent in Docker add
+  `-e FORGEYARD_BIND_ADDRESS=198.51.100.2` to its `docker run`), so its replicas listen on the VPN address;
+- on the server, `REPLICA_NETWORKS=198.51.100.0/24` in `.env`, then restart it. Without this the server does not
+  dial an address the machine does not connect from
+  ([The server refuses the address a machine reported](troubleshooting.md#the-server-refuses-the-address-a-machine-reported)).
+
 ## Offline machines
 
 For the whole path, from joining such a machine to a deployed model, see

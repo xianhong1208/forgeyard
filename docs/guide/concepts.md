@@ -13,7 +13,7 @@ with only a CPU. Each one runs the **agent**, a small program that:
 - keeps one connection to the server, which **the agent opens**: a machine behind a firewall or NAT
   joins, reports and takes orders as long as it can reach the server. Model replicas are different:
   the gateway connects to them on the machine's port range, so the server must reach those ports
-  ([how](how-to.md#join-it)). Until it can, requests to them fail with 502;
+  ([how](how-to.md#run-the-server-and-the-gpus-on-different-networks)). Until it can, requests to them fail with 502;
 - starts, watches and stops what the server asks it to run there.
 
 A machine **joins** once, with a **join token** from **Machines** → **Add a machine**: it works once,
