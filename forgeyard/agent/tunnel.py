@@ -13,6 +13,9 @@ The agent passes each request to that replica's own key guard, as the gateway wo
 checks the replica's internal key, so the tunnel opens nothing a direct connection does not. Only replicas this agent
 runs are reachable: a request names a replica id, never an address or a port. A tunnel with no request for
 TUNNEL_IDLE_SECONDS is closed.
+
+The agent's wheel carries only websockets, h11, pydantic and cryptography (forgeyard/install/wheel.py): the request
+to the guard is HTTP/1.1 written with h11, one connection per exchange.
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ import ssl
 from typing import Callable, Optional
 from urllib.parse import quote, urlsplit, urlunsplit
 
-import httpx
+import h11
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
 
@@ -36,6 +39,8 @@ log = logging.getLogger("forgeyard.agent")
 # As machines/tunnel.py: Content-Length goes through (an engine may read a body only by its length).
 HOP = {"connection", "keep-alive", "proxy-connection", "transfer-encoding", "te", "trailer", "upgrade", "host"}
 MAX_FRAME = 16 * 1024 * 1024
+CONNECT_TIMEOUT = 5.0
+READ = 64 * 1024
 
 
 def tunnel_url(server: str, tid: str) -> str:
@@ -48,6 +53,10 @@ def _local(host: str) -> str:
     return "127.0.0.1" if host in ("", "0.0.0.0") else "::1" if host == "::" else host
 
 
+class GuardError(Exception):
+    """The replica's key guard could not be reached, or broke off."""
+
+
 class TunnelClient:
     def __init__(self, server: str, ssl_context: Optional[ssl.SSLContext], credential: str, supervisor,
                  connector: Callable = connect):
@@ -56,35 +65,25 @@ class TunnelClient:
         self.credential = credential
         self.supervisor = supervisor
         self._connect = connector
-        self._client: Optional[httpx.AsyncClient] = None
+        # The agent's own key guards: their certificates name the machine, not the address dialled here, and the
+        # connection never leaves this host's addresses.
+        self._guard_tls = ssl.create_default_context()
+        self._guard_tls.check_hostname = False
+        self._guard_tls.verify_mode = ssl.CERT_NONE
         self.served = 0   # exchanges answered (tests, logs)
 
-    def _http(self) -> httpx.AsyncClient:
-        if self._client is None:
-            # The agent's own key guards: their certificates name the machine, not the address dialled here, and the
-            # connection never leaves this host's addresses.
-            ctx = ssl.create_default_context()
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
-            self._client = httpx.AsyncClient(verify=ctx, trust_env=False, follow_redirects=False,
-                                             timeout=httpx.Timeout(connect=5.0, read=None, write=60.0, pool=10.0))
-        return self._client
-
     async def aclose(self) -> None:
-        if self._client is not None:
-            await self._client.aclose()
-            self._client = None
+        pass
 
-    def target(self, uid) -> Optional[str]:
-        """The base URL of this replica's key guard (its first published port), or None when this agent does not run
-        it."""
+    def target(self, uid) -> Optional[tuple[str, int, bool]]:
+        """(address, port, TLS) of this replica's key guard (its first published port), or None when this agent does
+        not run it."""
         guards = (getattr(self.supervisor, "guards", None) or {}).get(uid) if isinstance(uid, str) else None
         if not guards:
             return None
         g = guards[0]
         host, port = g.listen
-        url = httpx.URL(scheme="https" if g.ssl_context is not None else "http", host=_local(host), port=int(port))
-        return str(url).rstrip("/")
+        return _local(host), int(port), g.ssl_context is not None
 
     async def open(self, tid: str) -> None:
         """Open the tunnel the server asked for and serve it until it closes or idles."""
@@ -130,35 +129,79 @@ class TunnelClient:
             async for _ in body():
                 pass
 
-        base = self.target(head.get("replica"))
+        target = self.target(head.get("replica"))
         path = head.get("path")
         method = head.get("method")
-        if base is None or not isinstance(path, str) or not path.startswith("/") or not isinstance(method, str):
+        if target is None or not isinstance(path, str) or not path.startswith("/") or not isinstance(method, str):
             await drain()
             await ws.send(json.dumps({"type": "error", "message": "this agent runs no such replica"}))
             return True
         headers = [(str(k), str(v)) for k, v in head.get("headers") or [] if str(k).lower() not in HOP]
+        host, port, tls = target
         try:
-            req = self._http().build_request(method, base + path, headers=headers, content=body())
-            r = await self._http().send(req, stream=True)
-        except httpx.HTTPError as e:
-            if not ended:
-                await drain()
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection(host, port, ssl=self._guard_tls if tls else None), CONNECT_TIMEOUT)
+        except (OSError, asyncio.TimeoutError) as e:
+            await drain()
             await ws.send(json.dumps({"type": "error",
                                       "message": f"the replica's key guard did not answer ({type(e).__name__})"}))
             return True
+        conn = h11.Connection(h11.CLIENT)
         try:
-            await ws.send(json.dumps({"type": "response", "status": r.status_code,
-                                      "headers": [[k, v] for k, v in r.headers.multi_items()]}))
-            async for chunk in r.aiter_raw():
-                if chunk:
-                    await ws.send(chunk)
-            await ws.send(json.dumps({"type": "end"}))
-        except httpx.HTTPError as e:
-            # The answer broke off: the server sees a frame that is neither bytes nor end, and closes the tunnel.
-            await ws.send(json.dumps({"type": "error", "message": f"the replica broke off ({type(e).__name__})"}))
-            return False
+            try:
+                hdrs = [("host", f"{host}:{port}"), *headers, ("connection", "close")]
+                if not any(k.lower() == "content-length" for k, _ in headers):
+                    hdrs.append(("transfer-encoding", "chunked"))
+                writer.write(conn.send(h11.Request(method=method, target=path, headers=hdrs)))
+                async for chunk in body():
+                    if chunk:
+                        writer.write(conn.send(h11.Data(data=chunk)))
+                        await writer.drain()
+                writer.write(conn.send(h11.EndOfMessage()))
+                await writer.drain()
+            except (OSError, h11.LocalProtocolError) as e:
+                if not ended:
+                    await drain()
+                await ws.send(json.dumps({"type": "error",
+                                          "message": f"the replica's key guard did not take it ({type(e).__name__})"}))
+                return True
+            started = False
+            while True:
+                event = await self._next(conn, reader)
+                if isinstance(event, h11.InformationalResponse):
+                    continue
+                if isinstance(event, h11.Response):
+                    started = True
+                    await ws.send(json.dumps({"type": "response", "status": event.status_code, "headers": [
+                        [k.decode("latin-1"), v.decode("latin-1")] for k, v in event.headers]}))
+                elif isinstance(event, h11.Data):
+                    await ws.send(bytes(event.data))
+                elif isinstance(event, h11.EndOfMessage):
+                    await ws.send(json.dumps({"type": "end"}))
+                    break
+                else:   # h11.ConnectionClosed before the answer ended
+                    raise GuardError("it closed the connection")
+        except GuardError as e:
+            # No head yet: nothing reached the caller, the next replica may take it. After the head: the answer
+            # broke off; the server sees a frame that is neither bytes nor end, and closes the tunnel.
+            await ws.send(json.dumps({"type": "error", "message": f"the replica's key guard broke off ({e})"}))
+            return not started
         finally:
-            await r.aclose()
+            writer.close()
         self.served += 1
         return True
+
+    @staticmethod
+    async def _next(conn: h11.Connection, reader: asyncio.StreamReader):
+        while True:
+            try:
+                event = conn.next_event()
+            except h11.RemoteProtocolError as e:
+                raise GuardError(f"not HTTP/1.1: {e}") from None
+            if event is not h11.NEED_DATA:
+                return event
+            try:
+                data = await reader.read(READ)
+            except OSError as e:
+                raise GuardError(type(e).__name__) from None
+            conn.receive_data(data)   # b"" at the end of the connection: h11 says whether the answer was whole

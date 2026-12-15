@@ -325,7 +325,7 @@ def test_fy_tun_010_a_guard_that_serves_tls_is_reached_through_the_tunnel(far, t
     t = certified(fake_node(), tmp_path)
     with FarAgent(far.port, far.credential, far.uid, far.engine, ssl_context=t.context) as agent:
         wait_until(lambda: hub.get(far.node_id) is not None, "the agent is connected", 10)
-        assert agent.client.target(far.uid).startswith("https://")
+        assert agent.client.target(far.uid)[2] is True   # TLS to its own guard
         r = ask(far)
         assert r.status_code == 200, r.text
         assert far.engine.seen[-1]["auth"] == f"Bearer {SECRET}"
