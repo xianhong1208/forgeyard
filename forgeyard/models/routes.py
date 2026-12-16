@@ -25,19 +25,54 @@ def _ready(r: Replica, w: Workload) -> bool:
     return r.state == "healthy" or (r.state == "running" and not health)
 
 
+# 1.7.0 (#442): why the gateway does not use a replica that is healthy on its machine.
+ADDRESS_REFUSED = "address_refused"   # the server refused the address its agent reported (no tunnel)
+NO_ADDRESS = "no_address"             # its agent reported no address for its port
+UNREACHABLE = "unreachable"           # the server's checks do not reach its port (no tunnel)
+
+
+def dial(r: Replica) -> tuple[Optional[tuple[str, Optional[str]]], Optional[str]]:
+    """The URL the gateway dials for a replica (security/replica_tls.py `reach`), and why it cannot use it: None, or
+    ADDRESS_REFUSED / NO_ADDRESS / UNREACHABLE. A replica reached through its agent's tunnel is used."""
+    from forgeyard.machines import reachability, replica_address, tunnel
+    from forgeyard.security import replica_tls
+
+    dialed = replica_tls.reach(r, next(iter(r.ports or []), None))
+    if dialed is None:
+        return None, ADDRESS_REFUSED if replica_address.refused(r.ports) else NO_ADDRESS
+    if dialed[0].endswith("." + tunnel.TUNNEL_HOST):
+        return dialed, None
+    return dialed, UNREACHABLE if reachability.unreachable(r.uid) is not None else None
+
+
+def readiness(w: Workload) -> dict:
+    """1.7.0 (#442): the replicas healthy on their machines, the ones of them the gateway uses (`ready`: what the
+    routing counts and Try it sends to), and why it does not use each of the others. The one answer the deployment's
+    header, its routing and Try it show."""
+    healthy, ready, unused = 0, 0, []
+    for r in w.replicas:
+        if not _ready(r, w):
+            continue
+        healthy += 1
+        why = dial(r)[1]
+        if why is None:
+            ready += 1
+        else:
+            unused.append({"replica": r.ordinal, "machine": r.node.name if r.node else None, "reason": why})
+    return {"healthy": healthy, "ready": ready, "unused": unused}
+
+
 def endpoints(w: Workload, *, ready_only: bool = False, tls: bool = False) -> list[dict]:
     """Each replica's own address (its first port), ready or not: (1.4.5) https:// when its agent serves TLS, with the
-    machine's binding name the certificate must carry (`tls_name`, with `tls`; security/replica_tls.py)."""
+    machine's binding name the certificate must carry (`tls_name`, with `tls`; security/replica_tls.py). Ready: healthy
+    on its machine and used by the gateway (1.7.0, #442: not one the server cannot reach)."""
     from forgeyard.machines import reachability, tunnel
-    from forgeyard.security import replica_tls
 
     out = []
     for r in w.replicas:
-        ready = _ready(r, w)
-        if ready_only and not ready:
-            continue
-        dialed = replica_tls.reach(r, next(iter(r.ports or []), None))
-        if dialed is None:
+        dialed, why = dial(r)
+        ready = _ready(r, w) and why is None
+        if dialed is None or (ready_only and not ready):
             continue
         e = {"replica": r.ordinal, "machine": r.node.name if r.node else None, "state": r.state,
              "ready": ready, "url": dialed[0] + "/"}
@@ -45,10 +80,7 @@ def endpoints(w: Workload, *, ready_only: bool = False, tls: bool = False) -> li
             e["tls_name"] = dialed[1]
         if dialed[0].endswith("." + tunnel.TUNNEL_HOST):
             e["tunnel"] = True   # 1.7.0 (#194): through its agent's tunnel (the URL names no address)
-            out.append(e)
-            continue
-        c = reachability.unreachable(r.uid)   # 1.6.10 (#437): the server's checks do not reach it
-        if c is not None:
+        elif (c := reachability.unreachable(r.uid)) is not None:   # 1.6.10 (#437): the server's checks fail
             e["unreachable"] = {"error": c.error, "since": c.since.isoformat()}
         out.append(e)
     return out

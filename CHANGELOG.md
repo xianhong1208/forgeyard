@@ -35,6 +35,14 @@ version until 1.0.
   trusted a compromised emSign root; file write through entry point names), filelock 4.2.10 → 4.6.1 in the vision
   image (lock races and file overwrites, mostly on shared or Windows paths), and the web build's development tools
   cross-spawn 7.0.6 → 7.1.2 and minimatch 11.0.8 → 11.0.13 (not shipped in the console). No other pin moved.
+- A deployment's page counts as ready only the replicas the gateway uses (#442). A replica healthy on its machine
+  whose address the server refused (`replica-address-refused`) or cannot reach (`replica-unreachable`), with no
+  tunnel to it, showed *1/1 ready* in the header while Routing and fallback said *0/1 ready* and **Try it** said
+  *No replica is ready yet* with no reason. The header now says *1 of 1 healthy, 0 ready* and why (the same words as
+  Setup health), and **Try it** gives that reason; its 409 `not_ready` carries `reason` (`address_refused`,
+  `unreachable` or `no_address`). An unreachable replica no longer counts as ready in the routing either, and its
+  `endpoints` entry has `ready: false`; the gateway still tries it as before. `GET /api/deployments` and
+  `/api/deployments/{id}` add `readiness` (`healthy`, `ready`, `unused`). The Serving list counts the same way.
 
 ## [1.6.10] — 2026-12-15
 

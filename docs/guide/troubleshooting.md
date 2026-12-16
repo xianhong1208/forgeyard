@@ -470,6 +470,8 @@ proxy on the server's host, say), snooze the warning.
 
 **You see:** *The gateway does not dial gpu-02's replicas* under **Get started → Setup health** and on the
 machine's page, and its deployments answer 503 with *the server does not dial the address its machine reported*.
+From 1.7.0 the deployment's page says *1 of 1 healthy, 0 ready: the server does not dial the address its machine
+reported*, and **Try it** gives the same reason.
 
 **Why:** from 1.6.5 the server decides where the gateway sends a replica's requests, instead of taking the address
 the agent reports as it comes. It dials a replica only on an IP address that is either the address the machine
@@ -505,7 +507,9 @@ another network (at a cloud provider, say), lets the agent's connection out and 
 The replica is healthy where it runs, and the server cannot reach it. From 1.6.10 the server checks this itself:
 after two failed connections in a row (one check every 15 s), Setup health shows *The server cannot reach gpu-02's
 replicas* with the address and port, the deployment's page marks the replica *server cannot reach it*, and the 502
-names the address.
+names the address. From 1.7.0 such a replica no longer counts as ready: the deployment's page says *1 of 1 healthy,
+0 ready: the server cannot reach it*, its routing counts 0 ready, and **Try it** answers with that reason instead
+of trying it.
 
 **Do:** on the server's host, connect to that address and port:
 
