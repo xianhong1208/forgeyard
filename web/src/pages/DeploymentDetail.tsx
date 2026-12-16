@@ -23,6 +23,7 @@ import { STATE_TONE, STATUS_TONE, gpuLabel, stateLabel, statusLabel } from "../l
 import { RoutingEditor } from "./RouteDetail";
 import { gibHours, gpuHours, percent } from "./UsageGpu";
 import { NotPickedUpNotice, Output } from "../components/ReplicaOutput";
+import { GpuChoiceNotice, gpuChoiceText } from "../components/GpuChoice";
 import { AutoscaleLine } from "../components/Replicas";
 import { usePoll, WORKLOADS_POLL_MS } from "../lib/poll";
 import { elapsed, seconds, sleepState, wakeSeconds } from "../lib/sleep";
@@ -109,6 +110,7 @@ export function DeploymentDetailPage() {
       {error && <Notice tone="error">{error}</Notice>}
       {message && <Notice tone={message.tone}>{message.text}</Notice>}
       {w && <NotPickedUpNotice w={w} />}
+      {d?.pinned && d.gpu_choice && <GpuChoiceNotice machine={d.pinned.name ?? t("deployment.machineN", { id: d.pinned.id })} cards={d.gpu_choice} />}
       {d?.sleep?.asleep && (
         <Notice tone="info">
           {t("deployment.asleepNotice", { since: d.sleep.asleep_since ? t("deployment.since", { when: when(d.sleep.asleep_since) }) : "",
@@ -130,7 +132,8 @@ export function DeploymentDetailPage() {
             {d.rollout && <span className="chip chip-tone-wait" title={t("deployment.rolloutTitle")}>
               {t("deployment.rollout", { updated: d.rollout.updated, total: d.rollout.total })}</span>}
             <span className="small">{d.pinned ? t.rich("deployment.pinnedTo", { name: <span className="mono">{d.pinned.name ?? t("deployment.machineN", { id: d.pinned.id })}</span> })
-              : <span className="muted">{t("deployment.machineAuto")}</span>}</span>
+              : <span className="muted">{t("deployment.machineAuto")}</span>}
+              {d.pinned && d.gpu_choice && d.gpu_choice.length > 0 && <> · {t.rich("deployment.gpuChoice.cards", { cards: <span className="mono">{gpuChoiceText(d.gpu_choice)}</span> })}</>}</span>
             {d.estimate.device === "gpu" && <span className="small">{d.params.share === "vram" ? t("deployment.sharesVram") : <span className="muted">{t("deployment.exclusiveGpu")}</span>}</span>}
             {d.route && <span className="muted small">{API_LABEL[d.route.api] ?? d.route.api}</span>}
             {d.team && <Link to={`/teams/${d.team.name}`} className="chip chip-tone-run" title={t("teams.chipTitle", { name: d.team.title })}>{t("teams.chip", { name: d.team.title })}</Link>}

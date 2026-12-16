@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from "react-router";
 
 import { useAuth } from "../auth";
 import { LastTrialLine } from "../components/EngineTrials";
+import { GpuChoiceField } from "../components/GpuChoice";
 import { ReplicasField, ScaleAdvancedFields } from "../components/Replicas";
 import { Notice, PageHeader } from "../components/ui";
 import { ApiError, api, errorText } from "../lib/api";
@@ -21,7 +22,7 @@ import { BatchMaxField, ESTIMATE_DELAY_MS, EstimatePanel, ParamField, ShareHintN
 // What a change shows next to each changed setting.
 const CHANGE_LABEL: Record<string, string> = labels({ recipe: "deploy.change.recipe", share: "deploy.change.share", gpus: "deploy.change.gpus", vram: "deploy.change.vram",
   extra_args: "deploy.change.extra_args", first_answer_timeout: "deploy.change.first_answer_timeout", replicas: "deployment.replicas",
-  machine_id: "deployment.col.machine", team: "teams.field.label", sleep_when_idle: "deployment.sleep.label", idle_minutes: "deploy.change.idle_minutes",
+  machine_id: "deployment.col.machine", gpu_keys: "deploy.gpu.change", team: "teams.field.label", sleep_when_idle: "deployment.sleep.label", idle_minutes: "deploy.change.idle_minutes",
   wake_wait: "deploy.change.wake_wait", batch_max_inflight: "deploy.change.batch_max_inflight", autoscale: "deploy.change.autoscale", min_replicas: "deploy.change.min_replicas",
   max_replicas: "deploy.change.max_replicas", autoscale_target: "deploy.change.autoscale_target",
   scale_up_seconds: "deploy.change.scale_up_seconds", scale_down_minutes: "deploy.change.scale_down_minutes" });
@@ -115,6 +116,8 @@ function EditView({ d, recipe: current, recipes, model, machines: usable, operat
     && paramApplies(k, model));
   const shown = relevant.filter(([, p]) => !p.advanced);
   const advanced = relevant.filter(([, p]) => p.advanced);
+  // 1.7.0 (#433): with one machine named, its cards can be chosen.
+  const chosenMachine = f.machine ? usable.find((m) => String(m.id) === f.machine) : undefined;
 
   return (
     <>
@@ -162,12 +165,17 @@ function EditView({ d, recipe: current, recipes, model, machines: usable, operat
               <ReplicasField id="e" count={f.replicas} onCount={(v) => set("replicas", v)} scale={scale} onScale={setScale}
                 allowAuto={canAutoscale(recipe)} sleepOn={f.sleepOn} now={d.workload.replica_list.length} />
               <div className="field"><label htmlFor="e-machine">{t("deployment.col.machine")}</label>
-                <select id="e-machine" value={f.machine} onChange={(e) => set("machine", e.target.value)}>
+                <select id="e-machine" value={f.machine} onChange={(e) => setF((cur) => ({ ...cur, machine: e.target.value,
+                  gpuKeys: e.target.value === String(d.workload.spec.machine_id ?? "") ? d.gpu_keys ?? [] : [] }))}>
                   <option value="">{t("deploy.edit.automatic")}</option>
                   {usable.map((m) => <option key={m.id} value={m.id}>{t("deploy.edit.pinnedOption", { name: m.name, status: t.maybe(`common.status.${m.status}`, m.status) })}</option>)}
                 </select>
                 <p className="field-hint">{f.machine ? t("deploy.edit.pinnedHint") : t("deploy.edit.autoHint")}</p></div>
             </div>
+            {f.device === "gpu" && chosenMachine && (
+              <GpuChoiceField key={chosenMachine.id} id="e" machine={chosenMachine} value={f.gpuKeys} onChange={(keys) => set("gpuKeys", keys)}
+                kept={String(d.workload.spec.machine_id ?? "") === f.machine ? d.gpu_choice ?? [] : []} gpus={Number(f.gpus || "1")} />
+            )}
             {f.device === "gpu" && f.share === "exclusive" && plan?.placement.share_hint && (
               <ShareHintNotice hint={plan.placement.share_hint} onShare={() => set("share", "vram")} />
             )}
@@ -300,9 +308,15 @@ function OutageNotice({ o, engine }: { o: EditOutage; engine: string }) {
   );
 }
 
-function changeValue(k: string, v: unknown, machines: { id: number; name: string }[]): string {
+function changeValue(k: string, v: unknown, machines: Machine[]): string {
   const on = tNow("deploy.value.on");
   const off = tNow("deploy.value.off");
+  if (k === "gpu_keys" && Array.isArray(v)) {
+    // 1.7.0 (#433): the cards by their number on the machine that has them ([] = Automatic).
+    if (v.length === 0) return tNow("deploy.value.automatic");
+    const cards = machines.flatMap((m) => m.accelerators ?? []);
+    return v.map((key) => { const a = cards.find((c) => c.key === key); return a ? `#${a.index}` : String(key); }).join(", ");
+  }
   if (k === "autoscale") return v === true ? on : off;
   if (k === "team") return v ? String(v) : tNow("teams.field.none");
   if (v === null || v === undefined) return k === "machine_id" ? tNow("deploy.value.automatic") : k === "vram" ? tNow("deploy.theEstimate") : k === "sleep_when_idle" ? off : "—";

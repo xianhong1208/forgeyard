@@ -505,6 +505,9 @@ class Deployment(Base):
     # manage every deployment, as before). NULL: no team (every deployment from before 1.6.1).
     team_id: Mapped[Optional[int]] = mapped_column(ForeignKey("teams.id"), index=True,
                                                    nullable=True)
+    # 1.7.0 (#433): the cards of its machine it may use, by accelerator key ("<vendor>:<uuid>", as in the machine's GPU
+    # allowlist; never by index, which can change after a reboot). Empty: Automatic (every allowed card), as before.
+    gpu_keys: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
 
     model: Mapped[CatalogModel] = relationship()
     workload: Mapped[Workload] = relationship()

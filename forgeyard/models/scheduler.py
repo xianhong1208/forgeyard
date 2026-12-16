@@ -9,6 +9,8 @@
   memory as its agent reported it, minus Forgeyard reservations not yet in that number, minus a
   headroom. Cards are exclusive unless the deployment shares VRAM (`share: vram`), and a shared
   card is only ever shared with other sharing replicas;
+- (1.7.0, #433) a deployment pinned to a machine with a GPU choice (`gpu_keys`): only those of its allowed cards, never
+  another one; when fewer of them are left than a replica needs, the machine says which left and why;
 - CPU replicas: the free RAM, the same way;
 - (1.4.5, #166) a GPU replica that keeps layers on the CPU (llama.cpp's partial offload) needs that much free RAM
   too; on an APU whose card is the machine's RAM (forgeyard.workloads.placement.shares_ram) the card and the RAM
@@ -227,6 +229,34 @@ def guarded(node: Node, ctx: Context) -> bool:
 MODEL_PORTS = {"ports": [{"name": "http"}]}
 
 
+def gpu_choice(node: Optional[Node], keys) -> list[dict]:
+    """1.7.0 (#433): the cards a deployment chose on its machine, in its order, and where each stands: "ok" (on the
+    machine and allowed for Forgeyard), "not_allowed" (taken off the machine's GPU allowlist) or "gone" (the machine
+    no longer reports it, or the machine is gone)."""
+    cards = {a.key: a for a in node.accelerators if placement.is_gpu(a)} if node is not None else {}
+    out = []
+    for key in keys or ():
+        a = cards.get(key)
+        state = "gone" if a is None else "ok" if placement.is_allowed(node, a) else "not_allowed"
+        out.append({"key": key, "index": a.index if a else None, "vendor": a.vendor if a else key.split(":", 1)[0],
+                    "model": a.model if a else None, "state": state})
+    return out
+
+
+def choice_problem(node: Node, ctx: Context) -> Optional[str]:
+    """1.7.0 (#433): fewer of the chosen cards are left on this machine (there and allowed) than one replica needs:
+    which ones left and why. None when enough are left (whether they have the memory is checked as for any card)."""
+    choice = gpu_choice(node, ctx.gpu_keys)
+    left = sum(1 for c in choice if c["state"] == "ok")
+    if left >= ctx.gpus:
+        return None
+    said = [f"chosen GPU {c['key']} is no longer on this machine" if c["state"] == "gone"
+            else f"chosen GPU #{c['index']} is no longer allowed for Forgeyard here"
+            for c in choice if c["state"] != "ok"]
+    return "; ".join(said + [f"it needs {ctx.gpus} GPU{'s' if ctx.gpus > 1 else ''} of its GPU choice, {left} left "
+                             "(change the GPU choice or set it to Automatic)"])
+
+
 def evaluate_node(db: DbSession, node: Node, ctx: Context, *, exclude: Optional[int] = None,
                   extra: Optional[dict[str, list[Hold]]] = None, release: Collection[int] = (),
                   credit: Optional[dict[str, int]] = None, ports: int = 0) -> Verdict:
@@ -271,6 +301,11 @@ def evaluate_node(db: DbSession, node: Node, ctx: Context, *, exclude: Optional[
     def ram_free() -> int:
         also = sum(placement.pending_bytes(cards.get(k, [])) for k in shared)
         return placement.available(cpu_row, ram_holds, back.get(cpu_row.key, 0), also=also)
+    # 1.7.0 (#433): a GPU choice: only those cards, never another one of the machine.
+    chosen = set(ctx.gpu_keys) if want_gpu else set()
+    if chosen and (why := choice_problem(node, ctx)):
+        v.reason = why
+        return v
     problems: list[str] = []
     shortfalls: list[tuple[int, str]] = []
     matched_hw = False
@@ -283,7 +318,7 @@ def evaluate_node(db: DbSession, node: Node, ctx: Context, *, exclude: Optional[
         if want_gpu:
             compatible = []
             for a in node.accelerators:
-                if not placement.is_gpu(a) or not placement.is_allowed(node, a):
+                if not placement.is_gpu(a) or not placement.is_allowed(node, a) or (chosen and a.key not in chosen):
                     continue
                 why = variant_matches(variant, _hw(a))
                 if why is None:
@@ -398,6 +433,9 @@ def evaluate_node(db: DbSession, node: Node, ctx: Context, *, exclude: Optional[
     elif not matched_hw:
         kind = "GPU" if want_gpu else "CPU"
         v.reason = f"no allowed {kind} that {ctx.recipe.name} supports"
+    if chosen:
+        picked = sorted(c["index"] for c in gpu_choice(node, ctx.gpu_keys) if c["state"] == "ok")
+        v.reason += f" (its GPU choice: {', '.join(f'#{i}' for i in picked)} only)"
     return v
 
 
