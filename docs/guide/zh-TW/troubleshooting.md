@@ -28,6 +28,7 @@
 | 紀錄內容 | 原因 | 做法 |
 |---|---|---|
 | `Connection to https://… lost or refused: [Errno 111] Connection refused` | 伺服器沒有在執行，或不在那個位址或連接埠上 | 啟動伺服器；檢查 `HOST=0.0.0.0` 和防火牆 |
+| `… is not the server this agent trusts: it answers with a certificate issued by …`（1.7.0） | 伺服器前面有 proxy（Cloudflare、ngrok）提供自己的憑證，而 agent 指定信任的是伺服器的 CA | 不帶指紋、用新的狀態目錄重新加入（Docker：新的 volume）：[前面是有自己憑證的 proxy](how-to.md#use-your-own-certificate-or-a-reverse-proxy) |
 | `… is not the server this agent trusts: certificate verify failed` | 伺服器的 CA 換了，或中間有別的東西代替伺服器回應 | 如果 CA 是刻意更換的：用新的指紋執行 `sudo forgeyard agent trust --server https://… --ca-fingerprint sha256:…`，然後重新啟動 agent |
 | `The server refused this machine's credential (revoked or removed)` | 管理員撤銷或移除了這台機器 | 用新的權杖重新加入：`sudo forgeyard agent join --rejoin --join-token fyj_…` |
 | `The server does not answer to the host name in --server` | agent 用了一個伺服器不接受的名稱連線（HTTP 421） | 把這個名稱加到伺服器的 `ALLOWED_HOSTS`，或改用它的 IP 位址 |

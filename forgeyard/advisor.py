@@ -368,6 +368,43 @@ def public_url_unset(ctx: Context) -> Iterator[Finding]:
                       f"{REFERENCE}#common-settings", "Open the reference")
 
 
+
+@check
+def proxy_certificate(ctx: Context) -> Iterator[Finding]:
+    """1.7.0 (#441): PUBLIC_URL (or an address a join dialog was opened at) serves a certificate the server's CA did
+    not sign: a proxy in front ends TLS. Join commands for it carry no CA fingerprint."""
+    from forgeyard.security import front, tls
+
+    anchor = tls.trust_anchor_pem(ctx.s)
+    if not anchor:
+        return
+    found = {f.url: f for f in front.others()}
+    url = ctx.s.public_url.strip().rstrip("/")
+    if url.startswith("https://"):
+        f = front.state(url, anchor)
+        found.pop(url, None)
+        if f.ours is False:
+            found[url] = f
+    for f in found.values():
+        issuer = f"issued by {f.issuer}" if f.issuer else "of another issuer"
+        if f.public:
+            yield Finding("proxy-certificate", "info", f"{f.url} is served by another certificate",
+                          f"{f.url} answers with a certificate {issuer}, not one the server's CA signed: a proxy in "
+                          "front of the server (Cloudflare, ngrok, a load balancer) ends TLS. Join commands for this "
+                          "address carry no CA fingerprint, so agents check the server with their system's trust "
+                          "store. An agent that joined with the fingerprint keeps refusing the server: join it again "
+                          "with a new state directory (Docker: a new volume).",
+                          "/guide/en/how-to#use-your-own-certificate-or-a-reverse-proxy", "How it works",
+                          scope=f"front:{f.url}", pages=("machines",))
+        else:
+            yield Finding("proxy-certificate", "warning", f"{f.url} is served by another certificate",
+                          f"{f.url} answers with a certificate {issuer}, not one the server's CA signed, and a "
+                          "system's trust store does not accept it either. Agents that join through this address "
+                          "refuse the server. Give them that CA with --ca-file, or let the proxy use a publicly "
+                          "trusted certificate.",
+                          "/guide/en/how-to#use-your-own-certificate-or-a-reverse-proxy", "How it works",
+                          scope=f"front:{f.url}", pages=("machines",))
+
 def _covers(names: list[str], ips: list[str], host: str) -> bool:
     try:
         ip = ipaddress.ip_address(host)

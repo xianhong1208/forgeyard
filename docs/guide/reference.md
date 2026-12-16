@@ -2296,6 +2296,7 @@ to use it: [Check the setup health](how-to.md#check-the-setup-health).
 | `secret-key-backup` | warning | No admin has confirmed a backup of the current secret key. **Download a backup…** (a passphrase-encrypted file, see [The key backup file](#the-key-backup-file)) or **I have a backup of key id …** ticks it off; it comes back when the key changes |
 | `host-loopback` | error | `HOST` is a loopback address, but a machine joined from another address (and no proxy is in front) |
 | `public-url-unset` | note | `PUBLIC_URL` is empty on a server other machines can reach. A warning when you opened the page as `127.0.0.1` or `localhost` |
+| `proxy-certificate` | info | `PUBLIC_URL` (or an address a join dialog was opened at) answers with a certificate the server's CA did not sign: a proxy in front ends TLS (Cloudflare, ngrok). Join commands for it carry no CA fingerprint. A warning when no system trust store accepts that certificate either, since agents would refuse it (1.7.0, [how it works](how-to.md#use-your-own-certificate-or-a-reverse-proxy)) |
 | `certificate-name-missing` | error | Your own certificate does not name `PUBLIC_URL`'s host |
 | `certificate-expiring` | warning | Your own certificate expires within 30 days, or Forgeyard's CA within 90. An error within 14 days |
 | `registrations-pending` | note | People are waiting for approval |

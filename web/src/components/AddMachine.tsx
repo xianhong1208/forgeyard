@@ -59,8 +59,18 @@ export function AddMachineWays({ issued, tls }: { issued: NewJoinToken; tls?: Tl
     { id: "docker", label: t("machines.way.docker") },
     { id: "manual", label: t("machines.way.manual") },
   ];
+  const proxy = issued.proxy_certificate;
   return (
     <>
+      {proxy && (
+        <Notice tone={proxy.publicly_trusted ? undefined : "warn"}>
+          {t.rich(proxy.publicly_trusted ? "machines.proxyCert.public" : "machines.proxyCert.private", {
+            url: <code>{proxy.url}</code>,
+            issuer: proxy.issuer ?? t("machines.proxyCert.unknownIssuer"),
+          })}{" "}
+          <HelpLink page="how-to" anchor="use-your-own-certificate-or-a-reverse-proxy">{t("machines.proxyCert.help")}</HelpLink>
+        </Notice>
+      )}
       <div className="tabs" role="tablist" aria-label={t("machines.way.tabs")}>
         {tabs.map((tab) => (
           <button
@@ -89,7 +99,8 @@ export function AddMachineWays({ issued, tls }: { issued: NewJoinToken; tls?: Tl
                 <CopyBlock value={issued.install_command!} label={t("machines.install.command")} />
               </li>
               <li>
-                {t("machines.install.checks", { inCommand: issued.ca_fingerprint ? t("machines.install.inCommand") : "" })}
+                {issued.ca_fingerprint ? t("machines.install.checks", { inCommand: t("machines.install.inCommand") })
+                  : t("machines.install.checksSystem")}
                 <ul className="what-it-does">
                   <li>{t.rich("machines.install.does1", { version: issued.version ?? "", dir: <code>/opt/forgeyard</code> })}</li>
                   <li>{t.rich("machines.install.does2", { account: <code>forgeyard-run</code> })}</li>

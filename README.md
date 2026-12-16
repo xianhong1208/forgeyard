@@ -142,7 +142,8 @@ them where they fit, and every program calls them at `/v1` with an API key.
   Face, GitHub or a registry, and moves a replica stuck on such a download to a machine that can.
 - **Server and GPUs on different networks (1.7.0).** A server in the cloud or behind Cloudflare reaches GPU
   machines behind NAT without a VPN: when it cannot connect to a replica, the gateway sends the request over a
-  connection the machine's agent opens, and the machine's key guard still checks the replica's key.
+  connection the machine's agent opens, and the machine's key guard still checks the replica's key. Behind a proxy
+  with its own certificate, join commands leave out the CA fingerprint by themselves, so agents join through it.
 - **Choose the GPUs of a deployment (1.7.0).** With one machine named, the deploy form offers **Automatic** or some
   of that machine's allowed cards, kept by UUID; the replicas use only those and wait with the reason when they do not
   fit ([how](docs/guide/how-to.md#run-a-deployment-on-chosen-gpus)).
@@ -305,8 +306,8 @@ The server and an agent for the same Linux host, joined automatically (CPU, NVID
 
 ```bash
 mkdir forgeyard && cd forgeyard
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.0rc1/compose/compose.yaml
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.0rc1/compose/install.sh
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.0rc2/compose/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.0rc2/compose/install.sh
 sudo sh install.sh
 ```
 

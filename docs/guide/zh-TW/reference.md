@@ -1587,6 +1587,7 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 | `secret-key-backup` | 警告 | 還沒有管理員確認已備份目前的機密金鑰。按 **下載備份…**（用通關密語加密的檔案，見[金鑰備份檔](#the-key-backup-file)）或勾選 **我已經備份了識別碼 … 的金鑰** 就會消失；金鑰更換後會再出現 |
 | `host-loopback` | 錯誤 | `HOST` 是 loopback 位址，卻有機器從其他位址加入（而且前面沒有代理） |
 | `public-url-unset` | 提示 | 其他機器連得到這台伺服器，`PUBLIC_URL` 卻是空白。如果你是以 `127.0.0.1` 或 `localhost` 開啟頁面，則是警告 |
+| `proxy-certificate` | 資訊 | `PUBLIC_URL`（或開啟加入機器對話框時用的位址）回應的憑證不是伺服器的 CA 簽發的：前面有 proxy 處理 TLS（Cloudflare、ngrok）。這個位址的 join 指令不帶 CA 指紋。如果系統內建的信任憑證也不接受那張憑證，則是警告，因為 agent 會拒絕連線（1.7.0，[運作方式](how-to.md#use-your-own-certificate-or-a-reverse-proxy)） |
 | `certificate-name-missing` | 錯誤 | 你自己的憑證沒有包含 `PUBLIC_URL` 的主機 |
 | `certificate-expiring` | 警告 | 你自己的憑證在 30 天內到期，或 Forgeyard 的 CA 在 90 天內到期。14 天內到期則是錯誤 |
 | `registrations-pending` | 提示 | 有人在等待核准 |

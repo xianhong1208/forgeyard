@@ -105,6 +105,7 @@ export default {
   "advisor.finding.provider-blocked-by-egress": "連到某個供應商的請求被擋下",
   "advisor.finding.provider-inside-public-address": "有供應商標記為在你的網路內，但它的位址是公開的",
   "advisor.finding.provider-no-key": "有供應商沒有 API 金鑰",
+  "advisor.finding.proxy-certificate": "伺服器的位址由其他憑證提供",
   "advisor.finding.public-url-unset": "沒有設定 PUBLIC_URL",
   "advisor.finding.registrations-pending": "有人在等候核准",
   "advisor.finding.admins-without-mfa": "有管理員沒有開啟雙重驗證",
