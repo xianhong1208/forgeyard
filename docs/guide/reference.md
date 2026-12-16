@@ -1647,6 +1647,7 @@ value.
 | `params` | The parameters to change: the recipe's own (`context`, `concurrency`…), `gpus`, `share` (`exclusive` or `vram`), `vram` (memory per device, e.g. `"20Gi"`), `extra_args` (a list), `first_answer_timeout` (seconds, 5 to 3,600; not for image and video deployments; changing only it restarts nothing), (1.5.0) `sleep_when_idle`, `idle_minutes` and `wake_wait` ([Sleep when idle](#sleep-when-idle)), and the automatic replicas' `autoscale`, `min_replicas`, `max_replicas`, `autoscale_target`, `scale_up_seconds` and `scale_down_minutes` ([Automatic replicas](#automatic-replicas)); changing those restarts nothing. Only the names sent change; a name sent as `null` goes back to the recipe's default (`vram`: back to the estimate) |
 | `replicas` | 1 to 16. With automatic replicas on (1.5.0), only the number it has now (else 422 `replicas_automatic`): change `min_replicas` and `max_replicas` instead ([Automatic replicas](#automatic-replicas)) |
 | `machine_id` | A machine's id pins the deployment there; `null` makes it automatic |
+| `gpu_keys` | (1.7.0) The cards of that machine it may use, by key; `null` or `[]`: Automatic ([Choose the GPUs of a deployment](#choose-the-gpus-of-a-deployment)). Left out: kept, unless `machine_id` changes, which sets it back to Automatic |
 | `wait` | `true`: save even though it does not fit now; the restarted replicas wait for room |
 | `dry_run` | `true`: only check. The answer is the same, without `deployment`, and nothing is saved |
 | `recipe` | (1.5.2) Another version of its engine: the built-in recipe it runs or was copied from, or a copy of that built-in (`based_on`), which serves the model with the same protocol. The name, served name, keys and routes stay; the estimate is made again with it; parameters it does not take are dropped (`dropped`) |
@@ -1657,7 +1658,7 @@ The model, the name and the served name cannot be changed (422). The answer:
 |---|---|
 | `estimate` | The new estimate |
 | `placement` | Where each replica would go, as for a deploy; `previous` marks a replica that stays on its machine, and `share_hint` is set when an exclusive model needs half its card or less |
-| `changes` | `{name: {before, after}}` for each parameter, `replicas` and `machine_id` that changes; `{}` when nothing does |
+| `changes` | `{name: {before, after}}` for each parameter, `replicas`, `machine_id` and (1.7.0) `gpu_keys` that changes; `{}` when nothing does |
 | `restart` | `rolling` (one replica at a time), `all` (the only replica restarts), `none`, `on_start` (stopped: the settings apply when it starts), or (1.5.0) `on_wake` (asleep: the settings apply when it wakes) |
 | `restart_text` | The same in a sentence |
 | `recipe` | (1.5.2) The engine it would run |
@@ -1689,6 +1690,31 @@ deployment's `workload` (as in `GET /api/workloads/{id}`) names it back: `deploy
 `placement`, each machine and each placed replica lists `needs` (what it would download there:
 `model`, `engine`, `image`) and, when that machine could not reach one of those sources in the last
 hour, `unreachable`.
+
+### Choose the GPUs of a deployment
+
+1.7.0 ([how-to](how-to.md#run-a-deployment-on-chosen-gpus)). `POST /api/deployments` (and `/estimate`) and `PATCH
+/api/deployments/{id}` take `gpu_keys`: the cards of the machine named in `machine_id` that its replicas may use, as
+the accelerator keys of `GET /api/machines` (`"nvidia:GPU-<uuid>"`, the keys of the machine's GPU allowlist; never an
+index, which can change after a reboot). `[]` (the default) is Automatic: any allowed card, as before 1.7.0. A replica
+takes as many of the chosen cards as `gpus` says; if they cannot hold it, it stays unplaced with the reason, ending
+*(its GPU choice: #4 only)*, and is never placed on another card.
+
+| Status | `code` | When |
+|---|---|---|
+| 422 | `gpu_choice_needs_machine` | `gpu_keys` without `machine_id` |
+| 422 | `gpu_choice_cpu` | `gpu_keys` for a deployment with `gpus: 0` |
+| 422 | `unknown_gpu` | A key the machine does not report as a GPU |
+| 422 | `gpu_not_allowed` | A card not in the machine's GPU access (its allowlist) |
+| 422 | `too_few_gpus` | Fewer cards than `gpus` |
+
+A change may send back a key that has left the machine or its allowlist since; only keys new to the choice are
+checked. Every deployment (in the list and alone) has `gpu_keys` and `gpu_choice`: `[{key, index, vendor, model,
+state}]` per chosen card, with `state` `ok`, `not_allowed` (taken off the GPU allowlist) or `gone` (the machine no
+longer reports it; `index` and `model` are `null`). Then a replica that cannot be placed says so: *chosen GPU #4 is no
+longer allowed for Forgeyard here; it needs 1 GPU of its GPU choice, 0 left*. The deploy and change are audited with
+`gpu_keys`. An agent that reports a card under a new key (`detail.aliases`) carries the choice over, as it does the
+allowlist.
 
 (1.5.0) Every deployment, in the list and alone, also has `last_start`: how long its latest start
 took, `{seconds, phases, source, at, replica}`, from its events. `phases` holds the parts an agent

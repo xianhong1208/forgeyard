@@ -1751,6 +1751,29 @@ To keep a model on one card next to other programs, deploy it with **GPU sharing
 **Share VRAM**: it then reserves only its estimate, and vLLM is told to use just that much (see
 [vLLM does not start on a shared card](troubleshooting.md#vllm-does-not-start-on-a-shared-card)).
 
+## Run a deployment on chosen GPUs
+
+1.7.0. GPU access says which cards Forgeyard may use on a machine; within them the scheduler chooses (binpack: the
+fullest card that still fits). To put one deployment on a card you choose, for example an empty card you opened for
+it, or to keep it off a card that runs hot:
+
+1. On **Deploy a model** (or the deployment's **Change** page), choose the **Machine**.
+2. Under **GPU on <machine>**, choose **Only these GPUs** and tick the cards. Only the machine's allowed cards are
+   listed, with their free memory and what uses them.
+3. The estimate shows where it would go. **Deploy** (or **Save**).
+
+A replica takes as many of the chosen cards as it needs GPUs (**GPUs per replica**). The cards are kept by their
+UUID, so a reboot that numbers them differently changes nothing. **Automatic** (the default) is the behaviour before
+1.7.0.
+
+- If the chosen cards cannot hold a replica (memory, or an exclusive replica already on them), it waits with the
+  reason, ending *(its GPU choice: #4 only)*. It never moves to another card by itself.
+- If a chosen card is taken off GPU access, or the machine no longer reports it, the deployment's page says which
+  card and why its replicas cannot be placed. Give the card back, or change the choice.
+- A deployment pinned to a card does not move when that card fails: set its GPU back to **Automatic** to run it on
+  the other allowed cards.
+- Choosing another machine, or none, sets the GPU choice back to Automatic.
+
 ## Add or remove a GPU on a machine
 
 After you install a GPU in a machine (or take one out), and the host's driver lists it (`nvidia-smi` or `amd-smi`):

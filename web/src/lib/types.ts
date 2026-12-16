@@ -93,6 +93,10 @@ export type Accelerator = {
   assigned_to?: string | null;
 };
 
+// 1.7.0 (#433): a card a deployment chose: on its machine and allowed ("ok"), taken off the machine's GPU allowlist
+// ("not_allowed"), or no longer reported by the machine ("gone": index and model unknown).
+export type GpuChoiceCard = { key: string; index: number | null; vendor: string; model: string | null; state: "ok" | "not_allowed" | "gone" };
+
 export type RuntimeInfo = {
   ok: boolean;
   reason?: string;
@@ -507,6 +511,9 @@ export type Deployment = {
   usage?: { days: number; total: UsageRow; by_day: UsageRow[]; gpu?: GpuMonth };
   // 1.3.1: the machine a person chose (null: Forgeyard chooses), and an edit's restarts in progress.
   pinned?: { id: number; name: string | null } | null;
+  // 1.7.0 (#433): the cards of that machine it chose (keys; [] = Automatic), and where each stands now.
+  gpu_keys?: string[];
+  gpu_choice?: GpuChoiceCard[];
   rollout?: { generation: number; updated: number; total: number; next: number } | null;
   // 1.5.0 (#37): sleep when idle, the last request the server saw, and when it would go to sleep.
   sleep?: DeploymentSleep;

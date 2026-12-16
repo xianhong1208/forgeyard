@@ -22,6 +22,7 @@ import base64
 import json
 import re
 import uuid
+from collections.abc import Collection
 from pathlib import Path
 from typing import Annotated, Any, Optional
 
@@ -63,6 +64,9 @@ class DeploymentIn(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
     replicas: int = Field(default=1, ge=1, le=16)
     machine_id: Optional[int] = Field(default=None, ge=1)
+    # 1.7.0 (#433): with a machine, the cards of it the replicas may use (accelerator keys, "<vendor>:<uuid>"). Empty:
+    # Automatic, any allowed card.
+    gpu_keys: list[Annotated[str, Field(max_length=160)]] = Field(default_factory=list, max_length=64)
     # For gated repositories: sent only to the agents that download the model.
     hf_token: Optional[str] = Field(default=None, max_length=512)
     # Create it even though nothing fits right now; it waits as pending.
@@ -179,7 +183,34 @@ def normalise_params(recipe: Recipe, raw: dict) -> dict:
     return out
 
 
-def build_context(db: DbSession, body: DeploymentIn) -> tuple[Context, Recipe, CatalogModel]:
+def check_gpu_keys(db: DbSession, machine_id: Optional[int], keys: list[str], gpus: int,
+                   kept: Collection[str] = ()) -> tuple[str, ...]:
+    """1.7.0 (#433): the GPU choice a deploy or a change names, checked: cards of the chosen machine that Forgeyard may
+    use (its allowlist), at least as many as one replica needs. `kept`: cards the deployment chose before; they may
+    have left the machine or its allowlist since (the deployment page says so) and are not refused for it."""
+    keys = list(dict.fromkeys(keys))
+    if not keys:
+        return ()
+    if machine_id is None:
+        raise fail(422, "gpu_choice_needs_machine", "Choose a machine first: the GPU choice names cards of one machine.")
+    if gpus == 0:
+        raise fail(422, "gpu_choice_cpu", "It runs on the CPU: there is no GPU to choose. Choose Automatic.")
+    node = db.scalar(select(Node).where(Node.id == machine_id).options(selectinload(Node.accelerators)))
+    cards = {a.key: a for a in node.accelerators if placement.is_gpu(a)} if node is not None else {}
+    for key in keys:
+        if key in kept:
+            continue
+        if key not in cards:
+            raise fail(422, "unknown_gpu", f"{node.name if node else 'The machine'} has no GPU {key!r}.")
+        if not placement.is_allowed(node, cards[key]):
+            raise fail(422, "gpu_not_allowed", f"GPU #{cards[key].index} of {node.name} is not allowed for Forgeyard "
+                                               "(its GPU allowlist).")
+    if len(keys) < gpus:
+        raise fail(422, "too_few_gpus", f"Each replica needs {gpus} GPUs: choose at least {gpus} cards, or Automatic.")
+    return tuple(keys)
+
+
+def build_context(db: DbSession, body: DeploymentIn, kept: Collection[str] = ()) -> tuple[Context, Recipe, CatalogModel]:
     m = _model(db, body.model)
     recipe = catalog.get_recipe(db, body.recipe)
     if recipe is None:
@@ -211,10 +242,11 @@ def build_context(db: DbSession, body: DeploymentIn) -> tuple[Context, Recipe, C
         raise fail(422, "cannot_estimate", str(e)) from None
     if body.machine_id is not None and db.get(Node, body.machine_id) is None:
         raise fail(404, "machine_not_found", "No such machine.")
+    gpu_keys = check_gpu_keys(db, body.machine_id, body.gpu_keys, params["gpus"], kept)
     # 1.6.2 (#190): the team it names, for an extension's placement check (an unknown name: create answers 404 itself).
     team = tm.by_name(db, body.team) if body.team and body.team.strip() else None
     ctx = Context(None, m, recipe, params, est, device, params["share"], params["gpus"], body.machine_id, body.replicas,
-                  team.id if team else None)
+                  team.id if team else None, gpu_keys)
     return ctx, recipe, m
 
 
@@ -343,6 +375,17 @@ def _pinned(db: DbSession, w: Workload) -> Optional[dict]:
     return {"id": machine_id, "name": node.name if node is not None else None}
 
 
+def _gpu_choice(db: DbSession, d: Deployment) -> list[dict]:
+    """1.7.0 (#433): the cards of its machine the deployment chose, and where each stands (scheduler.gpu_choice);
+    [] for Automatic."""
+    machine_id = (d.workload.spec or {}).get("machine_id")
+    if not d.gpu_keys:
+        return []
+    node = db.scalar(select(Node).where(Node.id == machine_id).options(selectinload(Node.accelerators))) \
+        if machine_id is not None else None
+    return scheduler.gpu_choice(node, d.gpu_keys)
+
+
 def _rollout(w: Workload) -> Optional[dict]:
     """While an edit restarts the replicas: how many run the new settings."""
     live = [r for r in w.replicas if not r.final]
@@ -387,6 +430,9 @@ def deployment_out(db: DbSession, d: Deployment, caller: Caller, *, detail: bool
         "endpoints": _endpoints(w),
         "workload": workload_out(w, caller),
         "pinned": _pinned(db, w),
+        # 1.7.0 (#433): the cards of its machine it may use (accelerator keys; empty: Automatic), and where each stands.
+        "gpu_keys": list(d.gpu_keys or []),
+        "gpu_choice": _gpu_choice(db, d),
         "rollout": _rollout(w),
         # 1.5.0 (#37): sleep when idle, the last request this server saw, and when it would go to sleep.
         "sleep": sleep.status(db, d),
@@ -480,7 +526,7 @@ def create_deployment(body: DeploymentIn, caller: Caller = Depends(require_opera
         w.replicas.append(Replica(ordinal=i, generation=1, state="pending", gpus=[], ports=[]))
     d = Deployment(name=name, model_id=m.id, recipe=recipe.name, params=ctx.params, served_name=served,
                    workload_id=w.id, estimate=ctx.estimate.as_dict(), hf_token=(body.hf_token or "").strip() or None,
-                   created_by=caller.user.username, team_id=team.id if team else None)
+                   created_by=caller.user.username, team_id=team.id if team else None, gpu_keys=list(ctx.gpu_keys))
     db.add(d)
     db.flush()
     upstream = (m.meta or {}).get("repo") or served if recipe.upstream_model == "repo" else served
@@ -495,6 +541,7 @@ def create_deployment(body: DeploymentIn, caller: Caller = Depends(require_opera
     audit.record(db, "deployment.created", actor=caller.user, target=name, ip=caller.ip, deployment_id=d.id,
                  workload_id=w.id, model=m.name, recipe=recipe.name, served_name=served, replicas=body.replicas,
                  machine_id=body.machine_id, gpus=ctx.gpus, share=ctx.share, estimate=ctx.estimate.amount,
+                 gpu_keys=list(ctx.gpu_keys) or None,
                  token=bool(d.hf_token) or None, team=team.name if team else None)
     db.commit()
     sleep.idle.forget(d.id)   # 1.5.0: a removed deployment's id may come back (SQLite): start from nothing
@@ -568,6 +615,9 @@ class DeploymentEdit(BaseModel):
     replicas: Optional[int] = Field(default=None, ge=1, le=16)
     # Sent as null: Forgeyard chooses (automatic). Sent as an id: pinned to that machine.
     machine_id: Optional[int] = Field(default=None, ge=1)
+    # 1.7.0 (#433): the cards of the machine it may use; null or []: Automatic. Left out: kept, unless the machine
+    # changes (the choice names cards of one machine, so it goes back to Automatic then).
+    gpu_keys: Optional[list[Annotated[str, Field(max_length=160)]]] = Field(default=None, max_length=64)
     # Save even though it does not fit now: the restarted replicas wait for room.
     wait: bool = False
     # Only check: the estimate, where it would go and what would restart. Nothing is saved.
@@ -771,8 +821,14 @@ def edit_deployment(dep_id: int, body: DeploymentEdit, caller: Caller = Depends(
     spec = dict(w.spec or {})
     machine_id = body.machine_id if "machine_id" in body.model_fields_set else spec.get("machine_id")
     replicas = body.replicas if body.replicas is not None else len(w.replicas)
+    before_keys = list(d.gpu_keys or [])
+    if "gpu_keys" in body.model_fields_set:
+        gpu_keys = list(body.gpu_keys or [])
+    else:
+        gpu_keys = before_keys if machine_id == spec.get("machine_id") else []
     ctx, _, m = build_context(db, DeploymentIn(name=d.name, model=d.model.name, recipe=recipe.name, params=params,
-                                               replicas=replicas, machine_id=machine_id))
+                                               replicas=replicas, machine_id=machine_id, gpu_keys=gpu_keys),
+                              kept=before_keys if machine_id == spec.get("machine_id") else ())
     ctx.deployment = d
     # 1.6.2 (#190): the preview asks for the team it would belong to: the new one when the edit moves it.
     ctx.team_id = (new_team.id if new_team else None) if team_changed else d.team_id
@@ -794,7 +850,10 @@ def edit_deployment(dep_id: int, body: DeploymentEdit, caller: Caller = Depends(
     # restarts nothing.
     engine_changed = for_engine(ctx.params) != for_engine(d.params or {})
     moved = machine_id is not None and any(r.node_id is not None and r.node_id != machine_id for r in live)
-    restart = running and (engine_changed or moved or switched)
+    # 1.7.0 (#433): a replica on a card the new GPU choice leaves out moves to one of the chosen cards.
+    repinned = bool(ctx.gpu_keys) and any(r.node_id is not None and any(g.get("key") not in ctx.gpu_keys
+                                                                        for g in r.gpus or []) for r in live)
+    restart = running and (engine_changed or moved or switched or repinned)
     mode = _restart_mode(running, restart, replicas, asleep=w.desired_state == sleep.ASLEEP)
     changes: dict[str, dict] = {}
     if switched:
@@ -806,6 +865,8 @@ def edit_deployment(dep_id: int, body: DeploymentEdit, caller: Caller = Depends(
         changes["replicas"] = {"before": len(w.replicas), "after": replicas}
     if machine_id != spec.get("machine_id"):
         changes["machine_id"] = {"before": spec.get("machine_id"), "after": machine_id}
+    if list(ctx.gpu_keys) != before_keys:
+        changes["gpu_keys"] = {"before": before_keys, "after": list(ctx.gpu_keys)}
     if team_changed:
         changes["team"] = {"before": d.team.name if d.team else None, "after": new_team.name if new_team else None}
     with placement._lock:
@@ -841,6 +902,7 @@ def edit_deployment(dep_id: int, body: DeploymentEdit, caller: Caller = Depends(
         d.team_id = new_team.id if new_team else None   # nothing restarts for it
     spec["replicas"], spec["machine_id"] = replicas, machine_id
     w.spec = spec
+    d.gpu_keys = list(ctx.gpu_keys)
     w.updated_at = utcnow()
     if restart:
         w.generation += 1
@@ -857,16 +919,20 @@ def edit_deployment(dep_id: int, body: DeploymentEdit, caller: Caller = Depends(
     for i in range(len(ordered), replicas):
         w.replicas.append(Replica(ordinal=i, generation=w.generation, state="pending" if running else "stopped",
                                   gpus=[], ports=[]))
-    def shown(k: str, value) -> str:
+    def shown(k: str, value, side: str) -> str:
         if k == "machine_id":
             node = db.get(Node, value) if value is not None else None
             return "automatic" if value is None else (node.name if node is not None else f"machine {value}")
         if k == "team":
             return value or "no team"
+        if k == "gpu_keys":
+            on = changes.get("machine_id", {}).get(side, machine_id)
+            node = db.get(Node, on) if on is not None else None
+            return gpu_choice_text(scheduler.gpu_choice(node, value)) if value else "automatic"
         return str(value)
 
-    said = ", ".join(f"{'machine' if k == 'machine_id' else 'engine' if k == 'recipe' else k} "
-                     f"{shown(k, v['before'])} → {shown(k, v['after'])}"
+    said = ", ".join(f"{'machine' if k == 'machine_id' else 'engine' if k == 'recipe' else 'GPU' if k == 'gpu_keys' else k} "
+                     f"{shown(k, v['before'], 'before')} → {shown(k, v['after'], 'after')}"
                      for k, v in changes.items() if k != "extra_args")
     if "extra_args" in changes:
         said = ", ".join(x for x in (said, "extra engine arguments") if x)
@@ -883,6 +949,11 @@ def edit_deployment(dep_id: int, body: DeploymentEdit, caller: Caller = Depends(
     placement.place_and_poke(db)  # the first restart (placement.roll), and new replicas
     db.expire_all()
     return {**out, "deployment": deployment_out(db, _get(db, dep_id), caller)}
+
+
+def gpu_choice_text(choice: list[dict]) -> str:
+    """1.7.0 (#433): "#4, #5" for a GPU choice (a card no longer there by its key)."""
+    return ", ".join(f"#{c['index']}" if c["index"] is not None else c["key"] for c in choice)
 
 
 @router.delete("/deployments/{dep_id}")

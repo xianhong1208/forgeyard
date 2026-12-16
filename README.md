@@ -143,6 +143,9 @@ them where they fit, and every program calls them at `/v1` with an API key.
 - **Server and GPUs on different networks (1.7.0).** A server in the cloud or behind Cloudflare reaches GPU
   machines behind NAT without a VPN: when it cannot connect to a replica, the gateway sends the request over a
   connection the machine's agent opens, and the machine's key guard still checks the replica's key.
+- **Choose the GPUs of a deployment (1.7.0).** With one machine named, the deploy form offers **Automatic** or some
+  of that machine's allowed cards, kept by UUID; the replicas use only those and wait with the reason when they do not
+  fit ([how](docs/guide/how-to.md#run-a-deployment-on-chosen-gpus)).
 
 ## What's new in 1.6
 

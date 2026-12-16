@@ -171,4 +171,8 @@ export default {
   "deployment.scale.paused": "Not scaling now: {reason}.",
   "deployment.scale.last": "Last: {text}",
   "deployment.runsCopy": "Runs a copy: {engine} (based on {builtin}).",
+  "deployment.gpuChoice.cards": "GPU {cards}",
+  "deployment.gpuChoice.notAllowed": "GPU {card}, chosen for this deployment, is no longer in the GPU access of {machine}.",
+  "deployment.gpuChoice.gone": "GPU {card}, chosen for this deployment, is no longer on {machine}.",
+  "deployment.gpuChoice.what": "Its replicas use only the chosen GPUs that are left ({count}) and never move to another card: give the GPU back to Forgeyard on the machine's page, or Change the GPU choice or set it to Automatic.",
 } as const;

@@ -19,6 +19,16 @@ version until 1.0.
   agent*; Setup health shows `replica-via-tunnel` (information) instead of the errors. Server and agent must both be
   1.7.0: older agents are never asked, and their replicas are dialled as before. Migration `0028_reach_via` adds
   `nodes.reach_via` (default `auto`).
+- Choose the GPUs of a deployment (#433). When the deploy form names one machine, **GPU on <machine>** offers
+  **Automatic** (default: any allowed card, as before) or **Only these GPUs**, some of that machine's allowed cards;
+  the deployment's **Change** page offers the same. The cards are stored by their accelerator key
+  (`"nvidia:GPU-<uuid>"`, as in the GPU allowlist), not by index, which can change after a reboot. A replica takes
+  as many of the chosen cards as it needs GPUs; when they cannot hold it, it waits with the reason (*its GPU choice:
+  #4 only*) and is never placed on another card. A chosen card taken off GPU access or no longer reported by the
+  machine is named on the deployment's page. API: `gpu_keys` on `POST /api/deployments`, `/estimate` and `PATCH
+  /api/deployments/{id}` (422 `gpu_choice_needs_machine`, `gpu_choice_cpu`, `unknown_gpu`, `gpu_not_allowed`,
+  `too_few_gpus`); every deployment answers `gpu_keys` and `gpu_choice`. Migration `0029_gpu_choice` adds
+  `deployments.gpu_keys` (default `[]`: Automatic, so existing deployments place as before). Agents need no update.
 
 ## [1.6.10] — 2026-12-15
 

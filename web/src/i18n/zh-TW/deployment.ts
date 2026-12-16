@@ -164,4 +164,8 @@ export default {
   "deployment.scale.paused": "目前不調整：{reason}。",
   "deployment.scale.last": "上次：{text}",
   "deployment.runsCopy": "執行的是複本：{engine}（以 {builtin} 為基礎）。",
+  "deployment.gpuChoice.cards": "只用 GPU {cards}",
+  "deployment.gpuChoice.notAllowed": "這個部署選用的 GPU {card} 已不在 {machine} 的 GPU 存取範圍內。",
+  "deployment.gpuChoice.gone": "這個部署選用的 GPU {card} 已不在 {machine} 上。",
+  "deployment.gpuChoice.what": "它的副本只會用剩下的已選 GPU（{count} 張），不會改用其他卡：請到機器頁面把這張 GPU 交還給 Forgeyard，或按「變更」改選 GPU 或改回自動。",
 } satisfies Record<keyof typeof en, string>;
