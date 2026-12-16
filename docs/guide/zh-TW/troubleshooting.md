@@ -185,6 +185,15 @@ HTTP 錯誤（檔案不存在、受限模型回 401）、checksum 不符或磁�
 - 停止再啟動這個部署：它會依照當下的可用記憶體重新放置；
 - 或降低它的需求：縮短 **Context length**、減少 **Concurrent requests**，或換一個較小的模型。部署頁面會在你部署前顯示新的估算。
 
+## AMD 副本無法啟動：「HIP 算出的」可用記憶體不夠
+
+**你會看到：** AMD 卡上的副本停在 backoff，原因是 *GPU #1 has 6.6 GiB free as HIP counts it, the replica needs 12.0 GiB
+(5.4 GiB short): …*，但 **機器** 頁面上這張卡的可用記憶體比較多。
+
+**原因：** 在某些 AMD 主機上，HIP（vLLM 和 llama.cpp 用的介面）看到的可用記憶體，比 amd-smi 和驅動程式的計數少好幾 GiB；而 agent 回報、放置時採用的是後者。從 1.7.0 起，會保留記憶體的 ROCm 引擎在容器中啟動前，agent 會用同一個映像檔、同樣的卡開一個短暫的容器問 HIP，卡上不夠時就不啟動引擎，照一般的 backoff 稍後再試。問不到 HIP 時（映像檔裡沒有 `python3` 或 HIP 函式庫、60 秒內沒有回應），引擎照舊啟動，agent 的 log 會有一行 WARNING：*could not ask HIP for the free memory*。Vulkan 引擎、process 副本和 NVIDIA 卡不做這項檢查。
+
+**做法：** 釋出這張卡上的記憶體（停掉卡上其他工作），或停止再啟動部署讓它重新放置，或降低它的需求（同 [vLLM 在共用的卡上無法啟動](#vllm-在共用的卡上無法啟動)）。
+
 ## llama.cpp 用 FP8 KV cache 時無法啟動
 
 **你會看到：** *KV cache type* 設為 `f8_e4m3` 的 `llama-cpp` 部署一啟動就失敗，輸出的最後是

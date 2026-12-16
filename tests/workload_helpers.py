@@ -208,6 +208,19 @@ elif cmd == "run":
             lk, lv = v.split("=", 1)
             labels[lk] = lv
     image, rest = args[i], args[i + 1:]
+    if "--rm" in args[1:i] and opts.get("--entrypoint") == ["python3"]:
+        # 1.7 (#427): the agent's HIP free-memory probe. state["hip_probe"]: what it prints, its exit code and how
+        # long it takes; without one, an image that has no python3.
+        import time
+        hp = state.get("hip_probe")
+        (HERE / "hip_probes.jsonl").open("a").write(json.dumps(args) + "\n")
+        if hp is None:
+            print('exec: "python3": executable file not found in $PATH', file=sys.stderr)
+            sys.exit(127)
+        fcntl.flock(_lock, fcntl.LOCK_UN)
+        time.sleep(hp.get("sleep", 0))
+        print(hp.get("stdout", ""), end="")
+        sys.exit(hp.get("code", 0))
     if state.get("offline") and find_image(image) is None:
         # an image that is not local, on a machine that cannot resolve the registry
         print(f"Unable to find image '{image}' locally", file=sys.stderr)
@@ -516,6 +529,15 @@ class FakeDocker:
 
     def info(self, data: dict) -> None:
         (self.root / "info.json").write_text(json.dumps(data))
+
+    def hip_probe(self, stdout: str = "", code: int = 0, sleep: float = 0) -> None:
+        """What the agent's HIP free-memory probe (`run --rm --entrypoint=python3`) prints, its exit code, and how long
+        it takes (1.7, #427)."""
+        self._update(lambda data: data.update(hip_probe={"stdout": stdout, "code": code, "sleep": sleep}))
+
+    def hip_probes(self) -> list[list[str]]:
+        f = self.root / "hip_probes.jsonl"
+        return [json.loads(line) for line in f.read_text().splitlines()] if f.exists() else []
 
 
 # ------------------------------------------------------------------ plain workloads (tests only)

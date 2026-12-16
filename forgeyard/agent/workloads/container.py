@@ -48,7 +48,7 @@ import threading
 from pathlib import Path
 from typing import BinaryIO, Callable, Mapping, Optional
 
-from forgeyard.agent.workloads import plan
+from forgeyard.agent.workloads import hipfree, plan
 from forgeyard.agent.workloads import pull as pulling
 from forgeyard.agent.workloads.records import Record, RecordStore
 from forgeyard.agent.workloads.runtime import Observation, StartError
@@ -400,16 +400,20 @@ class ContainerRuntime:
                 raise StartError(f"cannot mount the engine cache {cache['dir']}")
             cache_mount = (cache["dir"], ENGINE_CACHE_MOUNT)
             cache_env = {cache["env"]: ENGINE_CACHE_MOUNT}
-        env = plan.container_env(spec.env, rec.gpus, rec.ports, replica_id=rec.id, workload=rec.workload,
-                                 ordinal=rec.ordinal, extra=extra, secret=secret, cache=cache_env)
-        fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(plan.env_file_text(env))
         amd = [g for g in rec.gpus if g.get("vendor") == "amd"]
         devices = render_devices(rec.gpus) if amd else []
         kfd = ["/dev/kfd"] if plan.needs_kfd(rec.gpus) else []
         gids = sorted({os.stat(d).st_gid for d in [*kfd, *devices] if os.path.exists(d)}) if amd else []
         image, found = self._chosen.pop(rec.id, None) or choose_image(rt.image, rec.image_ids, self._image)
+        vram = spec.resources.gpus.vram
+        if hipfree.wanted(rec.gpus, vram):
+            self._fits_as_hip_counts(rec, name, image, [*kfd, *devices], gids, int(vram))
+        # Written last: nothing above may leave the file (it can hold the engine's key) behind.
+        env = plan.container_env(spec.env, rec.gpus, rec.ports, replica_id=rec.id, workload=rec.workload,
+                                 ordinal=rec.ordinal, extra=extra, secret=secret, cache=cache_env)
+        fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(plan.env_file_text(env))
         argv = plan.container_run_argv(
             self.engine, name=name, image=image, command=rt.command,
             args=plan.substitute(rt.args, {}, extra) if extra else rt.args, env_file=str(env_file),
@@ -443,6 +447,25 @@ class ContainerRuntime:
             raise StartError(detail)
         rec.container = name
         rec.pid = None
+
+    def _fits_as_hip_counts(self, rec: Record, name: str, image: str, devices: list[str], gids: list[int],
+                            vram: int) -> None:
+        """1.7 (#427): StartError when one of the replica's AMD cards has less free memory than it reserves, as HIP
+        counts it (agent/workloads/hipfree.py). No answer from the probe: logged, and the start goes on."""
+        cards = [g for g in rec.gpus if g.get("vendor") == "amd"]
+        try:
+            free = hipfree.probe(self._run, self.engine, name=f"{name}-hipfree", image=image, devices=devices,
+                                 gids=gids, cards=cards)
+        except hipfree.ProbeFailed as e:
+            log.warning("Replica %s of %s: could not ask HIP for the free memory on its AMD cards (%s); starting it "
+                        "on the server's check alone.", rec.id[:12], rec.workload, e)
+            return
+        log.info("Replica %s of %s: free memory as HIP counts it: %s; it reserves %.1f GiB per card.", rec.id[:12],
+                 rec.workload, ", ".join(f"GPU #{g.get('index')} {free[g['key']] / hipfree.GIB:.1f} GiB" for g in cards),
+                 vram / hipfree.GIB)
+        problem = hipfree.shortfall(free, cards, vram)
+        if problem:
+            raise StartError(problem)
 
     def _image(self, ref: str) -> Optional[dict]:
         """`image inspect` of a local image (Docker and Podman print a JSON list), or None."""

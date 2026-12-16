@@ -314,6 +314,22 @@ between placing and starting, there is no longer enough.
 - or lower what it needs: a shorter **Context length**, fewer **Concurrent requests**, or a
   smaller model. The deploy page shows the new estimate before you deploy.
 
+## An AMD replica does not start: less free memory "as HIP counts it"
+
+**You see:** a replica on an AMD card waits in backoff with the reason *GPU #1 has 6.6 GiB free as HIP counts it, the
+replica needs 12.0 GiB (5.4 GiB short): …*, while **Machines** shows more free memory on that card.
+
+**Why:** on some AMD hosts HIP (what vLLM and llama.cpp use) sees several GiB less free memory than amd-smi and the
+driver's counters, which are what the agent reports and what placement uses. From 1.7.0, before a ROCm engine that
+reserves memory starts in a container, its agent asks HIP in a short-lived container from the same image, with the
+same cards, and does not start the engine on a card that is short. The agent tries again after the usual backoff.
+When HIP cannot be asked (no `python3` or HIP library in the image, no answer within 60 s), the engine starts as
+before and the agent's log has a WARNING line *could not ask HIP for the free memory*. Vulkan engines, process
+replicas and NVIDIA cards are not checked this way.
+
+**Do:** free memory on that card (stop other work on it), or stop and start the deployment so it is placed again,
+or lower what it needs (as in [vLLM does not start on a shared card](#vllm-does-not-start-on-a-shared-card)).
+
 ## llama.cpp does not start with the FP8 KV cache
 
 **You see:** a `llama-cpp` deployment whose *KV cache type* is `f8_e4m3` fails right after it starts,
