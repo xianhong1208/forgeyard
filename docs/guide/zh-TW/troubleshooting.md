@@ -287,7 +287,7 @@ sudo forgeyard agent runtimes   # the last line shows the range the agent uses
 
 ## 伺服器拒絕了機器回報的位址
 
-**你會看到：** **開始使用 → 設定健康檢查** 和機器的頁面出現 *The gateway does not dial gpu-02's replicas*，那台機器上的部署回應 503，並說明 *the server does not dial the address its machine reported*。
+**你會看到：** **開始使用 → 設定健康檢查** 和機器的頁面出現 *The gateway does not dial gpu-02's replicas*，那台機器上的部署回應 503，並說明 *the server does not dial the address its machine reported*。從 1.7.0 起，部署頁面會寫「1/1 健康，0 就緒：伺服器不會連到機器回報的位址」，**試試看**也會說明同樣的原因。
 
 **原因：** 從 1.6.5 起，閘道要把副本的請求送到哪裡，由伺服器決定，不再直接採用 agent 回報的位址。伺服器只會連到符合以下條件的 IP 位址：是那台機器連到伺服器時所用的位址（伺服器看到的位址，會考慮 `TRUSTED_PROXIES`），或落在 `REPLICA_NETWORKS` 裡；連接埠也必須在 agent 宣告的連接埠範圍內。agent 會把副本公開在它這一端的連線位址上，所以 LAN 上的機器、伺服器本機上的機器，以及透過指南中 [SSH tunnel](how-to.md#run-a-machine-without-internet-access) 連線的機器（它從伺服器主機的 `127.0.0.1` 連進來，它的連接埠也轉送到那裡），都不需要任何設定。設定了 `FORGEYARD_BIND_ADDRESS` 指向其他位址的 agent，或在 NAT 後面的 agent，則不符合。
 
@@ -303,7 +303,7 @@ sudo forgeyard agent runtimes   # the last line shows the range the agent uses
 **你會看到：**部署頁面顯示副本健康，但送給它的請求回 `502`，訊息是 *No replica of 'chat' could be reached
 (ConnectTimeout).* 或 *(ConnectError)*，代碼 `upstream_unreachable`。
 
-**原因：**agent 是在自己的機器上檢查副本，閘道則是從伺服器連到副本，用的是部署頁面上這個副本的位址和連接埠。如果兩者之間有防火牆或 NAT，或伺服器在另一個網路（例如雲端），agent 往外的連線可以通過，伺服器往內的連線卻被擋住。副本在它的機器上是健康的，只是伺服器連不到它。從 1.6.10 起，伺服器會自己檢查：連續兩次連不到（每 15 秒檢查一次）之後，**設定健康檢查**會出現 *The server cannot reach gpu-02's replicas*，並寫出位址和連接埠；部署頁面會在副本旁標示「伺服器連不到」；502 的訊息也會寫出那個位址。
+**原因：**agent 是在自己的機器上檢查副本，閘道則是從伺服器連到副本，用的是部署頁面上這個副本的位址和連接埠。如果兩者之間有防火牆或 NAT，或伺服器在另一個網路（例如雲端），agent 往外的連線可以通過，伺服器往內的連線卻被擋住。副本在它的機器上是健康的，只是伺服器連不到它。從 1.6.10 起，伺服器會自己檢查：連續兩次連不到（每 15 秒檢查一次）之後，**設定健康檢查**會出現 *The server cannot reach gpu-02's replicas*，並寫出位址和連接埠；部署頁面會在副本旁標示「伺服器連不到」；502 的訊息也會寫出那個位址。從 1.7.0 起，這樣的副本不再算就緒：部署頁面會寫「1/1 健康，0 就緒：伺服器連不到它」，路由也算 0 個就緒，**試試看**會直接說明原因，不會再送出請求。
 
 **做法：**在伺服器的主機上，連那個位址和連接埠：
 

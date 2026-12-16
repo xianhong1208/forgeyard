@@ -1171,6 +1171,7 @@ docker run --rm -v forgeyard-data:/data tonyhuang1101/forgeyard:1.5.3 python -m 
 | `params` | 要修改的參數：recipe 自己的（`context`、`concurrency`…）、`gpus`、`share`（`exclusive` 或 `vram`）、`vram`（每個裝置的記憶體，例如 `"20Gi"`）、`extra_args`（清單）、`first_answer_timeout`（秒，5 到 3,600；圖片和影片部署不適用；只改它不會重新啟動任何東西），（1.5.0）`sleep_when_idle`、`idle_minutes` 和 `wake_wait`（[閒置時休眠](#sleep-when-idle)），以及自動副本數的 `autoscale`、`min_replicas`、`max_replicas`、`autoscale_target`、`scale_up_seconds` 和 `scale_down_minutes`（[自動副本數](#automatic-replicas)）；修改這些不會重新啟動任何東西。只有送出的名稱會改變；送 `null` 的名稱會回到 recipe 的預設值（`vram`：回到估算值） |
 | `replicas` | 1 到 16。開啟自動副本數時（1.5.0），只能是它現在的數量（否則 422 `replicas_automatic`）：改 `min_replicas` 和 `max_replicas`（[自動副本數](#automatic-replicas)） |
 | `machine_id` | 機器的 id 會把部署固定在那台機器；`null` 讓它變成自動 |
+| `gpu_keys` | （1.7.0）它可以使用那台機器上的哪些卡，以金鑰表示；`null` 或 `[]`：自動（[選擇部署使用的 GPU](#choose-the-gpus-of-a-deployment)）。不送時維持原值，但 `machine_id` 改變時會回到自動 |
 | `wait` | `true`：即使目前放不下也儲存；重新啟動的副本會等到有空間 |
 | `dry_run` | `true`：只檢查。回應內容相同，但沒有 `deployment`，也不會儲存任何東西 |
 | `recipe` | （1.5.2）它的推論引擎的其他版本：它執行的、或被複製來源的內建配方，或是那個內建配方的複本（`based_on`），而且要用同樣的協定提供這個模型。名稱、對外的模型名稱、金鑰和路由都不變；會用它重新估算；它不接受的參數會被拿掉（`dropped`） |
@@ -1181,7 +1182,7 @@ docker run --rm -v forgeyard-data:/data tonyhuang1101/forgeyard:1.5.3 python -m 
 |---|---|
 | `estimate` | 新的估算 |
 | `placement` | 每個副本會放在哪裡，和部署時一樣；`previous` 標示留在原機器上的副本；獨占的模型只需要它那張卡一半以下的記憶體時，會有 `share_hint` |
-| `changes` | 每個會改變的參數、`replicas` 和 `machine_id`：`{name: {before, after}}`；沒有任何改變時是 `{}` |
+| `changes` | 每個會改變的參數、`replicas`、`machine_id` 和（1.7.0）`gpu_keys`：`{name: {before, after}}`；沒有任何改變時是 `{}` |
 | `restart` | `rolling`（一次一個副本）、`all`（唯一的副本重新啟動）、`none`、`on_start`（已停止：啟動時才套用），或（1.5.0）`on_wake`（休眠中：喚醒時才套用） |
 | `restart_text` | 用一句話說明同一件事 |
 | `recipe` | （1.5.2）它會執行的推論引擎 |
@@ -1200,6 +1201,20 @@ docker run --rm -v forgeyard-data:/data tonyhuang1101/forgeyard:1.5.3 python -m 
 | 403 | | 不是管理員或操作員 |
 
 每次儲存的修改都會以 `deployment.changed` 記入稽核紀錄，包含改了什麼和重新啟動的方式（1.5.2：換了推論引擎時，還有 `recipe: {from, to}`、`engine_versions: {from, to}` 和 `dropped`）。`GET /api/deployments/{id}` 另外提供（1.5.2）`engine`（`{name, title, version, builtin, based_on}`）和 `engines`（它可以換過去的版本，含 `current`）、 `pinned`（選定的機器，或 `null`）、`rollout`（副本重新啟動期間：`{generation, updated, total, next}`），以及每個副本的 `not_picked_up`：副本被放到一台已連線的機器上，而它的 agent 超過 2 分鐘都沒有回報這個副本時才會有（[副本一直停在 pending](troubleshooting.md#a-replica-stays-pending)），和（1.4）`placement_note`：當一台無法取得所需檔案的機器影響了副本的放置位置時，說明副本為什麼在這台機器上，例如 *cpu-01 could not reach huggingface.co; placed on cpu-02 instead*（[機器連不到 Hugging Face](troubleshooting.md#a-machine-cannot-reach-hugging-face)）。部署的 `workload`（與 `GET /api/workloads/{id}` 相同）會反過來指出它：`deployment: {id, name}`。在 `placement` 裡，每台機器和每個已放置的副本會列出 `needs`（在那裡要下載的東西：`model`、`engine`、`image`），如果那台機器在過去一小時內連不到其中某個來源，還會有 `unreachable`。
+
+### 選擇部署使用的 GPU
+
+1.7.0（[操作說明](how-to.md#run-a-deployment-on-chosen-gpus)）。`POST /api/deployments`（和 `/estimate`）以及 `PATCH /api/deployments/{id}` 接受 `gpu_keys`：`machine_id` 指定的機器上，副本可以使用的卡，用 `GET /api/machines` 裡加速器的金鑰表示（`"nvidia:GPU-<uuid>"`，也就是機器 GPU 允許清單用的金鑰；不用編號，因為重新開機後編號可能改變）。`[]`（預設）是自動：任何允許使用的卡，和 1.7.0 之前一樣。每個副本依 `gpus` 從選定的卡中取用；放不下時，副本會維持未放置並說明原因，結尾是 *(its GPU choice: #4 only)*，而且不會被放到其他卡上。
+
+| 狀態 | `code` | 什麼時候 |
+|---|---|---|
+| 422 | `gpu_choice_needs_machine` | 有 `gpu_keys` 但沒有 `machine_id` |
+| 422 | `gpu_choice_cpu` | `gpus: 0` 的部署帶了 `gpu_keys` |
+| 422 | `unknown_gpu` | 機器沒有回報這個金鑰的 GPU |
+| 422 | `gpu_not_allowed` | 這張卡不在機器的 GPU 存取範圍內（允許清單） |
+| 422 | `too_few_gpus` | 選的卡比 `gpus` 少 |
+
+修改時可以把後來已離開機器或允許清單的卡原樣送回；只有新加入選擇的金鑰會被檢查。每個部署（列表裡和單獨查詢時）都有 `gpu_keys` 和 `gpu_choice`：每張選定的卡一筆 `[{key, index, vendor, model, state}]`，`state` 是 `ok`、`not_allowed`（已從 GPU 允許清單移除）或 `gone`（機器不再回報它；`index` 和 `model` 是 `null`）。這時無法放置的副本會說明原因，例如 *chosen GPU #4 is no longer allowed for Forgeyard here; it needs 1 GPU of its GPU choice, 0 left*。部署和修改的稽核紀錄會帶 `gpu_keys`。agent 以新的金鑰回報同一張卡（`detail.aliases`）時，GPU 選擇會跟著轉過去，和允許清單一樣。
 
 （1.5.0）每個部署（列表裡和單獨查詢時）還有 `last_start`：最近一次啟動花了多久，`{seconds, phases, source, at, replica}`，取自它的事件。`phases` 是 agent 分得出來的各部分：`model`、`waiting`、`image` 和 `engine`，加起來就是 `seconds`；`source` 是 `agent`，或是 `server`（agent 比 1.5.0 舊，由伺服器只量了推論引擎的部分）。1.5.0 之後還沒有副本就緒過時是 `null`（[查看模型啟動花了多久](how-to.md#see-how-long-a-model-takes-to-start)）。
 

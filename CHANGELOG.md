@@ -19,6 +19,16 @@ version until 1.0.
   agent*; Setup health shows `replica-via-tunnel` (information) instead of the errors. Server and agent must both be
   1.7.0: older agents are never asked, and their replicas are dialled as before. Migration `0028_reach_via` adds
   `nodes.reach_via` (default `auto`).
+- Choose the GPUs of a deployment (#433). When the deploy form names one machine, **GPU on <machine>** offers
+  **Automatic** (default: any allowed card, as before) or **Only these GPUs**, some of that machine's allowed cards;
+  the deployment's **Change** page offers the same. The cards are stored by their accelerator key
+  (`"nvidia:GPU-<uuid>"`, as in the GPU allowlist), not by index, which can change after a reboot. A replica takes
+  as many of the chosen cards as it needs GPUs; when they cannot hold it, it waits with the reason (*its GPU choice:
+  #4 only*) and is never placed on another card. A chosen card taken off GPU access or no longer reported by the
+  machine is named on the deployment's page. API: `gpu_keys` on `POST /api/deployments`, `/estimate` and `PATCH
+  /api/deployments/{id}` (422 `gpu_choice_needs_machine`, `gpu_choice_cpu`, `unknown_gpu`, `gpu_not_allowed`,
+  `too_few_gpus`); every deployment answers `gpu_keys` and `gpu_choice`. Migration `0029_gpu_choice` adds
+  `deployments.gpu_keys` (default `[]`: Automatic, so existing deployments place as before). Agents need no update.
 
 ### Fixed
 
@@ -30,6 +40,9 @@ version until 1.0.
   and both numbers, and the usual backoff follows. When HIP cannot be asked (no `python3` or HIP library in the image,
   no answer within 60 s), the engine starts as before and the agent logs why at WARNING. Vulkan engines, process
   replicas and NVIDIA cards are unchanged. No migration; agents need 1.7.0.
+- The agent counted a request through the reverse tunnel only after it had sent the end of the answer, so a caller
+  that had the whole answer could still see the old count; FY-TUN-001 failed now and then in CI (#453). The count
+  now moves before the end frame. No migration; agent 1.7.0.
 - A server behind a proxy with its own certificate (Cloudflare, ngrok, a load balancer) and Forgeyard's CA at the
   origin gave join commands that pin that CA; an agent joining through the proxy got the proxy's certificate and
   refused the server over and over (#441). The server now checks who signed the certificate its address serves (at
@@ -39,6 +52,18 @@ version until 1.0.
   that pinned the CA and meets a publicly trusted certificate now names its issuer and says to join again without
   the fingerprint and with a new state directory. No migration; agents need no update for the commands, 1.7.0 for
   the clearer message.
+- Dependencies with published advisories: uv 0.9.24 → 0.13.15 for CI and the server image (bundled CA store
+  trusted a compromised emSign root; file write through entry point names), filelock 4.2.10 → 4.6.1 in the vision
+  image (lock races and file overwrites, mostly on shared or Windows paths), and the web build's development tools
+  cross-spawn 7.0.6 → 7.1.2 and minimatch 11.0.8 → 11.0.13 (not shipped in the console). No other pin moved.
+- A deployment's page counts as ready only the replicas the gateway uses (#442). A replica healthy on its machine
+  whose address the server refused (`replica-address-refused`) or cannot reach (`replica-unreachable`), with no
+  tunnel to it, showed *1/1 ready* in the header while Routing and fallback said *0/1 ready* and **Try it** said
+  *No replica is ready yet* with no reason. The header now says *1 of 1 healthy, 0 ready* and why (the same words as
+  Setup health), and **Try it** gives that reason; its 409 `not_ready` carries `reason` (`address_refused`,
+  `unreachable` or `no_address`). An unreachable replica no longer counts as ready in the routing either, and its
+  `endpoints` entry has `ready: false`; the gateway still tries it as before. `GET /api/deployments` and
+  `/api/deployments/{id}` add `readiness` (`healthy`, `ready`, `unused`). The Serving list counts the same way.
 
 ## [1.6.10] — 2026-12-15
 

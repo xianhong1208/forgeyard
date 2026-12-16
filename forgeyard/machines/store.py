@@ -12,7 +12,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session as DbSession
 
 from forgeyard import audit
-from forgeyard.db import Accelerator, JoinToken, Node, Replica, as_utc, utcnow
+from forgeyard.db import Accelerator, Deployment, JoinToken, Node, Replica, Workload, as_utc, utcnow
 from forgeyard.machines.messages import HelloIn, InventoryIn, MetricIn
 from forgeyard.security.sessions import token_hash
 
@@ -178,8 +178,8 @@ def revoke(db: DbSession, node: Node, by: str) -> None:
 
 # ------------------------------------------------------------------ inventory
 def carry_over_keys(db: DbSession, node: Node, inventory: InventoryIn, existing: dict[str, Accelerator]) -> dict:
-    """A card the agent now reports under a new key keeps its row, its allowlist entry and its
-    replicas' claims, when the agent names the old key in detail.aliases (an AMD card that an
+    """A card the agent now reports under a new key keeps its row, its allowlist entry, its
+    deployments' GPU choice (1.7.0) and its replicas' claims, when the agent names the old key in detail.aliases (an AMD card that an
     agent up to 1.1.0 keyed by a UUID shared by every card of its model, now keyed by its PCI
     address). Only a key that disappears from this inventory, of the same vendor, claimed by
     exactly one card is carried over; anything ambiguous is left alone, so the allowlist fails
@@ -209,6 +209,10 @@ def carry_over_keys(db: DbSession, node: Node, inventory: InventoryIn, existing:
     for r in db.scalars(select(Replica).where(Replica.node_id == node.id, Replica.final.is_(False))).all():
         if any(g.get("key") in renamed for g in r.gpus or []):
             r.gpus = [dict(g, key=renamed.get(g.get("key"), g.get("key"))) for g in r.gpus]
+    # 1.7.0 (#433): and the GPU choice of the deployments pinned to this machine.
+    for d in db.scalars(select(Deployment).join(Workload, Deployment.workload_id == Workload.id)).all():
+        if d.gpu_keys and (d.workload.spec or {}).get("machine_id") == node.id and any(k in renamed for k in d.gpu_keys):
+            d.gpu_keys = list(dict.fromkeys(renamed.get(k, k) for k in d.gpu_keys))
     audit.record(db, "machine.gpu_keys_changed", actor_name="agent", target=node.name, machine_id=node.id,
                  keys=renamed)
     log.info("%s reports %d card(s) under a new key; kept their allowlist entries: %s", node.name, len(renamed),

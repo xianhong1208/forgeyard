@@ -43,6 +43,7 @@
 - **通知（1.6.4）。** 管理員在帳號選單的 **通知** 新增通知管道：Discord、Slack、Microsoft Teams、Telegram、LINE、透過 SMTP 的電子郵件、有簽章的 Webhook、ntfy 和 PagerDuty，要幾個都可以，每個可以各自選英文或繁體中文。Webhook 網址、權杖和密碼都加密儲存，之後不再顯示，也不會寫進紀錄檔或稽核紀錄。**送出測試訊息** 可以立刻確認通知管道能不能用；送失敗的訊息會在 24 小時內逐步拉長間隔重試，每個通知管道都維持在該服務的頻率限制以下，**送出紀錄** 保留 30 天內送出的訊息（[各管道怎麼設定](docs/guide/zh-TW/notifications.md)）。警示會自動觸發與解除：機器離線、GPU 失效、過熱或硬體錯誤（ECC、Xid，1.6.9）、部署一直失敗或等不到空間、模型快取快滿、預算用到 80% 和 100%、錯誤率，以及設定健康檢查的錯誤。錯誤每天重送一次，30 秒內的訊息會合併成一則，每則警示都可以靜音，每個通知管道也可以設定勿擾時段（**事件** 分頁；[事件種類與預設值](docs/guide/zh-TW/notifications.md#alerts)）。心跳偵測會定期呼叫外部監控服務（healthchecks.io、Uptime Kuma），伺服器本身停擺時也能通知你（[設定方式](docs/guide/zh-TW/notifications.md#when-the-server-itself-is-down)）；Forgeyard 更新後，開著的主控台會提示你重新載入。伺服器資料的複本（從備份還原的伺服器、測試用的伺服器）用 `FORGEYARD_NOTIFY=off` 啟動，就不會送任何東西到真正的通知管道或監控服務（[伺服器的複本](docs/guide/zh-TW/notifications.md#copies-of-a-server)）。
 - **沒有網路的機器。** 用檔案帶過去的推論引擎映像檔，就能照原樣執行內建的 recipe；agent 執行前會先核對載入的映像檔是不是釘選的那一個。放置副本時，會優先選已經有模型和推論引擎的機器，避開連不到 Hugging Face、GitHub 或映像檔 registry 的機器，並把卡在這種下載上的副本移到連得到的機器。
 - **伺服器和 GPU 在不同網路（1.7.0）。** 放在雲端或 Cloudflare 後面的伺服器，不用 VPN 也能用 NAT 後面的 GPU 機器：伺服器連不到副本時，閘道會改用機器的 agent 主動連過來的連線送出請求，副本的金鑰仍由機器上的 key guard 檢查。伺服器放在有自己憑證的 proxy 後面時，join 指令會自動拿掉 CA 指紋，agent 就能經由 proxy 加入。
+- **指定部署使用的 GPU（1.7.0）。** 部署時指定一台機器後，可以選 **自動** 或這台機器上允許使用的某幾張卡，以 UUID 記錄；副本只會用這些卡，放不下時會等待並說明原因（[操作說明](docs/guide/zh-TW/how-to.md#run-a-deployment-on-chosen-gpus)）。
 
 ## 1.6 的新功能
 
