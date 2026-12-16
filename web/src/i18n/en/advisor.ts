@@ -106,6 +106,7 @@ export default {
   "advisor.finding.provider-blocked-by-egress": "Requests to a provider are blocked",
   "advisor.finding.provider-inside-public-address": "A provider is marked as inside your network, but its address is public",
   "advisor.finding.provider-no-key": "A provider has no API key",
+  "advisor.finding.proxy-certificate": "The server's address is served by another certificate",
   "advisor.finding.public-url-unset": "PUBLIC_URL is not set",
   "advisor.finding.registrations-pending": "People are waiting for approval",
   "advisor.finding.admins-without-mfa": "Admins sign in without two-factor",

@@ -72,6 +72,7 @@ export default {
   "machines.install.checks":
     "它會先下載伺服器的憑證授權單位，並用{inCommand}指紋核對；之後才透過以那個授權單位檢查過的連線取得安裝程式。接著它會：",
   "machines.install.inCommand": "指令裡的",
+  "machines.install.checksSystem": "它會透過 HTTPS 取得安裝程式，用這台機器內建的信任憑證檢查連線（指令裡沒有指紋）。接著它會：",
   "machines.install.does1": "從這台伺服器把 agent {version} 安裝到 {dir}；",
   "machines.install.does2": "建立帳號 {account}，推論引擎以行程執行時用它的身分；",
   "machines.install.does3": "依它找到的東西（GPU、Docker、systemd）寫出 {file}；",
@@ -79,6 +80,12 @@ export default {
   "machines.install.again": "之後再執行同一行，會升級 agent 並保留這台機器。加上 {flag} 會移除它。",
   "machines.install.httpsOnly": "安裝腳本只經由 HTTPS 提供，而這個頁面不是經由 HTTPS 開啟的。請用手動的方式，或用 {https} 位址開啟 Forgeyard。",
   "machines.install.help": "安裝程式會做什麼，一步一步說明",
+  "machines.proxyCert.public":
+    "{url} 回應的憑證是由 {issuer} 簽發，不是這台伺服器的 CA：伺服器前面有 proxy（Cloudflare、ngrok）處理 TLS。所以這些指令不帶 CA 指紋，agent 會用系統內建的信任憑證來檢查伺服器。",
+  "machines.proxyCert.private":
+    "{url} 回應的憑證是由 {issuer} 簽發，不是這台伺服器的 CA，系統內建的信任憑證也不接受。agent 會拒絕連線：請在指令加上 --ca-file 指定那個 CA，或讓 proxy 改用公開信任的憑證。",
+  "machines.proxyCert.unknownIssuer": "其他 CA",
+  "machines.proxyCert.help": "放在 proxy 後面",
   "machines.docker.gpus": "這台機器的 GPU",
   "machines.docker.cpuOnly": "僅 CPU",
   "machines.docker.sudo": "指令以 {sudo} 開頭；如果是 root，或你的帳號在 {group} 群組裡，可以拿掉它。",

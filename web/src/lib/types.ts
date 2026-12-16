@@ -203,6 +203,9 @@ export type NewJoinToken = JoinToken & {
   // The CA the join command pins (null: plain HTTP, or a publicly trusted certificate), and the
   // one-time command for agents that joined before.
   ca_fingerprint?: string | null; trust_command?: string | null;
+  // 1.7.0 (#441): the address is served by another certificate (a proxy such as Cloudflare ends TLS), so the
+  // commands carry no fingerprint; null otherwise. Older servers leave it out.
+  proxy_certificate?: { url: string; issuer: string | null; publicly_trusted: boolean } | null;
   // The three ways to add the machine (forgeyard/install/commands.py): null install_command when the
   // server is not reached over HTTPS (install.sh is served over HTTPS only).
   install_command?: string | null;

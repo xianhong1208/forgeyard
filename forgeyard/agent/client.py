@@ -277,8 +277,9 @@ class Agent:
                     return EXIT_REFUSED
                 log.warning("Connection refused with HTTP %s; retrying.", status)
             except ssl.SSLCertVerificationError as e:
-                # Retried (the server may come back with the right certificate), but said loudly.
-                log.error("%s", trust.explain(e, self.server))
+                # Retried (the server may come back with the right certificate), but said loudly. explain() may
+                # connect once more (#441): off the loop, which also runs the key guards.
+                log.error("%s", await asyncio.to_thread(trust.explain, e, self.server))
             except (OSError, asyncio.TimeoutError, ConnectionClosed, InvalidHandshake, InvalidURI) as e:
                 log.warning("Connection to %s lost or refused: %s", self.server, e or type(e).__name__)
                 if (self.server.startswith("http://") and not self._https_hint

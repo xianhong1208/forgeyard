@@ -2192,6 +2192,19 @@ sudo forgeyard agent trust --server https://forge.example.com
 
 (add `--ca-file company-ca.pem` for a company CA), then `sudo systemctl restart forgeyard-agent`.
 
+**A proxy with its own certificate in front, Forgeyard's CA behind it** (Cloudflare, ngrok, a load balancer): the
+proxy ends TLS with its own certificate, and the server keeps the certificate its CA signed. From 1.7.0 the server
+connects to the address a join command names (`PUBLIC_URL`, or the address the page was opened at) and checks who
+signed the certificate it gets back, at most every 10 minutes. When its CA did not, the commands carry no CA
+fingerprint, the join dialog says which issuer served the address, and Setup health shows `proxy-certificate`:
+agents check the server with their system's trust store, which knows the proxy's public certificate. When the
+server gets no answer from that address, the commands keep the fingerprint.
+
+An agent that joined with the fingerprint before that keeps refusing the server through the proxy: its log names
+the certificate's issuer. Join it again without the fingerprint and with a new state directory (Docker: remove the
+container and its `forgeyard-agent` volume, then run the machine page's command). Agents that reach the server on an
+address that bypasses the proxy, such as a VPN address, keep the pin.
+
 ## Run the server in Docker
 
 Each release also publishes the server, as `docker.io/tonyhuang1101/forgeyard` for linux/amd64 and linux/arm64.

@@ -136,6 +136,50 @@ describe("machines page", () => {
     expect(screen.queryByText(/fyj_secret/)).toBeNull();
   });
 
+  it("FY-WEB-1260 behind a proxy's certificate the dialog says why the commands carry no fingerprint", async () => {
+    // 1.7.0 (#441): the server found another certificate at the address; a publicly trusted one is information,
+    // one no trust store accepts is a warning that says what to do. Older servers send no proxy_certificate.
+    const base = { id: "t1", created_at: "2026-11-09T10:00:00Z", expires_at: "2026-11-09T10:15:00Z", created_by: "owner",
+      token: "fyj_secret", server_url: "https://forge.example.com", valid_minutes: 15, ca_fingerprint: null,
+      install_command: "curl -fsS https://forge.example.com/install.sh | sudo sh -s -- --join fyj_secret",
+      command: "uv run --no-sync python -m forgeyard agent --server https://forge.example.com --join-token fyj_secret" };
+    const open = async (created: object) => {
+      server((url, init) => {
+        if (url === "/api/machines") return machines({ machines: [] });
+        if (url === "/api/machines/join-tokens" && init?.method === "POST") return { status: 201, body: created };
+        if (url === "/api/machines/join-tokens") return { status: 200, body: { tokens: [] } };
+        return undefined;
+      });
+      const view = mount();
+      await screen.findByText("No machines yet");
+      fireEvent.click(screen.getAllByRole("button", { name: "Add a machine" })[0]);
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create join command" })));
+      await screen.findByRole("tab", { name: "Manual (config file)" });
+      return view;
+    };
+    let view = await open({ ...base, proxy_certificate: { url: "https://forge.example.com", issuer: "Example Edge", publicly_trusted: true } });
+    let note = screen.getByText(/is served by a certificate issued by/).closest(".notice")!;
+    expect(note.className).toContain("notice-info");
+    expect(note.textContent).toContain("https://forge.example.com");
+    expect(note.textContent).toContain("Example Edge");
+    expect(within(note as HTMLElement).getByRole("link", { name: /Behind a proxy/ })).toBeTruthy();
+    // No fingerprint in the command: the install step does not claim to check one.
+    fireEvent.click(screen.getByRole("tab", { name: /One-line install/ }));
+    expect(screen.getByText(/checked against this machine's own trust store/)).toBeTruthy();
+    expect(screen.queryByText(/checks it against the fingerprint/)).toBeNull();
+    view.unmount();
+
+    view = await open({ ...base, proxy_certificate: { url: "https://forge.example.com", issuer: null, publicly_trusted: false } });
+    note = screen.getByText(/is served by a certificate issued by/).closest(".notice")!;
+    expect(note.className).toContain("notice-warn");
+    expect(note.textContent).toContain("another CA");
+    expect(note.textContent).toContain("--ca-file");
+    view.unmount();
+
+    await open(base);   // an older server, or the address is the server's own: no note
+    expect(screen.queryByText(/is served by a certificate issued by/)).toBeNull();
+  });
+
   it("FY-WEB-036 operators and users see machines but cannot manage them", async () => {
     const fetch = server((url) => (url === "/api/machines" ? machines({ can_manage: false }) : undefined), { ...OWNER, role: "operator", is_owner: false });
     mount();
