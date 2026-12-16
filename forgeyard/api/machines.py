@@ -27,7 +27,8 @@ from forgeyard.machines import cache, engineimages, imagecopy, store, upload
 from forgeyard.machines.hub import hub
 from forgeyard.machines.protocol import CLOSE_REVOKED, FEATURE_IMAGE_REMOVE, FEATURE_TUNNEL, FETCH_VIA, REACH_VIA
 from forgeyard.models import prefetch
-from forgeyard.security import replica_tls, tls
+from forgeyard.security import front as tls_front
+from forgeyard.security import replica_tls
 from forgeyard.workloads import images, placement, state as wstate
 
 router = APIRouter(prefix="/api/machines", tags=["machines"])
@@ -111,16 +112,17 @@ def create_join_token(request: Request, caller: Caller = Depends(require_admin),
     audit.record(db, "machine.join_token_created", actor=caller.user, ip=caller.ip, token=row.public_id)
     db.commit()
     server = public_base(request)
-    anchor = tls.trust_anchor_pem()
-    fingerprint = tls.fingerprint(anchor) if anchor and server.startswith("https://") else None
+    # Every way to add the machine pins the CA by its fingerprint: the agent trusts that CA only. Not when another
+    # certificate serves the address (1.7.0, #441: a proxy such as Cloudflare in front): `proxy_certificate` says so.
+    fingerprint, front = tls_front.pin(server)
     return {
         **token_out(row),
         "token": token,
         "server_url": server,
-        # Every way to add the machine pins the CA by its fingerprint: the agent trusts that CA only.
         **agent_commands(server, token),
         **install_commands.all_commands(server, token, fingerprint),
         "ca_fingerprint": fingerprint,
+        "proxy_certificate": front.out() if front else None,
         "valid_minutes": int(store.JOIN_TOKEN_TTL.total_seconds() // 60),
     }
 
@@ -177,8 +179,7 @@ def agent_update_command(machine_id: int, request: Request, _: Caller = Depends(
     how the agent said it runs (admins only: it names the machine's mounts, devices and settings)."""
     node = _get(db, machine_id)
     server = public_base(request)
-    anchor = tls.trust_anchor_pem()
-    fingerprint = tls.fingerprint(anchor) if anchor and server.startswith("https://") else None
+    fingerprint, _ = tls_front.pin(server)
     return agent_update.plan(node, server=server, fingerprint=fingerprint, image=install_commands.agent_image())
 
 

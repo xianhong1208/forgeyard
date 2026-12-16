@@ -38,6 +38,7 @@ machine's own addresses; add a missing name to `TLS_EXTRA_NAMES` and restart the
 | The log says | Why | Do |
 |---|---|---|
 | `Connection to https://… lost or refused: [Errno 111] Connection refused` | the server is not running, or not on that address or port | start the server; check `HOST=0.0.0.0` and the firewall |
+| `… is not the server this agent trusts: it answers with a certificate issued by …` (1.7.0) | a proxy in front of the server (Cloudflare, ngrok) serves its own certificate, and the agent pinned the server's CA | join again without the fingerprint and with a new state directory (Docker: a new volume): [a proxy with its own certificate](how-to.md#use-your-own-certificate-or-a-reverse-proxy) |
 | `… is not the server this agent trusts: certificate verify failed` | the server's CA changed, or something in between answers instead | if the CA changed on purpose: `sudo forgeyard agent trust --server https://… --ca-fingerprint sha256:…` with the new fingerprint, then restart the agent |
 | `The server refused this machine's credential (revoked or removed)` | an admin revoked or removed the machine | join again with a new token: `sudo forgeyard agent join --rejoin --join-token fyj_…` |
 | `The server does not answer to the host name in --server` | the agent reaches the server by a name the server does not accept (HTTP 421) | add the name to the server's `ALLOWED_HOSTS`, or use its IP address |
