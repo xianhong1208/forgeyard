@@ -31,6 +31,10 @@ version until 1.0.
   that pinned the CA and meets a publicly trusted certificate now names its issuer and says to join again without
   the fingerprint and with a new state directory. No migration; agents need no update for the commands, 1.7.0 for
   the clearer message.
+- Dependencies with published advisories: uv 0.9.24 → 0.13.15 for CI and the server image (bundled CA store
+  trusted a compromised emSign root; file write through entry point names), filelock 4.2.10 → 4.6.1 in the vision
+  image (lock races and file overwrites, mostly on shared or Windows paths), and the web build's development tools
+  cross-spawn 7.0.6 → 7.1.2 and minimatch 11.0.8 → 11.0.13 (not shipped in the console). No other pin moved.
 
 ## [1.6.10] — 2026-12-15
 
