@@ -19,8 +19,10 @@ from __future__ import annotations
 
 import hashlib
 import re
+import socket
 import ssl
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Optional
@@ -75,11 +77,37 @@ def _get(url: str, ctx: ssl.SSLContext, timeout: float) -> bytes:
         return resp.read(256 * 1024)
 
 
+def public_issuer(server: str, *, timeout: float = 5.0) -> Optional[str]:
+    """The issuer of the certificate `server` serves, when the system's trust store accepts it (host name checked);
+    None when it does not or nothing answers."""
+    parts = urllib.parse.urlsplit(server)
+    host = parts.hostname or ""
+    try:
+        with socket.create_connection((host, parts.port or 443), timeout=timeout) as raw:
+            with ssl.create_default_context().wrap_socket(raw, server_hostname=host) as s:
+                cert = s.getpeercert() or {}
+    except (OSError, ValueError):
+        return None
+    issuer = {k: v for rdn in cert.get("issuer", ()) for k, v in rdn}
+    return issuer.get("organizationName") or issuer.get("commonName") or "a publicly trusted CA"
+
+
 def explain(e: BaseException, server: str) -> str:
+    """Why a connection to `server` failed, for the log. Blocking (a refused certificate is checked once more
+    against the system's trust store): call it off the event loop."""
     # urllib wraps the TLS error in a URLError; websockets raises it as it is (an SSLError's own
     # .reason is only a short code, so it is not unwrapped).
     reason = e.reason if isinstance(e, urllib.error.URLError) else e
     if isinstance(reason, ssl.SSLCertVerificationError):
+        # 1.7.0 (#441): a proxy in front of the server (Cloudflare, ngrok) serves its own, publicly trusted
+        # certificate, which the pinned CA never signed. Re-pinning does not help: joining without the pin does.
+        issuer = public_issuer(server) if server.startswith("https://") else None
+        if issuer:
+            return (f"{server} is not the server this agent trusts: it answers with a certificate issued by "
+                    f"{issuer}, which this system trusts but the CA this agent pinned did not sign. A proxy in front "
+                    "of the server (Cloudflare, ngrok, a load balancer) serves its own certificate. If that is on "
+                    "purpose, join again without the CA fingerprint and with a new state directory (Docker: a new "
+                    "volume): the agent then checks the server with the system's trust store.")
         return (f"{server} is not the server this agent trusts: {reason.verify_message or reason}. If the "
                 f"server's certificate authority changed on purpose, run `forgeyard agent trust` with the "
                 f"fingerprint shown on its Machines page.")

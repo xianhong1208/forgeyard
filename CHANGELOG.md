@@ -20,6 +20,18 @@ version until 1.0.
   1.7.0: older agents are never asked, and their replicas are dialled as before. Migration `0028_reach_via` adds
   `nodes.reach_via` (default `auto`).
 
+### Fixed
+
+- A server behind a proxy with its own certificate (Cloudflare, ngrok, a load balancer) and Forgeyard's CA at the
+  origin gave join commands that pin that CA; an agent joining through the proxy got the proxy's certificate and
+  refused the server over and over (#441). The server now checks who signed the certificate its address serves (at
+  most every 10 minutes): when its CA did not, the join, install, Docker and `agent trust` commands carry no CA
+  fingerprint, the join dialog names the issuer (`proxy_certificate` in `POST /api/machines/join-tokens`), and Setup
+  health shows `proxy-certificate`. With no answer from the address, the commands keep the fingerprint. An agent
+  that pinned the CA and meets a publicly trusted certificate now names its issuer and says to join again without
+  the fingerprint and with a new state directory. No migration; agents need no update for the commands, 1.7.0 for
+  the clearer message.
+
 ## [1.6.10] — 2026-12-15
 
 The server says when it cannot reach a replica. A replica healthy on its machine, whose port the server cannot

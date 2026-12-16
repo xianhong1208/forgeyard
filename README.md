@@ -142,7 +142,8 @@ them where they fit, and every program calls them at `/v1` with an API key.
   Face, GitHub or a registry, and moves a replica stuck on such a download to a machine that can.
 - **Server and GPUs on different networks (1.7.0).** A server in the cloud or behind Cloudflare reaches GPU
   machines behind NAT without a VPN: when it cannot connect to a replica, the gateway sends the request over a
-  connection the machine's agent opens, and the machine's key guard still checks the replica's key.
+  connection the machine's agent opens, and the machine's key guard still checks the replica's key. Behind a proxy
+  with its own certificate, join commands leave out the CA fingerprint by themselves, so agents join through it.
 
 ## What's new in 1.6
 

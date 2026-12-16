@@ -1396,6 +1396,10 @@ sudo forgeyard agent trust --server https://forge.example.com
 
 （如果是公司的 CA，請加上 `--ca-file company-ca.pem`），然後執行 `sudo systemctl restart forgeyard-agent`。
 
+**前面是有自己憑證的 proxy，後面仍是 Forgeyard 的 CA**（Cloudflare、ngrok、負載平衡器）：proxy 用自己的憑證處理 TLS，伺服器則保留自己 CA 簽發的憑證。從 1.7.0 起，伺服器會連到 join 指令裡的位址（`PUBLIC_URL`，或開啟這個頁面時用的位址），檢查拿到的憑證是誰簽發的，最多每 10 分鐘檢查一次。如果不是伺服器的 CA 簽發的，指令就不帶 CA 指紋，加入機器的對話框會寫出提供這個位址的憑證簽發者，設定健康檢查也會出現 `proxy-certificate`：agent 改用系統內建的信任憑證檢查伺服器，而系統認得 proxy 的公開憑證。伺服器連不到那個位址時，指令照樣帶指紋。
+
+在這之前用指紋加入的 agent，經過 proxy 時會一直拒絕伺服器，它的 log 會寫出憑證的簽發者。請不帶指紋、用新的狀態目錄重新加入（Docker：刪除容器和它的 `forgeyard-agent` volume，再執行機器頁的指令）。經由不經過 proxy 的位址（例如 VPN 位址）連到伺服器的 agent，會保留指紋。
+
 ## 用 Docker 執行伺服器
 
 每個版本也會發布伺服器映像檔：`docker.io/tonyhuang1101/forgeyard`，支援 linux/amd64 和 linux/arm64。只需要 Docker，不需要原始碼、uv 或 Node。伺服器以無特權帳號（uid 10001）執行，所有要保存的資料都放在掛載於 `/data` 的 volume 裡：
