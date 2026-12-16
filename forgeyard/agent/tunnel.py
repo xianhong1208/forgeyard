@@ -177,6 +177,7 @@ class TunnelClient:
                 elif isinstance(event, h11.Data):
                     await ws.send(bytes(event.data))
                 elif isinstance(event, h11.EndOfMessage):
+                    self.served += 1   # before the end frame: once the caller has the whole answer, it is counted
                     await ws.send(json.dumps({"type": "end"}))
                     break
                 else:   # h11.ConnectionClosed before the answer ended
@@ -188,7 +189,6 @@ class TunnelClient:
             return not started
         finally:
             writer.close()
-        self.served += 1
         return True
 
     @staticmethod

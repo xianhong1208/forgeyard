@@ -22,6 +22,9 @@ version until 1.0.
 
 ### Fixed
 
+- The agent counted a request through the reverse tunnel only after it had sent the end of the answer, so a caller
+  that had the whole answer could still see the old count; FY-TUN-001 failed now and then in CI (#453). The count
+  now moves before the end frame. No migration; agent 1.7.0.
 - A server behind a proxy with its own certificate (Cloudflare, ngrok, a load balancer) and Forgeyard's CA at the
   origin gave join commands that pin that CA; an agent joining through the proxy got the proxy's certificate and
   refused the server over and over (#441). The server now checks who signed the certificate its address serves (at
