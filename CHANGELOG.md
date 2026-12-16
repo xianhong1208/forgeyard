@@ -32,6 +32,14 @@ version until 1.0.
 
 ### Fixed
 
+- An AMD replica could be placed on a card that HIP saw as too full, and vLLM then refused to start (#427). On a
+  busy MI210 host, HIP in a container reported 5.3 and 5.5 GiB less free memory per card than amd-smi and the
+  driver's counters, which the agent reports. Before a ROCm engine that reserves memory starts in a container, the
+  agent now asks HIP in a short-lived container from the replica's image, with the replica's cards and groups and no
+  network, and does not start the engine on a card with less free memory than it reserves: the reason names the card
+  and both numbers, and the usual backoff follows. When HIP cannot be asked (no `python3` or HIP library in the image,
+  no answer within 60 s), the engine starts as before and the agent logs why at WARNING. Vulkan engines, process
+  replicas and NVIDIA cards are unchanged. No migration; agents need 1.7.0.
 - The agent counted a request through the reverse tunnel only after it had sent the end of the answer, so a caller
   that had the whole answer could still see the old count; FY-TUN-001 failed now and then in CI (#453). The count
   now moves before the end frame. No migration; agent 1.7.0.
