@@ -491,6 +491,9 @@ export type Endpoint = {
   tunnel?: boolean;
 };
 
+export type UnusedReason = "address_refused" | "unreachable" | "no_address";
+export type Readiness = { healthy: number; ready: number; unused: { replica: number; machine: string | null; reason: UnusedReason }[] };
+
 export type LiveCard = { replica: number; machine: string | null; key: string; index: number | null; vendor: string; model: string; total: number | null; free: number | null; used: number | null; reserved: number | null; updated_at: string };
 
 export type Deployment = {
@@ -509,6 +512,8 @@ export type Deployment = {
   team?: TeamBrief | null; can_manage?: boolean;
   route: { served_name: string; api: string; upstream_model: string } | null;
   endpoints: Endpoint[]; workload: Workload; cards?: LiveCard[];
+  // 1.7.0 (#442): replicas healthy on their machines, the ones the gateway uses (ready), and why not the others.
+  readiness?: Readiness;
   // 1.2: the deployment's own route with its tiers, and other routes it is a target of.
   routing?: RouteInfo | null; also_in?: string[];
   usage?: { days: number; total: UsageRow; by_day: UsageRow[]; gpu?: GpuMonth };

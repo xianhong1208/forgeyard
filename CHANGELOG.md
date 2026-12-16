@@ -32,6 +32,9 @@ version until 1.0.
 
 ### Fixed
 
+- The agent counted a request through the reverse tunnel only after it had sent the end of the answer, so a caller
+  that had the whole answer could still see the old count; FY-TUN-001 failed now and then in CI (#453). The count
+  now moves before the end frame. No migration; agent 1.7.0.
 - A server behind a proxy with its own certificate (Cloudflare, ngrok, a load balancer) and Forgeyard's CA at the
   origin gave join commands that pin that CA; an agent joining through the proxy got the proxy's certificate and
   refused the server over and over (#441). The server now checks who signed the certificate its address serves (at
@@ -41,6 +44,18 @@ version until 1.0.
   that pinned the CA and meets a publicly trusted certificate now names its issuer and says to join again without
   the fingerprint and with a new state directory. No migration; agents need no update for the commands, 1.7.0 for
   the clearer message.
+- Dependencies with published advisories: uv 0.9.24 → 0.13.15 for CI and the server image (bundled CA store
+  trusted a compromised emSign root; file write through entry point names), filelock 4.2.10 → 4.6.1 in the vision
+  image (lock races and file overwrites, mostly on shared or Windows paths), and the web build's development tools
+  cross-spawn 7.0.6 → 7.1.2 and minimatch 11.0.8 → 11.0.13 (not shipped in the console). No other pin moved.
+- A deployment's page counts as ready only the replicas the gateway uses (#442). A replica healthy on its machine
+  whose address the server refused (`replica-address-refused`) or cannot reach (`replica-unreachable`), with no
+  tunnel to it, showed *1/1 ready* in the header while Routing and fallback said *0/1 ready* and **Try it** said
+  *No replica is ready yet* with no reason. The header now says *1 of 1 healthy, 0 ready* and why (the same words as
+  Setup health), and **Try it** gives that reason; its 409 `not_ready` carries `reason` (`address_refused`,
+  `unreachable` or `no_address`). An unreachable replica no longer counts as ready in the routing either, and its
+  `endpoints` entry has `ready: false`; the gateway still tries it as before. `GET /api/deployments` and
+  `/api/deployments/{id}` add `readiness` (`healthy`, `ready`, `unused`). The Serving list counts the same way.
 
 ## [1.6.10] — 2026-12-15
 

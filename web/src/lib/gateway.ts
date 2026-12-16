@@ -3,7 +3,7 @@ import { formatNumber } from "../i18n/format";
 import { getLang, locale } from "../i18n/lang";
 // The gateway (M4): snippets for a new key, numbers for usage, and reading a streamed answer.
 
-import type { ApiKey, StartImage } from "./types";
+import type { ApiKey, Deployment, Readiness, StartImage } from "./types";
 
 export const API_ENDPOINT: Record<string, string> = {
   "openai-chat": "/chat/completions",
@@ -326,4 +326,10 @@ export function videoFrames(seconds: number, fps: number, step = 4): number {
 export function elapsed(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`;
+}
+
+// 1.7.0 (#442): the replicas the gateway uses (what the header, the routing and Try it count), and why not the
+// healthy others. Without it (a server before 1.7.0): the workload's ready count, as before.
+export function readinessOf(d: Deployment): Readiness {
+  return d.readiness ?? { healthy: d.workload.ready, ready: d.workload.ready, unused: [] };
 }

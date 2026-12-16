@@ -428,6 +428,8 @@ def deployment_out(db: DbSession, d: Deployment, caller: Caller, *, detail: bool
                   "upstream_model": own.upstream_model if own else d.served_name}
         if route else None,
         "endpoints": _endpoints(w),
+        # 1.7.0 (#442): healthy replicas, the ones the gateway uses, and why not the others (header, Try it).
+        "readiness": routes.readiness(w),
         "workload": workload_out(w, caller),
         "pinned": _pinned(db, w),
         # 1.7.0 (#433): the cards of its machine it may use (accelerator keys; empty: Automatic), and where each stands.
@@ -1171,6 +1173,14 @@ def summarise(api: str, answer) -> str:
     return json.dumps(answer)[:500]
 
 
+# 1.7.0 (#442): routes.readiness reasons, in Try it's 409 (the console has its own words for each).
+UNUSED_TEXT = {
+    routes.ADDRESS_REFUSED: "the server does not dial the address its machine reported (see Setup health)",
+    routes.UNREACHABLE: "the server cannot reach it (see Setup health)",
+    routes.NO_ADDRESS: "its machine reported no address for it",
+}
+
+
 @router.post("/deployments/{dep_id}/try")
 def try_it(dep_id: int, body: TryIn, caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
     """One small request straight to a ready replica's own endpoint (with its internal key), to check
@@ -1186,6 +1196,12 @@ def try_it(dep_id: int, body: TryIn, caller: Caller = Depends(current), db: DbSe
     if route is None or target is None:
         if d.workload.desired_state == sleep.ASLEEP:
             raise fail(409, "model_asleep", f"{d.name} is asleep: nobody used it for a while. Start it to wake it.")
+        unused = routes.readiness(d.workload)["unused"]
+        if unused:   # 1.7.0 (#442): healthy, but the gateway does not use it: say why, as the page does
+            u = unused[0]
+            raise fail(409, "not_ready", f"No replica of this deployment is ready: replica {u['replica']}"
+                                         f"{' on ' + u['machine'] if u['machine'] else ''} is healthy, but "
+                                         f"{UNUSED_TEXT[u['reason']]}.", reason=u["reason"])
         raise fail(409, "not_ready", "No replica of this deployment is ready yet.")
     recipe = catalog.get_recipe(db, d.recipe)
     voice = recipe.speech.default_voice if recipe is not None and recipe.tts is not None else None
