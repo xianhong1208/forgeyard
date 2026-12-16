@@ -64,8 +64,9 @@ def ask(owner, key):
 def test_fy_rch_001_a_replica_the_server_cannot_reach_is_shown_and_clears(owner, chat, caplog):
     """FY-RCH-001: the replica is healthy, and connections to its port are refused. One failed check shows nothing
     (a lost attempt is not a finding). After the second: one Setup health error scoped to its machine that names
-    the address and port, the deployment's endpoint marked `unreachable`, a 502 from /v1 that names the address,
-    and one warning in the log. When something listens on the port, the next check clears all of it."""
+    the address and port, the deployment's endpoint marked `unreachable` and (1.7.0, #442) not ready, a 502 from /v1
+    that names the address, and one warning in the log. When something listens on the port, the next check clears
+    all of it."""
     node_id, uid, port = chat
     key = new_key(owner, "caller")["key"]
     check()
@@ -77,7 +78,8 @@ def test_fy_rch_001_a_replica_the_server_cannot_reach_is_shown_and_clears(owner,
     assert f["severity"] == "error" and f["scope"] == f"machine:{node_id}"
     assert f"127.0.0.1 port {port}" in f["detail"]
     e = endpoint(owner)
-    assert e["ready"] is True and e["unreachable"]["error"] and e["unreachable"]["since"]
+    # 1.7.0 (#442): not ready either: the deployment's page, its routing and Try it do not count it
+    assert e["ready"] is False and e["unreachable"]["error"] and e["unreachable"]["since"]
     assert len([r for r in caplog.records if "cannot reach" in r.getMessage()]) == 1
     r = ask(owner, key)
     assert r.status_code == 502, r.text

@@ -31,6 +31,14 @@ version until 1.0.
   that pinned the CA and meets a publicly trusted certificate now names its issuer and says to join again without
   the fingerprint and with a new state directory. No migration; agents need no update for the commands, 1.7.0 for
   the clearer message.
+- A deployment's page counts as ready only the replicas the gateway uses (#442). A replica healthy on its machine
+  whose address the server refused (`replica-address-refused`) or cannot reach (`replica-unreachable`), with no
+  tunnel to it, showed *1/1 ready* in the header while Routing and fallback said *0/1 ready* and **Try it** said
+  *No replica is ready yet* with no reason. The header now says *1 of 1 healthy, 0 ready* and why (the same words as
+  Setup health), and **Try it** gives that reason; its 409 `not_ready` carries `reason` (`address_refused`,
+  `unreachable` or `no_address`). An unreachable replica no longer counts as ready in the routing either, and its
+  `endpoints` entry has `ready: false`; the gateway still tries it as before. `GET /api/deployments` and
+  `/api/deployments/{id}` add `readiness` (`healthy`, `ready`, `unused`). The Serving list counts the same way.
 
 ## [1.6.10] — 2026-12-15
 
