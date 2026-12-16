@@ -192,7 +192,7 @@ HTTP 錯誤（檔案不存在、受限模型回 401）、checksum 不符或磁�
 
 **原因：** 在某些 AMD 主機上，HIP（vLLM 和 llama.cpp 用的介面）看到的可用記憶體，比 amd-smi 和驅動程式的計數少好幾 GiB；而 agent 回報、放置時採用的是後者。從 1.7.0 起，會保留記憶體的 ROCm 引擎在容器中啟動前，agent 會用同一個映像檔、同樣的卡開一個短暫的容器問 HIP，卡上不夠時就不啟動引擎，照一般的 backoff 稍後再試。問不到 HIP 時（映像檔裡沒有 `python3` 或 HIP 函式庫、60 秒內沒有回應），引擎照舊啟動，agent 的 log 會有一行 WARNING：*could not ask HIP for the free memory*。Vulkan 引擎、process 副本和 NVIDIA 卡不做這項檢查。
 
-**做法：** 釋出這張卡上的記憶體（停掉卡上其他工作），或停止再啟動部署讓它重新放置，或降低它的需求（同 [vLLM 在共用的卡上無法啟動](#vllm-在共用的卡上無法啟動)）。
+**做法：** 釋出這張卡上的記憶體（停掉卡上其他工作），或停止再啟動部署讓它重新放置，或降低它的需求（同 [vLLM 在共用的卡上無法啟動](#vllm-does-not-start-on-a-shared-card)）。
 
 ## llama.cpp 用 FP8 KV cache 時無法啟動
 
