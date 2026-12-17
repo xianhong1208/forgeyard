@@ -63,6 +63,9 @@ version until 1.0.
   trusted a compromised emSign root; file write through entry point names), filelock 4.2.10 → 4.6.1 in the vision
   image (lock races and file overwrites, mostly on shared or Windows paths), and the web build's development tools
   cross-spawn 7.0.6 → 7.1.2 and minimatch 11.0.8 → 11.0.13 (not shipped in the console). No other pin moved.
+- The web build's Vite 8.3.6 → 8.3.8 (GHSA-p4f5-76q4-ffq7: `npm run dev` exposed on the network let a remote caller
+  run code). Only the development server was affected: the server serves the built console and never runs Vite.
+  Vite's bundler Rolldown moves 1.2.16 → 1.2.19 with it.
 - A deployment's page counts as ready only the replicas the gateway uses (#442). A replica healthy on its machine
   whose address the server refused (`replica-address-refused`) or cannot reach (`replica-unreachable`), with no
   tunnel to it, showed *1/1 ready* in the header while Routing and fallback said *0/1 ready* and **Try it** said
