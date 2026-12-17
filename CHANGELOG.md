@@ -29,6 +29,18 @@ version until 1.0.
   /api/deployments/{id}` (422 `gpu_choice_needs_machine`, `gpu_choice_cpu`, `unknown_gpu`, `gpu_not_allowed`,
   `too_few_gpus`); every deployment answers `gpu_keys` and `gpu_choice`. Migration `0029_gpu_choice` adds
   `deployments.gpu_keys` (default `[]`: Automatic, so existing deployments place as before). Agents need no update.
+- Extension hooks for what leaves your network (#193), for the enterprise edition's masking of personal data before
+  a request goes to a cloud provider. `cloud_body` is asked once per request, just before its body is first sent to
+  a provider outside your network (`CloudSending._send_cloud`, the one place a body leaves for one), and may answer
+  the body to send instead or refuse the request; `cloud_tiers` may keep a request inside your network (the answer
+  names why in the new header `X-Forgeyard-Kept-Local`); `answer_tap` gets the bytes sent and the answer bytes the
+  client gets. `cloud_body` and `cloud_tiers` are the first hooks that fail closed: a hook that raises, takes longer
+  than 10 s or answers something else keeps the request from every provider outside your network (a local tier
+  still serves it; with none, 503 `pii_filter_unavailable`), is logged and counted in
+  `forgeyard_cloud_hook_failures_total`. `forgeyard.gateway.texts.walk` gives an extension the text of the five body
+  shapes a provider takes (chat completions, completions, embeddings, messages and count_tokens, responses), tool
+  call arguments included. Without an extension nothing changes: no hook is asked, bodies and answers (streamed too)
+  are passed as before.
 
 ### Fixed
 

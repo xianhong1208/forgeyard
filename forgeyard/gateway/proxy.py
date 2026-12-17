@@ -87,6 +87,7 @@ cloud provider.
    sent to the engine's /classify (vLLM serves it without /v1), and the answer passed back, counted in prompt
    tokens. Local only.
 16. 1.6.7 (#378): Anthropic's Messages API (messages.py), OpenAI's Responses API (responses.py).
+17. 1.7.1 (#193): what leaves your network: an extension's cloud hooks (cloud.py `keep_local`, `_send_cloud`).
 
 The parts (1.4.5, #173): forgeyard/gateway/route.py (a route and its targets, steps 1 and 4), body.py (the
 request body), fit.py (the targets that can take it), upstream.py (the client to the replicas, what may be
@@ -115,7 +116,7 @@ from forgeyard.gateway.answer import Answering
 from forgeyard.gateway.balancer import balancer
 from forgeyard.gateway.body import (CEILING_TTL, USAGE_ENDPOINTS, Parsed, _ceiling, body_ceiling, forget_ceiling,
                                     parse_body, parse_vision, read_body, streams, upstream_body)
-from forgeyard.gateway.cloud import (DROPPED_HEADER, RETRY_AFTER_CAP, CloudSending, _SECRETISH, order_clouds,
+from forgeyard.gateway.cloud import (DROPPED_HEADER, KEPT_LOCAL_HEADER, RETRY_AFTER_CAP, CloudSending, _SECRETISH, order_clouds,
                                      provider_error, retry_after, rng)
 from forgeyard.gateway.errors import GatewayError
 from forgeyard.gateway.fit import (BYTES_PER_TOKEN, KIND_WORDS, MEDIA_ENDPOINTS, _takes, body_size, fit_classify,
@@ -157,7 +158,7 @@ __all__ = [
     # streaming.py
     "AUDIO_HEADERS", "AudioResponse", "SpeechSSE", "SSEFilter", "StreamResponse", "tokens_of",
     # cloud.py
-    "DROPPED_HEADER", "RETRY_AFTER_CAP", "CloudSending", "_SECRETISH", "order_clouds", "provider_error",
+    "DROPPED_HEADER", "KEPT_LOCAL_HEADER", "RETRY_AFTER_CAP", "CloudSending", "_SECRETISH", "order_clouds", "provider_error",
     "retry_after", "rng",
     # replicas.py, answer.py
     "LOCAL_BUSY_RETRY_AFTER", "ReplicaSending", "Answering",
@@ -228,6 +229,7 @@ class Job(ReplicaSending, CloudSending, Answering):
         if self.settled:
             return
         self.settled = True
+        self.end_tap(status)
         if self.used:
             idle.used(route_deployments(self.route))   # 1.5.0: its deployments were used until now (sleep when idle)
         u = quirks.read_usage(usage)
@@ -299,6 +301,8 @@ class Job(ReplicaSending, CloudSending, Answering):
             out[budgets.HEADER] = ",".join(self.budget_blocked)
         if self.dropped:
             out[DROPPED_HEADER] = ",".join(self.dropped)
+        if self.kept_local:
+            out[KEPT_LOCAL_HEADER] = self.kept_local[1]
         return out
 
     def keep_structure(self, tiers: list[Tier]) -> list[Tier]:
@@ -326,12 +330,6 @@ class Job(ReplicaSending, CloudSending, Answering):
                                f"request's structured output: {'; '.join(dict.fromkeys(self.kept_from))}. Leave the "
                                "parameter out, or ask an admin for a target that takes it.")
         return out
-
-    def not_spilled(self) -> str:
-        """What a local error adds when providers were skipped for the structured output."""
-        if not self.kept_from:
-            return ""
-        return f" Not sent to the cloud: {'; '.join(dict.fromkeys(self.kept_from))} (structured output)."
 
     def gone(self) -> Response:
         self.finish(CLIENT_CLOSED, None)
@@ -441,15 +439,14 @@ async def forward(request: Request, *, caller: KeyCaller, route: Route, endpoint
             except Exception:
                 log.exception("Reading this month's spend for budgets failed")
         tiers = job.keep_structure(tiers)
+        tiers = await job.keep_local(tiers)
         return await job.run(tiers)
     except GatewayError as e:
         if job.budget_blocked and budgets.HEADER not in e.headers:
             e.headers[budgets.HEADER] = ",".join(job.budget_blocked)
         if job.dropped and job.sent_to is not None and DROPPED_HEADER not in e.headers:
             e.headers[DROPPED_HEADER] = ",".join(job.dropped)
-        if job.kept_from and e.code != "structured_output_not_supported" and e.status >= 500:
-            text = e.message.rstrip()
-            e.message = text + ("" if text.endswith(".") else ".") + job.not_spilled()
+        job.explain_kept(e)
         if e.status == 402 and job.budget_target is not None and job.sent_to is None:
             job.target, _ = job.budget_target  # counted under the provider, at no cost
             job.deployment_id = None
@@ -458,6 +455,7 @@ async def forward(request: Request, *, caller: KeyCaller, route: Route, endpoint
         raise
     except BaseException:
         job.release()
+        job.end_tap(CLIENT_CLOSED)
         raise
     finally:
         idle.end(using, used=job.used)

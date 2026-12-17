@@ -1155,6 +1155,7 @@ SDK.
 | `X-Forgeyard-Spilled` | answer | Why the request left the first tier: `unavailable`, `busy`, `refused`, `too_long` or `budget`. Missing when the first tier answered |
 | `X-Forgeyard-Voice` | answer | Text to speech: the voice the gateway chose because the request named none, or an OpenAI voice the model does not have; `default` when the model has only its own voice |
 | `X-Forgeyard-Dropped-Params` | answer | The request parameters Forgeyard left out on the way to the provider that answered (engine-only ones such as `top_k`, `chat_template_kwargs`; a model's own drop list), comma-separated. Also on that provider's error. Missing when nothing was left out ([structured output](cloud-providers.md#when-a-request-spills) is never left out: such a request skips that provider) |
+| `X-Forgeyard-Kept-Local` | answer | 1.7.1: an extension (the enterprise edition's personal-data policy) kept this request inside your network: no provider outside it was tried. Its value is the extension's code; `pii_filter_unavailable` when the extension's check could not run. Missing otherwise |
 | `X-Forgeyard-Budget-Exhausted` | answer | The budgets that kept the request from a cloud provider, comma-separated: `key`, `person`, `team` (1.6.1) or `provider:<name>`. Also on a successful answer that another target served |
 | `X-Request-Id` | answer | 1.6.3: every answer of `/v1` (and of the Playground), errors included: 26 characters (a ULID: the first 10 the time, so ids sort by time). Quote it to an admin, who finds the request in the [request log](#the-request-log). A client's own `X-Request-Id` is not read |
 | `Retry-After` | answer | Seconds to wait, on 429 `rate_limit_exceeded`, on 429 `provider_rate_limited` when the provider said, on 503 `local_busy` (1), and on a replica's or provider's own 429 or 503 passed on as it was |
@@ -1285,6 +1286,7 @@ Errors have OpenAI's shape, so every OpenAI client library reads them (on `/v1/m
 | 503 | `local_busy` | Every replica was at its *Concurrent requests* and nothing else could take the request. The gateway then sends it to a local replica anyway, where the engine queues it, so you should not normally see it. Carries `Retry-After: 1` | Retry after `Retry-After` seconds |
 | 503 | `no_target` | Every target of the route is disabled, or none serves this endpoint | An admin checks the route |
 | 503 | `budget_unavailable` | This month's spend could not be read, so no cloud request is sent under a budget | Retry shortly |
+| 503 | `pii_filter_unavailable` | 1.7.1: an extension's check of what a request would send outside your network (the enterprise edition's personal-data masking) could not run, so it was sent to no provider outside your network, and nothing inside it could serve it | Retry shortly; an admin checks the extension's filter or DLP service |
 | 503 | `queue_timeout` | Images: the request waited longer than the deployment's *Timeout* for a free replica | Retry later, or add a replica |
 | 504 | `first_answer_timeout` | Streamed requests only: the replica took the request but sent no status line and first bytes within the deployment's *Wait for the first answer* (120 s by default). Stopped, never sent to another replica | Retry later, or raise the deployment's wait (a long prompt takes long before its first token) |
 | 504 | `upstream_timeout` | The replica gave no non-streamed answer, or no next piece of a stream, within `GATEWAY_READ_TIMEOUT`; for images, no answer within the deployment's *Timeout*; for a video, it did not take the job within 60 s | Lower `max_tokens`, or raise the setting; for images, a smaller size or fewer steps |
@@ -1335,6 +1337,7 @@ they end:
 | `forgeyard_batch_lines_total` | counter | `status` | 1.6.6: lines of [batches](#batches): `completed` (a 2xx answer), `failed` (another answer, or none could be had), `expired` and `cancelled` (never ran) |
 | `forgeyard_batches` | gauge | `status` | 1.6.6: batches by status (`validating`, `in_progress`, `finalizing`, `cancelling`, `completed`, `failed`, `expired`, `cancelled`) |
 | `forgeyard_batch_slots_in_flight` | gauge | `deployment` | 1.6.6: batch lines in flight now on a deployment's replicas |
+| `forgeyard_cloud_hook_failures_total` | counter | `hook` | 1.7.1: an extension's `cloud_body` or `cloud_tiers` hook failed (raised, timed out, answered something else); each time the request was not sent to a provider outside your network |
 
 When a replica of a model deployment becomes ready (1.5.0):
 
