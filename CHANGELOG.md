@@ -44,6 +44,13 @@ version until 1.0.
 
 ### Fixed
 
+- Usage per deployment was wrong when one served name had more than one local deployment on a day (route tiers, or
+  weighted local targets) (#458). Usage was stored as one row per day, key, person, served name and target, and the
+  row kept the deployment of the last request: 10,000 prompt tokens answered by one deployment and 10 by another
+  showed up as 10,010 tokens on the second. The deployment is now part of the row, so each deployment's page counts
+  what it answered; the Usage page's totals are the same as before. **Upgrade:** migration
+  `0030_usage_per_deployment` replaces the unique index of `usage_daily` and changes no stored row (about 15 ms on a
+  database with 2,440 usage rows); rows written before it keep their mixed counts. Agents need no update.
 - An AMD replica could be placed on a card that HIP saw as too full, and vLLM then refused to start (#427). On a
   busy MI210 host, HIP in a container reported 5.3 and 5.5 GiB less free memory per card than amd-smi and the
   driver's counters, which the agent reports. Before a ROCm engine that reserves memory starts in a container, the
@@ -68,6 +75,9 @@ version until 1.0.
   trusted a compromised emSign root; file write through entry point names), filelock 4.2.10 → 4.6.1 in the vision
   image (lock races and file overwrites, mostly on shared or Windows paths), and the web build's development tools
   cross-spawn 7.0.6 → 7.1.2 and minimatch 11.0.8 → 11.0.13 (not shipped in the console). No other pin moved.
+- The web build's Vite 8.3.6 → 8.3.8 (GHSA-p4f5-76q4-ffq7: `npm run dev` exposed on the network let a remote caller
+  run code). Only the development server was affected: the server serves the built console and never runs Vite.
+  Vite's bundler Rolldown moves 1.2.16 → 1.2.19 with it.
 - A deployment's page counts as ready only the replicas the gateway uses (#442). A replica healthy on its machine
   whose address the server refused (`replica-address-refused`) or cannot reach (`replica-unreachable`), with no
   tunnel to it, showed *1/1 ready* in the header while Routing and fallback said *0/1 ready* and **Try it** said
