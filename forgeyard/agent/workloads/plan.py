@@ -219,15 +219,52 @@ def container_name(workload: str, replica_id: str) -> str:
     return f"fy-{workload}-{replica_id[:12]}"
 
 
+# 1.4.8 (#461): no container joins the engine's default network, where every other container on the host can reach an
+# engine's own port past the key guard. Docker: one bridge for every replica, with inter-container traffic off (one
+# network, so many replicas never run out of Docker's address pools, about 30 networks by default). Podman (whose
+# bridges know no such option): a network of the replica's own, isolated from every other bridge (`isolate=strict`,
+# netavark 1.7, Podman 4.6). A published port still reaches the container, from the host.
+REPLICA_NETWORK = "forgeyard-replicas"
+NO_ICC = "com.docker.network.bridge.enable_icc"
+NETWORK_LABEL = "forgeyard.network"
+
+
+def replica_network(podman: bool, name: str) -> str:
+    """The network the container `name` joins: Podman's own per replica (named as the container), Docker's shared."""
+    return name if podman else REPLICA_NETWORK
+
+
+def network_create_argv(engine: str, *, podman: bool, network: str, agent_id: str) -> list[str]:
+    """`network create` for replica_network: labelled, so an agent finds what it made (Podman's, to remove them)."""
+    argv = [engine, "network", "create", "--driver", "bridge"]
+    if podman:
+        argv += ["--opt", "isolate=strict", "--label", f"{NETWORK_LABEL}=replica",
+                 "--label", f"forgeyard.agent={agent_id}"]
+    else:
+        argv += ["--opt", f"{NO_ICC}=false", "--label", f"{NETWORK_LABEL}=replicas"]
+    return argv + [network]
+
+
+def network_isolates(podman: bool, inspected: dict) -> bool:
+    """Whether a network, as `network inspect` shows it, keeps its containers from each other and from every other
+    container: Docker's shared bridge must have inter-container traffic off (one of the same name made by someone
+    else may not), Podman's own must be isolated strictly."""
+    options = inspected.get("Options") or inspected.get("options") or {}
+    if podman:
+        return str(options.get("isolate", "")).lower() == "strict"
+    return (inspected.get("Driver") == "bridge" and str(options.get(NO_ICC, "")).lower() == "false")
+
+
 def container_run_argv(engine: str, *, name: str, image: str, command: Optional[list[str]], args: list[str],
                        env_file: str, labels: dict[str, str], ports: list[dict], bind: str,
                        cpu: Optional[float], memory: Optional[int], gpus: list[dict], gpu_mode: Optional[str],
                        render_devices: list[str], render_gids: list[int], log_max_bytes: int,
-                       mounts: Optional[list[tuple[str, str]]] = None) -> list[str]:
+                       network: str, mounts: Optional[list[tuple[str, str]]] = None) -> list[str]:
     """`docker run` / `podman run`. No --privileged, ever; no new privileges; only the assigned
     cards; host ports bound to one address (the agent's own on the network to the server), or, for
     a guarded replica, to loopback on its internal port (the agent's guard holds the published one).
-    The only volume ever mounted is a model's cache entry, read-only (M3)."""
+    The only volume ever mounted is a model's cache entry, read-only (M3). `network` (1.4.8, #461): replica_network,
+    never the engine's default one."""
     argv = [engine, "run", "-d", "--name", name, "--security-opt", "no-new-privileges", "--restart", "no",
             "--env-file", env_file]
     for key, value in sorted(labels.items()):
@@ -237,6 +274,7 @@ def container_run_argv(engine: str, *, name: str, image: str, command: Optional[
         argv += ["--log-driver", "k8s-file", "--log-opt", f"max-size={size}"]
     else:
         argv += ["--log-driver", "json-file", "--log-opt", f"max-size={size}", "--log-opt", "max-file=2"]
+    argv += ["--network", network]
     for p in ports:
         if p.get("internal"):
             argv += ["-p", f"{LOOPBACK}:{p['internal']}:{p['port']}/tcp"]

@@ -153,7 +153,68 @@ def find_image(ref):
     return None
 
 cmd = args[0] if args else ""
-if cmd == "image" and args[1:2] == ["ls"]:
+PODMAN = Path(sys.argv[0]).name == "podman"
+DEFAULT_NETWORK = "podman" if PODMAN else "bridge"
+nets = state.setdefault("networks", {})
+
+def net_of(c):
+    return (c["opts"].get("--network") or [DEFAULT_NETWORK])[0]
+
+if cmd == "network":
+    # 1.4.8 (#461): what the agent uses of `network`: create (with --opt and --label), inspect, rm, ls --filter label.
+    # Docker's inspect says Driver/Options/Labels, Podman's driver/options/labels. state["podman_no_strict"]: a
+    # netavark older than 1.7, which refuses isolate=strict.
+    sub, rest = args[1], args[2:]
+    if sub == "create":
+        opts, labels, i = {}, {}, 0
+        while rest[i].startswith("-"):
+            k, v = rest[i], rest[i + 1]
+            i += 2
+            if k == "--opt":
+                ok, ov = v.split("=", 1)
+                if PODMAN and ok == "isolate" and (ov not in ("true", "strict", "false")
+                                                   or (ov == "strict" and state.get("podman_no_strict"))):
+                    print(f"Error: unsupported bridge network option isolate={ov}", file=sys.stderr)
+                    sys.exit(125)
+                opts[ok] = ov
+            elif k == "--label":
+                lk, lv = v.split("=", 1)
+                labels[lk] = lv
+        name = rest[i]
+        if name in nets:
+            print(f"Error response from daemon: network with name {name} already exists", file=sys.stderr)
+            sys.exit(1)
+        nets[name] = {"driver": "bridge", "options": opts, "labels": labels}
+        save()
+        print(uuid.uuid4().hex)
+    elif sub == "inspect":
+        n = nets.get(rest[0])
+        if n is None:
+            print(f"Error: network {rest[0]} not found", file=sys.stderr)
+            sys.exit(1)
+        if PODMAN:
+            print(json.dumps([{"name": rest[0], **n}]))
+        else:
+            print(json.dumps([{"Name": rest[0], "Driver": n["driver"], "Options": n["options"], "Labels": n["labels"]}]))
+    elif sub == "rm":
+        name = rest[-1]
+        if name not in nets:
+            print(f"Error: unable to find network with name or ID {name}: network not found", file=sys.stderr)
+            sys.exit(1)
+        users = [c["name"] for c in cs.values() if net_of(c) == name]
+        if users:
+            print(f"Error: \"{name}\" has associated containers with it", file=sys.stderr)
+            sys.exit(2)
+        del nets[name]
+        save()
+        print(name)
+    elif sub == "ls":
+        k, v = rest[rest.index("--filter") + 1].removeprefix("label=").split("=", 1)
+        print("\n".join(n for n, d in nets.items() if d["labels"].get(k) == v))
+    else:
+        print("fake docker: unsupported " + " ".join(args), file=sys.stderr)
+        sys.exit(2)
+elif cmd == "image" and args[1:2] == ["ls"]:
     # 1.4.1: `image ls -q --no-trunc`, the ids of the local images
     print("\n".join(img["Id"] for img in state.get("images", [])))
 elif cmd == "save":
@@ -228,6 +289,10 @@ elif cmd == "run":
             k, _, v = line.partition("=")
             env[k] = v
     name = opts["--name"][0]
+    net = (opts.get("--network") or [DEFAULT_NETWORK])[0]
+    if net not in nets and net not in ("none", "host", DEFAULT_NETWORK):
+        print(f"docker: Error response from daemon: network {net} not found.", file=sys.stderr)
+        sys.exit(125)
     if find(name)[0]:
         print(f"Error: the container name {name} is already in use", file=sys.stderr)
         sys.exit(125)
@@ -353,7 +418,8 @@ elif cmd == "inspect":
             if c:
                 img = find_image(c["image"])
                 out.append({"Id": cid, "Name": "/" + c["name"], "Config": {"Labels": c["labels"]},
-                            "Image": img["Id"] if img else c["image"]})
+                            "Image": img["Id"] if img else c["image"],
+                            "NetworkSettings": {"Networks": {net_of(c): {}}}})
         print(json.dumps(out))
 elif cmd == "ps":
     flt = args[args.index("--filter") + 1]
@@ -429,10 +495,11 @@ else:
 
 
 class FakeDocker:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, name: str = "docker"):
+        """`name` "podman": the same CLI, with Podman's network behaviour (1.4.8, #461)."""
         self.root = root
         root.mkdir(parents=True, exist_ok=True)
-        self.path = root / "docker"
+        self.path = root / name
         self.path.write_text(FAKE_DOCKER.replace("#!PYTHON", "#!" + sys.executable))
         self.path.chmod(self.path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
@@ -516,3 +583,17 @@ class FakeDocker:
 
     def info(self, data: dict) -> None:
         (self.root / "info.json").write_text(json.dumps(data))
+
+    def networks(self) -> dict:
+        """{name: {driver, options, labels}} (1.7, #461)."""
+        f = self.root / "state.json"
+        return json.loads(f.read_text()).get("networks", {}) if f.exists() else {}
+
+    def add_network(self, name: str, options: Optional[dict] = None, labels: Optional[dict] = None) -> None:
+        """A network someone else made."""
+        self._update(lambda data: data.setdefault("networks", {}).update(
+            {name: {"driver": "bridge", "options": options or {}, "labels": labels or {}}}))
+
+    def old_netavark(self) -> None:
+        """Podman whose netavark predates isolate=strict (netavark 1.7)."""
+        self._update(lambda data: data.update(podman_no_strict=True))
