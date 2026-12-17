@@ -345,6 +345,13 @@ class Supervisor(Lifecycle, Fetching, HealthChecks, KeyGuards, Admin):
         container = self.runtimes.get("container")
         if container is not None:
             self._owned = await asyncio.to_thread(container.owned)
+        for owned in self._owned.values():
+            if owned.get("isolated") is False:
+                # 1.4.8 (#461): started by an older agent. Not restarted here (a model would be down while it loads):
+                # it moves to its replica network at its next start.
+                log.warning("Container %s runs on the container engine's default network, where other containers on "
+                            "this machine can reach its engine without its key. It moves to its own network when it "
+                            "next starts: restart its deployment to move it now.", owned["name"])
         for rec in list(self.records.values()):
             if rec.state not in LIVE:
                 continue

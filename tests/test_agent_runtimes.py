@@ -593,7 +593,7 @@ def test_fy_art_028_vulkan_amd_container_gets_the_render_node_only(tmp_path, mon
                                    ports=[], bind="127.0.0.1", cpu=None, memory=None,
                                    gpus=[dict(amd_card(1), kfd=False), amd_card(2, minor=130)], gpu_mode=None,
                                    render_devices=["/dev/dri/renderD129", "/dev/dri/renderD130"], render_gids=[],
-                                   log_max_bytes=1024**2)
+                                   log_max_bytes=1024**2, network="n")
     assert "/dev/kfd" in argv
     assert plan.needs_kfd([dict(amd_card(1), kfd=False)]) is False and plan.needs_kfd([]) is False
     assert plan.needs_kfd([amd_card(1)]) is True and plan.needs_kfd([dict(amd_card(1), kfd=True)]) is True

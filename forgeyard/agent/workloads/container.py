@@ -351,6 +351,7 @@ class ContainerRuntime:
         self._chosen: dict[str, tuple[str, str]] = {}  # replica id -> what pull() decided, for start()
         self.mountinfo = Path("/proc/self/mountinfo")  # 1.4.2: how the agent finds its own container
         self._agent_image: Optional[tuple[str]] = None    # (id or "",) once looked up
+        self._network_lock = threading.Lock()  # replicas start at the same time; Docker's network is made once
 
     def info(self) -> dict:
         out = {k: v for k, v in self._info.items() if k not in ("path", "socket", "root")}
@@ -360,6 +361,50 @@ class ContainerRuntime:
 
     def _cli(self, *args: str, timeout: float = 30.0) -> subprocess.CompletedProcess:
         return self._run([self.engine, *args], timeout=timeout)
+
+    def _podman(self) -> bool:
+        return self._info.get("engine") == "podman"
+
+    def _network_inspect(self, network: str) -> Optional[dict]:
+        try:
+            r = self._cli("network", "inspect", network)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if r.returncode != 0:
+            return None
+        try:
+            items = json.loads(r.stdout or "[]")
+        except ValueError:
+            return None
+        return items[0] if isinstance(items, list) and items and isinstance(items[0], dict) else None
+
+    def network(self, name: str) -> str:
+        """1.4.8 (#461): the network the container `name` joins (plan.replica_network), made when missing and checked to
+        isolate it. Raises StartError: the replica is never started on a network other containers share with it."""
+        podman = self._podman()
+        network = plan.replica_network(podman, name)
+        engine = Path(self.engine).name
+        with self._network_lock:
+            found = self._network_inspect(network)
+            if found is None:
+                r = self._run(plan.network_create_argv(self.engine, podman=podman, network=network,
+                                                       agent_id=self.agent_id))
+                if r.returncode != 0:
+                    raise StartError(f"{engine} network create {network} failed: {(r.stderr or r.stdout).strip()[-200:]}"
+                                     + (" (a replica's own network needs isolate=strict: netavark 1.7, Podman 4.6)"
+                                        if podman else ""))
+                found = self._network_inspect(network)
+            if found is None or not plan.network_isolates(podman, found):
+                if podman:
+                    raise StartError(f"the {engine} network {network} is not isolated from other networks "
+                                     "(isolate=strict needs netavark 1.7, Podman 4.6): not starting the replica on it")
+                raise StartError(f"the {engine} network {network} lets its containers reach each other ({plan.NO_ICC} "
+                                 f"is not false): remove it ({engine} network rm {network}) and the agent makes it again")
+        return network
+
+    def _remove_network(self, name: str) -> None:
+        if self._podman():
+            self._cli("network", "rm", plan.replica_network(True, name))
 
     def labels(self, rec: Record) -> dict[str, str]:
         return {"forgeyard.agent": self.agent_id, "forgeyard.replica": rec.id,
@@ -391,6 +436,7 @@ class ContainerRuntime:
             if "," in host or not os.path.isdir(host):
                 raise StartError(f"cannot mount the model directory {host}")
             mounts = [(host, sources.container_paths(rec.model)["mount"])]
+        network = self.network(name)  # before the env file (it can hold the engine's key): a refusal leaves none
         env = plan.container_env(spec.env, rec.gpus, rec.ports, replica_id=rec.id, workload=rec.workload,
                                  ordinal=rec.ordinal, extra=extra, secret=secret)
         fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -406,7 +452,8 @@ class ContainerRuntime:
             args=plan.substitute(rt.args, {}, extra) if extra else rt.args, env_file=str(env_file),
             labels=self.labels(rec), ports=rec.ports, bind=address, cpu=spec.resources.cpu,
             memory=spec.resources.memory, gpus=rec.gpus, gpu_mode=self._info.get("gpu_mode"),
-            render_devices=devices, render_gids=gids, log_max_bytes=self.log_max_bytes, mounts=mounts)
+            render_devices=devices, render_gids=gids, log_max_bytes=self.log_max_bytes, network=network,
+            mounts=mounts)
         try:
             r = self._run(argv, timeout=RUN_TIMEOUT)
             if r.returncode != 0 and CREDENTIAL_HELPER_FAILED in (r.stderr or ""):
@@ -910,10 +957,13 @@ class ContainerRuntime:
     def remove(self, rec: Record) -> None:
         if rec.container:
             self._cli("rm", "-f", rec.container)
+        if self._info.get("ok"):
+            self._remove_network(rec.container or plan.container_name(rec.workload, rec.id))
         shutil.rmtree(self.store.log_dir(rec.id), ignore_errors=True)
 
     def remove_name(self, name: str) -> None:
         self._cli("rm", "-f", name)
+        self._remove_network(name)
 
     def tail(self, rec: Record, lines: int) -> tuple[str, bool]:
         if not rec.container:
@@ -927,18 +977,24 @@ class ContainerRuntime:
         pass  # the engine's log driver keeps the size (--log-opt max-size)
 
     def owned(self) -> dict[str, dict]:
-        """Containers this agent started: {replica id: {name, generation, ports}}."""
+        """Containers this agent started: {replica id: {name, generation, ports, isolated}}. `isolated` (1.4.8, #461): on
+        its replica network; False for one an older agent started on the engine's default network. Podman: the
+        replica networks of this agent that no container has any more (an agent stopped half way) are removed."""
         if not self._info.get("ok"):
             return {}
         r = self._cli("ps", "-a", "-q", "--filter", f"label=forgeyard.agent={self.agent_id}")
+        if r.returncode != 0:
+            return {}
         ids = [x for x in (r.stdout or "").split() if x]
-        if r.returncode != 0 or not ids:
-            return {}
-        r = self._cli("inspect", *ids)
-        try:
-            items = json.loads(r.stdout or "[]")
-        except ValueError:
-            return {}
+        items = []
+        if ids:
+            r = self._cli("inspect", *ids)
+            try:
+                items = json.loads(r.stdout or "[]")
+            except ValueError:
+                return {}
+        if self._podman():
+            self._sweep_networks()
         out = {}
         for item in items:
             labels = (item.get("Config") or {}).get("Labels") or {}
@@ -949,6 +1005,17 @@ class ContainerRuntime:
                 generation = int(labels.get("forgeyard.generation") or 0)
             except ValueError:
                 ports, generation = [], 0
-            out[labels["forgeyard.replica"]] = {"name": (item.get("Name") or "").lstrip("/"),
-                                                "generation": generation, "ports": ports}
+            name = (item.get("Name") or "").lstrip("/")
+            networks = ((item.get("NetworkSettings") or {}).get("Networks") or {}).keys()
+            out[labels["forgeyard.replica"]] = {"name": name, "generation": generation, "ports": ports,
+                                                "isolated": plan.replica_network(self._podman(), name) in networks}
         return out
+
+    def _sweep_networks(self) -> None:
+        """Podman refuses to remove a network a container (running or not) is attached to: only the unused go."""
+        r = self._cli("network", "ls", "--filter", f"label=forgeyard.agent={self.agent_id}", "--format", "{{.Name}}")
+        if r.returncode != 0:
+            return
+        for network in (r.stdout or "").split():
+            if self._cli("network", "rm", network).returncode == 0:
+                log.info("Removed the network %s: no container of this agent used it.", network)
