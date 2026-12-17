@@ -27,6 +27,7 @@ from forgeyard.gateway.upstream import RETRYABLE, SENT_BROKE, ClientGone, Failed
 log = logging.getLogger("forgeyard.gateway")
 
 DROPPED_HEADER = "X-Forgeyard-Dropped-Params"   # 1.4.5: what a provider was sent without
+KEPT_LOCAL_HEADER = "X-Forgeyard-Kept-Local"   # 1.7.1: an extension kept the request inside your network (its code)
 RETRY_AFTER_CAP = 2.0   # with no other target left, a provider's Retry-After up to this is waited for once
 
 rng = random.Random()
@@ -97,6 +98,58 @@ class CloudSending:
     """`proxy.Job`'s provider half: the budget reservation, and the request sent to each provider target of a
     tier in turn. Uses the job's request, caller, parsed body, settings and bookkeeping (`gone`, `pause`,
     `headers`, `serve`)."""
+
+    # 1.7.1 (#193): what the cloud hooks are asked, their answer (asked once), the answer taps of the send in
+    # progress, and why the request was kept inside your network (status, code, text)
+    cloud_ctx: Optional[ext.CloudBody] = None
+    cloud_answer = None
+    tap: Optional[ext.Taps] = None
+    kept_local: Optional[tuple[int, str, str]] = None
+
+    async def keep_local(self, tiers: list[Tier]) -> list[Tier]:
+        """The tiers without the providers outside your network when an extension's cloud_tiers hook keeps the
+        request inside it (1.7.1, #193), or when such a hook failed (it fails closed). Raises the hook's error (or 503
+        pii_filter_unavailable) when nothing is left."""
+        if not ext.registry.cloud_tier_checks or not any(c.external for t in tiers for c in t.clouds):
+            return tiers
+        try:
+            with self.waiting():
+                self.kept_local = await ext.registry.kept_local(self.cloud_view(None))
+        except ext.CloudHookFailed as e:
+            self.kept_local = (503, ext.FILTER_UNAVAILABLE,
+                               f"the check of what it would send outside your network could not run ({e})")
+        if self.kept_local is None:
+            return tiers
+        out = [Tier(t.index, list(t.locals), [c for c in t.clouds if not c.external]) for t in tiers]
+        out = [t for t in out if t.locals or t.clouds]
+        if not out:
+            status, code, text = self.kept_local
+            if code == ext.FILTER_UNAVAILABLE:
+                text = f"{self.route.served_name!r} is served here only outside your network, and {text}. Try again " \
+                       "shortly."
+            raise GatewayError(status, code, text)
+        return out
+
+    def not_spilled(self) -> str:
+        """What a local error adds when providers were skipped for the structured output, or kept from the request
+        by an extension (1.7.1)."""
+        out = ""
+        if self.kept_from:
+            out += f" Not sent to the cloud: {'; '.join(dict.fromkeys(self.kept_from))} (structured output)."
+        if self.kept_local:
+            text = self.kept_local[2].rstrip()
+            out += f" Not sent outside your network: {text}{'' if text.endswith('.') else '.'}"
+        return out
+
+    def explain_kept(self, e: GatewayError) -> None:
+        """A gateway error of a request whose providers were skipped: the header and why (not for the error that
+        says so itself)."""
+        if self.kept_local and KEPT_LOCAL_HEADER not in e.headers:
+            e.headers[KEPT_LOCAL_HEADER] = self.kept_local[1]
+        own = {"structured_output_not_supported", self.kept_local[1] if self.kept_local else ""}
+        if (self.kept_from or self.kept_local) and e.code not in own and e.status >= 500:
+            text = e.message.rstrip()
+            e.message = text + ("" if text.endswith(".") else ".") + self.not_spilled()
 
     def release(self) -> None:
         hold, self.hold = self.hold, None
