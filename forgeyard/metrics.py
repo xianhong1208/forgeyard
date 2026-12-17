@@ -105,6 +105,12 @@ BATCH_LINES = Counter("forgeyard_batch_lines", "Lines of batches, by what became
                       "ran: the batch's window ended, or it was cancelled)", ("status",), registry=REGISTRY)
 BATCH_LINE_STATUSES = frozenset({"completed", "failed", "expired", "cancelled"})
 
+# 1.7.1 (#193): extension hooks on what leaves your network (forgeyard/extensions.py) that failed, closed.
+CLOUD_HOOK_FAILURES = Counter("forgeyard_cloud_hook_failures", "Times an extension's cloud_body or cloud_tiers hook "
+                              "failed (raised, timed out or answered something else), per hook; each time the request "
+                              "was not sent to a provider outside your network", ("hook",), registry=REGISTRY)
+CLOUD_HOOKS = frozenset({"cloud_body", "cloud_tiers"})
+
 SPILL_REASONS = frozenset({"unavailable", "busy", "waking", "refused", "too_long", "budget"})
 WOKEN_BY = frozenset({"request", "person"})
 SOURCES = frozenset({"api", "console", "batch"})
@@ -481,5 +487,12 @@ def request_log_dropped(n: int) -> None:
 def request_log_unkeyed_not_logged(n: int) -> None:
     try:
         REQUEST_LOG_UNKEYED_NOT_LOGGED.inc(n)
+    except Exception:
+        log.exception("Counting a metric failed")
+
+
+def cloud_hook_failed(hook: str) -> None:
+    try:
+        CLOUD_HOOK_FAILURES.labels(hook=hook if hook in CLOUD_HOOKS else OTHER).inc()
     except Exception:
         log.exception("Counting a metric failed")

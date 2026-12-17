@@ -4,6 +4,7 @@ sending it with the kind's quirks. `CloudSending` is the provider half of `proxy
 
 from __future__ import annotations
 
+import copy
 import email.utils
 import json
 import logging
@@ -15,7 +16,8 @@ from typing import Optional, Union
 import httpx
 from starlette.responses import Response
 
-from forgeyard.gateway import budgets, egress, messages, quirks
+from forgeyard import extensions as ext   # not `extensions`: _send_cloud has httpx's request extensions
+from forgeyard.gateway import budgets, egress, messages, quirks, requestlog
 from forgeyard.gateway.balancer import PROVIDER_COOLDOWN, PROVIDER_COOLDOWN_MAX, balancer
 from forgeyard.gateway.body import USAGE_ENDPOINTS
 from forgeyard.gateway.errors import GatewayError
@@ -159,15 +161,63 @@ class CloudSending:
         result = await self._send_cloud(c, again)
         if isinstance(result, Failed):
             self.release()
+            self.end_tap(result.status or (result.error.status if result.error is not None else 502))
         return result
+
+    # -------------------------------------------------------------- what leaves your network (1.7.1, #193)
+    def cloud_view(self, c: Optional[CloudTarget]) -> ext.CloudBody:
+        """What the extension's cloud hooks are asked: one per request (its `state` kept), the provider updated."""
+        if self.cloud_ctx is None:
+            self.cloud_ctx = ext.CloudBody(caller=self.caller, route=self.route.served_name, endpoint=self.endpoint,
+                                           obj=copy.deepcopy(self.parsed.obj or {}), request_id=requestlog.request_id())
+        self.cloud_ctx.target = None if c is None else ext.CloudProvider(c.provider_id, c.provider, c.kind,
+                                                                         c.upstream_model)
+        return self.cloud_ctx
+
+    async def cloud_content(self, c: CloudTarget) -> Union[dict, Failed]:
+        """The body to send to `c`, outside your network: the cloud_body hooks' answer, asked once per request. A
+        hook that failed keeps the request from every such provider (fails closed); a refusal answers its error."""
+        if self.cloud_answer is None:
+            try:
+                with self.waiting():
+                    self.cloud_answer = await ext.registry.cloud_content(self.cloud_view(c))
+            except ext.CloudHookFailed as e:
+                self.cloud_answer = e
+        answer = self.cloud_answer
+        if isinstance(answer, ext.CloudHookFailed):
+            return Failed("unavailable", GatewayError(
+                503, ext.FILTER_UNAVAILABLE, f"This request was not sent to {c.provider}, outside your network: the "
+                                             f"check of what it would send could not run ({answer}). No other target "
+                                             "served it; try again shortly."))
+        if isinstance(answer, tuple):
+            raise GatewayError(*answer)
+        return answer
+
+    def open_tap(self, c: CloudTarget, body: bytes) -> None:
+        """The extension's answer taps for this send to `c` (1.7.1)."""
+        if c.external and ext.registry.answer_taps:
+            view = self.cloud_view(c)
+            self.tap = ext.registry.taps(ext.CloudBody(**{**view.__dict__, "sent": body}))
+
+    def end_tap(self, status: int) -> None:
+        tap, self.tap = self.tap, None
+        if tap is not None:
+            tap.end(status)
 
     async def _send_cloud(self, c: CloudTarget, again: bool = False) -> Union[Response, Failed]:
         parsed, endpoint = self.parsed, self.endpoint
+        source = parsed.obj or {}
+        if c.external and ext.registry.cloud_bodies:
+            # 1.7.1 (#193): the one place a body leaves for a provider outside your network, so the one place the
+            # extension's cloud_body hook (masking) is asked; it fails closed.
+            source = await self.cloud_content(c)
+            if isinstance(source, Failed):
+                return source
         self.target, self.deployment_id, self.sent_to = c.key, None, c
         self.busy_usage = False
         self.used = True   # 1.5.0: a request a provider took still showed demand for the route (sleep when idle)
         kind = quirks.get(c.kind)
-        obj = dict(parsed.obj or {})
+        obj = dict(source)
         obj["model"] = c.upstream_model
         strip = False
         if parsed.stream and endpoint in USAGE_ENDPOINTS and kind.stream_usage:
@@ -205,6 +255,7 @@ class CloudSending:
         if not native:
             headers.update(quirks.auth_headers(c.kind, c.api_key))
         http = egress.client()
+        self.open_tap(c, body)
         balancer.acquire(c.key)
         try:
             req = http.build_request("POST", url, content=body, headers=headers, extensions=extensions,

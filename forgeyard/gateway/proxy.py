@@ -87,6 +87,10 @@ cloud provider.
    sent to the engine's /classify (vLLM serves it without /v1), and the answer passed back, counted in prompt
    tokens. Local only.
 16. 1.6.7 (#378): Anthropic's Messages API (messages.py), OpenAI's Responses API (responses.py).
+17. 1.7.1 (#193): what leaves your network. An extension's `cloud_tiers` hook may keep a request inside it
+   (`keep_local`, next to the structured-output check); its `cloud_body` hook is asked once, in cloud.py's
+   `_send_cloud`, before the body first goes to a provider outside your network, and may mask it; both fail closed
+   (forgeyard/extensions.py). Its answer taps get what was sent and what the client got.
 
 The parts (1.4.5, #173): forgeyard/gateway/route.py (a route and its targets, steps 1 and 4), body.py (the
 request body), fit.py (the targets that can take it), upstream.py (the client to the replicas, what may be
@@ -162,10 +166,11 @@ __all__ = [
     # replicas.py, answer.py
     "LOCAL_BUSY_RETRY_AFTER", "ReplicaSending", "Answering",
     # here
-    "Job", "forward", "record",
+    "Job", "KEPT_LOCAL_HEADER", "forward", "record",
 ]
 
 log = logging.getLogger("forgeyard.gateway")
+KEPT_LOCAL_HEADER = "X-Forgeyard-Kept-Local"   # 1.7.1: an extension kept the request inside your network (its code)
 # A tier that failed for these reasons may still serve the request: it waits there after all when nothing after it
 # could (busy: for a slot, 1.4.5; waking: for the model to wake, 1.5.0).
 WAIT_LOCAL = ("busy", "waking")
@@ -222,12 +227,19 @@ class Job(ReplicaSending, CloudSending, Answering):
         self.tier_index: Optional[int] = None
         self.waited = 0.0
         self.error_code: Optional[str] = None
+        # 1.7.1 (#193), what leaves your network: what the extension's cloud hooks are asked, the cloud_body hooks'
+        # answer (asked once), the answer taps of the send in progress, and why it was kept inside your network.
+        self.cloud_ctx: Optional[extensions.CloudBody] = None
+        self.cloud_answer = None
+        self.tap: Optional[extensions.Taps] = None
+        self.kept_local: Optional[tuple[int, str, str]] = None
 
     # -------------------------------------------------------------- bookkeeping
     def finish(self, status: int, usage) -> None:
         if self.settled:
             return
         self.settled = True
+        self.end_tap(status)
         if self.used:
             idle.used(route_deployments(self.route))   # 1.5.0: its deployments were used until now (sleep when idle)
         u = quirks.read_usage(usage)
@@ -299,6 +311,8 @@ class Job(ReplicaSending, CloudSending, Answering):
             out[budgets.HEADER] = ",".join(self.budget_blocked)
         if self.dropped:
             out[DROPPED_HEADER] = ",".join(self.dropped)
+        if self.kept_local:
+            out[KEPT_LOCAL_HEADER] = self.kept_local[1]
         return out
 
     def keep_structure(self, tiers: list[Tier]) -> list[Tier]:
@@ -327,11 +341,40 @@ class Job(ReplicaSending, CloudSending, Answering):
                                "parameter out, or ask an admin for a target that takes it.")
         return out
 
+    async def keep_local(self, tiers: list[Tier]) -> list[Tier]:
+        """The tiers without the providers outside your network when an extension's cloud_tiers hook keeps the
+        request inside it (1.7.1, #193), or when such a hook failed (it fails closed). Raises the hook's error (or 503
+        pii_filter_unavailable) when nothing is left."""
+        if not extensions.registry.cloud_tier_checks or not any(c.external for t in tiers for c in t.clouds):
+            return tiers
+        try:
+            with self.waiting():
+                self.kept_local = await extensions.registry.kept_local(self.cloud_view(None))
+        except extensions.CloudHookFailed as e:
+            self.kept_local = (503, extensions.FILTER_UNAVAILABLE,
+                               f"the check of what it would send outside your network could not run ({e})")
+        if self.kept_local is None:
+            return tiers
+        out = [Tier(t.index, list(t.locals), [c for c in t.clouds if not c.external]) for t in tiers]
+        out = [t for t in out if t.locals or t.clouds]
+        if not out:
+            status, code, text = self.kept_local
+            if code == extensions.FILTER_UNAVAILABLE:
+                text = f"{self.route.served_name!r} is served here only outside your network, and {text}. Try again " \
+                       "shortly."
+            raise GatewayError(status, code, text)
+        return out
+
     def not_spilled(self) -> str:
-        """What a local error adds when providers were skipped for the structured output."""
-        if not self.kept_from:
-            return ""
-        return f" Not sent to the cloud: {'; '.join(dict.fromkeys(self.kept_from))} (structured output)."
+        """What a local error adds when providers were skipped for the structured output, or kept from the request
+        by an extension (1.7.1)."""
+        out = ""
+        if self.kept_from:
+            out += f" Not sent to the cloud: {'; '.join(dict.fromkeys(self.kept_from))} (structured output)."
+        if self.kept_local:
+            text = self.kept_local[2].rstrip()
+            out += f" Not sent outside your network: {text}{'' if text.endswith('.') else '.'}"
+        return out
 
     def gone(self) -> Response:
         self.finish(CLIENT_CLOSED, None)
@@ -441,13 +484,17 @@ async def forward(request: Request, *, caller: KeyCaller, route: Route, endpoint
             except Exception:
                 log.exception("Reading this month's spend for budgets failed")
         tiers = job.keep_structure(tiers)
+        tiers = await job.keep_local(tiers)
         return await job.run(tiers)
     except GatewayError as e:
         if job.budget_blocked and budgets.HEADER not in e.headers:
             e.headers[budgets.HEADER] = ",".join(job.budget_blocked)
         if job.dropped and job.sent_to is not None and DROPPED_HEADER not in e.headers:
             e.headers[DROPPED_HEADER] = ",".join(job.dropped)
-        if job.kept_from and e.code != "structured_output_not_supported" and e.status >= 500:
+        if job.kept_local and KEPT_LOCAL_HEADER not in e.headers:
+            e.headers[KEPT_LOCAL_HEADER] = job.kept_local[1]
+        own = {"structured_output_not_supported", job.kept_local[1] if job.kept_local else ""}
+        if (job.kept_from or job.kept_local) and e.code not in own and e.status >= 500:
             text = e.message.rstrip()
             e.message = text + ("" if text.endswith(".") else ".") + job.not_spilled()
         if e.status == 402 and job.budget_target is not None and job.sent_to is None:
@@ -458,6 +505,7 @@ async def forward(request: Request, *, caller: KeyCaller, route: Route, endpoint
         raise
     except BaseException:
         job.release()
+        job.end_tap(CLIENT_CLOSED)
         raise
     finally:
         idle.end(using, used=job.used)

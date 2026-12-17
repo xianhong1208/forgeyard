@@ -773,6 +773,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | `X-Forgeyard-Spilled` | 回應 | 請求離開第一層的原因：`unavailable`、`busy`、`refused`、`too_long` 或 `budget`。第一層回答時沒有這個標頭 |
 | `X-Forgeyard-Voice` | 回應 | 文字轉語音：請求沒指定聲音、或指定了模型沒有的 OpenAI 聲音時，閘道所選的聲音；模型只有自己的一種聲音時為 `default` |
 | `X-Forgeyard-Dropped-Params` | 回應 | Forgeyard 在送往回答的供應商途中拿掉的請求參數（只有推論引擎才有的，例如 `top_k`、`chat_template_kwargs`；模型自己的拿掉清單），以逗號分隔。該供應商回錯誤時也會帶上。沒有拿掉任何參數時沒有這個標頭（[結構化輸出](cloud-providers.md#when-a-request-spills)永遠不會被拿掉：這種請求會略過那個供應商） |
+| `X-Forgeyard-Kept-Local` | 回應 | 1.7.1：擴充功能（企業版的個人資料政策）讓這個請求留在內網，沒有嘗試任何內網以外的供應商。值是擴充功能的代碼；擴充功能的檢查無法執行時是 `pii_filter_unavailable`。其他情況沒有這個標頭 |
 | `X-Forgeyard-Budget-Exhausted` | 回應 | 讓請求無法送往雲端供應商的預算，以逗號分隔：`key`、`person`、`team`（1.6.1）或 `provider:<name>`。由其他目標成功回答時也會帶上 |
 | `X-Request-Id` | 回應 | 1.6.3：`/v1`（以及試用區）的每個回應都有，錯誤也不例外：26 個字元（ULID：前 10 個字元是時間，所以依時間排序）。把它告訴管理員，就能在[請求紀錄](#the-request-log)找到這個請求。不會讀取用戶端自己送來的 `X-Request-Id` |
 | `Retry-After` | 回應 | 要等待的秒數，出現在 429 `rate_limit_exceeded`、供應商有提供時的 429 `provider_rate_limited`、503 `local_busy`（1），以及原樣轉回的副本或供應商自己的 429 或 503 |
@@ -900,6 +901,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | 503 | `local_busy` | 每個副本都達到它的 *Concurrent requests*，也沒有其他目標能接手。閘道接著還是會把它送到本機副本，由推論引擎排隊處理，所以通常不會看到它。帶 `Retry-After: 1` | 等 `Retry-After` 秒後重試 |
 | 503 | `no_target` | 路由的每個目標都停用了，或沒有目標提供這個端點 | 由管理員檢查路由 |
 | 503 | `budget_unavailable` | 無法讀取本月的花費，所以在預算下不送出任何雲端請求 | 稍後重試 |
+| 503 | `pii_filter_unavailable` | 1.7.1：擴充功能（企業版的個人資料遮罩）無法檢查這個請求要送出內網的內容，所以沒有送到任何內網以外的供應商，內網裡也沒有目標可以服務 | 稍後重試；請管理員檢查擴充功能的過濾器或 DLP 服務 |
 | 503 | `queue_timeout` | 圖片：請求等待空出副本的時間超過部署的 *Timeout* | 稍後重試，或加一個副本 |
 | 504 | `first_answer_timeout` | 只限串流請求：副本接下了請求，但沒有在部署的 *等待首次回應*（預設 120 秒）內送出狀態列和第一批位元組。請求已停止，絕不會送到另一個副本 | 稍後重試，或調高部署的等待（長提示在第一個 token 之前要花不少時間） |
 | 504 | `upstream_timeout` | 副本在 `GATEWAY_READ_TIMEOUT` 內沒有送出非串流的回應，或串流的下一段；圖片則是在部署的 *Timeout* 內沒有回應；影片則是副本在 60 秒內沒有接下工作 | 降低 `max_tokens`，或調高設定；圖片則用小一點的尺寸或少一點步數 |
@@ -942,6 +944,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | `forgeyard_batch_lines_total` | counter | `status` | 1.6.6：[批次](#batches)裡的請求：`completed`（2xx 回應）、`failed`（其他回應，或拿不到回應）、`expired` 和 `cancelled`（從沒執行） |
 | `forgeyard_batches` | gauge | `status` | 1.6.6：各狀態的批次數（`validating`、`in_progress`、`finalizing`、`cancelling`、`completed`、`failed`、`expired`、`cancelled`） |
 | `forgeyard_batch_slots_in_flight` | gauge | `deployment` | 1.6.6：部署的副本上正在執行的批次請求數 |
+| `forgeyard_cloud_hook_failures_total` | counter | `hook` | 1.7.1：擴充功能的 `cloud_body` 或 `cloud_tiers` hook 失敗（拋出例外、逾時、回答了其他東西）的次數；每一次請求都沒有送到內網以外的供應商 |
 
 模型部署的副本就緒時（1.5.0）：
 
