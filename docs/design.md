@@ -167,6 +167,19 @@ be taken off the list (stop its workload first), and every change is audited wit
   server (`--bind-address` to change it). The server dials a replica only on its machine's own connection address
   (or one inside `REPLICA_NETWORKS`) and on a port of the range the agent announced (1.6.5,
   `forgeyard/machines/replica_address.py`): the agent reports the address, the server decides.
+- **Networks** (1.7, #461). No replica container joins the engine's default network, where every other container on
+  the host could reach the engine's own port at the container's address, around the key guard. On Docker every replica
+  joins one bridge, `forgeyard-replicas`, made by the agent when it is missing, with inter-container traffic off
+  (`com.docker.network.bridge.enable_icc=false`); Docker keeps user-defined bridges apart, so containers on other
+  networks cannot reach it either. A network of that name that lets containers talk is never joined: the replica fails
+  to start, saying so. On Podman (no such bridge option) each replica gets a network of its own, named as its
+  container, with `isolate=strict` (netavark 1.7, Podman 4.6) and the label `forgeyard.agent`; it goes when the replica
+  is removed, and the agent removes its labelled networks that no container uses when it starts. Rejected: a network
+  per replica on Docker (its default address pools hold about 30 networks, fewer on a host with Compose projects, and
+  a replica would fail to start past that) and `--network none` (nothing could be published). No recipe needs two
+  containers to talk: the gateway reaches each replica through its guard. The HIP probe (#427) keeps `--network none`.
+  Containers an older agent started stay on the default network until their next start; the agent adopts them and
+  logs a warning for each (`owned()` reports `isolated`).
 - **The reverse tunnel** (1.7.0, #194, `forgeyard/machines/tunnel.py`, `forgeyard/agent/tunnel.py`). When the server
   does not dial a replica (its address refused) or cannot connect to it (`machines/reachability.py`), and the agent
   declares `tunnel` (in hello's `runtime_info`: its `features` stay at the 16 servers up to 1.4.0 accept), the gateway's requests to it go back over WebSockets the agent opens: the server sends

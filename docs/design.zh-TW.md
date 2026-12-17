@@ -119,6 +119,16 @@ replica 會停在 *pending* 並寫明原因，一有空間就自動放上去。w
   的 transient scope；否則只有 rlimit：不產生 core dump，沒有 GPU 的 workload 用位址空間上限限制記憶體（GPU
   runtime 會保留很大的位址空間）。這時 CPU 不會被限制，只在放置時計算。容器用 `--cpus` 與 `--memory`。
 - **Port。** 容器的 port 只綁在一個位址：agent 連到 server 時用的本機位址（可用 `--bind-address` 改）。server 只會連到機器連線時所用的位址（或 `REPLICA_NETWORKS` 裡的位址），而且 port 必須在 agent 宣告的範圍內（1.6.5，`forgeyard/machines/replica_address.py`）：位址由 agent 回報，由 server 決定。
+- **網路**（1.7，#461）。replica 容器不會加入引擎的預設網路：在那裡，主機上任何其他容器都能直接連到容器位址上的
+  引擎 port，繞過金鑰守門員。Docker 上，所有 replica 都加入同一個 bridge `forgeyard-replicas`（不存在時由 agent
+  建立），並關閉容器之間的連線（`com.docker.network.bridge.enable_icc=false`）；Docker 會隔開不同的自訂 bridge，所以
+  其他網路上的容器也連不到。同名網路若允許容器互連，agent 不會加入，replica 啟動失敗並寫出原因。Podman 的 bridge
+  沒有這個選項，所以每個 replica 有自己的網路，名稱與容器相同，設 `isolate=strict`（需要 netavark 1.7、Podman 4.6）
+  與 label `forgeyard.agent`；replica 移除時一併移除，agent 啟動時也會移除沒有容器在用的自家網路。沒採用的做法：
+  Docker 上每個 replica 一個網路（預設位址池大約只夠 30 個網路，主機上有 Compose 專案時更少，超過後 replica 會
+  啟動失敗），以及 `--network none`（無法發布 port）。沒有 recipe 需要兩個容器互連：gateway 都經過守門員連到各
+  replica。HIP 探測容器（#427）維持 `--network none`。舊版 agent 啟動的容器會留在預設網路，直到下次啟動；agent
+  會接管它們，並對每一個寫一則警告 log（`owned()` 回報 `isolated`）。
 - 能建立 workload 的人就能在機器上執行程式，所以只開放給 admin 與 operator。
 
 ### 期望狀態與 agent

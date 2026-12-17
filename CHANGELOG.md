@@ -42,6 +42,26 @@ version until 1.0.
   call arguments included. Without an extension nothing changes: no hook is asked, bodies and answers (streamed too)
   are passed as before.
 
+### Security
+
+- **Replica containers no longer join the container engine's default network** (#461). The agent started them
+  without `--network`, so they sat on Docker's default bridge (Podman's `podman` network), where any other container
+  on the same host could connect to an engine's own port at the container's address, around the key guard and with
+  no key. Only someone who can already run a container on that host could do this; nothing was open to the network
+  outside the host. Now, on Docker, every replica joins one bridge network the agent makes, `forgeyard-replicas`, with
+  inter-container traffic off (`com.docker.network.bridge.enable_icc=false`): containers on it cannot reach each
+  other, and containers on other networks cannot reach them. One shared network, not one per replica: Docker's default
+  address pools hold about 30 networks, and a machine can run more replicas than that. A `forgeyard-replicas` network
+  that lets containers reach each other (made by someone else) is never joined: the replica does not start and says
+  how to remove it. On Podman, whose bridges have no such option, each replica gets a network of its own, named as
+  its container and isolated from every other network (`isolate=strict`, which needs netavark 1.7, Podman 4.6); it is
+  removed with the replica, and one left by an agent that stopped half way is removed when the agent starts again.
+  Published ports, the key guard, health checks and the reverse tunnel work as before; outbound traffic from the
+  containers too. **Agents need an update.** Containers an older agent started keep running on the default network
+  after the update: the agent adopts them, does not restart them (a model would be down while it loads), and logs a
+  warning naming each one; each moves at its next start. Restart a deployment (Stop, then Start) to move its replicas
+  at once. The same fix is in 1.4.8 for the 1.4 long-term support line.
+
 ### Fixed
 
 - Usage per deployment was wrong when one served name had more than one local deployment on a day (route tiers, or
