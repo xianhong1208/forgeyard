@@ -26,6 +26,9 @@ down_revision = '0019_remove_apps'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "additive"
+forgeyard_note = "adds the two-factor sign-in tables"
+
 
 def upgrade() -> None:
     op.create_table(

@@ -578,3 +578,25 @@ Kong 與 GPUStack 之後決定。
   並記入稽核。`secrets restore` 把它放回去。
 - **新設定的規則**寫在 `CONTRIBUTING.md`：預設值要能用、要有文件（有測試比對 `Settings`、`.env.example` 與參考資料）、
   除非必要都算進階設定，而且設錯有風險時要加一項顧問檢查。
+
+## 備份、還原與升級檢查（1.7.2，#195）
+
+- **一個封存檔，線上產生。** `forgeyard/backup/make.py` 用 `VACUUM INTO` 複製 SQLite（server 寫入時也是一致的快照；複本會跑
+  `PRAGMA quick_check`），和 `secret.key`、CA 以及複本記錄的批次檔案放進同一個 tar，最後放 `manifest.json`（每個成員的 SHA-256）。
+  PostgreSQL 由管理者自己 `pg_dump`（`--pg-dump-file`）；社群版的 server 不會自己執行它。
+- **分塊加密。** 每個封存檔一把隨機資料金鑰；gzip 串流切成 1 MiB 的區塊，每塊用 AES-256-GCM 加密，nonce 是計數器加最後一塊的旗標，
+  附加資料是標頭的雜湊。標頭被改、區塊順序被調換或檔案被截斷，都會在寫入任何東西之前被拒絕。收件者負責包住資料金鑰：
+  密語收件者用 Argon2id 衍生的金鑰（和 `.fykey` 相同參數）；擴充套件可以加上自己的（`backup_recipients`、`backup_unwrap`）。
+- **server 保存衍生的金鑰，不保存密語**，用 `secret.key` 封存（`server_settings` 的 `backup_key`），所以排程不需要人。
+  緊急備援檔就是這把金鑰的文字檔。設定時要再輸入 admin 的密碼（沒有密碼時用 MFA 代碼），和下載金鑰備份一樣。
+- **排程。** 一個迴圈每分鐘醒來一次；今天的時間到了、而且最後一次執行（`backup_runs`）在那之前開始，就該備份了。每天 03:00，
+  保留 7 個，設定密語之前不會執行。保留數量只刪除名稱像封存檔的檔案；擴充套件可以改用自己的規則（`backup_retention`）。
+- **還原只拒絕，不猜測。** 較新的 server 版本、這個安裝不認得的資料庫 revision、雜湊和 manifest 不同的成員、不是空的資料資料夾：
+  一律拒絕，不寫入任何東西。較舊的封存檔沒問題：下次啟動會執行遷移。還原會寫下 `data/restored.json`；第一次啟動讀到它時會結束所有
+  session、稽核 `server.restored`、寫入 `restored` 設定（在 admin 標示為已檢查前，顯示在備份頁面和設定健康檢查），然後移除標記。
+  `--copy` 還會擋下所有對外訊息（`notify.sending()` 和擴充套件的匯出都檢查 `backup.state.outbound_held()`），直到 admin 解除。
+- **分開的狀態在啟動時拒絕。** 資料庫記下它的 CA 指紋（`ca_fingerprint`）；`tls/` 不見了或不同時 server 不會啟動（結束碼 2），
+  而且記有指紋時，`tls.ensure` 和副本的 CA 都不會產生新的。`tls forget-ca` 是明確的出路。擴充套件可以加上自己的檢查（`start_check`）。
+- **升級檢查。** 每個 migration 都宣告 `forgeyard_effect`（`additive`、`rewrites`、`removes`）和說明；沒宣告的會讓測試失敗。
+  `check-upgrade` 以唯讀方式打開資料庫，列出待執行的 migration、版本落後的 agent、擴充套件和最新的封存檔，結束碼 0/1/2；
+  server 在遷移前也會記錄同樣的內容。`UPGRADE_REQUIRE_BACKUP_HOURS` 把「沒有近期備份」從警告改成拒絕。

@@ -114,7 +114,7 @@ def test_fy_use_014_the_migration_keeps_stored_rows_and_the_new_slot_holds(clien
     before = rows()
     upgrade()
     with get_engine().connect() as conn:
-        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0030_usage_per_deployment"
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0031_backup_runs"
     assert rows() == before == [("chat", "local", 3, 1, 1000, 1), ("gone", "local", None, 1, 0, 1)]
 
     with get_engine().begin() as conn:

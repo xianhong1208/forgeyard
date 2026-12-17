@@ -14,6 +14,9 @@ down_revision = '0001_accounts'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "additive"
+forgeyard_note = "makes the machines tables"
+
 
 def upgrade() -> None:
     op.create_table('join_tokens',

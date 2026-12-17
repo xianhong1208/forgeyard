@@ -25,6 +25,9 @@ down_revision = '0011_budgets'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "additive"
+forgeyard_note = "adds usage columns"
+
 COLUMNS = ('media_items', 'characters', 'images', 'kilopixels', 'media_ms', 'bytes_in', 'bytes_out', 'busy_ms')
 
 

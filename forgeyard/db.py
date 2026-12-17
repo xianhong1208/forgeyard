@@ -928,6 +928,26 @@ class Batch(Base):
     output_expires_seconds: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
 
+class BackupRun(Base):
+    """A backup the server made or tried (1.7.2, #195; forgeyard/backup/): its kind (scheduled, manual, cli, or an
+    extension's own), when, whether it worked, the archive's name, size and SHA-256, and `detail` (the error, seconds,
+    whether the database was in it). The archives themselves are files in the backup folder."""
+
+    __tablename__ = "backup_runs"
+    __table_args__ = STABLE_IDS
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    ok: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    file: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    bytes: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 class ServerSetting(Base):
     """Settings admins change at run time (model source allowlists, API key limits)."""
 

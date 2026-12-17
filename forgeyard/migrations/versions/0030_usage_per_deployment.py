@@ -23,6 +23,9 @@ down_revision = '0029_gpu_choice'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "additive"
+forgeyard_note = "replaces the unique index of usage_daily (no row changes)"
+
 OLD_SLOT = ['day', 'source', 'key_id', 'user_id', 'model', 'target']
 # Columns that are not counts: the slot, the row's id and labels, the deployment and the team (the key decides it).
 NOT_COUNTS = {'id', 'username', 'deployment_id', 'team_id', 'latency_buckets', *OLD_SLOT}

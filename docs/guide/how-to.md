@@ -2353,9 +2353,10 @@ the journal: `journalctl -u forgeyard -f`.
 
 ## Upgrade the server and the agents
 
-1. **Back up** the server first ([how](#back-up-and-restore)). From 1.6.5 on, a server on SQLite also copies its
-   database by itself before a start changes it ([Go back to the previous version](#go-back-to-the-previous-version));
-   on PostgreSQL take a `pg_dump` now.
+1. **Back up** the server first ([how](#back-up-and-restore)): **Back up now** on **Backups**, or
+   `python -m forgeyard backup`. From 1.6.5 on, a server on SQLite also copies its database by itself before a start
+   changes it ([Go back to the previous version](#go-back-to-the-previous-version)); on PostgreSQL take a `pg_dump`
+   now. `UPGRADE_REQUIRE_BACKUP_HOURS` makes a start that migrates refuse without a recent archive.
 2. **The server**, in its folder:
 
    ```bash
@@ -2363,6 +2364,17 @@ the journal: `journalctl -u forgeyard -f`.
    cd web && npm ci && npm run build && cd ..
    uv sync --extra server
    ```
+
+   Before you restart, run the new version's check against the data (1.7.2; it changes nothing):
+
+   ```bash
+   uv run --no-sync python -m forgeyard check-upgrade
+   ```
+
+   It lists the migrations the start will run and what each one does (`additive`, `rewrites` or `removes`), the
+   agents to update, the extension package, removed settings and the newest backup. It exits 0 when nothing needs
+   a step, 1 when something does, 2 when it cannot run (for example the database is newer than this version). The
+   server logs the same list when it starts, and **Backups** shows it.
 
    Then restart it (`sudo systemctl restart forgeyard`). Database changes run by themselves on
    start. Read the CHANGELOG for anything that needs a step. In Docker: pull the new tag and start
@@ -2761,6 +2773,52 @@ Counters start again from 0 when the server restarts (Prometheus' `rate()` handl
 machines, memory, spend) is read from the database at each scrape: scrape every 15 to 60 seconds, not faster.
 
 ## Back up and restore
+
+**Scheduled backups** (1.7.2). Forgeyard backs itself up every day once an admin sets a backup passphrase:
+
+1. Open **Backups** (the user menu, admins only) and set a **backup passphrase**: type your password (or, with
+   single sign-on, the code from your authenticator app) and the passphrase twice, at least 12 characters and not
+   your password.
+2. The browser saves the **emergency kit**, `forgeyard-backup-kit-<date>.txt`. It opens the archives like the
+   passphrase does. Keep the passphrase and the kit apart from the server: an archive holds every stored secret.
+3. From then on the server makes an archive every day at 03:00 server time and keeps the newest 7 (**Schedule**
+   changes the hour and the count, or turns it off). **Back up now** makes one at once; so does
+   `python -m forgeyard backup` on the server, which works while the server runs.
+
+Each archive, `forgeyard-backup-<version>-<time>.fybak` in `data/backups/`, holds a consistent copy of the database,
+`secret.key`, the CA (`tls/ca.key`, `tls/ca.crt`) and the batch files, encrypted with the passphrase
+([format](reference.md#the-backup-archive)). Put it on another disk with `BACKUP_DIR` (Setup health says when it
+shares a disk with the data) or copy the archives off the machine. On **PostgreSQL** the archive holds everything
+but the database: run `pg_dump` yourself, and pass it with `forgeyard backup --pg-dump-file FILE` to put both in one
+archive. Setup health warns when no passphrase is set, a backup failed, or none was made in two days.
+
+**Restore an archive** on a stopped server, into an empty data folder:
+
+```bash
+uv run --no-sync python -m forgeyard restore data/backups/forgeyard-backup-1.7.2-20261217T030000Z.fybak
+```
+
+It asks for the passphrase (`--passphrase-file PATH` reads it from a file, `--kit FILE` uses the emergency kit
+instead) and writes nothing when the passphrase is wrong, the file was changed or cut off, the archive comes from a
+newer Forgeyard, or the data folder is not empty (`--force` moves what is there to `data/replaced-<time>/` first). An
+archive from an older version is fine: the server runs the migrations when it starts. `--check` opens and checks an
+archive in a temporary folder and restores nothing. PostgreSQL: the restore writes the dump to
+`data/restored-pg.dump` and prints the `pg_restore` command; load it into an empty database, then start.
+
+The first start after a restore signs everyone out, writes `server.restored` to the audit log and adds a Setup
+health finding: API keys, accounts and machine credentials revoked after the backup was made are valid again.
+Review **API keys**, **Users** and **Machines**, then click **Mark reviewed** on **Backups**.
+
+**A restored copy next to the server that still runs** (a test, a staging server): restore with `--copy`. The copy
+then sends no notification, heartbeat or export until an admin clicks **Send notifications from this server** on
+**Backups**.
+
+**Missing pieces are refused, not remade.** From 1.7.2 the database records its CA. A server whose `data/tls/` is
+missing or holds another CA refuses to start and says so, instead of making a new CA that every agent and browser
+would have to trust again. Put the folder back, or run `python -m forgeyard tls forget-ca --yes` to make a new one
+on purpose.
+
+### Back up by hand
 
 **What to back up on the server**, all in its `data/` folder unless you moved it (in Docker: the
 `/data` volume, [backed up like this](#run-the-server-in-docker)):

@@ -99,7 +99,8 @@ const SMART = route({ id: 10, served_name: "smart", targets: [local(1, 1, "chat"
 
 // Every action the server records (forgeyard/**/*.py: audit.record(db, "<action>", …)).
 const ACTIONS = [
-  "api_key.changed", "api_key.created", "api_key.revoked", "api_key_cloud.changed", "api_key_limits.changed", "auth.login", "auth.login_failed",
+  "api_key.changed", "api_key.created", "api_key.revoked", "api_key_cloud.changed", "api_key_limits.changed", "auth.login", "backup.copy_released", "backup.downloaded", "backup.failed", "backup.made",
+  "backup.passphrase_failed", "backup.passphrase_set", "backup.restore_reviewed", "backup.schedule_changed", "auth.login_failed",
   "auth.logout", "auth.mfa_enrolled", "auth.mfa_removed", "auth.other_sessions_ended", "auth.recovery_code_used", "auth.recovery_codes_created", "auth.password_changed", "auth.password_set_by_link", "auth.session_ended", "batch.cancelled", "batch.settings_changed", "budget.exhausted",
   "budget.warning", "deployment.changed", "deployment.created", "deployment.deleted", "deployment.started", "deployment.stopped",
   "hf_token.cleared", "hf_token.set", "machine.gpu_allowlist_changed", "machine.gpu_keys_changed", "machine.join_refused",
@@ -108,7 +109,7 @@ const ACTIONS = [
   "model_sources.changed", "node.fetch_via_changed", "node.gpus_changed", "node.reach_via_changed", "node.image_copied", "node.image_removed", "node.image_uploaded", "node.relay_copy_refused",
   "provider.changed", "provider.cloned", "provider.created", "provider.deleted", "provider.model_changed", "provider.model_removed",
   "provider.models_added", "provider.prices_refreshed", "recipe.created", "recipe.deleted", "recipe.updated", "request_log.settings_changed", "route.changed", "route.created",
-  "route.deleted", "secret_key.backup_confirmed", "secret_key.backup_downloaded", "secret_key.backup_failed", "setup.owner_created",
+  "route.deleted", "secret_key.backup_confirmed", "server.restored", "tls.ca_forgotten", "secret_key.backup_downloaded", "secret_key.backup_failed", "setup.owner_created",
   "setup.owner_from_env", "setup.token_rejected", "user.approved", "user.budget_changed", "user.created", "user.deleted", "user.mfa_reset",
   "user.password_link_issued", "user.registered", "user.signed_out", "user.updated", "workload.created", "workload.deleted",
   "workload.gateway_changed", "workload.started", "workload.stopped",

@@ -57,6 +57,9 @@ down_revision = '0023_gpu_usage'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "rewrites"
+forgeyard_note = "rebuilds SQLite tables so ids are never given out twice (nothing on PostgreSQL)"
+
 TABLES = ('users', 'teams', 'api_keys', 'nodes', 'workloads', 'models', 'model_downloads', 'deployments',
           'providers', 'provider_models', 'gateway_routes')
 

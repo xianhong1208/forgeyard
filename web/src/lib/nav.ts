@@ -34,4 +34,5 @@ export const ENDED_TEXT: Record<string, string> = labels({
   password_changed: "auth.ended.password_changed",
   account_disabled: "auth.ended.account_disabled",
   mfa_reset: "auth.ended.mfa_reset",
+  restored: "auth.ended.restored",
 });

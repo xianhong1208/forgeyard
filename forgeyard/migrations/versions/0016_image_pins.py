@@ -19,6 +19,9 @@ down_revision = '0015_downloads'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "additive"
+forgeyard_note = "adds the image_pins table"
+
 
 def upgrade() -> None:
     op.create_table(

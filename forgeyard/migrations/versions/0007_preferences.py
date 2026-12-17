@@ -14,6 +14,9 @@ down_revision = '0006_key_locks'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "additive"
+forgeyard_note = "adds a column to users"
+
 
 def upgrade() -> None:
     with op.batch_alter_table('users', schema=None) as batch_op:

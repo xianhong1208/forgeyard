@@ -18,6 +18,9 @@ down_revision = '0009_providers'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "additive"
+forgeyard_note = "adds cost columns"
+
 
 def upgrade() -> None:
     with op.batch_alter_table('usage_daily', schema=None) as batch_op:

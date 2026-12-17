@@ -39,6 +39,17 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `cloud_tiers(async fn(ctx) -> None or (status, code, text))` (1.7.1) | the gateway, before the first tier is tried, when a tier the request may use has a provider outside your network: an answer keeps the request inside your network (every such provider is left out; `status`, `code` and `text` answer it when nothing else is left). **Fails closed** | nothing kept local |
 | `cloud_body(async fn(ctx) -> None or dict or (status, code, text))` (1.7.1) | the gateway, once per request, just before its body is first sent to a provider outside your network (`CloudSending._send_cloud`): a dict is the body to send instead (the same shape); a 3-tuple refuses the request. **Fails closed** | the body as it came |
 | `answer_tap(fn(ctx) -> None or tap)` (1.7.1) | the gateway, each time a body is sent to a provider outside your network: the tap gets the bytes of the answer the client gets (`tap.feed(bytes)`) and how it ended (`tap.end(status, truncated)`). Fails open | — |
+| `backup_files(fn(settings) -> paths)` (1.7.2) | making a backup archive (forgeyard/backup/make.py): files under the data folder that go into it as `files/<path>` and that a restore puts back | none |
+| `backup_pg_dump(fn(settings, dest))` (1.7.2) | making an archive of a PostgreSQL server without `--pg-dump-file`: write a dump to `dest` (it goes in as `pg.dump`); raising fails the backup | the archive holds no database |
+| `backup_recipients(fn(dek) -> (recipients, keep_passphrase))` (1.7.2) | making an archive: more recipients (header dicts with a `type` of the extension's own) that hold the data key; `keep_passphrase` False leaves the passphrase's recipient out | the passphrase only |
+| `backup_unwrap(fn(recipient, identity) -> dek or None)` (1.7.2) | `forgeyard restore --identity FILE`: the data key from a recipient of the extension's type and the file's bytes | — |
+| `backup_made(fn(db, made))` (1.7.2) | after an archive is made by the server (scheduled or from the console), in the backup thread: `made` is a `forgeyard.backup.make.Made` (path, bytes, sha256, manifest, and the data key for a rehearsal); a hook that raises is logged and recorded on the run | — |
+| `backup_retention(fn(paths) -> paths to delete)` (1.7.2) | after each archive: which of the archives (newest first) to remove | the oldest beyond the schedule's `keep` |
+| `start_check(fn(settings) -> None or text)` (1.7.2) | every start, after the secret key's check and before anything is made: a text refuses the start (a piece of the data that is missing) | allowed |
+| `restored(fn(db, info))` (1.7.2) | the first start after `forgeyard restore`, in the transaction that ends every session: `info` is the restore marker (archive, created_at, server_version, copy) | — |
+
+Also part of the interface (1.7.2): `forgeyard.backup.state.outbound_held()` is True on a restored copy (`restore --copy`)
+until an admin clears it; an extension that sends anything out of the server (an exporter) checks it and sends nothing.
 
 **Batches** (1.6.6, #192; forgeyard/gateway/batches.py). `batch_admit` gets the caller (a KeyCaller) and the Batch
 row about to be stored (its key, team, endpoint, model, `total` lines, completion window); it runs in a worker thread
@@ -315,6 +326,14 @@ class Registry:
     cloud_bodies: list[Callable] = field(default_factory=list)
     cloud_tier_checks: list[Callable] = field(default_factory=list)
     answer_taps: list[Callable] = field(default_factory=list)
+    backup_file_hooks: list[Callable] = field(default_factory=list)
+    backup_pg_dumps: list[Callable] = field(default_factory=list)
+    backup_recipient_hooks: list[Callable] = field(default_factory=list)
+    backup_unwrappers: list[Callable] = field(default_factory=list)
+    backup_made_hooks: list[Callable] = field(default_factory=list)
+    backup_retention_hooks: list[Callable] = field(default_factory=list)
+    start_checks: list[Callable] = field(default_factory=list)
+    restored_hooks: list[Callable] = field(default_factory=list)
     hook_logged: dict = field(default_factory=dict)   # a failing cloud hook's name -> when its traceback was logged
 
     def reset(self) -> None:
@@ -408,6 +427,30 @@ class Registry:
 
     def answer_tap(self, fn: Callable) -> None:
         self.answer_taps.append(fn)
+
+    def backup_files(self, fn: Callable) -> None:
+        self.backup_file_hooks.append(fn)
+
+    def backup_pg_dump(self, fn: Callable) -> None:
+        self.backup_pg_dumps.append(fn)
+
+    def backup_recipients(self, fn: Callable) -> None:
+        self.backup_recipient_hooks.append(fn)
+
+    def backup_unwrap(self, fn: Callable) -> None:
+        self.backup_unwrappers.append(fn)
+
+    def backup_made(self, fn: Callable) -> None:
+        self.backup_made_hooks.append(fn)
+
+    def backup_retention(self, fn: Callable) -> None:
+        self.backup_retention_hooks.append(fn)
+
+    def start_check(self, fn: Callable) -> None:
+        self.start_checks.append(fn)
+
+    def restored(self, fn: Callable) -> None:
+        self.restored_hooks.append(fn)
 
     # ---------------------------------------------------------------- what community code asks
     def allowed_nodes(self, db, ctx, nodes: list) -> list:

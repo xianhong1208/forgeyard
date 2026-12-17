@@ -15,6 +15,9 @@ down_revision = '0003_workloads'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "additive"
+forgeyard_note = "makes the models, deployments and routes tables; adds columns"
+
 
 def upgrade() -> None:
     with op.batch_alter_table('nodes', schema=None) as batch_op:

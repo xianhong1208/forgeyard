@@ -1512,7 +1512,7 @@ sudo systemctl enable --now forgeyard
 
 ## 升級伺服器和 agent
 
-1. 先**備份**伺服器（[做法](#back-up-and-restore)）。1.6.5 起，用 SQLite 的伺服器在啟動要變更資料庫之前，也會自己先複製一份資料庫（[回到前一個版本](#go-back-to-the-previous-version)）；用 PostgreSQL 的話，請現在先執行 `pg_dump`。
+1. 先**備份**伺服器（[做法](#back-up-and-restore)）：在 **備份** 頁面按 **立即備份**，或執行 `python -m forgeyard backup`。1.6.5 起，用 SQLite 的伺服器在啟動要變更資料庫之前，也會自己先複製一份資料庫（[回到前一個版本](#go-back-to-the-previous-version)）；用 PostgreSQL 的話，請現在先執行 `pg_dump`。設定 `UPGRADE_REQUIRE_BACKUP_HOURS` 後，沒有近期封存檔時，會遷移資料庫的啟動會被拒絕。
 2. **伺服器**：在它的資料夾裡執行：
 
    ```bash
@@ -1520,6 +1520,14 @@ sudo systemctl enable --now forgeyard
    cd web && npm ci && npm run build && cd ..
    uv sync --extra server
    ```
+
+   重新啟動之前，先用新版本檢查資料（1.7.2，不會變更任何東西）：
+
+   ```bash
+   uv run --no-sync python -m forgeyard check-upgrade
+   ```
+
+   它會列出啟動時要執行的遷移和各自的影響（`additive`、`rewrites` 或 `removes`）、需要更新的 agent、擴充套件、已移除的設定和最新的備份。不需要額外步驟時以 0 結束，有事要先處理時以 1 結束，無法執行時（例如資料庫比這個版本新）以 2 結束。伺服器啟動時也會在紀錄裡寫下同樣的清單，**備份** 頁面也會顯示。
 
    然後重新啟動它（`sudo systemctl restart forgeyard`）。資料庫的變更會在啟動時自動執行。請閱讀 CHANGELOG，看看有沒有需要額外處理的步驟。用 Docker 的話：拉取新的 tag，再用它執行同一個 `docker run`（[做法](#run-the-server-in-docker)）。
 
@@ -1763,6 +1771,30 @@ scrape_configs:
 伺服器重新啟動時計數器會從 0 開始（Prometheus 的 `rate()` 會處理）。狀態類的指標（副本、機器、記憶體、花費）在每次收集時從資料庫讀取：每 15 到 60 秒收集一次就好，不要更快。
 
 ## 備份與還原
+
+**排程備份**（1.7.2）。管理員設定備份密語之後，Forgeyard 每天會自己備份：
+
+1. 打開 **備份**（使用者選單，只有管理員看得到），設定**備份密語**：輸入你的密碼（用單一登入的話，輸入驗證器 App 的代碼），再輸入兩次密語，至少 12 個字元，而且不能是你的密碼。
+2. 瀏覽器會存下**緊急備援檔** `forgeyard-backup-kit-<日期>.txt`，它和密語一樣能打開封存檔。密語和緊急備援檔都要和伺服器分開存放：封存檔裡有所有儲存的機密。
+3. 之後伺服器每天在伺服器時間 03:00 產生一個封存檔，保留最新的 7 個（在 **排程** 可以改時間和數量，或關閉）。按 **立即備份** 會馬上產生一個；在伺服器上執行 `python -m forgeyard backup` 也一樣，伺服器執行中也能用。
+
+每個封存檔（`data/backups/` 裡的 `forgeyard-backup-<版本>-<時間>.fybak`）都包含資料庫的一致副本、`secret.key`、CA（`tls/ca.key`、`tls/ca.crt`）和批次檔案，用密語加密（[格式](reference.md#the-backup-archive)）。用 `BACKUP_DIR` 把它放到另一顆硬碟（和資料在同一顆硬碟時，設定健康檢查會提醒），或把封存檔複製到別台機器。用 **PostgreSQL** 的話，封存檔裡除了資料庫什麼都有：請自己執行 `pg_dump`，再用 `forgeyard backup --pg-dump-file FILE` 把兩者放進同一個封存檔。沒有設定密語、備份失敗，或兩天內沒有備份時，設定健康檢查會提醒。
+
+**還原封存檔**：伺服器要先停止，還原到空的資料資料夾：
+
+```bash
+uv run --no-sync python -m forgeyard restore data/backups/forgeyard-backup-1.7.2-20261217T030000Z.fybak
+```
+
+它會詢問密語（`--passphrase-file PATH` 從檔案讀取，`--kit FILE` 改用緊急備援檔）。密語錯誤、檔案被改過或不完整、封存檔來自較新版的 Forgeyard，或資料資料夾不是空的（`--force` 會先把裡面的東西移到 `data/replaced-<時間>/`），都不會寫入任何東西。較舊版本的封存檔沒問題：伺服器啟動時會執行遷移。`--check` 會在暫存資料夾打開並檢查封存檔，不還原任何東西。PostgreSQL：還原會把 dump 寫到 `data/restored-pg.dump`，並印出 `pg_restore` 指令；把它載入空的資料庫後再啟動。
+
+還原後第一次啟動會登出所有人、在稽核紀錄寫下 `server.restored`，並在設定健康檢查加上一項提醒：備份之後才撤銷的 API 金鑰、帳號和機器憑證又能用了。請檢查 **API 金鑰**、**使用者** 和 **機器**，然後在 **備份** 頁面按 **標示為已檢查**。
+
+**在還在執行的伺服器旁邊還原一份複本**（測試、預備用的伺服器）：還原時加上 `--copy`。這份複本在管理員到 **備份** 頁面按 **讓這台伺服器開始送通知** 之前，不會送出任何通知、心跳偵測或匯出。
+
+**缺少的部分會被拒絕，不會重新產生。** 1.7.2 起資料庫會記下它的 CA。`data/tls/` 不見了或裡面是別的 CA 時，伺服器會拒絕啟動並說明原因，而不是產生一個每個 agent 和瀏覽器都得重新信任的新 CA。請把資料夾放回去，或執行 `python -m forgeyard tls forget-ca --yes`，刻意產生新的。
+
+### 手動備份
 
 **伺服器上要備份的東西**，除非你搬過位置，否則都在它的 `data/` 資料夾裡（用 Docker 的話是 `/data` volume，[這樣備份](#run-the-server-in-docker)）：
 

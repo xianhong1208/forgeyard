@@ -25,6 +25,9 @@ down_revision = '0017_engine_downloads'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "additive"
+forgeyard_note = "adds the engine_trials table"
+
 
 def upgrade() -> None:
     op.create_table(

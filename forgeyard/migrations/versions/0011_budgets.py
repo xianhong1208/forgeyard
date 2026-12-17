@@ -22,6 +22,9 @@ down_revision = '0010_cost'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "additive"
+forgeyard_note = "adds budget columns and a table"
+
 
 def upgrade() -> None:
     # Plain ALTER TABLE … ADD COLUMN: never a table rebuild (see downgrade()).

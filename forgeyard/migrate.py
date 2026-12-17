@@ -102,10 +102,34 @@ def backup_sqlite(reason: str) -> Path:
     return dest
 
 
+class UpgradeRefused(RuntimeError):
+    """UPGRADE_REQUIRE_BACKUP_HOURS: no recent enough backup; nothing was changed."""
+
+
+def _report(current: set[str]) -> None:
+    """1.7.2 (#195): what `forgeyard check-upgrade` says about the migrations, in the log, and the backup gate."""
+    from forgeyard.backup import restore, upgrade as upgrade_check
+
+    effects = upgrade_check.migration_effects(restore.pending_after(sorted(current)))
+    log.warning("Migrating the database: %s.", "; ".join(f"{m['revision']} ({m['effect']}: {m['note']})"
+                                                       for m in effects))
+    s = get_settings()
+    status = upgrade_check.backup_status(s, datetime.now(timezone.utc))
+    if status["refused"]:
+        raise UpgradeRefused(f"UPGRADE_REQUIRE_BACKUP_HOURS={s.upgrade_require_backup_hours}: there is no backup with "
+                             f"the database from the last {s.upgrade_require_backup_hours} hours in {s.backup_path}, "
+                             "so this migrating start is refused and nothing was changed. Run `python -m forgeyard "
+                             "backup` with the version that runs now, then start again.")
+    if status["newest"] is None:
+        log.warning("No backup archive with the database in %s: `python -m forgeyard backup` makes one "
+                    "(docs/guide/how-to.md, \"Back up and restore\").", s.backup_path)
+
+
 def before_migrating(cfg: Config) -> None:
     current, heads = pending(cfg)
     if not current or current == heads:
         return   # a new database, or nothing to run
+    _report(current)
     reason = f"revision {', '.join(sorted(current))} to {', '.join(sorted(heads))}"
     if get_engine().dialect.name == "sqlite":
         backup_sqlite(reason)
