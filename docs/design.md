@@ -539,6 +539,12 @@ page contain these lines whenever the server uses its own CA.
   `busy_ms`; default 0, so rows from before keep their meaning. Multimodal chat fills `media_items`;
   text to speech `characters` and `media_ms`; images `images`, `kilopixels` and `busy_ms`; videos
   `media_ms` and `busy_ms`; workloads at /x/ `bytes_in`, `bytes_out` and `busy_ms`.
+- **Usage per deployment (1.7.0, migration 0030, #458).** A `usage_daily` row's slot is (day, source, key, user,
+  served name, target, deployment), unique on `coalesce(deployment_id, 0)` so rows without a deployment (cloud
+  targets, requests refused before one was chosen) are one slot too. Two local deployments under one served name
+  (route tiers, weighted local targets) keep their own rows; readers sum rows, so one slot may have several. Rows from
+  before 0030 keep the deployment of their day's last request. SQLite cannot reflect an expression index: a later
+  migration must not rebuild `usage_daily` in batch mode, or the index is lost.
 - **Text to speech (1.3,** forgeyard/gateway/speech.py**).** `POST /v1/audio/speech` takes OpenAI's
   request. The gateway checks it before anything is sent (an `input`, OpenAI's formats, `speed`,
   `stream_format`) and refuses **voice cloning**: any reference-recording field (`ref_audio`,

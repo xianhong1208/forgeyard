@@ -25,6 +25,7 @@ from sqlalchemy import (
     UniqueConstraint,
     create_engine,
     event,
+    func,
     text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
@@ -684,9 +685,9 @@ class ApiKey(Base):
 
 
 class UsageDaily(Base):
-    """Gateway traffic per day, source, key, user and model: the Usage page and a deployment's
+    """Gateway traffic per day, source, key, user, model, target and deployment: the Usage page and a deployment's
     numbers. Counted in memory and written every few seconds. Rows outlive keys, users and
-    deployments (no foreign keys), so history stays readable."""
+    deployments (no foreign keys), so history stays readable. Readers sum rows: one slot may have several."""
 
     __tablename__ = "usage_daily"
 
@@ -700,6 +701,9 @@ class UsageDaily(Base):
     # Who answered: "local" (a deployment's replica) or "pm:<provider model id>" (1.2), so cost can
     # be priced per provider model later.
     target: Mapped[str] = mapped_column(String(32), default="local", server_default="local")
+    # The deployment that answered; None when none did (a cloud target, or refused before one was chosen). Part of the
+    # row's slot since 1.7.0 (#458, migration 0030): two local deployments under one served name keep their own rows.
+    # Rows from before keep the deployment of the last request of their day.
     deployment_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     requests: Mapped[int] = mapped_column(Integer, default=0)
     errors: Mapped[int] = mapped_column(Integer, default=0)               # answered with a 4xx/5xx
@@ -739,7 +743,11 @@ class UsageDaily(Base):
     team_id: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
     __table_args__ = (
-        Index("ix_usage_daily_slot", "day", "source", "key_id", "user_id", "model", "target", unique=True),
+        # The deployment as coalesce(deployment_id, 0), so rows without one (None) are one slot too: a plain column
+        # would let any number of NULL rows in. SQLite cannot reflect an expression index: a batch-mode rebuild of
+        # usage_daily drops it, so a later migration must not rebuild this table in batch mode (see 0030).
+        Index("ix_usage_daily_slot", "day", "source", "key_id", "user_id", "model", "target",
+              func.coalesce(text("deployment_id"), 0), unique=True),
         Index("ix_usage_daily_user_day", "user_id", "day"),
         Index("ix_usage_daily_deployment_day", "deployment_id", "day"),
         Index("ix_usage_daily_team_day", "team_id", "day"),

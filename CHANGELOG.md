@@ -32,6 +32,13 @@ version until 1.0.
 
 ### Fixed
 
+- Usage per deployment was wrong when one served name had more than one local deployment on a day (route tiers, or
+  weighted local targets) (#458). Usage was stored as one row per day, key, person, served name and target, and the
+  row kept the deployment of the last request: 10,000 prompt tokens answered by one deployment and 10 by another
+  showed up as 10,010 tokens on the second. The deployment is now part of the row, so each deployment's page counts
+  what it answered; the Usage page's totals are the same as before. **Upgrade:** migration
+  `0030_usage_per_deployment` replaces the unique index of `usage_daily` and changes no stored row (about 15 ms on a
+  database with 2,440 usage rows); rows written before it keep their mixed counts. Agents need no update.
 - An AMD replica could be placed on a card that HIP saw as too full, and vLLM then refused to start (#427). On a
   busy MI210 host, HIP in a container reported 5.3 and 5.5 GiB less free memory per card than amd-smi and the
   driver's counters, which the agent reports. Before a ROCm engine that reserves memory starts in a container, the
