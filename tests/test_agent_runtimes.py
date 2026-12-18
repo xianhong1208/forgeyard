@@ -593,7 +593,7 @@ def test_fy_art_028_vulkan_amd_container_gets_the_render_node_only(tmp_path, mon
                                    ports=[], bind="127.0.0.1", cpu=None, memory=None,
                                    gpus=[dict(amd_card(1), kfd=False), amd_card(2, minor=130)], gpu_mode=None,
                                    render_devices=["/dev/dri/renderD129", "/dev/dri/renderD130"], render_gids=[],
-                                   log_max_bytes=1024**2)
+                                   log_max_bytes=1024**2, network="n")
     assert "/dev/kfd" in argv
     assert plan.needs_kfd([dict(amd_card(1), kfd=False)]) is False and plan.needs_kfd([]) is False
     assert plan.needs_kfd([amd_card(1)]) is True and plan.needs_kfd([dict(amd_card(1), kfd=True)]) is True
@@ -616,5 +616,5 @@ def test_fy_art_030_containers_get_room_in_dev_shm(tmp_path):
     assert not any(a == "--ipc" or a.startswith("--ipc=") for a in run)
     argv = plan.container_run_argv("/usr/bin/podman", name="n", image="i", command=None, args=[], env_file="e",
                                    labels={}, ports=[], bind="127.0.0.1", cpu=None, memory=None, gpus=[],
-                                   gpu_mode=None, render_devices=[], render_gids=[], log_max_bytes=1024**2)
+                                   gpu_mode=None, render_devices=[], render_gids=[], log_max_bytes=1024**2, network="n")
     assert argv[argv.index("--shm-size") + 1] == "2g"
