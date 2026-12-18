@@ -589,7 +589,7 @@ Kong 與 GPUStack 之後決定。
 - **新設定的規則**寫在 `CONTRIBUTING.md`：預設值要能用、要有文件（有測試比對 `Settings`、`.env.example` 與參考資料）、
   除非必要都算進階設定，而且設錯有風險時要加一項顧問檢查。
 
-## 備份、還原與升級檢查（1.7.2，#195）
+## 備份、還原與升級檢查（1.7.0，#195）
 
 - **一個封存檔，線上產生。** `forgeyard/backup/make.py` 用 `VACUUM INTO` 複製 SQLite（server 寫入時也是一致的快照；複本會跑
   `PRAGMA quick_check`），和 `secret.key`、CA 以及複本記錄的批次檔案放進同一個 tar，最後放 `manifest.json`（每個成員的 SHA-256）。

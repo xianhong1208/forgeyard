@@ -81,7 +81,7 @@ def check_secret_key() -> None:
 
 
 def check_pieces() -> None:
-    """1.7.2 (#195): refuse a start whose data folder lacks a piece the database records (forgeyard/backup/state.py)."""
+    """1.7.0 (#195): refuse a start whose data folder lacks a piece the database records (forgeyard/backup/state.py)."""
     with get_engine().connect() as conn:
         backup_state.check_pieces(conn)
 
@@ -89,12 +89,12 @@ def check_pieces() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     check_secret_key()  # before migrations: never make a new key for a database that names one
-    check_pieces()      # 1.7.2 (#195): nor a new CA for a database that names one
+    check_pieces()      # 1.7.0 (#195): nor a new CA for a database that names one
     upgrade()
     check_secret_key()
     db = new_session()
     try:
-        backup_state.apply_marker(db)   # 1.7.2 (#195): the first start after `forgeyard restore`
+        backup_state.apply_marker(db)   # 1.7.0 (#195): the first start after `forgeyard restore`
         backup_state.record_ca(db)      # the CA this database belongs with, once
         db.commit()
         backup_state.load(db)           # a restored copy holds notifications and exports until an admin clears it
@@ -147,7 +147,7 @@ async def lifespan(_app: FastAPI):
     notify_evaluator = asyncio.create_task(notify_events.run_forever())
     # 1.6.10 (#437): whether the server reaches each ready replica on the port the gateway dials
     reach = asyncio.create_task(reachability.run_forever())
-    # 1.7.2 (#195): the backup schedule (nothing runs until an admin sets a backup passphrase)
+    # 1.7.0 (#195): the backup schedule (nothing runs until an admin sets a backup passphrase)
     backups = asyncio.create_task(backup_runs.run_forever())
     # 1.6.3 (#40): an extension's jobs (exporters, checkpoints); none without one
     jobs = [asyncio.create_task(extensions.run_background(fn, seconds))
@@ -227,7 +227,7 @@ def create_app() -> FastAPI:
                 # 1.6.4 (#191): False with FORGEYARD_NOTIFY=off: no notification or heartbeat ping goes out (a copy of
                 # a server's data); the console says so on Notifications.
                 "notify_sending": notify_sending(),
-                # 1.7.2 (#195): a restored copy whose notifications and exports are held until an admin clears it.
+                # 1.7.0 (#195): a restored copy whose notifications and exports are held until an admin clears it.
                 "outbound_held": backup_state.outbound_held()}
 
     app.include_router(auth.router)

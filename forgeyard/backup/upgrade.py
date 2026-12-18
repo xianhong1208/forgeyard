@@ -1,4 +1,4 @@
-"""`forgeyard check-upgrade`: what starting this version on the server's data would do, read only (1.7.2, #195).
+"""`forgeyard check-upgrade`: what starting this version on the server's data would do, read only (1.7.0, #195).
 
 Run it with the **new** version's code against the current data, before the first start of the new version (the old
 server may keep running):

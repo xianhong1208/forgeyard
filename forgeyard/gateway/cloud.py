@@ -27,7 +27,7 @@ from forgeyard.gateway.upstream import RETRYABLE, SENT_BROKE, ClientGone, Failed
 log = logging.getLogger("forgeyard.gateway")
 
 DROPPED_HEADER = "X-Forgeyard-Dropped-Params"   # 1.4.5: what a provider was sent without
-KEPT_LOCAL_HEADER = "X-Forgeyard-Kept-Local"   # 1.7.1: an extension kept the request inside your network (its code)
+KEPT_LOCAL_HEADER = "X-Forgeyard-Kept-Local"   # 1.7.0: an extension kept the request inside your network (its code)
 RETRY_AFTER_CAP = 2.0   # with no other target left, a provider's Retry-After up to this is waited for once
 
 rng = random.Random()
@@ -99,7 +99,7 @@ class CloudSending:
     tier in turn. Uses the job's request, caller, parsed body, settings and bookkeeping (`gone`, `pause`,
     `headers`, `serve`)."""
 
-    # 1.7.1 (#193): what the cloud hooks are asked, their answer (asked once), the answer taps of the send in
+    # 1.7.0 (#193): what the cloud hooks are asked, their answer (asked once), the answer taps of the send in
     # progress, and why the request was kept inside your network (status, code, text)
     cloud_ctx: Optional[ext.CloudBody] = None
     cloud_answer = None
@@ -108,7 +108,7 @@ class CloudSending:
 
     async def keep_local(self, tiers: list[Tier]) -> list[Tier]:
         """The tiers without the providers outside your network when an extension's cloud_tiers hook keeps the
-        request inside it (1.7.1, #193), or when such a hook failed (it fails closed). Raises the hook's error (or 503
+        request inside it (1.7.0, #193), or when such a hook failed (it fails closed). Raises the hook's error (or 503
         pii_filter_unavailable) when nothing is left."""
         if not ext.registry.cloud_tier_checks or not any(c.external for t in tiers for c in t.clouds):
             return tiers
@@ -132,7 +132,7 @@ class CloudSending:
 
     def not_spilled(self) -> str:
         """What a local error adds when providers were skipped for the structured output, or kept from the request
-        by an extension (1.7.1)."""
+        by an extension (1.7.0)."""
         out = ""
         if self.kept_from:
             out += f" Not sent to the cloud: {'; '.join(dict.fromkeys(self.kept_from))} (structured output)."
@@ -217,7 +217,7 @@ class CloudSending:
             self.end_tap(result.status or (result.error.status if result.error is not None else 502))
         return result
 
-    # -------------------------------------------------------------- what leaves your network (1.7.1, #193)
+    # -------------------------------------------------------------- what leaves your network (1.7.0, #193)
     def cloud_view(self, c: Optional[CloudTarget]) -> ext.CloudBody:
         """What the extension's cloud hooks are asked: one per request (its `state` kept), the provider updated."""
         if self.cloud_ctx is None:
@@ -247,7 +247,7 @@ class CloudSending:
         return answer
 
     def open_tap(self, c: CloudTarget, body: bytes) -> None:
-        """The extension's answer taps for this send to `c` (1.7.1)."""
+        """The extension's answer taps for this send to `c` (1.7.0)."""
         if c.external and ext.registry.answer_taps:
             view = self.cloud_view(c)
             self.tap = ext.registry.taps(ext.CloudBody(**{**view.__dict__, "sent": body}))
@@ -261,7 +261,7 @@ class CloudSending:
         parsed, endpoint = self.parsed, self.endpoint
         source = parsed.obj or {}
         if c.external and ext.registry.cloud_bodies:
-            # 1.7.1 (#193): the one place a body leaves for a provider outside your network, so the one place the
+            # 1.7.0 (#193): the one place a body leaves for a provider outside your network, so the one place the
             # extension's cloud_body hook (masking) is asked; it fails closed.
             source = await self.cloud_content(c)
             if isinstance(source, Failed):

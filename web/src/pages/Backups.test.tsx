@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The admins' Backups page (1.7.2, issue #195): the passphrase and its emergency kit, the schedule, "Back up now", the
+// The admins' Backups page (1.7.0, issue #195): the passphrase and its emergency kit, the schedule, "Back up now", the
 // archives, a restored server's follow-up, and who can open it.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,14 +13,14 @@ const ADMIN = { id: 1, username: "owner", email: null, role: "admin", status: "a
 const USER = { ...ADMIN, id: 2, username: "ana", role: "user", is_owner: false };
 const PASSPHRASE = "copper-kettle-moon-river";
 const KIT = "forgeyard-backup-kit-20261217.txt";
-const ARCHIVE = "forgeyard-backup-1.7.2-20261217T030000Z.fybak";
+const ARCHIVE = "forgeyard-backup-1.7.0-20261217T030000Z.fybak";
 
 function info(over: Partial<BackupsInfo> = {}): BackupsInfo {
   return {
     passphrase: { set: false, readable: true, set_by: null, set_at: null }, passphrase_min: 12, has_password: true,
     has_mfa: false, schedule: { enabled: true, hour: 3, keep: 7 }, next_run: null, folder: "data/backups",
     database: "sqlite", archives: [], runs: [], running: false, restored: null, outbound_held: false,
-    upgrade: { version: "1.7.2", agents_behind: [], command: "python -m forgeyard check-upgrade", docker: "docker run …" },
+    upgrade: { version: "1.7.0", agents_behind: [], command: "python -m forgeyard check-upgrade", docker: "docker run …" },
     ...over,
   };
 }
@@ -109,7 +109,7 @@ describe("backups page", () => {
 
   it("FY-WEB-1307 archives download from the server, Back up now reports its file or its error, the schedule is saved", async () => {
     let fail = false;
-    const archive = { name: ARCHIVE, bytes: 5 * 1024 ** 2, created_at: "2026-12-17T03:00:00Z", server_version: "1.7.2", edition: "community", database: true };
+    const archive = { name: ARCHIVE, bytes: 5 * 1024 ** 2, created_at: "2026-12-17T03:00:00Z", server_version: "1.7.0", edition: "community", database: true };
     const fetch = server(ADMIN, (url) => {
       if (url === "/api/backups") return { status: 200, body: info({ passphrase: SET, archives: [archive] }) };
       if (url === "/api/backups/run") {

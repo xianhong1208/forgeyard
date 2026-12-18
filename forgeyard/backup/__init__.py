@@ -1,4 +1,4 @@
-"""Backups, restore and the upgrade pre-check (1.7.2, issue #195).
+"""Backups, restore and the upgrade pre-check (1.7.0, issue #195).
 
 - archive.py: the archive's format (`.fybak`): a tar, sealed in chunks with a data key that recipients hold;
 - keys.py: the backup passphrase's key, kept sealed with the secret key so schedules run unattended;

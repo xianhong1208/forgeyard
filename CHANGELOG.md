@@ -70,7 +70,7 @@ version until 1.0.
 
 - A server whose `data/tls/` is missing or holds another CA than the one its database belongs with now refuses to
   start (exit 2) and says so (#195). Before, a missing folder made a new CA at start, and every agent and browser
-  stopped trusting the server. The database records its CA's fingerprint on the first start of 1.7.2; `python -m
+  stopped trusting the server. The database records its CA's fingerprint on the first start of 1.7.0; `python -m
   forgeyard tls forget-ca --yes` makes a new CA on purpose (audit `tls.ca_forgotten`).
 
 ### Security

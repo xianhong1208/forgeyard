@@ -355,7 +355,7 @@ def ensure(settings: Optional[Settings] = None) -> Material:
 
 
 def refuse_new_ca(d: Path) -> None:
-    """1.7.2 (#195): never make a CA in the server's tls/ folder while the database records one (forgeyard/backup/state.py)."""
+    """1.7.0 (#195): never make a CA in the server's tls/ folder while the database records one (forgeyard/backup/state.py)."""
     from forgeyard.backup import state
 
     if state.expected_ca and Path(d).resolve() == get_settings().tls_dir.resolve():

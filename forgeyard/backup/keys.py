@@ -1,4 +1,4 @@
-"""The backup passphrase's key, kept by the server so scheduled backups run unattended (1.7.2, #195).
+"""The backup passphrase's key, kept by the server so scheduled backups run unattended (1.7.0, #195).
 
 An admin sets the backup passphrase once (console: Backups, with their password again). The server derives the key
 with Argon2id and a fresh salt (forgeyard/backup/archive.py), stores **that key, sealed with the secret key**, in the

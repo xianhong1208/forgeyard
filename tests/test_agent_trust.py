@@ -149,7 +149,7 @@ def test_fy_trust_003_a_machine_in_the_middle_with_another_ca_is_refused(tls_ser
     get_settings.cache_clear()
     reset_engine()
     crypto.reset()
-    _forget_ca()   # 1.7.2: the impostor is another server, which never recorded the real CA
+    _forget_ca()   # 1.7.0: the impostor is another server, which never recorded the real CA
     with LiveTLS(port) as mitm:
         with pytest.raises(trust.TrustError, match="Refused: the CA .* has fingerprint"):
             trust.fetch_pinned_ca(mitm.url, real_fp)

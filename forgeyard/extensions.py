@@ -36,19 +36,19 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `login_check(fn(db, user, method) -> None or (code, text))` (1.6.8) | password sign-in (`method` "password"), its two-factor step ("code") and self-registration ("register", `user` None): a refusal answers 403 with that code; a check refusing "register" also makes `GET /api/auth/state` answer `registration: "off"` | allowed |
 | `user_lock(fn(db, user) -> None or source)` (1.6.8) | the users API: what manages an account ("Okta directory"); a managed account's e-mail cannot be changed nor the account deleted there (409 `managed_by_directory`); every user's `managed_by` | not managed |
 | `identity_provider_limit(fn(db) -> int)` (1.6.8) | the identity provider admin API (forgeyard/api/sso.py): how many providers admins may set up; the largest answer counts | 1 |
-| `cloud_tiers(async fn(ctx) -> None or (status, code, text))` (1.7.1) | the gateway, before the first tier is tried, when a tier the request may use has a provider outside your network: an answer keeps the request inside your network (every such provider is left out; `status`, `code` and `text` answer it when nothing else is left). **Fails closed** | nothing kept local |
-| `cloud_body(async fn(ctx) -> None or dict or (status, code, text))` (1.7.1) | the gateway, once per request, just before its body is first sent to a provider outside your network (`CloudSending._send_cloud`): a dict is the body to send instead (the same shape); a 3-tuple refuses the request. **Fails closed** | the body as it came |
-| `answer_tap(fn(ctx) -> None or tap)` (1.7.1) | the gateway, each time a body is sent to a provider outside your network: the tap gets the bytes of the answer the client gets (`tap.feed(bytes)`) and how it ended (`tap.end(status, truncated)`). Fails open | — |
-| `backup_files(fn(settings) -> paths)` (1.7.2) | making a backup archive (forgeyard/backup/make.py): files under the data folder that go into it as `files/<path>` and that a restore puts back | none |
-| `backup_pg_dump(fn(settings, dest))` (1.7.2) | making an archive of a PostgreSQL server without `--pg-dump-file`: write a dump to `dest` (it goes in as `pg.dump`); raising fails the backup | the archive holds no database |
-| `backup_recipients(fn(dek) -> (recipients, keep_passphrase))` (1.7.2) | making an archive: more recipients (header dicts with a `type` of the extension's own) that hold the data key; `keep_passphrase` False leaves the passphrase's recipient out | the passphrase only |
-| `backup_unwrap(fn(recipient, identity) -> dek or None)` (1.7.2) | `forgeyard restore --identity FILE`: the data key from a recipient of the extension's type and the file's bytes | — |
-| `backup_made(fn(db, made))` (1.7.2) | after an archive is made by the server (scheduled or from the console), in the backup thread: `made` is a `forgeyard.backup.make.Made` (path, bytes, sha256, manifest, and the data key for a rehearsal); a hook that raises is logged and recorded on the run | — |
-| `backup_retention(fn(paths) -> paths to delete)` (1.7.2) | after each archive: which of the archives (newest first) to remove | the oldest beyond the schedule's `keep` |
-| `start_check(fn(settings) -> None or text)` (1.7.2) | every start, after the secret key's check and before anything is made: a text refuses the start (a piece of the data that is missing) | allowed |
-| `restored(fn(db, info))` (1.7.2) | the first start after `forgeyard restore`, in the transaction that ends every session: `info` is the restore marker (archive, created_at, server_version, copy) | — |
+| `cloud_tiers(async fn(ctx) -> None or (status, code, text))` (1.7.0) | the gateway, before the first tier is tried, when a tier the request may use has a provider outside your network: an answer keeps the request inside your network (every such provider is left out; `status`, `code` and `text` answer it when nothing else is left). **Fails closed** | nothing kept local |
+| `cloud_body(async fn(ctx) -> None or dict or (status, code, text))` (1.7.0) | the gateway, once per request, just before its body is first sent to a provider outside your network (`CloudSending._send_cloud`): a dict is the body to send instead (the same shape); a 3-tuple refuses the request. **Fails closed** | the body as it came |
+| `answer_tap(fn(ctx) -> None or tap)` (1.7.0) | the gateway, each time a body is sent to a provider outside your network: the tap gets the bytes of the answer the client gets (`tap.feed(bytes)`) and how it ended (`tap.end(status, truncated)`). Fails open | — |
+| `backup_files(fn(settings) -> paths)` (1.7.0) | making a backup archive (forgeyard/backup/make.py): files under the data folder that go into it as `files/<path>` and that a restore puts back | none |
+| `backup_pg_dump(fn(settings, dest))` (1.7.0) | making an archive of a PostgreSQL server without `--pg-dump-file`: write a dump to `dest` (it goes in as `pg.dump`); raising fails the backup | the archive holds no database |
+| `backup_recipients(fn(dek) -> (recipients, keep_passphrase))` (1.7.0) | making an archive: more recipients (header dicts with a `type` of the extension's own) that hold the data key; `keep_passphrase` False leaves the passphrase's recipient out | the passphrase only |
+| `backup_unwrap(fn(recipient, identity) -> dek or None)` (1.7.0) | `forgeyard restore --identity FILE`: the data key from a recipient of the extension's type and the file's bytes | — |
+| `backup_made(fn(db, made))` (1.7.0) | after an archive is made by the server (scheduled or from the console), in the backup thread: `made` is a `forgeyard.backup.make.Made` (path, bytes, sha256, manifest, and the data key for a rehearsal); a hook that raises is logged and recorded on the run | — |
+| `backup_retention(fn(paths) -> paths to delete)` (1.7.0) | after each archive: which of the archives (newest first) to remove | the oldest beyond the schedule's `keep` |
+| `start_check(fn(settings) -> None or text)` (1.7.0) | every start, after the secret key's check and before anything is made: a text refuses the start (a piece of the data that is missing) | allowed |
+| `restored(fn(db, info))` (1.7.0) | the first start after `forgeyard restore`, in the transaction that ends every session: `info` is the restore marker (archive, created_at, server_version, copy) | — |
 
-Also part of the interface (1.7.2): `forgeyard.backup.state.outbound_held()` is True on a restored copy (`restore --copy`)
+Also part of the interface (1.7.0): `forgeyard.backup.state.outbound_held()` is True on a restored copy (`restore --copy`)
 until an admin clears it; an extension that sends anything out of the server (an exporter) checks it and sends nothing.
 
 **Batches** (1.6.6, #192; forgeyard/gateway/batches.py). `batch_admit` gets the caller (a KeyCaller) and the Batch
@@ -139,7 +139,7 @@ of this interface:
   only until HARD_CAP_DAYS past the retention, when the oldest go anyway (the prune logs how many of them a floor
   still asked for). The audit log is kept forever and never pruned.
 
-**What leaves your network** (1.7.1, #193: masking personal data before a request goes to a cloud provider). Three
+**What leaves your network** (1.7.0, #193: masking personal data before a request goes to a cloud provider). Three
 gateway hooks get a `CloudBody` (below): the caller (a KeyCaller: key, team, person), the route's served name, the
 endpoint, `obj` (a deep copy of the body as the client sent it, one of the five shapes `forgeyard.gateway.texts.walk`
 reads: use it, part of this interface, rather than parsing the bodies), the request's X-Request-Id, the provider
@@ -209,7 +209,7 @@ class Ask:
 GATEWAY_ERROR_FIELDS = ("message", "type", "param", "code")
 
 
-# 1.7.1 (#193): what leaves your network.
+# 1.7.0 (#193): what leaves your network.
 CLOUD_HOOK_TIMEOUT_S = 10.0          # a cloud_body or cloud_tiers hook that takes longer has failed (closed)
 ANSWER_TAP_MAX_BYTES = 8 * 1024**2   # the answer bytes a tap gets at most; the rest is not fed (end: truncated)
 FILTER_UNAVAILABLE = "pii_filter_unavailable"
@@ -218,7 +218,7 @@ LOG_EVERY_S = 60.0                   # a failing cloud hook's traceback is logge
 
 @dataclass(frozen=True)
 class CloudProvider:
-    """The provider a request is about to go to (1.7.1): never its key."""
+    """The provider a request is about to go to (1.7.0): never its key."""
     id: int
     name: str
     kind: str
@@ -227,7 +227,7 @@ class CloudProvider:
 
 @dataclass
 class CloudBody:
-    """What the cloud hooks are asked (1.7.1, #193): see "What leaves your network" in this module's docstring."""
+    """What the cloud hooks are asked (1.7.0, #193): see "What leaves your network" in this module's docstring."""
     caller: Any
     route: str
     endpoint: str
@@ -244,7 +244,7 @@ class CloudHookFailed(Exception):
 
 
 class Taps:
-    """The answer taps of one send to a provider (1.7.1): fed what the client gets, up to ANSWER_TAP_MAX_BYTES, and
+    """The answer taps of one send to a provider (1.7.0): fed what the client gets, up to ANSWER_TAP_MAX_BYTES, and
     ended once. A tap that raises is dropped."""
 
     def __init__(self, taps: list):
@@ -623,7 +623,7 @@ class Registry:
         return most
 
     async def cloud_content(self, ctx: CloudBody):
-        """The body to send to a provider outside your network (1.7.1): `ctx.obj` as each cloud_body hook answers it,
+        """The body to send to a provider outside your network (1.7.0): `ctx.obj` as each cloud_body hook answers it,
         or a refusal (status, code, text). Raises CloudHookFailed when a hook fails: the request is not sent."""
         for fn in self.cloud_bodies:
             answer = await self._cloud_hook(fn, "cloud_body", ctx)
@@ -638,7 +638,7 @@ class Registry:
         return ctx.obj
 
     async def kept_local(self, ctx: CloudBody) -> Optional[tuple[int, str, str]]:
-        """(status, code, text) when a cloud_tiers hook keeps the request inside your network (1.7.1), else None.
+        """(status, code, text) when a cloud_tiers hook keeps the request inside your network (1.7.0), else None.
         Raises CloudHookFailed when a hook fails."""
         for fn in self.cloud_tier_checks:
             answer = await self._cloud_hook(fn, "cloud_tiers", ctx)
@@ -650,7 +650,7 @@ class Registry:
         return None
 
     def taps(self, ctx: CloudBody) -> Optional[Taps]:
-        """The answer taps for one send to a provider outside your network (1.7.1), or None."""
+        """The answer taps for one send to a provider outside your network (1.7.0), or None."""
         taps = []
         for fn in self.answer_taps:
             try:

@@ -1,4 +1,4 @@
-"""The text of a request that goes to a provider (1.7.1, #193): `walk(endpoint, obj, fn)` calls `fn` on every string
+"""The text of a request that goes to a provider (1.7.0, #193): `walk(endpoint, obj, fn)` calls `fn` on every string
 of a request body that carries what a person or a program wrote (a message, a tool call's arguments, a tool's
 result, `user`), for the five body shapes a provider is sent, and answers a rewritten copy. Part of the extension
 interface (forgeyard/extensions.py), like `requestlog.rows_after`: an extension that masks what leaves your network
