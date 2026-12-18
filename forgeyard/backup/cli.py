@@ -1,4 +1,4 @@
-"""The backup commands (1.7.2, #195), called from forgeyard/cli.py:
+"""The backup commands (1.7.0, #195), called from forgeyard/cli.py:
 
     python -m forgeyard backup [--passphrase-file P] [--pg-dump-file F] [--out DIR]
     python -m forgeyard restore FILE [--data-dir DIR] [--passphrase-file P | --kit FILE | --identity FILE]

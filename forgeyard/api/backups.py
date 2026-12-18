@@ -1,4 +1,4 @@
-"""Backups in the console (1.7.2, #195). Admins only.
+"""Backups in the console (1.7.0, #195). Admins only.
 
 - `GET /api/backups`: whether a passphrase is set, the schedule and the next run, the backup folder, the archives
   there (from their headers), the last runs, the restore state (a restored copy held, a review to do), and what this

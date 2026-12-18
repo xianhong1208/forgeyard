@@ -12,7 +12,7 @@
     python -m forgeyard secrets restore FILE [--data-dir DIR] [--force]
                                                    # put back a key backup downloaded from the console
     python -m forgeyard check-apps [--json]        # what the 1.5.3 upgrade removes (apps, /x/ key access), read only
-    python -m forgeyard backup [--pg-dump-file F]  # an archive of everything the server needs (1.7.2)
+    python -m forgeyard backup [--pg-dump-file F]  # an archive of everything the server needs (1.7.0)
     python -m forgeyard restore FILE [--copy] [--check]   # put one back (the server stopped), or only check it
     python -m forgeyard check-upgrade [--json]     # run with the new version: what its first start would do
     python -m forgeyard tls forget-ca --yes        # make (or take) another CA on purpose at the next start
@@ -68,7 +68,7 @@ def _serve() -> int:
     from forgeyard.extensions import ExtensionError
 
     try:
-        check_pieces()   # 1.7.2 (#195): never a new CA for a database that names one, nor a start without a piece
+        check_pieces()   # 1.7.0 (#195): never a new CA for a database that names one, nor a start without a piece
     except PieceMissing as e:
         log.error("%s", e)
         return 2

@@ -1,4 +1,4 @@
-"""The backup archive (`.fybak`, 1.7.2, #195): one file with everything a server needs to read its data, sealed.
+"""The backup archive (`.fybak`, 1.7.0, #195): one file with everything a server needs to read its data, sealed.
 
     offset  size  what
     0       8     magic  b"FYBACKUP"
@@ -9,7 +9,7 @@
 The header:
 
     {"format": "forgeyard-backup", "version": 1, "created_at": "2026-12-17T03:00:00+00:00",
-     "server_version": "1.7.2", "edition": "community", "database": true,
+     "server_version": "1.7.0", "edition": "community", "database": true,
      "cipher": {"name": "aes-256-gcm-chunks", "chunk_bytes": 1048576, "nonce_prefix": "<base64, 7 bytes>"},
      "recipients": [{"type": "passphrase", "kdf": {"name": "argon2id", "memory_kib": 65536, "iterations": 3,
                                                    "lanes": 4, "salt": "<base64, 16 bytes>"},

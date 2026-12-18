@@ -232,7 +232,7 @@ def test_fy_guide_010_the_reference_lists_every_command_and_install_option():
         assert "forgeyard check-apps" in text  # 1.5.3 (#89): what the upgrade removes
         assert "forgeyard users reset-mfa" in text  # 1.6.0 (#39): the owner's way back in
         assert "forgeyard users password-link" in text  # 1.6.5: and for a lost password
-        for command in ("backup", "restore FILE", "check-upgrade", "tls forget-ca"):  # 1.7.2 (#195)
+        for command in ("backup", "restore FILE", "check-upgrade", "tls forget-ca"):  # 1.7.0 (#195)
             assert f"forgeyard {command}" in text, (lang, command)
         for f in flags | install_flags:
             assert re.search(rf"(?<![\w-]){re.escape(f)}(?![\w-])", text), (lang, f)

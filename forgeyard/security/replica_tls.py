@@ -163,7 +163,7 @@ def ensure_ca(settings: Optional[Settings] = None) -> Path:
 
 
 def _record_ca(s: Settings) -> None:
-    """1.7.2 (#195): a CA made while the server runs is the one this server belongs with from now on. Kept in memory
+    """1.7.0 (#195): a CA made while the server runs is the one this server belongs with from now on. Kept in memory
     only (a write here would wait on the caller's own transaction); the next start records it in the database."""
     from forgeyard.backup import state
 

@@ -84,7 +84,7 @@ export const EN_MODULES = {
   batches: enBatches,
   // Notifications (1.6.4, #191)
   notify: enNotify,
-  // Backups (1.7.2, #195)
+  // Backups (1.7.0, #195)
   backups: enBackups,
 };
 export const ZH_TW_MODULES: Record<keyof typeof EN_MODULES, Record<string, string>> = {

@@ -1,4 +1,4 @@
-// 備份（pages/Backups.tsx，1.7.2 #195）
+// 備份（pages/Backups.tsx，1.7.0 #195）
 import type en from "../en/backups";
 
 export default {

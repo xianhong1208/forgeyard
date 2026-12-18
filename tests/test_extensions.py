@@ -87,7 +87,7 @@ def test_fy_ext_001_without_an_extension_the_community_edition(no_extension, own
     assert "build" in info      # the built console's id (1.6.4; FY-HB-009), or None without a built console
     info.pop("build")
     assert info.pop("notify_sending") is True   # FORGEYARD_NOTIFY (1.6.4; FY-NOFF-003)
-    assert info.pop("outbound_held") is False   # a restored copy (1.7.2; FY-BAK-006)
+    assert info.pop("outbound_held") is False   # a restored copy (1.7.0; FY-BAK-006)
     assert info == {"version": __version__, "edition": "community", "features": [], "audit_actions": []}
     assert owner.get("/api/advisor").json()["extensions"] == []
     r = owner.get("/api/ext/sample/ping")

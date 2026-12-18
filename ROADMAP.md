@@ -724,9 +724,9 @@ the rest one release at a time.
 
 | Version | What you get |
 |---|---|
-| **1.7.0: machines behind NAT** | A machine with no inbound ports serves through a **reverse tunnel**: requests travel over the agent's own outbound connection, so a server in the cloud can use GPU machines at home or at other sites. Machines on the server's network keep being reached directly, as today. In the community edition (#194). Merged (1.7.0rc3 is out), with choosing a deployment's GPUs (#433), ready counts that match what the gateway uses (#442), free memory as HIP counts it on AMD cards (#427), usage per deployment (#458) and a tunnel test fix (#453). |
-| **1.7.1: PII masking and cost reports** *(enterprise edition)* | Personal data is masked in requests that go to a cloud tier, by a built-in filter or your own DLP hook. An optional, encrypted audit of request content (#193). **Priced cost reports per team** (#425). Both are merged; the community edition gains the extension hooks they use (`cloud_body`, `cloud_tiers`, `answer_tap`). |
-| **1.7.2: backups and safe upgrades** | Scheduled backup and restore of the server's data, and a check before an upgrade that says what it will change (migrations, agents to update; #195). |
+| **1.7.0: machines behind NAT, PII masking, cost reports and backups** | One release (decided 2026-12-18; 1.7.0rc4 is out). A machine with no inbound ports serves through a **reverse tunnel**: requests travel over the agent's own outbound connection, so a server in the cloud can use GPU machines at home or at other sites; machines on the server's network keep being reached directly (#194). **Scheduled backup and restore** of the server's data and a **check before an upgrade** that says what it will change (#195). Each replica container on an **isolated network** (#461). Choosing a deployment's GPUs (#433), ready counts that match what the gateway uses (#442), free memory as HIP counts it on AMD cards (#427), usage per deployment (#458). In the enterprise edition: **PII masking** for requests that go to a cloud tier, with an optional encrypted content audit (#193); **priced cost reports per team** (#425); remote backup destinations, retention and offline-key sealing. The community edition gains the extension hooks they use (`cloud_body`, `cloud_tiers`, `answer_tap`). |
+| **1.7.1: separation between teams and security** | **Machines belong to teams:** people see and deploy only on their teams' machines, and `operator` becomes a team role (#465). An agent's identity held in a key pair (#466); 404 for a model a key may not use (#467); limits set on the machine itself: allowed image sources and a no-deploy mode (#468); the machine page names containers still on Docker's default network (#469); signed images and a documented SBOM (#470). |
+| **1.7.2: LoRA adapters** | **Serve existing LoRA adapters** on vLLM, each under its own model name, so one card serves many fine-tuned variants (#471); closer memory estimates for image and video models (#283). |
 | **1.8.0: high availability** *(enterprise edition)* | **More than one server:** limits, budgets and the balancer share their state (for example in Redis), and one server is elected to schedule, so the gateway keeps answering when a server stops (#196). |
 | **1.8.1: fine-tuning** | A first-class **single-machine LoRA / QLoRA fine-tune**: pick a base model, upload a dataset, train with sensible defaults and a loss curve, then **deploy the adapter in one click** on vLLM (details below; #41). |
 
@@ -785,14 +785,11 @@ version is not decided yet.
 - API keys bound to address ranges, and a daily or monthly token quota per key.
 - Rotating the secrets key online (today it is replaced with the server stopped).
 - Fewer database writes at scale: heartbeats and the placement sweep write only what changed.
-- An agent's identity held in a key pair, so a copied credential file is not enough.
 - Download a model's shards in parallel, and support a Hugging Face mirror (on the test host,
   downloads ran at 3–4 MiB/s). Pre-downloading by hand (`hf download` into the agent's
   cache) works today: the agent reuses files it finds by their SHA-256.
 - Per-process VRAM figures, instead of the change in whole-card usage.
 - A `modelscope://` model source.
-- Answer 404, as for an unknown model, when a key may not use a model, so a restricted key cannot
-  tell which other models exist.
 - Spread scoring for plain tasks (they still use first fit).
 - Choose a recipe variant per deployment (today the first variant that matches a card wins; a
   custom recipe with only the wanted variant is the way around it).

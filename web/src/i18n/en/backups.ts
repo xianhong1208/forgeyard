@@ -1,4 +1,4 @@
-// Backups (pages/Backups.tsx, 1.7.2 #195): the passphrase, the schedule, the archives, a restore's follow-up, and what
+// Backups (pages/Backups.tsx, 1.7.0 #195): the passphrase, the schedule, the archives, a restore's follow-up, and what
 // to check before an upgrade.
 export default {
   "backups.index": "Admin · Backups",

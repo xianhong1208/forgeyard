@@ -1,4 +1,4 @@
-"""Restoring an archive, and checking one without restoring it (1.7.2, #195).
+"""Restoring an archive, and checking one without restoring it (1.7.0, #195).
 
 `forgeyard restore FILE` (the server stopped):
 
