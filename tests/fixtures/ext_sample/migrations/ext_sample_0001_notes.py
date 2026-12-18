@@ -9,7 +9,7 @@ from alembic import op
 revision = "ext_sample_0001"
 down_revision = None
 branch_labels = ("ext_sample",)
-depends_on = "0030_usage_per_deployment"
+depends_on = "0031_backup_runs"
 
 
 def upgrade() -> None:

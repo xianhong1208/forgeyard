@@ -39,7 +39,7 @@ from tests.workload_helpers import make_node
 
 GIB = 1024**3
 SAMPLE = EntryPoint("sample", "tests.fixtures.ext_sample:extension", extensions.GROUP)
-COMMUNITY_HEAD = "0030_usage_per_deployment"
+COMMUNITY_HEAD = "0031_backup_runs"
 COMMUNITY_TABLE = "batches"           # made by the community head
 
 
@@ -87,6 +87,7 @@ def test_fy_ext_001_without_an_extension_the_community_edition(no_extension, own
     assert "build" in info      # the built console's id (1.6.4; FY-HB-009), or None without a built console
     info.pop("build")
     assert info.pop("notify_sending") is True   # FORGEYARD_NOTIFY (1.6.4; FY-NOFF-003)
+    assert info.pop("outbound_held") is False   # a restored copy (1.7.2; FY-BAK-006)
     assert info == {"version": __version__, "edition": "community", "features": [], "audit_actions": []}
     assert owner.get("/api/advisor").json()["extensions"] == []
     r = owner.get("/api/ext/sample/ping")
@@ -112,6 +113,7 @@ def test_fy_ext_002_loaded_from_its_entry_point(sample, caplog):
             info = c.get("/api/info").json()
             info.pop("build")
             info.pop("notify_sending")
+            info.pop("outbound_held")
             assert info == {"version": __version__, "edition": "enterprise", "features": ["sample"],
                             "audit_actions": ["sample."]}
             report = c.get("/api/advisor").json()

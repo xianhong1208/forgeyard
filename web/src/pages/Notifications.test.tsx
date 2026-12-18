@@ -56,7 +56,7 @@ describe("notifications", () => {
     mount("/notify-nowhere");
     { const el = await screen.findByRole("button", { name: /owner/ }); await act(async () => fireEvent.click(el)); }
     const items = within(screen.getByRole("menu")).getAllByRole("menuitem").map((e) => e.textContent?.trim());
-    expect(items.slice(0, 3)).toEqual(["Get started", "Notifications", "Guide"]);
+    expect(items.slice(0, 4)).toEqual(["Get started", "Notifications", "Backups", "Guide"]);
     expect(screen.getByRole("menuitem", { name: "Notifications" }).getAttribute("href")).toBe("/notifications");
     expect(screen.getByRole("link", { name: "Notifications" }).className).toContain("only-narrow");   // the phone list
     cleanup();

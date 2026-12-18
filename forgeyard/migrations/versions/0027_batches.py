@@ -31,6 +31,9 @@ down_revision = '0026_notifications'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "additive"
+forgeyard_note = "adds the batch tables"
+
 
 def upgrade() -> None:
     op.create_table(

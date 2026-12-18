@@ -42,6 +42,37 @@ version until 1.0.
   call arguments included. Without an extension nothing changes: no hook is asked, bodies and answers (streamed too)
   are passed as before.
 
+- Scheduled backups, restore and an upgrade check (#195). **Backups** (user menu, admins): once an admin sets a backup
+  passphrase (password again, or the MFA code without one; audit `backup.passphrase_set`), the server makes an
+  archive every day at 03:00 server time and keeps the newest 7 (`PUT /api/backups/schedule`; **Back up now**,
+  `POST /api/backups/run`; `python -m forgeyard backup` on the host, also while the server runs). An archive
+  (`forgeyard-backup-<version>-<time>.fybak` in `data/backups/`, moved by the new `BACKUP_DIR`) holds a `VACUUM INTO`
+  copy of the SQLite database, `secret.key`, the CA and the batch files, sealed in 1 MiB AES-256-GCM chunks under a
+  key derived from the passphrase with Argon2id. The server stores that key sealed with `secret.key`, never the
+  passphrase; setting it downloads an emergency kit that opens archives too. PostgreSQL: pass your `pg_dump` with
+  `--pg-dump-file`. `python -m forgeyard restore FILE` (`--kit`, `--copy`, `--force`, `--check`, `--data-dir`) writes
+  nothing for a wrong passphrase, a changed or cut-off file, an archive from a newer version or one with migrations
+  this install does not know, or a data folder that is not empty. The first start after a restore ends every session,
+  audits `server.restored` and shows `restored-review` in Setup health until an admin marks keys and machines
+  reviewed; `--copy` holds notifications, the heartbeat and extension exports until an admin clears it
+  (`restored-copy`). `python -m forgeyard check-upgrade` (`--json`; exit 0, 1 or 2) lists pending migrations with
+  each one's declared effect, agents behind the server, the extension package and the newest archive; the server
+  logs the same before it migrates, and `UPGRADE_REQUIRE_BACKUP_HOURS` (default 0) makes a migrating start refuse
+  without a recent archive. New Setup health findings: `backup-passphrase`, `backup-passphrase-unreadable`,
+  `backup-failed`, `backup-stale`, `backup-no-database`, `backup-same-disk`, `restored-review`, `restored-copy`. New
+  extension hooks: `backup_files`, `backup_pg_dump`, `backup_recipients`, `backup_unwrap`, `backup_made`,
+  `backup_retention`, `start_check`, `restored`. **Upgrade:** migration `0031_backup_runs` adds the table
+  `backup_runs` and changes no row; the server writes four `server_settings` rows as they are needed (`backup_key`,
+  `backup_schedule`, `ca_fingerprint`, `restored`). No backup is made until an admin sets a passphrase. Agents need no
+  update.
+
+### Changed
+
+- A server whose `data/tls/` is missing or holds another CA than the one its database belongs with now refuses to
+  start (exit 2) and says so (#195). Before, a missing folder made a new CA at start, and every agent and browser
+  stopped trusting the server. The database records its CA's fingerprint on the first start of 1.7.2; `python -m
+  forgeyard tls forget-ca --yes` makes a new CA on purpose (audit `tls.ca_forgotten`).
+
 ### Security
 
 - **Replica containers no longer join the container engine's default network** (#461). The agent started them

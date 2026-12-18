@@ -23,6 +23,9 @@ down_revision = '0007_preferences'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "rewrites"
+forgeyard_note = "encrypts stored Hugging Face tokens, replica keys and workload environment values in place"
+
 deployments = sa.table('deployments', sa.column('id', sa.Integer), sa.column('hf_token', sa.Text))
 replicas = sa.table('replicas', sa.column('id', sa.Integer), sa.column('secret', sa.Text))
 workloads = sa.table('workloads', sa.column('id', sa.Integer), sa.column('spec', sa.JSON))

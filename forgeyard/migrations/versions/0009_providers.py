@@ -24,6 +24,9 @@ down_revision = '0008_encrypt_secrets'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "rewrites"
+forgeyard_note = "moves the model of every route into a tier-0 target and drops the old route columns"
+
 
 def upgrade() -> None:
     op.create_table('providers',

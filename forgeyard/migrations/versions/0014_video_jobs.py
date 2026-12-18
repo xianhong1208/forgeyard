@@ -18,6 +18,9 @@ down_revision = '0013_passthrough'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "additive"
+forgeyard_note = "adds the video_jobs table"
+
 
 def upgrade() -> None:
     op.create_table(

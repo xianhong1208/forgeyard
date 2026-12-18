@@ -332,6 +332,78 @@ def secret_key_backup(ctx: Context) -> Iterator[Finding]:
 
 
 @check
+def backups(ctx: Context) -> Iterator[Finding]:
+    """1.7.2 (#195): scheduled backups need a passphrase; the last one failed, or none is recent; where they are kept;
+    a PostgreSQL server's archives without the database."""
+    from forgeyard.backup import keys, make, runs
+    from forgeyard.security import crypto
+
+    try:
+        pk = keys.server_key(ctx.db)
+    except (crypto.SecretError, crypto.SecretKeyError):
+        yield Finding("backup-passphrase-unreadable", "error", "Set the backup passphrase again",
+                      "The stored backup passphrase cannot be read with this server's secret key (the key changed "
+                      "since it was set), so no scheduled backup can be made. Set it again on Backups.",
+                      "/backups", "Open Backups")
+        return
+    sched = runs.schedule(ctx.db)
+    if pk is None:
+        if sched["enabled"]:
+            yield Finding("backup-passphrase", "warning", "Turn on scheduled backups: set a backup passphrase",
+                          "Forgeyard backs up its database, secret key, CA and batch files every day once an admin "
+                          "sets a backup passphrase, which seals the archives. Set one on Backups and keep it (or the "
+                          "emergency kit) apart from the server.", "/backups", "Open Backups")
+        return
+    last = runs.last_run(ctx.db)
+    if last is not None and last.ok is False:
+        yield Finding("backup-failed", "error", "The last backup failed",
+                      f"The {last.kind} backup of {as_utc(last.started_at):%Y-%m-%d %H:%M} UTC failed: "
+                      f"{(last.detail or {}).get('error', 'see the log')}", "/backups", "Open Backups")
+    elif runs.stale(ctx.db, ctx.now):
+        yield Finding("backup-stale", "warning", "No backup in the last two days",
+                      "Scheduled backups are on, but no archive was made in the last two days. Check the server's "
+                      "log and Backups.", "/backups", "Open Backups")
+    if ctx.s.db_url.startswith("postgresql") and not extensions.registry.backup_pg_dumps:
+        yield Finding("backup-no-database", "warning", "Backups do not hold the PostgreSQL database",
+                      "Archives hold the secret key, the CA and batch files; the database is PostgreSQL's: back it up "
+                      "with pg_dump (or pass a dump to `forgeyard backup --pg-dump-file`).",
+                      "/guide/en/how-to#back-up-and-restore", "How to back up")
+    folder = make.folder(ctx.s)
+    try:
+        same = folder.is_dir() and folder.stat().st_dev == ctx.s.data_dir.stat().st_dev
+    except OSError:
+        same = False
+    if same:
+        yield Finding("backup-same-disk", "info", "Backups are kept on the data's own disk",
+                      f"Archives go to {folder}, on the same file system as the data: a lost disk loses both. Set "
+                      "BACKUP_DIR to another disk or a mounted share, or copy the archives elsewhere.",
+                      "/guide/en/reference#backups", "Open the reference")
+
+
+@check
+def restored_review(ctx: Context) -> Iterator[Finding]:
+    """1.7.2 (#195): after a restore, keys and credentials revoked after the backup work again; a copy holds its
+    notifications and exports."""
+    from forgeyard.backup import state
+
+    info = state.restored(ctx.db)
+    if not info:
+        return
+    when = info.get("created_at") or "?"
+    if not info.get("reviewed"):
+        yield Finding("restored-review", "warning", f"Restored from a backup of {when}: review keys and machines",
+                      f"This data was restored from {info.get('archive')}. API keys, sessions' accounts and machine "
+                      "credentials revoked or removed after that time are valid again, and machines joined since then "
+                      "must join again. Review API keys, users and machines, then mark it reviewed on Backups.",
+                      "/backups", "Open Backups", facts={"created_at": when, "archive": info.get("archive")})
+    if info.get("held"):
+        yield Finding("restored-copy", "warning", "A restored copy: notifications and exports are held",
+                      "This server was restored as a copy (`restore --copy`): it sends no notification, heartbeat or "
+                      "export, so it never posts as the server the data came from. Clear it on Backups once this "
+                      "server is the one people rely on.", "/backups", "Open Backups", pages=("notifications",))
+
+
+@check
 def host_loopback(ctx: Context) -> Iterator[Finding]:
     """V2: listening on loopback only, while machines joined from other addresses."""
     s = ctx.s

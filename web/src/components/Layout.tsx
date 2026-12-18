@@ -1,4 +1,4 @@
-import { IconBell, IconBook2, IconCheck, IconChecklist, IconChevronDown, IconLanguage, IconLock, IconLogout, IconMenu2, IconRefresh, IconUserCircle, IconX } from "@tabler/icons-react";
+import { IconArchive, IconBell, IconBook2, IconCheck, IconChecklist, IconChevronDown, IconLanguage, IconLock, IconLogout, IconMenu2, IconRefresh, IconUserCircle, IconX } from "@tabler/icons-react";
 import { useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 
@@ -99,6 +99,11 @@ export function Layout() {
                 {t("shell.nav.notifications")}
               </NavLink>
             )}
+            {admin && (
+              <NavLink to="/backups" onClick={() => setNav(false)} className={({ isActive }) => `only-narrow${isActive ? " active" : ""}`}>
+                {t("shell.nav.backups")}
+              </NavLink>
+            )}
             {menuExt.map((n) => (
               <NavLink key={n.to} to={n.to} onClick={() => setNav(false)} className={({ isActive }) => `only-narrow${isActive ? " active" : ""}`}>
                 {n.label(t)}
@@ -136,6 +141,12 @@ export function Layout() {
                 {admin && (
                   <NavLink to="/notifications" role="menuitem" onClick={() => setMenu(false)}>
                     <IconBell size={16} aria-hidden="true" /> {t("shell.nav.notifications")}
+                  </NavLink>
+                )}
+                {/* 1.7.2 (#195): the backup passphrase, schedule and archives, for admins. */}
+                {admin && (
+                  <NavLink to="/backups" role="menuitem" onClick={() => setMenu(false)}>
+                    <IconArchive size={16} aria-hidden="true" /> {t("shell.nav.backups")}
                   </NavLink>
                 )}
                 {menuExt.map((n) => (

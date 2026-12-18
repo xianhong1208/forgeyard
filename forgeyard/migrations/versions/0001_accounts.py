@@ -14,6 +14,9 @@ down_revision = None
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "additive"
+forgeyard_note = "makes the accounts tables (a new database)"
+
 
 def upgrade() -> None:
     op.create_table('audit_events',

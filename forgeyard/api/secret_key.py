@@ -68,29 +68,33 @@ class BackupIn(BaseModel):
     code: Optional[str] = Field(default=None, max_length=64)
 
 
-def _confirm_without_password(db: DbSession, caller: Caller, body: BackupIn, two_factor: bool, attempt: Try) -> None:
+def _confirm_without_password(db: DbSession, caller: Caller, body, two_factor: bool, attempt: Try,
+                              failed: str) -> None:
     user = caller.user
     if (body.code or "").strip():
         if two_factor and mfa.check_totp(db, user.id, body.code) is not None:
             return
-        audit.record(db, "secret_key.backup_failed", actor=user, ip=caller.ip, reason="wrong_code")
+        audit.record(db, failed, actor=user, ip=caller.ip, reason="wrong_code")
         db.commit()
         raise fail(400, "mfa_code_invalid", "That code is not right.")
     if fresh_sso(caller):
         return
     attempt.not_counted()
     raise fail(400, "fresh_sign_in_required", "Sign in again through your identity provider (or type a code from your "
-                                              "authenticator app) to download the backup.")
+                                              "authenticator app) to go on.")
 
 
-@router.post("/backup")
-def download_backup(body: BackupIn, caller: Caller = Depends(require_admin), db: DbSession = Depends(get_db)):
+def confirm_admin(db: DbSession, caller: Caller, body, *, failed: str, then: str) -> None:
+    """The admin proves it is them again before something that hands out a key: their password (checked like a
+    sign-in: the same back-off, a wrong one audited as `failed`), a current authenticator code when they have one, or
+    for an admin without a password a fresh single sign-on or a code. `body` has `password`, `passphrase` and `code`;
+    the passphrase is checked first (12+ characters, typed twice, not the password). `then` ends the messages."""
     settings = get_settings()
     user = caller.user
     two_factor = mfa.has_factor(db, user.id)
     if user.password_hash is None and not (two_factor or sso.identities_of(db, user.id)):
         raise fail(409, "no_password", "Your account has no password to confirm this with. Set one first (an admin can "
-                                       "send you a link), then download the backup.")
+                                       f"send you a link), then {then}.")
     problem = keybackup.passphrase_problem(body.passphrase)
     if problem:
         raise fail(422, "weak_passphrase", problem)
@@ -108,20 +112,27 @@ def download_backup(body: BackupIn, caller: Caller = Depends(require_admin), db:
     if user.password_hash is None:
         # Single sign-on only (1.6.0 PR 3): a current authenticator code, or a sign-in through the identity provider
         # that asked for the password again in the last 5 minutes.
-        _confirm_without_password(db, caller, body, two_factor, attempt)
+        _confirm_without_password(db, caller, body, two_factor, attempt, failed)
     elif two_factor and not (body.code or "").strip():
         attempt.not_counted()
         raise fail(400, "mfa_code_required", "Type the code your authenticator app shows now.")
     if user.password_hash is not None and not passwords.verify_password(user.password_hash, body.password or ""):
-        audit.record(db, "secret_key.backup_failed", actor=user, ip=caller.ip, reason="wrong_password")
+        audit.record(db, failed, actor=user, ip=caller.ip, reason="wrong_password")
         db.commit()
         # 401 with its own code: the console tells it apart from an ended session.
         raise fail(401, "wrong_password", "That is not your password.")
     if user.password_hash is not None and two_factor and mfa.check_totp(db, user.id, body.code) is None:
-        audit.record(db, "secret_key.backup_failed", actor=user, ip=caller.ip, reason="wrong_code")
+        audit.record(db, failed, actor=user, ip=caller.ip, reason="wrong_code")
         db.commit()
         raise fail(400, "mfa_code_invalid", "That code is not right.")
     attempt.succeeded()
+
+
+@router.post("/backup")
+def download_backup(body: BackupIn, caller: Caller = Depends(require_admin), db: DbSession = Depends(get_db)):
+    settings = get_settings()
+    user = caller.user
+    confirm_admin(db, caller, body, failed="secret_key.backup_failed", then="download the backup")
     try:
         contents = keybackup.current(settings)
     except crypto.SecretKeyError as e:

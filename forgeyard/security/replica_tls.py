@@ -149,12 +149,25 @@ def ensure_ca(settings: Optional[Settings] = None) -> Path:
             raise IssueError("failed", f"{d} has only one of ca.key and ca.crt: restore the other from a backup, or "
                                        "move both away to make a new CA")
         try:
+            tls.refuse_new_ca(d)
+        except tls.TlsError as e:
+            raise IssueError("failed", str(e)) from None
+        try:
             tls.make_ca(d)
         except OSError as e:
             raise IssueError("failed", f"Forgeyard's CA cannot be made in {d} ({e.strerror or e})") from None
         log.info("Made Forgeyard's certificate authority in %s for the replicas' certificates (fingerprint %s).", d,
                  tls.fingerprint(crt.read_bytes()))
+        _record_ca(s)
     return d
+
+
+def _record_ca(s: Settings) -> None:
+    """1.7.2 (#195): a CA made while the server runs is the one this server belongs with from now on. Kept in memory
+    only (a write here would wait on the caller's own transaction); the next start records it in the database."""
+    from forgeyard.backup import state
+
+    state.expected_ca = state._ca_on_disk(s) or state.expected_ca
 
 
 _fp_cache: dict[Path, tuple[tuple, str]] = {}

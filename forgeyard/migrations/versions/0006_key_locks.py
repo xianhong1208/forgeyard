@@ -14,6 +14,9 @@ down_revision = '0005_gateway'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "additive"
+forgeyard_note = "adds columns to api_keys"
+
 
 def upgrade() -> None:
     with op.batch_alter_table('api_keys', schema=None) as batch_op:

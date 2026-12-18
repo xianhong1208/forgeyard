@@ -21,6 +21,9 @@ down_revision = '0022_teams'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "additive"
+forgeyard_note = "adds the gpu_usage_daily table"
+
 
 def upgrade() -> None:
     op.create_table(

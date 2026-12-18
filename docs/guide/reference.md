@@ -176,6 +176,16 @@ that came from the environment as *from .env*.
 
 The channels, event kinds and heartbeat URL are set on **Notifications**, not here.
 
+### Backups
+
+| Variable | Default | What it does |
+|---|---|---|
+| `BACKUP_DIR` | `data/backups` | 1.7.2: where backup archives go (folder mode 700, files 600). Another disk or a mounted share keeps them when the data disk is lost; on the data's own file system Setup health says so (`backup-same-disk`). The copies made before a migration stay in `data/backups/` |
+| `UPGRADE_REQUIRE_BACKUP_HOURS` | `0` | 1.7.2: a start that would migrate the database is refused (nothing changed) unless an archive that holds the database, at most this many hours old, is in the backup folder. `0`: never refused; the start logs a warning when there is none |
+
+The passphrase, the schedule (daily at 03:00 server time, keep 7) and **Back up now** are on **Backups** (admins); see
+[Back up and restore](how-to.md#back-up-and-restore).
+
 ### Removed settings
 
 **Removed in 1.4.** These settings were deprecated in 1.3.1 and are no longer read. A server that
@@ -2352,6 +2362,14 @@ to use it: [Check the setup health](how-to.md#check-the-setup-health).
 | `batch-storage-full` | error | 1.6.6: batch files take all of that storage: uploads to `/v1/files` answer 413 `storage_full` until files are deleted, expire, or the storage is raised |
 | `notify-channel-failing` | warning | 1.6.4: a notification channel's alert messages have failed for an hour or more and none has gone through since (a revoked webhook, a changed password, a used-up LINE quota); the alert also goes to the other channels. Fix it on [Notifications](notifications.md), then send a test |
 | `notify-off` | info | 1.6.4: the server was started with `FORGEYARD_NOTIFY=off`: no alert, test message or heartbeat ping goes out. Right on a copy of a server's data; on the server people rely on, remove the setting and restart ([Copies of a server](notifications.md#copies-of-a-server)) |
+| `backup-passphrase` | warning | 1.7.2: no backup passphrase is set, so no scheduled backup is made. Set one on **Backups** |
+| `backup-passphrase-unreadable` | error | 1.7.2: the stored backup passphrase cannot be read with this server's secret key (the key changed since): set it again |
+| `backup-failed` | error | 1.7.2: the last backup (scheduled, from the console or `forgeyard backup`) failed; the finding quotes the error. Gone after the next good one |
+| `backup-stale` | warning | 1.7.2: scheduled backups are on and a passphrase is set, but no archive was made in the last two days |
+| `backup-no-database` | warning | 1.7.2: the server uses PostgreSQL, so archives hold the secret key, the CA and batch files but not the database: back it up with `pg_dump` (or pass one with `forgeyard backup --pg-dump-file`) |
+| `backup-same-disk` | note | 1.7.2: the backup folder is on the data's own file system: a lost disk loses both. Set `BACKUP_DIR`, or copy the archives elsewhere |
+| `restored-review` | warning | 1.7.2: the data was restored from a backup: API keys, accounts and machine credentials revoked or removed after the backup was made are valid again. Review them, then **Mark reviewed** on **Backups** |
+| `restored-copy` | warning | 1.7.2: restored with `forgeyard restore --copy`: no notification, heartbeat ping or enterprise export goes out until an admin clears it on **Backups** |
 
 ## Command line
 
@@ -2365,6 +2383,10 @@ to use it: [Check the setup health](how-to.md#check-the-setup-health).
 | `python -m forgeyard users reset-mfa NAME` | Remove an account's two-factor sign-in (authenticators, recovery codes) and end its sessions, for someone, the owner included, who lost both the phone and the codes ([how](how-to.md#if-you-lose-your-authenticator-and-recovery-codes)). Audited as `user.mfa_reset` with the actor `cli`. Works with the server running; needs no secret key. Exit 2: no such account or no database there; 0: done, or nothing to remove |
 | `python -m forgeyard users password-link NAME` | Print a one-time set-password link (24 hours) for an account, the owner included, for someone who lost the password ([how](how-to.md#if-the-owner-loses-the-password)). Setting a password with it ends the account's sessions. The link uses `PUBLIC_URL`, else `https://localhost:<PORT>` (`http://` with `TLS=off`): change the address if that is not how you reach Forgeyard. Audited as `user.password_link_issued` with the actor `cli`. Works with the server running; needs no secret key. Exit 2: no such account, an account waiting for approval, or no database there |
 | `python -m forgeyard check-apps` | Lists what upgrading to 1.5.3 removes (apps, API keys' `/x/` access), or removed, without changing anything ([Before you upgrade](#before-you-upgrade)). Exit 1: something will be removed; 0: nothing will, or the database is already upgraded. `--json`: machine-readable |
+| `python -m forgeyard backup` | 1.7.2: make a backup archive now ([The backup archive](#the-backup-archive)) in `BACKUP_DIR` (or `--out DIR`), sealed with the backup passphrase set on **Backups**; without one it asks for a passphrase (`--passphrase-file PATH`: from a file's first line). Works with the server running (SQLite is copied with `VACUUM INTO`). PostgreSQL: `--pg-dump-file FILE` puts a `pg_dump` you made into the archive; without it the archive holds everything but the database. Exit 2: it failed, nothing left behind |
+| `python -m forgeyard restore FILE` | 1.7.2: put back an archive into an empty data folder (stop the server first). Opens it with the passphrase (asked, or `--passphrase-file PATH`), `--kit FILE` (the emergency kit) or `--identity FILE` (an enterprise offline key). Refuses, writing nothing, an archive made by a newer Forgeyard, one whose database this version does not know (an enterprise database without the package), a changed or cut-off file, and a data folder that holds data (`--force` moves it into `data/replaced-<time>/` first). `--copy`: the server it came from still runs, so this one sends no notification, heartbeat or export until an admin clears it. `--data-dir DIR`: another data folder. The next start ends every session and asks an admin to review keys and machines. `--check`: open and check it in a temporary folder, restore nothing (exit 0 restorable, 1 with a warning such as missing batch files, 2 not) |
+| `python -m forgeyard check-upgrade` | 1.7.2: run with the **new** version against the server's data before its first start (read only): the migrations its start would run with each one's effect (`additive`, `rewrites`, `removes`), agents to update, the extension package, removed settings, the newest backup and free disk. Exit 0: nothing needs a step; 1: something needs you first; 2: it cannot run (no database, or a database newer than this version: a downgrade). `--json`: machine-readable |
+| `python -m forgeyard tls forget-ca --yes` | 1.7.2: forget the CA this database belongs with, so the next start makes a new one when `data/tls/` is empty (or takes the one there). Every agent and browser must then trust it again. Audited as `tls.ca_forgotten` |
 | `python -m forgeyard --version` | The version |
 
 ### The key backup file
@@ -2391,6 +2413,33 @@ the ciphertext, so a changed header fails like a changed ciphertext. The plain t
 version 1 only, refuses KDF parameters below these or above 1 GiB of memory, 16 passes or 16 lanes,
 and checks that the key matches its id and the CA's key matches its certificate before it writes
 anything.
+
+### The backup archive
+
+`forgeyard backup`, the schedule and **Back up now** (1.7.2) write `forgeyard-backup-<version>-<UTC time>.fybak`:
+
+| Bytes | What |
+|---|---|
+| 0–7 | `FYBACKUP` |
+| 8–11 | N, the header's length (big-endian) |
+| 12 … 12+N | The header, UTF-8 JSON readable without a key: `format` `forgeyard-backup`, `version` 1, `created_at`, `server_version`, `edition`, `database` (whether the database is in it), `cipher` (`name` `aes-256-gcm-chunks`, `chunk_bytes`, `nonce_prefix`: 7 random bytes), `recipients` |
+| the rest | The body: a gzip-compressed tar in chunks of `chunk_bytes`, each sealed with AES-256-GCM |
+
+Every archive has its own random 32-byte data key. Chunk *i* uses the nonce `nonce_prefix`, *i* (4 bytes, big-endian)
+and 1 on the last chunk (0 on the others), and the SHA-256 of every byte before the body as associated data: a changed
+header or chunk, chunks in another order and a cut-off file are all refused. A `passphrase` recipient holds the data
+key sealed (AES-256-GCM, associated data `forgeyard-backup-key`) with the passphrase's key: Argon2id of the
+passphrase with the recipient's `kdf`, the same parameters as [the key backup file](#the-key-backup-file). The server
+keeps that key, not the passphrase, sealed with its secret key (`server_settings` row `backup_key`), so schedules run
+unattended. The emergency kit is that key in a small JSON text file. The enterprise edition adds recipients of its
+own (an offline public key).
+
+The tar holds `forgeyard.db` (a `VACUUM INTO` copy that passed `PRAGMA quick_check`) or `pg.dump` (PostgreSQL, when
+given), `secret.key`, `files/tls/ca.key` and `files/tls/ca.crt`, `files/batches/…` (the batch files the database copy
+names), an extension's `files/…`, and last `manifest.json`: the version, edition and extensions, the database's
+revisions, the secret key's id and the CA's fingerprint (and those the database records), each member's SHA-256 and
+size, counts, the batch files that were missing, and the names (never the values) of the settings that were set. Not in
+it: `.env`, `secrets.json`, the copies made before migrations, other archives.
 
 ### The agent
 

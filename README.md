@@ -136,6 +136,13 @@ them where they fit, and every program calls them at `/v1` with an API key.
   updated and offers to reload. A copy of a server's data (a restored backup, a test server) started with
   `FORGEYARD_NOTIFY=off` sends nothing to the real channels or monitor
   ([copies of a server](docs/guide/notifications.md#copies-of-a-server)).
+- **Backups and upgrade checks (1.7.2).** Once an admin sets a backup passphrase on **Backups**, the server makes an
+  encrypted archive every day at 03:00 and keeps 7: a consistent copy of the database taken while it runs, the secret
+  key, the CA and the batch files. `forgeyard restore` refuses an archive from a newer version, a changed file or a
+  data folder in use; the first start after it signs everyone out and asks an admin to review keys and machines, and
+  `--copy` keeps a copy from sending notifications. A missing `tls/` folder stops the server instead of making a new
+  CA. `forgeyard check-upgrade` lists what the next version's start will change (each migration's effect, agents to
+  update) before you run it ([how](docs/guide/how-to.md#back-up-and-restore)).
 - **Machines without internet.** Engine images carried over as files run the built-in recipes as
   they are; the agent checks a loaded image against the pinned one before it runs it. Placement
   prefers machines that already have the model and engine, avoids one that could not reach Hugging
