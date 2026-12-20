@@ -105,7 +105,7 @@ BATCH_LINES = Counter("forgeyard_batch_lines", "Lines of batches, by what became
                       "ran: the batch's window ended, or it was cancelled)", ("status",), registry=REGISTRY)
 BATCH_LINE_STATUSES = frozenset({"completed", "failed", "expired", "cancelled"})
 
-# 1.7.1 (#193): extension hooks on what leaves your network (forgeyard/extensions.py) that failed, closed.
+# 1.7.0 (#193): extension hooks on what leaves your network (forgeyard/extensions.py) that failed, closed.
 CLOUD_HOOK_FAILURES = Counter("forgeyard_cloud_hook_failures", "Times an extension's cloud_body or cloud_tiers hook "
                               "failed (raised, timed out or answered something else), per hook; each time the request "
                               "was not sent to a provider outside your network", ("hook",), registry=REGISTRY)

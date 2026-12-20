@@ -22,7 +22,7 @@ Batches (1.6.6): batch_admit refuses a batch of a key named in BATCH_REFUSE (402
 serves the newest batch first while BATCH_ORDER holds "newest", and batch_hold holds every batch off the deployments
 named in BATCH_HOLD. BATCH_SEEN records what each hook was given.
 
-What leaves your network (1.7.1, #193): `cloud_body` does what CLOUD["body"] says: "mask" replaces every SECRET-<digits>
+What leaves your network (1.7.0, #193): `cloud_body` does what CLOUD["body"] says: "mask" replaces every SECRET-<digits>
 in the texts forgeyard.gateway.texts.walk names with [MASKED]; "raise", "slow" (sleeps past the timeout), "wrong" (answers a
 list) and "refuse" (400 `sample_pii`) are the other answers; unset, it answers None. `cloud_tiers` keeps a request
 local (422 `sample_keep_local`) when CLOUD["tiers"] is "keep" and the body holds a SECRET-, raises when it is "raise".
@@ -65,7 +65,7 @@ BATCH_REFUSE: set[str] = set()     # key names whose new batches batch_admit ref
 BATCH_ORDER: set[str] = set()      # "newest": batch_order serves the newest batch first
 BATCH_HOLD: set[str] = set()       # deployment names batch_hold holds every batch off
 BATCH_SEEN: list[dict] = []        # what the batch hooks were given
-CLOUD: dict[str, str] = {}         # "body", "tiers", "tap": what the cloud hooks do (1.7.1)
+CLOUD: dict[str, str] = {}         # "body", "tiers", "tap": what the cloud hooks do (1.7.0)
 CLOUD_SEEN: list[dict] = []        # what cloud_body and cloud_tiers were asked
 TAPPED: list[dict] = []            # each send the answer tap saw
 SECRET = re.compile(r"SECRET-\d+")

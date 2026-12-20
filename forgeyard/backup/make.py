@@ -1,4 +1,4 @@
-"""Making a backup archive (1.7.2, #195): every piece the server needs to read its data, from one moment.
+"""Making a backup archive (1.7.0, #195): every piece the server needs to read its data, from one moment.
 
 The archive (format: forgeyard/backup/archive.py) is a tar with these members:
 

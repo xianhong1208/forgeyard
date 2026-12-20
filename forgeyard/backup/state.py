@@ -1,8 +1,8 @@
-"""What a start checks and does about the pieces of the data, and the first start after a restore (1.7.2, #195).
+"""What a start checks and does about the pieces of the data, and the first start after a restore (1.7.0, #195).
 
 **Pieces that must not be made again.** The database names the secret key (forgeyard/security/crypto.py refuses a
-start without it) and, from 1.7.2, Forgeyard's CA: `server_settings` "ca_fingerprint" = {"fingerprint": "sha256:…"},
-written the first time the server sees its CA (an existing one on the first start of 1.7.2, or the one it makes).
+start without it) and, from 1.7.0, Forgeyard's CA: `server_settings` "ca_fingerprint" = {"fingerprint": "sha256:…"},
+written the first time the server sees its CA (an existing one on the first start of 1.7.0, or the one it makes).
 A start with a fingerprint recorded and data/tls/ without that CA (missing, or another one) is refused, instead of
 making a new CA that no agent or browser trusts. The running server never makes a CA while one is recorded either
 (forgeyard/security/tls.py, replica_tls.py ask `expected_ca`). An extension adds its own refusals (`start_check`).

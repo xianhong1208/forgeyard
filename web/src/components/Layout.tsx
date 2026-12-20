@@ -143,7 +143,7 @@ export function Layout() {
                     <IconBell size={16} aria-hidden="true" /> {t("shell.nav.notifications")}
                   </NavLink>
                 )}
-                {/* 1.7.2 (#195): the backup passphrase, schedule and archives, for admins. */}
+                {/* 1.7.0 (#195): the backup passphrase, schedule and archives, for admins. */}
                 {admin && (
                   <NavLink to="/backups" role="menuitem" onClick={() => setMenu(false)}>
                     <IconArchive size={16} aria-hidden="true" /> {t("shell.nav.backups")}

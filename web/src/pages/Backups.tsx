@@ -1,4 +1,4 @@
-// 1.7.2 (#195): the admins' Backups page. The backup passphrase (set with the admin's password again; the emergency
+// 1.7.0 (#195): the admins' Backups page. The backup passphrase (set with the admin's password again; the emergency
 // kit is downloaded right after), the daily schedule, "Back up now", the archives in the backup folder and the last
 // runs, a restored server's follow-up (review keys and machines; a copy's held notifications), and the check to run
 // before an upgrade.

@@ -333,7 +333,7 @@ def secret_key_backup(ctx: Context) -> Iterator[Finding]:
 
 @check
 def backups(ctx: Context) -> Iterator[Finding]:
-    """1.7.2 (#195): scheduled backups need a passphrase; the last one failed, or none is recent; where they are kept;
+    """1.7.0 (#195): scheduled backups need a passphrase; the last one failed, or none is recent; where they are kept;
     a PostgreSQL server's archives without the database."""
     from forgeyard.backup import keys, make, runs
     from forgeyard.security import crypto
@@ -382,7 +382,7 @@ def backups(ctx: Context) -> Iterator[Finding]:
 
 @check
 def restored_review(ctx: Context) -> Iterator[Finding]:
-    """1.7.2 (#195): after a restore, keys and credentials revoked after the backup work again; a copy holds its
+    """1.7.0 (#195): after a restore, keys and credentials revoked after the backup work again; a copy holds its
     notifications and exports."""
     from forgeyard.backup import state
 

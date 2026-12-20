@@ -214,7 +214,7 @@ class Settings(BaseSettings):
     # Read at start.
     forgeyard_notify: str = "on"
 
-    # Backups (1.7.2, #195; forgeyard/backup/). Where archives go: empty is data_dir/backups (with the copies made before
+    # Backups (1.7.0, #195; forgeyard/backup/). Where archives go: empty is data_dir/backups (with the copies made before
     # a migration). A folder on another disk or a mounted share keeps them when the data disk is lost.
     backup_dir: str = ""
     # A start that would migrate the database is refused unless a backup at most this many hours old exists (an
