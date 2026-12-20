@@ -36,8 +36,9 @@ export function DeploymentEditPage() {
   const { data: machines } = useApi<MachinesResponse>("/machines");
   const d = data?.deployment;
   const recipe = cat?.recipes.find((r) => r.name === d?.recipe);
-  // 1.6.1 (#190): admins, operators and the managers of its team change it (the API says which).
-  const operator = !!user && user.role !== "user";
+  // 1.7.1 (#465): admins and the operators (and managers) of its team change it, the engine and its arguments too;
+  // the API says which deployments (can_manage).
+  const operator = !!user && (user.role === "admin" || !!user.is_operator);
   const { data: teamList } = useApi<TeamsResponse>(operator ? "/teams" : null);
   if (d && d.can_manage === false) {
     return (<><PageHeader index={t("deploy.eyebrow")} title={t("deploy.edit.title")} /><Notice>{t("deploy.edit.notAllowed")}</Notice></>);

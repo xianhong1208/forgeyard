@@ -40,7 +40,7 @@ export default {
   "machines.empty.body":
     "Forgeyard 在你加入的機器上執行模型：GPU 伺服器、工作站，或只有 CPU 的電腦。每台都執行 Forgeyard agent，它會回報硬體並和這台伺服器保持連線。",
   "machines.empty.admin": "要加入一台，就在這裡建立加入指令，貼到那台機器上：一行就能把 agent 安裝成服務（或用 Docker 執行）。",
-  "machines.empty.user": "機器由管理員加入；請管理員幫你加入你的機器。",
+  "machines.empty.user": "你看得到自己擔任操作員的團隊的機器；成為操作員後也看得到共用機器（不屬於任何團隊的機器）。請洽管理員。",
   "machines.kind.nvidia": "CUDA 顯示卡，透過 NVML 讀取",
   "machines.kind.amd": "ROCm 顯示卡和 APU，透過 AMD SMI 讀取",
   "machines.kind.cpu": "沒有 GPU 的機器",

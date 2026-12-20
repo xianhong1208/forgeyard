@@ -204,9 +204,13 @@ def link_token(url: str) -> str:
 
 
 def add_user(admin_client, username, role="user", password="quiet-meadow-4821"):
-    """Create a user as admin and set their password through the one-time link."""
-    r = admin_client.post("/api/users", json={"username": username, "role": role})
+    """Create a user as admin and set their password through the one-time link. role="operator" (an install-wide
+    role before 1.7.1, #465): a user who is an operator of the shared pool, as the upgrade makes every operator."""
+    pool = role == "operator"
+    r = admin_client.post("/api/users", json={"username": username, "role": "user" if pool else role})
     assert r.status_code == 201, r.text
+    if pool:
+        assert admin_client.patch(f"/api/users/{r.json()['user']['id']}", json={"pool_operator": True}).status_code == 200
     token = link_token(r.json()["set_password_url"])
     r = admin_client.post("/api/auth/password-link", json={"token": token, "password": password})
     assert r.status_code == 200, r.text

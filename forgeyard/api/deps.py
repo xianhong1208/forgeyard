@@ -16,7 +16,7 @@ from forgeyard.extensions import registry as extensions
 from forgeyard.security import mfa, mfa_policy, sessions
 from forgeyard.security.client import client_ip
 
-ROLES = ("admin", "operator", "user")
+ROLES = ("admin", "user")   # install-wide; operator is a team role since 1.7.1 (#465, forgeyard/teams.py)
 USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
 
 
@@ -68,13 +68,13 @@ def require_admin(caller: Caller = Depends(current)) -> Caller:
     return caller
 
 
-# Who may create, stop and delete workloads. Creating one is running code on a machine, so
-# only roles trusted with that (see the design's security section); users get API keys in M4.
-WORKLOAD_ROLES = ("admin", "operator")
-
-
 def can_run_workloads(user: User) -> bool:
-    return user.role in WORKLOAD_ROLES
+    """Who may deploy somewhere (1.7.1, #465): admins, and operators: of the shared pool or in a team. Which
+    deployments and machines each may act on is checked per object (forgeyard/teams.py, forgeyard/machines/sight.py)."""
+    from forgeyard import teams as tm
+
+    db = object_session(user)
+    return user.role == "admin" or bool(user.pool_operator) or (db is not None and tm.is_operator(db, user))
 
 
 def require_operator(caller: Caller = Depends(current)) -> Caller:
@@ -127,6 +127,10 @@ def user_out(u: User, has_mfa: Optional[bool] = None, policy: Optional[mfa_polic
         "username": u.username,
         "email": u.email,
         "role": u.role,
+        # 1.7.1 (#465): an operator of the shared pool without a team role (admins set it).
+        "pool_operator": bool(u.pool_operator),
+        # 1.7.1 (#465): an admin, or an operator of the shared pool or of a team: deploys somewhere.
+        "is_operator": can_run_workloads(u) if db is not None and u.id is not None else u.role == "admin",
         "status": u.status,
         "is_owner": u.is_owner,
         "has_password": u.password_hash is not None,

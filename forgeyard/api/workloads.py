@@ -19,6 +19,7 @@ from forgeyard import audit, removed
 from forgeyard.api.deps import Caller, can_run_workloads, current, fail, require_operator
 from forgeyard.db import Replica, Workload, WorkloadEvent, get_db, utcnow
 from forgeyard.gateway import waking
+from forgeyard.machines import sight
 from forgeyard.machines.hub import hub
 from forgeyard.models import reach
 from forgeyard.machines.protocol import FEATURE_WORKLOADS, PROTOCOL_VERSION
@@ -31,7 +32,21 @@ LOG_TIMEOUT = 5.0
 MAX_LOG_LINES = 2000
 
 
-def replica_out(r: Replica) -> dict:
+def replica_out(r: Replica, view: sight.Sight = sight.EVERYTHING, open_: bool = True) -> dict:
+    """1.7.1 (#465): for a replica on a machine the caller does not see, the machine fields are null; reasons only
+    when the caller may read its workload's (sight.open_workload), without hidden machines' names."""
+    out = _replica_out(r)
+    if view.all:
+        return out
+    if not view.sees(r.node_id):
+        out.update(machine=None, gpus=[], pid=None, container=None, ports=[], not_picked_up=None)
+    out["ports"] = [{k: v for k, v in p.items() if k != "address"} for p in out["ports"] if isinstance(p, dict)]
+    out["reason"] = view.scrub(out["reason"]) if open_ else None
+    out["placement_note"] = view.scrub(out["placement_note"]) if open_ else None
+    return out
+
+
+def _replica_out(r: Replica) -> dict:
     node = r.node
     rt = ((r.spec or {}).get("runtime") or {})
     return {
@@ -53,14 +68,21 @@ def replica_out(r: Replica) -> dict:
 
 
 def workload_out(w: Workload, caller: Caller, *, detail: bool = False) -> dict:
+    from sqlalchemy.orm import object_session
+
     spec = dict(w.spec)
-    if not can_run_workloads(caller.user):
+    db = object_session(w)
+    view = sight.for_caller(db, caller) if db is not None else sight.EVERYTHING
+    if not view.all and not view.sees(spec.get("machine_id")):
+        spec["machine_id"] = None   # 1.7.1 (#465): pinned to a machine the caller does not see
+    if not _manages(db, caller, w):
         spec["env"] = env_masked(spec.get("env") or {})
+    open_ = sight.open_workload(view, w)
     out = {
         "id": w.id, "name": w.name, "kind": w.kind, "runtime": w.runtime, "desired_state": w.desired_state,
         "generation": w.generation, "created_by": w.created_by, "created_at": w.created_at,
         "updated_at": w.updated_at, "spec": spec, **wstate.summary(w),
-        "replica_list": [replica_out(r) for r in w.replicas],
+        "replica_list": [replica_out(r, view, open_) for r in w.replicas],
     }
     if w.runtime == "model":
         dep = deployment_of(w)
@@ -69,6 +91,28 @@ def workload_out(w: Workload, caller: Caller, *, detail: bool = False) -> dict:
         # The GPUs per replica come from the deployment (its spec's own count stays 0): 0 means the CPU.
         out["deployment"] = {"id": dep.id, "name": dep.name, "gpus": int((dep.params or {}).get("gpus") or 0)} if dep else None
     return out
+
+
+def _manages(db, caller: Caller, w: Workload) -> bool:
+    """Environment values are shown to those who manage the workload's deployment (1.7.1, #465)."""
+    if caller.user.role == "admin":
+        return True
+    if db is None:
+        return False
+    from forgeyard import teams as tm
+    from forgeyard.db import Deployment
+
+    d = db.scalar(select(Deployment).where(Deployment.workload_id == w.id))
+    return d is not None and tm.can_manage_deployment(db, caller.user, d)
+
+
+def events_out(db: DbSession, caller: Caller, w: Workload) -> tuple[list[dict], bool]:
+    """(events, withheld): 1.7.1 (#465): a workload's events only for someone who sees every machine it is on,
+    without the names of machines they do not see."""
+    view = sight.for_caller(db, caller)
+    if not sight.open_workload(view, w):
+        return [], True
+    return [{**e, "message": view.scrub(e["message"])} for e in _events(db, w)], False
 
 
 def _get(db: DbSession, workload_id: int) -> Workload:
@@ -135,7 +179,8 @@ def create_workload():
 @router.get("/{workload_id}")
 def get_workload(workload_id: int, caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
     w = _get(db, workload_id)
-    return {"workload": workload_out(w, caller), "events": _events(db, w), "server_time": utcnow(),
+    events, withheld = events_out(db, caller, w)
+    return {"workload": workload_out(w, caller), "events": events, "events_hidden": withheld, "server_time": utcnow(),
             "can_manage": can_run_workloads(caller.user)}
 
 
@@ -215,6 +260,8 @@ def replica_logs(workload_id: int, ordinal: int, request: Request, lines: int = 
     """The last lines of a replica's output, live from its agent; the lines kept from when it
     ended when the agent cannot be asked."""
     w = _get(db, workload_id)
+    if not _manages(db, caller, w):   # 1.7.1 (#465): the logs of the deployments the caller manages
+        raise fail(404, "not_found", "No such workload.")
     r = next((x for x in w.replicas if x.ordinal == ordinal), None)
     if r is None:
         raise fail(404, "not_found", "No such replica.")

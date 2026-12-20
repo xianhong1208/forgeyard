@@ -467,16 +467,30 @@ def choose(verdicts: list[Verdict], machine_id: Optional[int], strategy: str = "
 
 
 NOT_ALLOWED = "not one of the machines this deployment may use"
+NOT_TEAM = "not one of its team's machines"
+
+
+def team_scope(db: DbSession, ctx: Context, nodes: list[Node]) -> tuple[list[Node], list[Node]]:
+    """1.7.1 (#465): a team with machines places its deployments only there: (machines it may use, the pinned machine
+    when it is not one of them). A team with none, and a deployment without a team, place anywhere."""
+    from forgeyard.machines import sight
+
+    team = sight.team_nodes(db, ctx.team_id)
+    if not team:
+        return nodes, []
+    inside = [n for n in nodes if n.id in team]
+    outside = [n for n in nodes if n.id not in team and n.id == ctx.machine_id]
+    return inside, outside
 
 
 def evaluate(db: DbSession, ctx: Context, *, exclude: Optional[int] = None,
              extra: Optional[dict[int, dict[str, list[Hold]]]] = None, release: Collection[int] = (),
              credit: Optional[tuple[int, dict[str, int]]] = None, ports: Optional[dict[int, int]] = None
              ) -> list[Verdict]:
-    nodes = candidates(db, ctx.machine_id)
+    nodes, outside = team_scope(db, ctx, candidates(db, ctx.machine_id))
     allowed = {n.id for n in extensions.registry.allowed_nodes(db, ctx, nodes)} \
         if extensions.registry.placement_filters else None
-    return [evaluate_node(db, n, ctx, exclude=exclude, extra=(extra or {}).get(n.id), release=release,
+    return [Verdict(n.id, n.name, n.status, False, NOT_TEAM) for n in outside] + [evaluate_node(db, n, ctx, exclude=exclude, extra=(extra or {}).get(n.id), release=release,
                           credit=credit[1] if credit is not None and credit[0] == n.id else None,
                           ports=(ports or {}).get(n.id, 0))
             if allowed is None or n.id in allowed else Verdict(n.id, n.name, n.status, False, NOT_ALLOWED)
@@ -727,3 +741,31 @@ def fetch_failed(db: DbSession, r: Replica, node: Node) -> bool:
     r.reason = f"{who}; placing it on another machine"
     db.flush()
     return True
+
+
+_NEED = re.compile(r"^Nothing can take a replica that needs .*? (?:per GPU|of RAM)\. ")
+
+
+def plan_for(view, plan: dict) -> dict:
+    """1.7.1 (#465): a preview as someone who does not see every machine reads it: only the machines they see (the
+    others' verdicts are left out, a replica placed on one names no machine), and the summary made from those."""
+    if view.all or not plan:
+        return plan
+    out = dict(plan)
+    seen = [m for m in plan.get("machines") or [] if view.sees(m.get("machine_id"))]
+    out["machines"] = seen
+    out["placed"] = [p if view.sees(p.get("machine_id")) else
+                     {**{k: v for k, v in p.items() if k not in ("engine", "unreachable", "via_server")},
+                      "machine": None, "machine_id": None} for p in plan.get("placed") or []]
+    hint = plan.get("share_hint")
+    if hint and hint.get("machine") and not any(m["name"] == hint["machine"] for m in seen):
+        out["share_hint"] = {**hint, "machine": None, "gpu": None}
+    text = plan.get("summary")
+    if text and plan.get("refused") is None:
+        found = _NEED.match(text)
+        lines = [f"{m['name']}{'' if m['status'] == 'online' else ' (' + m['status'] + ')'}: "
+                 f"{m.get('reason') or ('fits' if m.get('fits') else 'cannot run it')}" for m in seen]
+        text = (found.group(0) if found else "Nothing can take a replica now. ") + (
+            "; ".join(lines) if lines else "No machine you can use takes it.")
+    out["summary"] = view.scrub(text) if text else text
+    return out

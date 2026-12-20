@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session as DbSession, selectinload
 from forgeyard.api.deps import Caller, can_run_workloads, current
 from forgeyard.api.keys import gateway_url, key_status
 from forgeyard.api.tls import trust_page
+from forgeyard.machines import sight
 from forgeyard.db import ApiKey, AuditEvent, CatalogModel, Deployment, Node, UsageDaily, User, get_db
 from forgeyard.models import routes
 from forgeyard.workloads import placement, state as wstate
@@ -50,9 +51,10 @@ def _plural(n: int, word: str) -> str:
 
 
 # ------------------------------------------------------------------ the server's side
-def machines_step(db: DbSession, admin: bool) -> tuple[dict, list[Node]]:
-    nodes = db.scalars(select(Node).where(Node.status != "revoked").options(selectinload(Node.accelerators))
-                       .order_by(Node.name)).all()
+def machines_step(db: DbSession, admin: bool, view: sight.Sight = sight.EVERYTHING) -> tuple[dict, list[Node]]:
+    # 1.7.1 (#465): the machines the person sees.
+    nodes = [n for n in db.scalars(select(Node).where(Node.status != "revoked").options(selectinload(Node.accelerators))
+                                   .order_by(Node.name)).all() if view.sees(n.id)]
     online = [n for n in nodes if n.status == "online"]
     if online:
         detail = f"{_plural(len(online), 'machine')} online" + (f", {len(nodes) - len(online)} offline"
@@ -184,7 +186,7 @@ def checklist(db: DbSession, user: User, request: Request) -> dict:
     any_ready = bool(ex and ex["ready"])
     if can_run_workloads(user):
         admin = user.role == "admin"
-        m, nodes = machines_step(db, admin)
+        m, nodes = machines_step(db, admin, sight.of(db, user))
         g = gpus_step(db, nodes, admin)
         mod = model_step(db, admin)
         dep = deploy_step(db, True, mod["done"])

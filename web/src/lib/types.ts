@@ -1,5 +1,6 @@
 import type { Budget } from "./budgets";
 
+// 1.7.1 (#465): install-wide roles; operator is a team role (TeamRole). "operator" stays for a provider's role mapping.
 export type Role = "admin" | "operator" | "user";
 
 export type User = {
@@ -20,6 +21,10 @@ export type User = {
   // 1.6.8 (#336): what manages the account (an extension's directory, e.g. "Contoso Entra"); its e-mail cannot be
   // changed nor the account deleted here. null when nothing does; older servers leave it out.
   managed_by?: string | null;
+  // 1.7.1 (#465): an operator of the shared pool (machines in no team) without a team role; and whether the person
+  // deploys somewhere (an admin, or an operator of the shared pool or of a team). Older servers leave them out.
+  pool_operator?: boolean;
+  is_operator?: boolean;
   created_at: string;
   last_login_at: string | null;
 };
@@ -114,6 +119,8 @@ export type CollectorStatus = { ok: boolean; count?: number; source?: string; re
 export type Machine = {
   id: number;
   name: string;
+  // 1.7.1 (#465): the teams it belongs to (admins: all; others: their own). Empty: the shared pool.
+  teams?: TeamBrief[];
   hostname: string | null;
   status: "online" | "offline" | "revoked";
   connected: boolean;
@@ -632,7 +639,9 @@ export type DeploymentsResponse = {
   trials?: TrialBrief[];
 };
 
-export type DeploymentResponse = { deployment: Deployment; events: WorkloadEvent[]; server_time: string; can_manage: boolean };
+export type DeploymentResponse = { deployment: Deployment; events: WorkloadEvent[]; server_time: string; can_manage: boolean;
+  // 1.7.1 (#465): its events are not shown to this person (it runs on a machine they do not see).
+  events_hidden?: boolean };
 
 export type TryResponse = { status: number; ok: boolean; api: string; endpoint: string; request: Record<string, unknown>; summary: string; answer: unknown; ms: number };
 
@@ -704,7 +713,7 @@ export type GpuMonth = GpuAmounts & { month: string; counting_since: string };
 
 // ---------------------------------------------------------------- teams (1.6.1, #190)
 export type TeamBrief = { id: number; name: string; title: string };
-export type TeamRole = "member" | "manager";
+export type TeamRole = "member" | "operator" | "manager";
 
 export type Team = TeamBrief & {
   created_by: string | null; created_at: string; my_role: TeamRole | null; can_manage: boolean;
@@ -714,6 +723,8 @@ export type Team = TeamBrief & {
   key_list?: { id: string; name: string; prefix: string; status: "active" | "revoked" | "expired"; created_by: string | null;
     created_at: string; last_used_at: string | null }[];
   deployment_list?: { id: number; name: string; served_name: string }[];
+  // 1.7.1 (#465): the team's machines, for admins and its operators and managers (null for plain members).
+  machine_list?: { id: number; name: string; status: string }[] | null;
 };
 
 export type TeamsResponse = { teams: Team[]; is_admin: boolean; month: string; resets_at: string };

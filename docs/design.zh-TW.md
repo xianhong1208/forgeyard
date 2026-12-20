@@ -515,7 +515,7 @@ Kong 與 GPUStack 之後決定。
 ## 帳號與登入
 
 - **角色：** `admin` 管理使用者、機器與其 GPU allowlist、模型目錄、配方與模型來源、雲端供應商、路由與價格、key 的雲端設定，以及
-  個人與供應商的預算，並看稽核紀錄；`operator` 執行 workload 與部署模型；`user` 可以瀏覽，並透過 playground 與自己的 API key
+  個人與供應商的預算，並看稽核紀錄；`operator` 執行 workload 與部署模型（1.7.1，#465：改成團隊角色，member < operator < manager；全站角色只剩 `admin` 和 `user`，`users.pool_operator` 讓人成為共用機器（不屬於任何團隊的機器）的操作員；機器透過 `node_teams` 屬於團隊，只有管理員、該團隊的操作員看得到，不屬於團隊的機器每位操作員都看得到；forgeyard/machines/sight.py）；`user` 可以瀏覽，並透過 playground 與自己的 API key
   使用已部署的模型、看自己的用量。
   **owner**（第一個帳號）永遠是 admin，不能被降級、停用或刪除，所以不會有人把管理權整個鎖死。
 - **密碼：** argon2id；至少 12 字元；常見密碼（含尾巴加數字或符號的變形）與包含使用者名稱的密碼會被拒絕。

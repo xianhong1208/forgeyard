@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session as DbSession, selectinload
 from forgeyard import audit
 from forgeyard.api.deps import Caller, can_run_workloads, current, fail, require_admin
 from forgeyard.config import get_settings
+from forgeyard.machines import sight
 from forgeyard.db import CatalogModel, CustomRecipe, Deployment, EngineTrial, Node, get_db, new_session, utcnow
 from forgeyard.models import (catalog, editing, encoders, hf_token, hub as hf_hub, inspect as inspector, modalities, recipes,
                               recommended as rec, scheduler, sources, textcls, videoinput, vision)
@@ -216,8 +217,9 @@ def list_models(caller: Caller = Depends(current), db: DbSession = Depends(get_d
 
     # 1.5.2 (#95, PR 4): each engine's latest finished trial and whether one runs now (its card shows them).
     last, running = trials.last_per_recipe(db), {t.recipe for t in trials.running(db)}
+    view = sight.for_caller(db, caller)   # 1.7.1 (#465): a trial's machine
     out = {"models": [model_out(m, all_r, counts.get(m.id, 0)) for m in rows],
-           "recipes": [{**recipe_out(r), "last_trial": last.get(r.name), "trial_running": r.name in running}
+           "recipes": [{**recipe_out(r), "last_trial": view.redact(last.get(r.name)), "trial_running": r.name in running}
                        for r, _ in all_r.values()],
            "can_manage": caller.user.role == "admin", "can_deploy": can_run_workloads(caller.user),
            # Whether the server has a Hugging Face token (the deploy form says its own field is an override).
@@ -516,7 +518,7 @@ def model_page(ref: str, caller: Caller = Depends(current), db: DbSession = Depe
     m = _by_ref(db, ref)
     all_r = catalog.all_recipes(db)
     names = compatible(m, all_r)
-    return {"model": model_out(m, all_r, _counts(db).get(m.id, 0)), **pages.model_page(db, m, all_r),
+    return {"model": model_out(m, all_r, _counts(db).get(m.id, 0)), **pages.model_page(db, m, all_r, sight.for_caller(db, caller)),
             "recipes": [recipe_out(all_r[n][0]) for n in names],
             "can_manage": caller.user.role == "admin", "can_deploy": can_run_workloads(caller.user)}
 
@@ -617,8 +619,9 @@ def _recipe_page(request: Request, name: str, listing: bool) -> dict | list:
         if found is None:
             raise fail(404, "not_found", "No such recipe.")
         if listing:
-            return [SimpleNamespace(id=n.id, name=n.name) for n in pages.listable(db)]
-        return {"recipe": recipe_out(*found), **pages.engine_page(db, found[0]),
+            view = sight.for_caller(db, caller)
+            return [SimpleNamespace(id=n.id, name=n.name) for n in pages.listable(db) if view.sees(n.id)]
+        return {"recipe": recipe_out(*found), **pages.engine_page(db, found[0], sight.for_caller(db, caller)),
                 # 1.5.2 (#95): per variant, what the server recorded for its pinned image (a copy's: Try this version).
                 "pins": {v.name: got for v in found[0].variants
                          if (got := pins.signatures(db, [v.image or ""]).get(v.image or "")) is not None},

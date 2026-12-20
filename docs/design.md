@@ -970,7 +970,10 @@ The gateway can also send requests to model APIs outside Forgeyard, local first.
 
 - **Roles:** `admin` manages users, machines and their GPU allowlists, the model catalog, recipes
   and sources, cloud providers, routes and prices, the cloud setting for keys, and people's and
-  providers' budgets, and sees the audit log; `operator` runs workloads and deploys models; `user` can
+  providers' budgets, and sees the audit log; `operator` runs workloads and deploys models (1.7.1, #465: a team role, member < operator < manager; install-wide
+  roles are `admin` and `user`, and `users.pool_operator` makes someone an operator of the shared pool, the machines
+  in no team; machines belong to teams through `node_teams` and are seen only by admins, their teams' operators and,
+  in no team, every operator; forgeyard/machines/sight.py); `user` can
   look, use deployed models through the playground and their own API keys, and see their own usage. The **owner** (the first account) is always an
   admin and cannot be demoted, disabled or deleted, and only the owner can get a set-password link for the owner or
   change the owner's two-factor sign-in (1.6.5), so nobody can lock administration out. On the server host,

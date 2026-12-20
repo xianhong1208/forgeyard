@@ -664,11 +664,20 @@ then nothing changes for keys, deployments or usage that have no team.
 | Team role | Can |
 |---|---|
 | `member` | see the team's page, its members and its deployments |
-| `manager` | what a member can; add people as members and remove members; make, change and revoke the team's API keys; see the team's usage; stop, start and change the team's deployments (not the engine, its extra arguments or the team) |
+| `operator` (1.7.1) | what a member can; see the team's machines and the shared pool; deploy for the team, and stop, start, change (the engine version and extra arguments too) and delete its deployments |
+| `manager` | what an operator can; add people as members and remove members; make, change and revoke the team's API keys; see the team's usage |
 
-A team role is a second layer next to the install-wide [role](#roles). Admins do everything for every team, and only
-admins make, rename and delete teams, choose managers and set a team's cloud budget. Admins and operators keep their
-rights on every deployment; an operator chooses a deployment's team when deploying or on its **Change** page.
+A team role is a second layer next to the install-wide [role](#roles) (`admin` or `user` since 1.7.1). Admins do
+everything for every team, and only admins make, rename and delete teams, choose managers and operators, put
+machines in teams and set a team's cloud budget.
+
+- **Team machines (1.7.1).** A machine may be in several teams. A team's operators and managers see its machines,
+  and its deployments place only on them once it has any; a team with none, and a deployment without a team, place
+  anywhere. A machine in no team is in the **shared pool**: every operator (of any team, or an operator of the shared
+  pool, `pool_operator`, which every install-wide operator from before 1.7.1 became) sees it and deploys on it, and
+  any operator manages the deployments without a team. Plain members and users see no machine: a deployment on a
+  machine they do not see shows no machine and no events. Only admins see machine addresses, host names and network
+  settings.
 
 - **Team keys.** A key made for a team belongs to the team, not to the person who made it. It keeps working when
   that person is disabled or deleted, and stops when it is revoked. Its team is fixed when it is made: to move a

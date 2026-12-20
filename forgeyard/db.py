@@ -25,6 +25,7 @@ from sqlalchemy import (
     UniqueConstraint,
     create_engine,
     event,
+    false,
     func,
     text,
 )
@@ -58,7 +59,7 @@ class User(Base):
     email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     # None until the person sets one (admin-created accounts get a set-password link).
     password_hash: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    role: Mapped[str] = mapped_column(String(16), default="user")          # admin | operator | user
+    role: Mapped[str] = mapped_column(String(16), default="user")          # admin | user (1.7.1, #465)
     status: Mapped[str] = mapped_column(String(16), default="active")      # active | pending | disabled
     # The first account. It cannot be demoted, disabled or deleted, so an admin can never
     # lock everyone out of administration.
@@ -72,6 +73,10 @@ class User(Base):
     # over all their keys and the playground (1.2; forgeyard/gateway/budgets.py). NULL: no budget.
     # Only admins set it.
     budget_micros: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    # 1.7.1 (#465): an operator of the shared pool (the machines in no team) without being an operator in a team: every
+    # install-wide operator from before 1.7.1 (migration 0032), so they keep deploying on the machines they used.
+    # Admins turn it off or on; operators of a team use the shared pool without it.
+    pool_operator: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
     sessions: Mapped[list["Session"]] = relationship(back_populates="user", cascade="all, delete-orphan")
 
@@ -104,12 +109,27 @@ class TeamMember(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     team_id: Mapped[int] = mapped_column(ForeignKey("teams.id", ondelete="CASCADE"), index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    role: Mapped[str] = mapped_column(String(16), default="member")          # member | manager
+    role: Mapped[str] = mapped_column(String(16), default="member")          # member | operator | manager
     added_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     team: Mapped[Team] = relationship()
     user: Mapped["User"] = relationship()
+
+
+class NodeTeam(Base):
+    """A machine in a team (1.7.1, #465): the team's people see it, and the team's deployments place only on its
+    machines once it has any. A machine may be in several teams; one in none is seen by admins and operators only.
+    Only admins put machines in teams."""
+
+    __tablename__ = "node_teams"
+    __table_args__ = (UniqueConstraint("node_id", "team_id", name="uq_node_teams_node_team"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    node_id: Mapped[int] = mapped_column(ForeignKey("nodes.id", ondelete="CASCADE"))
+    team_id: Mapped[int] = mapped_column(ForeignKey("teams.id", ondelete="CASCADE"), index=True)
+    added_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Session(Base):

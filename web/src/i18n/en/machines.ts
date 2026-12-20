@@ -40,7 +40,7 @@ export default {
     "Forgeyard runs models on machines you add: GPU servers, workstations, or computers with only a CPU. Each one runs the Forgeyard agent, which reports its hardware and keeps a connection to this server.",
   "machines.empty.admin":
     "To add one, create a join command here and paste it on the machine: one line installs the agent as a service (or run it in Docker).",
-  "machines.empty.user": "An admin adds machines; ask one to add yours.",
+  "machines.empty.user": "You see the machines of the teams where you are an operator, and the shared pool (machines in no team) once you are an operator. Ask an admin.",
   "machines.kind.nvidia": "CUDA cards, read through NVML",
   "machines.kind.amd": "ROCm cards and APUs, read through AMD SMI",
   "machines.kind.cpu": "Machines without a GPU",

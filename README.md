@@ -111,6 +111,10 @@ them where they fit, and every program calls them at `/v1` with an API key.
   its requests count to the team, and it keeps working when the person who made it leaves. The team's managers add
   members, make its keys, see its usage and stop, start and change its deployments without being operators. Without
   a team, keys and deployments work as before ([how](docs/guide/how-to.md#share-models-with-a-team)).
+- **Machines belong to teams (1.7.1).** Admins put machines in teams. Operator is a team role: a team's operators see
+  its machines and the shared pool (the machines in no team) and deploy, stop, start, change and delete the team's
+  deployments, which place only on the team's machines once it has any. Only admins see machine addresses; people
+  who are not operators see no machine.
 - **GPU hours (1.6.1).** How much GPU time each deployment, team, machine and GPU model held, counted from the
   moment an engine starts until its cards are free again (not while it downloads or sleeps), with the busy share
   beside it. A shared card counts the reservation's share of it. On **Usage** → **GPU hours**, on a deployment's page

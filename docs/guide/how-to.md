@@ -1832,21 +1832,27 @@ when the person who made it leaves. See [Teams](concepts.md#teams).
 1. **Make the team** (admins): **Teams** → **New team**, a **Name** (like a username, used in links and the API) and
    a **Display name**.
 2. **Add its people**: on the team's page, **Add**. Admins pick the **Person** from the accounts (type part of a
-   username or e-mail address, then click one; people already in the team are not offered) and choose **Manager** or
-   **Member**; a team's managers type the **Username** and add people as members.
+   username or e-mail address, then click one; people already in the team are not offered) and choose **Manager**,
+   **Operator** or **Member**; a team's managers type the **Username** and add people as members. Operators (1.7.1)
+   deploy for the team; managers can do what operators can and also manage members and keys.
 3. **Make a key for the team** (its managers, or an admin): **Make a team key** on the team's page, or **API keys** →
    **New key** with **Belongs to** set to the team. The key's requests count to the team, and it keeps working when
    its maker is disabled or deleted. Revoke it on **API keys**.
-4. **Give it deployments** (admins and operators): choose the **Team** when deploying, or on a deployment's
-   **Change** page. The team's managers can then stop, start and change those deployments (not the engine, its extra
-   arguments or the team) without being operators.
-5. **Set a cloud budget** (admins): **Change team** → **Monthly cloud budget**. Requests with the team's keys are
+4. **Give it machines** (admins, 1.7.1): on the team's page, **Machines** → **Add machine**, or on a machine's page,
+   **Teams**. The team's operators and managers see those machines and deploy on them, and the team's deployments
+   place only there. A machine may be in several teams; one in no team is in the shared pool, which every operator
+   sees and uses. People who are not operators see no machine.
+5. **Give it deployments** (admins and the team's operators): choose the **Team** when deploying, or on a
+   deployment's **Change** page. The team's operators and managers deploy, stop, start, change (the engine version
+   and extra arguments too) and delete them.
+6. **Set a cloud budget** (admins): **Change team** → **Monthly cloud budget**. Requests with the team's keys are
    reserved against it like a key's budget.
-6. **Watch its usage**: **Usage** → **Team** (the team's managers and admins). Admins with **Everyone** can split by
+7. **Watch its usage**: **Usage** → **Team** (the team's managers and admins). Admins with **Everyone** can split by
    **Team**.
 
-Through the API: `POST /api/teams`, `PUT /api/teams/{name}/members/{username}` with `{"role": "member"}`, and
-`POST /api/keys` with `"team": "<name>"` ([Teams through the API](reference.md#teams-through-the-api)).
+Through the API: `POST /api/teams`, `PUT /api/teams/{name}/members/{username}` with `{"role": "member"}` (or
+`"operator"`, `"manager"`), `PUT /api/machines/{id}/teams` with `{"teams": ["<name>"]}`, and `POST /api/keys` with
+`"team": "<name>"` ([Teams through the API](reference.md#teams-through-the-api)).
 
 To delete a team, revoke its working keys and move or delete its deployments first: until then **Delete team**
 answers `team_has_keys` or `team_has_deployments`.

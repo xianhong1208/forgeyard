@@ -128,7 +128,6 @@ export function UsersPage() {
               <label htmlFor="new-role">{t("admin.users.role")}</label>
               <select id="new-role" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as Role })}>
                 <option value="user">{t("common.role.user")}</option>
-                <option value="operator">{t("common.role.operator")}</option>
                 <option value="admin">{t("common.role.admin")}</option>
               </select>
             </div>
@@ -188,9 +187,17 @@ export function UsersPage() {
                         t("admin.users.nowRole", { name: u.username, role: t.maybe(`common.role.${e.target.value}`, e.target.value) }))}
                     >
                       <option value="admin">{t("common.role.admin")}</option>
-                      <option value="operator">{t("common.role.operator")}</option>
                       <option value="user">{t("common.role.user")}</option>
                     </select>
+                    {/* 1.7.1 (#465): operator is a team role; this one is of the shared pool (machines in no team). */}
+                    {u.role !== "admin" && (
+                      <label className="check small">
+                        <input type="checkbox" checked={!!u.pool_operator}
+                          onChange={(e) => void run(() => api(`/users/${u.id}`, { method: "PATCH", body: { pool_operator: e.target.checked } }),
+                            t(e.target.checked ? "admin.users.poolOn" : "admin.users.poolOff", { name: u.username }))} />
+                        {" "}{t("admin.users.pool")}
+                      </label>
+                    )}
                   </td>
                   <td data-label={t("admin.users.col.status")}><StatusChip status={u.status} /></td>
                   <td data-label={t("admin.users.col.lastSignIn")} title={exact(u.last_login_at)}>{when(u.last_login_at)}</td>
