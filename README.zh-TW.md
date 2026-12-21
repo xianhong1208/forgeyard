@@ -47,6 +47,10 @@
 - **伺服器和 GPU 在不同網路（1.7.0）。** 放在雲端或 Cloudflare 後面的伺服器，不用 VPN 也能用 NAT 後面的 GPU 機器：伺服器連不到副本時，閘道會改用機器的 agent 主動連過來的連線送出請求，副本的金鑰仍由機器上的 key guard 檢查。伺服器放在有自己憑證的 proxy 後面時，join 指令會自動拿掉 CA 指紋，agent 就能經由 proxy 加入。
 - **指定部署使用的 GPU（1.7.0）。** 部署時指定一台機器後，可以選 **自動** 或這台機器上允許使用的某幾張卡，以 UUID 記錄；副本只會用這些卡，放不下時會等待並說明原因（[操作說明](docs/guide/zh-TW/how-to.md#run-a-deployment-on-chosen-gpus)）。
 
+## 1.7 的新功能
+
+1.7.0 讓伺服器能用它連不到的機器。伺服器連不到副本時（伺服器放在雲端或 Cloudflare 後面、GPU 機器在 NAT 後面），閘道會改用機器的 agent 主動連過來的連線送出請求，不需要 VPN（[作法](docs/guide/zh-TW/how-to.md#run-the-server-and-the-gpus-on-different-networks)）。管理員在 **備份** 頁面設定密語後，伺服器每天**備份自己的資料**，`forgeyard restore` 可以還原，`forgeyard check-upgrade` 會說明升級會改變什麼（[作法](docs/guide/zh-TW/how-to.md#back-up-and-restore)）。副本容器不再共用容器引擎的預設網路，部署也可以指定只用某幾張 GPU。啟動時會執行四個資料庫遷移；`data/tls/` 要和資料庫放在一起，並在伺服器之後更新 agent（[版本說明](CHANGELOG.md#170--2026-12-21)（英文））。
+
 ## 1.6 的新功能
 
 1.6.0 加入**雙重驗證**和**單一登入**。每個人都可以在 **我的帳號** 加入驗證器 App，之後登入時還要輸入它顯示的 6 位數驗證碼；手機遺失時可以用 10 組備用碼登入。管理員可以要求管理員或所有人都必須開啟，並給一段寬限期；API 金鑰不受影響（[作法](docs/guide/zh-TW/how-to.md#turn-on-two-factor-sign-in)）。除了密碼之外，大家也可以透過一個 OpenID Connect 身分提供者（Keycloak、Authentik、Entra ID、Google）登入：新的人預設要等管理員核准，現有的帳號由本人連結，也可以用一個宣告決定角色（[作法](docs/guide/zh-TW/how-to.md#sign-in-with-single-sign-on-oidc)）。啟動時會執行兩個資料庫遷移；從原始碼執行的伺服器需要 `uv sync --extra server`，agent 不必更新（[版本說明](CHANGELOG.md#160--2026-11-26)（英文））。
@@ -112,8 +116,8 @@ API 已標為淘汰（1.5.3 移除）。1.4.1 讓這種機器可以從另一台�
 
 ```bash
 mkdir forgeyard && cd forgeyard
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.0rc4/compose/compose.yaml
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.0rc4/compose/install.sh
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.0/compose/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.0/compose/install.sh
 sudo sh install.sh
 ```
 
@@ -128,7 +132,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.10
+  docker.io/tonyhuang1101/forgeyard:1.7.0
 sudo docker logs forgeyard
 ```
 
@@ -171,7 +175,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.10
+  docker.io/tonyhuang1101/forgeyard-agent:1.7.0
 ```
 
 加入權杖只能用一次，而且 15 分鐘內有效。AMD、純 CPU 與 Windows 機器：

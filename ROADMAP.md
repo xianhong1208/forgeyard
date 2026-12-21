@@ -692,6 +692,26 @@ Also: a machine's page says what CPU models may use there (#417). No migration; 
 
 No migration; agents need no update.
 
+## Shipped: 1.7.0 (2026-12-21), machines behind NAT, backups and isolated replicas
+
+1. ✅ **Reverse tunnel** (#194, #441, #453): when the server cannot connect to a replica, the gateway sends its
+   requests over WebSocket connections the machine's agent opens, so a server in the cloud or behind a proxy uses GPU
+   machines behind NAT; a machine's page chooses Auto, Always through the tunnel or Direct only. Join commands leave
+   out the CA fingerprint when a proxy with its own certificate serves the server's address.
+2. ✅ **Scheduled backup, restore and an upgrade check** (#195): encrypted daily archives once an admin sets a
+   passphrase, `forgeyard restore` that refuses a wrong passphrase, a changed file or a newer version, and
+   `forgeyard check-upgrade`. A server whose `tls/` folder is missing or holds another CA refuses to start.
+3. ✅ **Isolated replica containers** (#461): replicas join a bridge network with inter-container traffic off (Docker)
+   or a network of their own (Podman), not the engine's default network.
+4. ✅ **Choose a deployment's GPUs** (#433), **ready counts that match what the gateway uses** (#442), **free memory
+   as HIP counts it on AMD cards** (#427) and **usage per deployment** (#458).
+5. ✅ **Extension hooks for what leaves your network** (#193): `cloud_body`, `cloud_tiers` and `answer_tap`, which fail
+   closed. The enterprise edition uses them for PII masking before a cloud tier; it also adds priced cost reports per
+   team (#425) and remote backup destinations, retention and offline-key sealing.
+
+Four migrations (`0028` to `0031`) add two columns and the table `backup_runs` and replace an index; none changes a
+stored row. Update the agents to 1.7.0 after the server.
+
 ## Community and enterprise editions
 
 Forgeyard is open source under the Apache License 2.0, and this repository is its **community edition**.
@@ -724,7 +744,6 @@ the rest one release at a time.
 
 | Version | What you get |
 |---|---|
-| **1.7.0: machines behind NAT, PII masking, cost reports and backups** | One release (decided 2026-12-18; 1.7.0rc4 is out). A machine with no inbound ports serves through a **reverse tunnel**: requests travel over the agent's own outbound connection, so a server in the cloud can use GPU machines at home or at other sites; machines on the server's network keep being reached directly (#194). **Scheduled backup and restore** of the server's data and a **check before an upgrade** that says what it will change (#195). Each replica container on an **isolated network** (#461). Choosing a deployment's GPUs (#433), ready counts that match what the gateway uses (#442), free memory as HIP counts it on AMD cards (#427), usage per deployment (#458). In the enterprise edition: **PII masking** for requests that go to a cloud tier, with an optional encrypted content audit (#193); **priced cost reports per team** (#425); remote backup destinations, retention and offline-key sealing. The community edition gains the extension hooks they use (`cloud_body`, `cloud_tiers`, `answer_tap`). |
 | **1.7.1: separation between teams and security** | **Machines belong to teams:** people see and deploy only on their teams' machines, and `operator` becomes a team role (#465). An agent's identity held in a key pair (#466); 404 for a model a key may not use (#467); limits set on the machine itself: allowed image sources and a no-deploy mode (#468); the machine page names containers still on Docker's default network (#469); signed images and a documented SBOM (#470). |
 | **1.7.2: LoRA adapters** | **Serve existing LoRA adapters** on vLLM, each under its own model name, so one card serves many fine-tuned variants (#471); closer memory estimates for image and video models (#283). |
 | **1.8.0: high availability** *(enterprise edition)* | **More than one server:** limits, budgets and the balancer share their state (for example in Redis), and one server is elected to schedule, so the gateway keeps answering when a server stops (#196). |
