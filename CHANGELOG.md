@@ -6,6 +6,14 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Fixed
+
+- `scripts/accept_all.py` said "downloading the model" while a replica was still pulling its engine image. It now
+  says "pulling the engine image" (with its layers, and "via the server" through the relay), "downloading the
+  engine" or "downloading the model", from the phase the agent reports (#483).
+- The test FY-RL-006 failed when its seven requests crossed into a new minute of the limiter's clock (the per-minute
+  budget uses fixed one-minute windows). It now runs on the test clock (#483).
+
 ## [1.7.0] — 2026-12-21
 
 Machines behind NAT, backups and isolated replicas. When the server cannot connect to a replica (a server in the

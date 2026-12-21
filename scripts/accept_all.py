@@ -1303,6 +1303,21 @@ def _delete_deployment(c: Client, dep_id: int) -> None:
         raise Fail(f"{r.status} {r.code()}")
 
 
+def download_text(dl: dict) -> str:
+    """What a replica's `download` says it is fetching: the engine image (phase "image", pulled before anything
+    else), the engine archive ("engine") or the model (no phase from a 1.3 agent means the model)."""
+    phase = dl.get("phase") or "model"
+    done, total = dl.get("done", 0), dl.get("total", 0)
+    amount = f"{done / GIB:.2f}/{total / GIB:.2f} GiB" if total else f"{done / GIB:.2f} GiB"
+    if phase == "image":
+        via = " via the server" if dl.get("via") == "server" else ""
+        layers = f", {dl.get('layers_done', 0)} of {dl['layers']} layers" if dl.get("layers") else ""
+        if dl.get("unpacking"):
+            return f"pulling the engine image{via}: unpacking{layers}"
+        return f"pulling the engine image{via} {amount}{layers}"
+    return f"downloading the {'engine' if phase == 'engine' else 'model'} {amount}"
+
+
 def deployment_state(run: Run, dep_id: int) -> tuple[bool, str, dict]:
     d = run.admin.ok("GET", f"/api/deployments/{dep_id}")["deployment"]
     parts = []
@@ -1310,9 +1325,7 @@ def deployment_state(run: Run, dep_id: int) -> tuple[bool, str, dict]:
         dl = r.get("download") or {}
         text = f"#{r['ordinal']} {r['machine']['name'] if r.get('machine') else '-'} {r['state']}"
         if dl:
-            what = "engine" if dl.get("phase") == "engine" else "model"
-            text += (f" downloading the {what} {dl.get('done', 0) / GIB:.2f}/{dl['total'] / GIB:.2f} GiB" if dl.get("total")
-                     else f" downloading the {what} {dl.get('done', 0) / GIB:.2f} GiB")
+            text += " " + download_text(dl)
         elif r.get("reason"):
             text += f" ({r['reason'][:120]})"
         parts.append(text)
