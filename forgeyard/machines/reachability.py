@@ -64,6 +64,8 @@ def targets() -> dict[str, tuple[str, int, str]]:
             port = next(iter(r.ports or []), None)
             if not port or not port.get("address") or not port.get("host_port") or not _ready(r, r.workload):
                 continue
+            if r.node is not None and r.node.reach_via == "tunnel":   # 1.7.0 (#194): never dialled
+                continue
             out[r.uid] = (str(port["address"]), int(port["host_port"]), r.node.name if r.node else "?")
         return out
     finally:

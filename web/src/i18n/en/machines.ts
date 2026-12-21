@@ -72,6 +72,8 @@ export default {
   "machines.install.checks":
     "It first downloads the server's certificate authority and checks it against the fingerprint{inCommand}; only then does it fetch the installer, over a connection checked against that authority. Then it:",
   "machines.install.inCommand": " in the command",
+  "machines.install.checksSystem":
+    "It fetches the installer over HTTPS, checked against this machine's own trust store (no fingerprint in the command). Then it:",
   "machines.install.does1": "installs the agent {version} from this server in {dir};",
   "machines.install.does2": "creates the account {account} that engines run as when they are processes;",
   "machines.install.does3": "writes {file} from what it finds (GPUs, Docker, systemd);",
@@ -80,6 +82,12 @@ export default {
   "machines.install.httpsOnly":
     "The install script is served only over HTTPS, and this page was not reached over HTTPS. Use the manual way, or open Forgeyard at its {https} address.",
   "machines.install.help": "What the installer does, step by step",
+  "machines.proxyCert.public":
+    "{url} is served by a certificate issued by {issuer}, not by this server's CA: a proxy in front of the server (Cloudflare, ngrok) ends TLS. These commands carry no CA fingerprint, so the agent checks the server with its system's trust store.",
+  "machines.proxyCert.private":
+    "{url} is served by a certificate issued by {issuer}, not by this server's CA, and a system's trust store does not accept it either. The agent will refuse the server: add --ca-file with that CA to the command, or let the proxy use a publicly trusted certificate.",
+  "machines.proxyCert.unknownIssuer": "another CA",
+  "machines.proxyCert.help": "Behind a proxy",
   "machines.docker.gpus": "The machine's GPUs",
   "machines.docker.cpuOnly": "CPU only",
   "machines.docker.sudo": "The commands start with {sudo}; as root, or if your account is in the {group} group, leave it out.",

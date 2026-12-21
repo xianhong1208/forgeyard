@@ -14,6 +14,9 @@ down_revision = '0004_models'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "additive"
+forgeyard_note = "makes the API keys and usage tables"
+
 
 def upgrade() -> None:
     with op.batch_alter_table('replicas', schema=None) as batch_op:

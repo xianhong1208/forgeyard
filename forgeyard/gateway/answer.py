@@ -150,7 +150,7 @@ class Answering:
                 sse = responses.ResponsesSSE()   # 1.6.7 (#378): usage from response.completed
             else:
                 sse = SSEFilter(strip)
-            return StreamResponse(response, sse, out_headers, done, who=who, first=first, chunks=chunks)
+            return StreamResponse(response, sse, out_headers, done, who=who, first=first, chunks=chunks, tap=self.tap)
         if self.parsed.tts is not None and response.status_code == 200:
             return self.audio(response, out_headers, release, who, first, chunks)
         try:
@@ -173,6 +173,8 @@ class Answering:
                 pass
         if response.status_code == 200:
             self.counted(usage)
+        if self.tap is not None:
+            self.tap.feed(data)   # 1.7.0: the extension's answer taps (a provider outside your network)
         self.finish(response.status_code, usage)
         return Response(content=data, status_code=response.status_code,
                         headers={**upstream_retry_after(response), **out_headers},

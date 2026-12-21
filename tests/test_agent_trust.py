@@ -116,6 +116,21 @@ def test_fy_trust_002_join_with_the_fingerprint_then_wss_with_the_pinned_ca_only
         assert agent.sessions == 1
 
 
+def _forget_ca():
+    """Another server's process: no CA in memory, and (one database, on PostgreSQL) `tls forget-ca`."""
+    from sqlalchemy import inspect
+
+    from forgeyard.backup import state as backup_state
+    from forgeyard.db import get_engine, new_session
+
+    backup_state.reset()
+    if inspect(get_engine()).has_table("server_settings"):
+        db = new_session()
+        backup_state.forget_ca(db)
+        db.commit()
+        db.close()
+
+
 def test_fy_trust_003_a_machine_in_the_middle_with_another_ca_is_refused(tls_server, tmp_path, monkeypatch, caplog):
     """FY-TRUST-003: the pinned CA decides, not the network. A server with another CA is refused
     whether it offers its own CA (fingerprint mismatch) or the real CA's certificate next to a
@@ -134,6 +149,7 @@ def test_fy_trust_003_a_machine_in_the_middle_with_another_ca_is_refused(tls_ser
     get_settings.cache_clear()
     reset_engine()
     crypto.reset()
+    _forget_ca()   # 1.7.0: the impostor is another server, which never recorded the real CA
     with LiveTLS(port) as mitm:
         with pytest.raises(trust.TrustError, match="Refused: the CA .* has fingerprint"):
             trust.fetch_pinned_ca(mitm.url, real_fp)

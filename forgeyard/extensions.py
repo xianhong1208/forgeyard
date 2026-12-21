@@ -36,6 +36,20 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `login_check(fn(db, user, method) -> None or (code, text))` (1.6.8) | password sign-in (`method` "password"), its two-factor step ("code") and self-registration ("register", `user` None): a refusal answers 403 with that code; a check refusing "register" also makes `GET /api/auth/state` answer `registration: "off"` | allowed |
 | `user_lock(fn(db, user) -> None or source)` (1.6.8) | the users API: what manages an account ("Okta directory"); a managed account's e-mail cannot be changed nor the account deleted there (409 `managed_by_directory`); every user's `managed_by` | not managed |
 | `identity_provider_limit(fn(db) -> int)` (1.6.8) | the identity provider admin API (forgeyard/api/sso.py): how many providers admins may set up; the largest answer counts | 1 |
+| `cloud_tiers(async fn(ctx) -> None or (status, code, text))` (1.7.0) | the gateway, before the first tier is tried, when a tier the request may use has a provider outside your network: an answer keeps the request inside your network (every such provider is left out; `status`, `code` and `text` answer it when nothing else is left). **Fails closed** | nothing kept local |
+| `cloud_body(async fn(ctx) -> None or dict or (status, code, text))` (1.7.0) | the gateway, once per request, just before its body is first sent to a provider outside your network (`CloudSending._send_cloud`): a dict is the body to send instead (the same shape); a 3-tuple refuses the request. **Fails closed** | the body as it came |
+| `answer_tap(fn(ctx) -> None or tap)` (1.7.0) | the gateway, each time a body is sent to a provider outside your network: the tap gets the bytes of the answer the client gets (`tap.feed(bytes)`) and how it ended (`tap.end(status, truncated)`). Fails open | — |
+| `backup_files(fn(settings) -> paths)` (1.7.0) | making a backup archive (forgeyard/backup/make.py): files under the data folder that go into it as `files/<path>` and that a restore puts back | none |
+| `backup_pg_dump(fn(settings, dest))` (1.7.0) | making an archive of a PostgreSQL server without `--pg-dump-file`: write a dump to `dest` (it goes in as `pg.dump`); raising fails the backup | the archive holds no database |
+| `backup_recipients(fn(dek) -> (recipients, keep_passphrase))` (1.7.0) | making an archive: more recipients (header dicts with a `type` of the extension's own) that hold the data key; `keep_passphrase` False leaves the passphrase's recipient out | the passphrase only |
+| `backup_unwrap(fn(recipient, identity) -> dek or None)` (1.7.0) | `forgeyard restore --identity FILE`: the data key from a recipient of the extension's type and the file's bytes | — |
+| `backup_made(fn(db, made))` (1.7.0) | after an archive is made by the server (scheduled or from the console), in the backup thread: `made` is a `forgeyard.backup.make.Made` (path, bytes, sha256, manifest, and the data key for a rehearsal); a hook that raises is logged and recorded on the run | — |
+| `backup_retention(fn(paths) -> paths to delete)` (1.7.0) | after each archive: which of the archives (newest first) to remove | the oldest beyond the schedule's `keep` |
+| `start_check(fn(settings) -> None or text)` (1.7.0) | every start, after the secret key's check and before anything is made: a text refuses the start (a piece of the data that is missing) | allowed |
+| `restored(fn(db, info))` (1.7.0) | the first start after `forgeyard restore`, in the transaction that ends every session: `info` is the restore marker (archive, created_at, server_version, copy) | — |
+
+Also part of the interface (1.7.0): `forgeyard.backup.state.outbound_held()` is True on a restored copy (`restore --copy`)
+until an admin clears it; an extension that sends anything out of the server (an exporter) checks it and sends nothing.
 
 **Batches** (1.6.6, #192; forgeyard/gateway/batches.py). `batch_admit` gets the caller (a KeyCaller) and the Batch
 row about to be stored (its key, team, endpoint, model, `total` lines, completion window); it runs in a worker thread
@@ -125,6 +139,40 @@ of this interface:
   only until HARD_CAP_DAYS past the retention, when the oldest go anyway (the prune logs how many of them a floor
   still asked for). The audit log is kept forever and never pruned.
 
+**What leaves your network** (1.7.0, #193: masking personal data before a request goes to a cloud provider). Three
+gateway hooks get a `CloudBody` (below): the caller (a KeyCaller: key, team, person), the route's served name, the
+endpoint, `obj` (a deep copy of the body as the client sent it, one of the five shapes `forgeyard.gateway.texts.walk`
+reads: use it, part of this interface, rather than parsing the bodies), the request's X-Request-Id, the provider
+(`target`: id, name, kind, model; None in `cloud_tiers`) and `state`, a dict the extension keeps for the request (one
+scan can serve both hooks). Only providers outside your network (a provider's `external`) are covered; a provider
+inside it, a local deployment, a batch line, an image, audio or video request never call them (those never reach a
+provider outside your network).
+
+- `cloud_body` runs once per request, the first time the request is about to go to such a provider, after its
+  budget reservation (a request a local replica serves is never asked). Its answer is kept for the request: a second
+  provider gets the same body. `None` sends the body as it came; a dict is sent instead (`model` is then set and the
+  provider kind's quirks applied, as for any body); `(status, code, text)` refuses the request with that error and
+  sends it nowhere else. Several hooks run in turn, each given the body the one before answered (as `ctx.obj`).
+- `cloud_tiers` runs once per request, next to the structured-output check, before the first tier is tried, when a
+  tier the request may use has such a provider. `(status, code, text)` keeps the request inside your network: those
+  providers are left out, the answer names `code` in `X-Forgeyard-Kept-Local`, and when nothing is left the request
+  is answered `status`, `code` and `text`.
+- **Both fail closed, unlike every other hook.** A hook that raises, takes longer than CLOUD_HOOK_TIMEOUT_S or answers
+  anything else is logged (with its traceback at most once a minute per hook) and counted
+  (`forgeyard_cloud_hook_failures`), and the request is not sent to a provider outside your network: a local tier
+  (or a provider inside your network) still serves it; with none, 503 `pii_filter_unavailable`. Every other hook
+  fails open because an extension's bug must not stop models from serving; here a bug that sent unmasked personal
+  data out could not be undone, and a refused request can be tried again.
+- Both are coroutines and run on the event loop: work that takes CPU time (a scan of a long body) goes to a worker
+  thread (`asyncio.to_thread`), a call to another service needs its own timeout. An exception's message is logged:
+  never put request content in it.
+- `answer_tap` is asked each time a body is sent to such a provider (before it is sent), with `ctx.target` that
+  provider and `ctx.sent` the exact bytes sent. A tap it answers gets, on the event loop, the bytes of the answer as
+  the client gets them (a stream piece by piece, at most ANSWER_TAP_MAX_BYTES in all), then `end(status, truncated)`
+  once: the answer's status, or the provider's status or Forgeyard's error status when that send failed (499: the
+  client went away). `feed` and `end` must not block (hand writing to a worker thread). It fails open: a hook or a
+  tap that raises is logged and dropped, and the answer is never held up.
+
 Community code never checks a licence; it only asks the registry.
 """
 
@@ -132,6 +180,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass, field
 from importlib.metadata import EntryPoint, entry_points
 from pathlib import Path
@@ -158,6 +207,83 @@ class Ask:
 
 # The fields of a gateway error body that a gateway check's extra fields cannot replace (forgeyard/gateway/errors.py).
 GATEWAY_ERROR_FIELDS = ("message", "type", "param", "code")
+
+
+# 1.7.0 (#193): what leaves your network.
+CLOUD_HOOK_TIMEOUT_S = 10.0          # a cloud_body or cloud_tiers hook that takes longer has failed (closed)
+ANSWER_TAP_MAX_BYTES = 8 * 1024**2   # the answer bytes a tap gets at most; the rest is not fed (end: truncated)
+FILTER_UNAVAILABLE = "pii_filter_unavailable"
+LOG_EVERY_S = 60.0                   # a failing cloud hook's traceback is logged at most this often
+
+
+@dataclass(frozen=True)
+class CloudProvider:
+    """The provider a request is about to go to (1.7.0): never its key."""
+    id: int
+    name: str
+    kind: str
+    model: str
+
+
+@dataclass
+class CloudBody:
+    """What the cloud hooks are asked (1.7.0, #193): see "What leaves your network" in this module's docstring."""
+    caller: Any
+    route: str
+    endpoint: str
+    obj: dict
+    request_id: Optional[str] = None
+    target: Optional[CloudProvider] = None
+    sent: Optional[bytes] = None
+    state: dict = field(default_factory=dict)
+
+
+class CloudHookFailed(Exception):
+    """A cloud_body or cloud_tiers hook raised, timed out or answered something else: the request is not sent to a
+    provider outside your network. The message says which kind of failure, never the request's content."""
+
+
+class Taps:
+    """The answer taps of one send to a provider (1.7.0): fed what the client gets, up to ANSWER_TAP_MAX_BYTES, and
+    ended once. A tap that raises is dropped."""
+
+    def __init__(self, taps: list):
+        self.taps = list(taps)
+        self.left = ANSWER_TAP_MAX_BYTES
+        self.truncated = False
+        self.ended = False
+
+    def feed(self, data: bytes) -> None:
+        if not data or not self.taps or self.ended:
+            return
+        part = data[:max(0, self.left)]
+        if len(part) < len(data):
+            self.truncated = True
+        if not part:
+            return
+        self.left -= len(part)
+        for tap in list(self.taps):
+            try:
+                tap.feed(part)
+            except Exception:
+                log.exception("Extension answer tap %s failed; it gets nothing more of this answer", _name(tap))
+                self.taps.remove(tap)
+
+    def end(self, status: int) -> None:
+        if self.ended:
+            return
+        self.ended = True
+        for tap in self.taps:
+            try:
+                tap.end(int(status), self.truncated)
+            except Exception:
+                log.exception("Extension answer tap %s failed at the end of an answer", _name(tap))
+
+
+def _refusal(answer: Any) -> bool:
+    return (isinstance(answer, tuple) and len(answer) == 3 and isinstance(answer[0], int)
+            and not isinstance(answer[0], bool) and 400 <= answer[0] <= 599 and isinstance(answer[1], str)
+            and bool(answer[1]) and isinstance(answer[2], str))
 
 
 class ExtensionError(RuntimeError):
@@ -197,6 +323,18 @@ class Registry:
     login_checks: list[Callable] = field(default_factory=list)
     user_locks: list[Callable] = field(default_factory=list)
     provider_limits: list[Callable] = field(default_factory=list)
+    cloud_bodies: list[Callable] = field(default_factory=list)
+    cloud_tier_checks: list[Callable] = field(default_factory=list)
+    answer_taps: list[Callable] = field(default_factory=list)
+    backup_file_hooks: list[Callable] = field(default_factory=list)
+    backup_pg_dumps: list[Callable] = field(default_factory=list)
+    backup_recipient_hooks: list[Callable] = field(default_factory=list)
+    backup_unwrappers: list[Callable] = field(default_factory=list)
+    backup_made_hooks: list[Callable] = field(default_factory=list)
+    backup_retention_hooks: list[Callable] = field(default_factory=list)
+    start_checks: list[Callable] = field(default_factory=list)
+    restored_hooks: list[Callable] = field(default_factory=list)
+    hook_logged: dict = field(default_factory=dict)   # a failing cloud hook's name -> when its traceback was logged
 
     def reset(self) -> None:
         self.__init__()
@@ -280,6 +418,39 @@ class Registry:
 
     def identity_provider_limit(self, fn: Callable) -> None:
         self.provider_limits.append(fn)
+
+    def cloud_body(self, fn: Callable) -> None:
+        self.cloud_bodies.append(fn)
+
+    def cloud_tiers(self, fn: Callable) -> None:
+        self.cloud_tier_checks.append(fn)
+
+    def answer_tap(self, fn: Callable) -> None:
+        self.answer_taps.append(fn)
+
+    def backup_files(self, fn: Callable) -> None:
+        self.backup_file_hooks.append(fn)
+
+    def backup_pg_dump(self, fn: Callable) -> None:
+        self.backup_pg_dumps.append(fn)
+
+    def backup_recipients(self, fn: Callable) -> None:
+        self.backup_recipient_hooks.append(fn)
+
+    def backup_unwrap(self, fn: Callable) -> None:
+        self.backup_unwrappers.append(fn)
+
+    def backup_made(self, fn: Callable) -> None:
+        self.backup_made_hooks.append(fn)
+
+    def backup_retention(self, fn: Callable) -> None:
+        self.backup_retention_hooks.append(fn)
+
+    def start_check(self, fn: Callable) -> None:
+        self.start_checks.append(fn)
+
+    def restored(self, fn: Callable) -> None:
+        self.restored_hooks.append(fn)
 
     # ---------------------------------------------------------------- what community code asks
     def allowed_nodes(self, db, ctx, nodes: list) -> list:
@@ -450,6 +621,70 @@ class Registry:
             if isinstance(n, int) and n > most:
                 most = n
         return most
+
+    async def cloud_content(self, ctx: CloudBody):
+        """The body to send to a provider outside your network (1.7.0): `ctx.obj` as each cloud_body hook answers it,
+        or a refusal (status, code, text). Raises CloudHookFailed when a hook fails: the request is not sent."""
+        for fn in self.cloud_bodies:
+            answer = await self._cloud_hook(fn, "cloud_body", ctx)
+            if answer is None:
+                continue
+            if isinstance(answer, dict):
+                ctx.obj = answer
+                continue
+            if _refusal(answer):
+                return answer
+            self._hook_failed(fn, "cloud_body", f"answered {type(answer).__name__}")
+        return ctx.obj
+
+    async def kept_local(self, ctx: CloudBody) -> Optional[tuple[int, str, str]]:
+        """(status, code, text) when a cloud_tiers hook keeps the request inside your network (1.7.0), else None.
+        Raises CloudHookFailed when a hook fails."""
+        for fn in self.cloud_tier_checks:
+            answer = await self._cloud_hook(fn, "cloud_tiers", ctx)
+            if answer is None:
+                continue
+            if _refusal(answer):
+                return answer
+            self._hook_failed(fn, "cloud_tiers", f"answered {type(answer).__name__}")
+        return None
+
+    def taps(self, ctx: CloudBody) -> Optional[Taps]:
+        """The answer taps for one send to a provider outside your network (1.7.0), or None."""
+        taps = []
+        for fn in self.answer_taps:
+            try:
+                tap = fn(ctx)
+            except Exception:
+                log.exception("Extension answer tap %s failed; this answer is not tapped", _name(fn))
+                continue
+            if tap is not None:
+                taps.append(tap)
+        return Taps(taps) if taps else None
+
+    async def _cloud_hook(self, fn: Callable, what: str, ctx: CloudBody):
+        try:
+            return await asyncio.wait_for(fn(ctx), CLOUD_HOOK_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            self._hook_failed(fn, what, f"took longer than {CLOUD_HOOK_TIMEOUT_S:g} s")
+        except Exception as e:
+            self._hook_failed(fn, what, f"raised {type(e).__name__}", exc=e)
+
+    def _hook_failed(self, fn: Callable, what: str, why: str, exc: Optional[BaseException] = None):
+        from forgeyard import metrics
+
+        metrics.cloud_hook_failed(what)
+        name = _name(fn)
+        now = time.monotonic()
+        last = self.hook_logged.get(name)
+        if last is None or now - last >= LOG_EVERY_S:
+            self.hook_logged[name] = now
+            log.error("Extension %s hook %s failed (%s); the request is not sent outside your network", what, name,
+                      why, exc_info=exc)
+        else:
+            log.warning("Extension %s hook %s failed (%s); the request is not sent outside your network", what, name,
+                        why)
+        raise CloudHookFailed(why)
 
     def _first(self, fns: list[Callable], what: str, *args) -> Optional[tuple]:
         for fn in fns:

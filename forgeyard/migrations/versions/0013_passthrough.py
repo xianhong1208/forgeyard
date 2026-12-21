@@ -21,6 +21,9 @@ down_revision = '0012_media_usage'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "additive"
+forgeyard_note = "adds columns to workloads and api_keys"
+
 
 def upgrade() -> None:
     # Plain ALTER TABLE … ADD COLUMN, never batch mode (a table rebuild; see 0011_budgets).

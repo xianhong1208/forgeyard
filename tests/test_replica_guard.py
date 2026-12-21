@@ -236,12 +236,12 @@ def test_fy_rg_007_the_engine_is_bound_to_loopback_only():
     ports = [{"name": "http", "port": 8000, "host_port": 31000, "internal": 31001, "address": "10.0.0.9"}]
     argv = plan.container_run_argv("docker", name="n", image="img", command=None, args=[], env_file="/e", labels={},
                                    ports=ports, bind="10.0.0.9", cpu=None, memory=None, gpus=[], gpu_mode=None,
-                                   render_devices=[], render_gids=[], log_max_bytes=1 << 20)
+                                   render_devices=[], render_gids=[], log_max_bytes=1 << 20, network="n")
     assert argv[argv.index("-p") + 1] == "127.0.0.1:31001:8000/tcp" and "10.0.0.9" not in " ".join(argv)
     plain = [{k: v for k, v in ports[0].items() if k != "internal"}]
     argv = plan.container_run_argv("docker", name="n", image="img", command=None, args=[], env_file="/e", labels={},
                                    ports=plain, bind="10.0.0.9", cpu=None, memory=None, gpus=[], gpu_mode=None,
-                                   render_devices=[], render_gids=[], log_max_bytes=1 << 20)
+                                   render_devices=[], render_gids=[], log_max_bytes=1 << 20, network="n")
     assert argv[argv.index("-p") + 1] == "10.0.0.9:31000:8000/tcp"
     env = plan.process_env({}, [], ports, home="/h", user="u", replica_id="r", workload="w", ordinal=0)
     assert env["PORT"] == env["PORT_HTTP"] == "31001"

@@ -90,7 +90,7 @@ class StreamResponse(Response):
     as soon as the client disconnects."""
 
     def __init__(self, upstream: httpx.Response, sse: SSEFilter, headers: dict, done: Callable[[int, Optional[dict]], None],
-                 who: str = "replica", first: bytes = b"", chunks=None):
+                 who: str = "replica", first: bytes = b"", chunks=None, tap=None):
         # Not Response.__init__: that would declare Content-Length: 0 for the empty initial body.
         self.status_code = upstream.status_code
         self.background = None
@@ -103,29 +103,35 @@ class StreamResponse(Response):
         self.who = who
         self.first = first                     # bytes already read (the first answer, 1.4.5)
         self.chunks = chunks                   # the rest, when some were read
+        self.tap = tap                         # 1.7.0: an extension's answer taps (extensions.Taps), fed what is sent
 
     async def __call__(self, scope, receive, send):
         status = self.upstream.status_code
         await send({"type": "http.response.start", "status": status, "headers": self.raw_headers})
 
+        async def out(body: bytes, more: bool = True) -> None:
+            if self.tap is not None:
+                self.tap.feed(body)
+            await send({"type": "http.response.body", "body": body, "more_body": more})
+
         async def pump():
             nonlocal status
             try:
                 if self.first:
-                    out = self.sse.feed(self.first)
-                    if out:
-                        await send({"type": "http.response.body", "body": out, "more_body": True})
+                    piece = self.sse.feed(self.first)
+                    if piece:
+                        await out(piece)
                 async for chunk in (self.chunks if self.chunks is not None else self.upstream.aiter_bytes()):
-                    out = self.sse.feed(chunk)
-                    if out:
-                        await send({"type": "http.response.body", "body": out, "more_body": True})
+                    piece = self.sse.feed(chunk)
+                    if piece:
+                        await out(piece)
                 tail = self.sse.end()
             except httpx.HTTPError as e:
                 status = 502
                 log.warning("A streamed answer broke off: %s", type(e).__name__)
                 source = "The replica's stream" if self.who == "replica" else f"The stream from {self.who}"
                 tail = self.sse.broken(source, type(e).__name__)
-            await send({"type": "http.response.body", "body": tail, "more_body": False})
+            await out(tail, more=False)
 
         pumping = asyncio.ensure_future(pump())
         watching = asyncio.ensure_future(_until_disconnect(receive))

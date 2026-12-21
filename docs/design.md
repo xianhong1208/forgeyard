@@ -167,6 +167,28 @@ be taken off the list (stop its workload first), and every change is audited wit
   server (`--bind-address` to change it). The server dials a replica only on its machine's own connection address
   (or one inside `REPLICA_NETWORKS`) and on a port of the range the agent announced (1.6.5,
   `forgeyard/machines/replica_address.py`): the agent reports the address, the server decides.
+- **Networks** (1.7, #461). No replica container joins the engine's default network, where every other container on
+  the host could reach the engine's own port at the container's address, around the key guard. On Docker every replica
+  joins one bridge, `forgeyard-replicas`, made by the agent when it is missing, with inter-container traffic off
+  (`com.docker.network.bridge.enable_icc=false`); Docker keeps user-defined bridges apart, so containers on other
+  networks cannot reach it either. A network of that name that lets containers talk is never joined: the replica fails
+  to start, saying so. On Podman (no such bridge option) each replica gets a network of its own, named as its
+  container, with `isolate=strict` (netavark 1.7, Podman 4.6) and the label `forgeyard.agent`; it goes when the replica
+  is removed, and the agent removes its labelled networks that no container uses when it starts. Rejected: a network
+  per replica on Docker (its default address pools hold about 30 networks, fewer on a host with Compose projects, and
+  a replica would fail to start past that) and `--network none` (nothing could be published). No recipe needs two
+  containers to talk: the gateway reaches each replica through its guard. The HIP probe (#427) keeps `--network none`.
+  Containers an older agent started stay on the default network until their next start; the agent adopts them and
+  logs a warning for each (`owned()` reports `isolated`).
+- **The reverse tunnel** (1.7.0, #194, `forgeyard/machines/tunnel.py`, `forgeyard/agent/tunnel.py`). When the server
+  does not dial a replica (its address refused) or cannot connect to it (`machines/reachability.py`), and the agent
+  declares `tunnel` (in hello's `runtime_info`: its `features` stay at the 16 servers up to 1.4.0 accept), the gateway's requests to it go back over WebSockets the agent opens: the server sends
+  `tunnel_open {tunnel: <id>}` on the stream, the agent connects to `/agent/v1/tunnel/<id>` with its credential, and
+  each connection carries one HTTP exchange at a time (a JSON head, the body in binary frames, an `end` frame), kept
+  idle for reuse up to 60 s, at most 4 idle per machine. The agent hands a request only to that replica's own key
+  guard, by replica id. A machine's `reach_via` (auto, tunnel, direct) overrides the choice. Rejected: multiplexing
+  over the control stream (a large answer would hold up heartbeats and orders) and a raw TCP tunnel (a second
+  protocol through proxies that pass only HTTP and WebSocket).
 - Anyone who can create a workload can run code on the machines. That is why only admins and
   operators can.
 
@@ -530,6 +552,12 @@ page contain these lines whenever the server uses its own CA.
   `busy_ms`; default 0, so rows from before keep their meaning. Multimodal chat fills `media_items`;
   text to speech `characters` and `media_ms`; images `images`, `kilopixels` and `busy_ms`; videos
   `media_ms` and `busy_ms`; workloads at /x/ `bytes_in`, `bytes_out` and `busy_ms`.
+- **Usage per deployment (1.7.0, migration 0030, #458).** A `usage_daily` row's slot is (day, source, key, user,
+  served name, target, deployment), unique on `coalesce(deployment_id, 0)` so rows without a deployment (cloud
+  targets, requests refused before one was chosen) are one slot too. Two local deployments under one served name
+  (route tiers, weighted local targets) keep their own rows; readers sum rows, so one slot may have several. Rows from
+  before 0030 keep the deployment of their day's last request. SQLite cannot reflect an expression index: a later
+  migration must not rebuild `usage_daily` in batch mode, or the index is lost.
 - **Text to speech (1.3,** forgeyard/gateway/speech.py**).** `POST /v1/audio/speech` takes OpenAI's
   request. The gateway checks it before anything is sent (an `input`, OpenAI's formats, `speed`,
   `stream_format`) and refuses **voice cloning**: any reference-recording field (`ref_audio`,
@@ -1047,3 +1075,33 @@ Two images, both built from this repository and published on Docker Hub by
 - **Rules for new settings** are in `CONTRIBUTING.md`: a default that works, documented (a test
   compares `Settings` with `.env.example` and the reference), advanced unless essential, and an
   advisor check when getting it wrong is risky.
+
+## Backups, restore and upgrade checks (1.7.0, #195)
+
+- **One archive, made online.** `forgeyard/backup/make.py` copies SQLite with `VACUUM INTO` (one consistent snapshot
+  while the server writes; `PRAGMA quick_check` on the copy) and puts it in a tar with `secret.key`, the CA and the
+  batch files the copy names, then `manifest.json` last (each member's SHA-256). PostgreSQL is the operator's
+  `pg_dump` (`--pg-dump-file`); the server does not run it in the community edition.
+- **Sealed in chunks.** A random data key per archive; the gzip stream is cut into 1 MiB chunks, each AES-256-GCM
+  with a counter nonce and a last-chunk flag, the header's hash as associated data. A changed header, reordered chunks
+  or a cut-off file is refused before anything is written. Recipients wrap the data key: the passphrase recipient
+  with an Argon2id key (the `.fykey` parameters); extensions add theirs (`backup_recipients`, `backup_unwrap`).
+- **The server keeps the derived key, not the passphrase**, sealed with `secret.key` (`server_settings`
+  `backup_key`), so the schedule needs nobody. The emergency kit is that key as a text file. Setting it asks for the
+  admin's password (or the MFA code without one), like the key backup download.
+- **Schedule.** One loop wakes every minute; a backup is due when the hour has come today and the last run
+  (`backup_runs`) started before it. Daily at 03:00, keep 7, off until a passphrase is set. Retention deletes only
+  files named like archives; an extension can choose instead (`backup_retention`).
+- **Restore refuses, never guesses.** A newer server version, a database revision this install does not know, a
+  member whose hash differs from the manifest, a non-empty data folder: refused with nothing written. An older
+  archive is fine: the next start migrates it. The restore writes `data/restored.json`; the first start reads it,
+  ends every session, audits `server.restored`, writes the `restored` setting (shown on Backups and in Setup health
+  until an admin marks it reviewed) and removes the marker. `--copy` also holds every outbound message
+  (`notify.sending()` and extension exporters check `backup.state.outbound_held()`) until an admin clears it.
+- **Split state is refused at start.** The database records its CA's fingerprint (`ca_fingerprint`); a missing or
+  different `tls/` stops the server (exit 2), and `tls.ensure` and the replica CA refuse to make a new one while a
+  fingerprint is recorded. `tls forget-ca` is the explicit way out. Extensions add their own checks (`start_check`).
+- **Upgrade check.** Each migration declares `forgeyard_effect` (`additive`, `rewrites`, `removes`) and a note; a
+  test fails on one that does not. `check-upgrade` opens the database read-only and lists pending migrations, agents
+  behind the server, extensions and the newest archive, exit 0/1/2; the server logs the same before it migrates.
+  `UPGRADE_REQUIRE_BACKUP_HOURS` turns "no recent backup" from a warning into a refusal.

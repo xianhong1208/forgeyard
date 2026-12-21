@@ -136,10 +136,35 @@ them where they fit, and every program calls them at `/v1` with an API key.
   updated and offers to reload. A copy of a server's data (a restored backup, a test server) started with
   `FORGEYARD_NOTIFY=off` sends nothing to the real channels or monitor
   ([copies of a server](docs/guide/notifications.md#copies-of-a-server)).
+- **Backups and upgrade checks (1.7.0).** Once an admin sets a backup passphrase on **Backups**, the server makes an
+  encrypted archive every day at 03:00 and keeps 7: a consistent copy of the database taken while it runs, the secret
+  key, the CA and the batch files. `forgeyard restore` refuses an archive from a newer version, a changed file or a
+  data folder in use; the first start after it signs everyone out and asks an admin to review keys and machines, and
+  `--copy` keeps a copy from sending notifications. A missing `tls/` folder stops the server instead of making a new
+  CA. `forgeyard check-upgrade` lists what the next version's start will change (each migration's effect, agents to
+  update) before you run it ([how](docs/guide/how-to.md#back-up-and-restore)).
 - **Machines without internet.** Engine images carried over as files run the built-in recipes as
   they are; the agent checks a loaded image against the pinned one before it runs it. Placement
   prefers machines that already have the model and engine, avoids one that could not reach Hugging
   Face, GitHub or a registry, and moves a replica stuck on such a download to a machine that can.
+- **Server and GPUs on different networks (1.7.0).** A server in the cloud or behind Cloudflare reaches GPU
+  machines behind NAT without a VPN: when it cannot connect to a replica, the gateway sends the request over a
+  connection the machine's agent opens, and the machine's key guard still checks the replica's key. Behind a proxy
+  with its own certificate, join commands leave out the CA fingerprint by themselves, so agents join through it.
+- **Choose the GPUs of a deployment (1.7.0).** With one machine named, the deploy form offers **Automatic** or some
+  of that machine's allowed cards, kept by UUID; the replicas use only those and wait with the reason when they do not
+  fit ([how](docs/guide/how-to.md#run-a-deployment-on-chosen-gpus)).
+
+## What's new in 1.7
+
+1.7.0 lets a server reach machines it cannot connect to. When the server cannot connect to a replica (a server in the
+cloud or behind Cloudflare, GPU machines behind NAT), the gateway sends its requests over a connection the machine's
+agent opens, with no VPN ([how](docs/guide/how-to.md#run-the-server-and-the-gpus-on-different-networks)). The server
+**backs up its own data** every day once an admin sets a passphrase on **Backups**, `forgeyard restore` brings it
+back, and `forgeyard check-upgrade` says what an upgrade will change
+([how](docs/guide/how-to.md#back-up-and-restore)). Replica containers no longer share the container engine's default
+network, and a deployment can be held to chosen GPUs. Four migrations run on start; keep `data/tls/` with the
+database, and update the agents after the server ([release notes](CHANGELOG.md#170--2026-12-21)).
 
 ## What's new in 1.6
 
@@ -299,8 +324,8 @@ The server and an agent for the same Linux host, joined automatically (CPU, NVID
 
 ```bash
 mkdir forgeyard && cd forgeyard
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.10/compose/compose.yaml
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.6.10/compose/install.sh
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.0/compose/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.0/compose/install.sh
 sudo sh install.sh
 ```
 
@@ -316,7 +341,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.10
+  docker.io/tonyhuang1101/forgeyard:1.7.0
 sudo docker logs forgeyard
 ```
 
@@ -362,7 +387,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.10
+  docker.io/tonyhuang1101/forgeyard-agent:1.7.0
 ```
 
 The join token works once, within 15 minutes. AMD, CPU-only and Windows machines:

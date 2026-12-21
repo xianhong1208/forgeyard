@@ -1838,7 +1838,7 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .cache-head-side { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; }
 .cache-downloads { display: grid; gap: 6px; margin: 4px 0 12px; }
 .cache-downloads h3 { margin: 0; font-family: var(--mono); font-size: 10.5px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.05em; }
-.cache-fetchvia { margin: 14px 0 0; max-width: 460px; }
+.cache-fetchvia, .mk-reachvia { margin: 14px 0 0; max-width: 460px; }
 @media (max-width: 760px) {
   .dlg-overlay { place-items: end center; padding: 12px 0 0; }
   .dlg { width: 100%; max-height: calc(100vh - 12px); border-radius: var(--radius) var(--radius) 0 0; }
@@ -2220,3 +2220,18 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 @media (max-width: 520px) { .batch-window .batch-tz { grid-column: 1 / -1; } }
 .batch-wait { display: flex; align-items: flex-start; gap: 4px; margin-top: 4px; color: var(--heat-ink); max-width: 260px; }
 .batch-wait svg { flex: none; margin-top: 1px; }
+
+/* Backups (1.7.0, #195): the passphrase and schedule side by side, the archives, restore and upgrade. */
+.backups-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 20px; margin-bottom: 20px; }
+.backups-grid > .backups-part { margin: 0; }
+.backups-part { min-width: 0; margin-bottom: 20px; }
+.backups-part h3 { margin: 20px 0 10px; font-size: 15px; }
+.backups-part .table td { vertical-align: top; overflow-wrap: anywhere; }
+.backups-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 16px; margin-bottom: 14px; }
+.backups-head h2 { display: flex; align-items: center; gap: 8px; margin: 0; }
+.backups-form { display: grid; gap: 12px; }
+.backups-form .field { margin: 0; }
+.backups-schedule { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 14px; align-items: end; }
+.backups-schedule .field { min-width: 0; margin: 0; }
+.backups-schedule input[type="number"], .backups-schedule select { min-width: 0; max-width: 100%; }
+.backups-head > .notice { flex-basis: 100%; margin: 0; }

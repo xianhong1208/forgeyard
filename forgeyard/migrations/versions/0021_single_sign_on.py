@@ -27,6 +27,9 @@ down_revision = '0020_two_factor'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "additive"
+forgeyard_note = "adds the single sign-on tables"
+
 
 def upgrade() -> None:
     op.create_table(

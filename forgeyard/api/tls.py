@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session as DbSession
 from forgeyard.api.deps import fail, optional_user, public_base, request_is_https
 from forgeyard.config import get_settings
 from forgeyard.db import get_db
-from forgeyard.security import mfa_policy, tls
+from forgeyard.security import front, mfa_policy, tls
 
 router = APIRouter(prefix="/api/tls", tags=["tls"])
 
@@ -27,8 +27,8 @@ AGENT = "uv run --no-sync python -m forgeyard agent"
 def agent_commands(server: str, token: Optional[str] = None) -> dict:
     """The join command for a new machine and the one-time trust command for agents that joined
     before (over plain HTTP, or before the CA changed)."""
-    anchor = tls.trust_anchor_pem()
-    pin = f" --ca-fingerprint {tls.fingerprint(anchor)}" if anchor and server.startswith("https://") else ""
+    fingerprint, _ = front.pin(server)   # 1.7.0 (#441): none when a proxy's certificate serves the address
+    pin = f" --ca-fingerprint {fingerprint}" if fingerprint else ""
     out = {"trust_command": f"{AGENT} trust --server {server}{pin}" if server.startswith("https://") else None}
     if token is not None:
         out["command"] = f"{AGENT} --server {server} --join-token {token}{pin}"

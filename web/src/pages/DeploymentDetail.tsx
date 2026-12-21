@@ -11,18 +11,19 @@ import { api, errorText } from "../lib/api";
 import { deploymentRuns } from "../lib/engines";
 import { MODEL_KIND, modelKind } from "../lib/fleet";
 import { exact, imageTag, when } from "../lib/format";
-import { ms, num } from "../lib/gateway";
+import { ms, num, readinessOf } from "../lib/gateway";
 import { requestsLink } from "../lib/requests";
 import { FALLBACK_ANCHOR, OLD_FALLBACK_ANCHOR, routeHome, targetName, tiers } from "../lib/routing";
 import { bytes } from "../lib/machines";
 import { API_LABEL, downloadFraction, downloadText, gib } from "../lib/models";
 import { engineHref, modelHref } from "../lib/pages";
-import type { CatalogResponse, Deployment, DeploymentResponse, LiveCard, RouteInfo, RouteOptions, RoutesResponse, TryResponse } from "../lib/types";
+import type { CatalogResponse, Deployment, DeploymentResponse, LiveCard, RouteInfo, RouteOptions, RoutesResponse, TryResponse, UnusedReason } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { STATE_TONE, STATUS_TONE, gpuLabel, stateLabel, statusLabel } from "../lib/workloads";
 import { RoutingEditor } from "./RouteDetail";
 import { gibHours, gpuHours, percent } from "./UsageGpu";
 import { NotPickedUpNotice, Output } from "../components/ReplicaOutput";
+import { GpuChoiceNotice, gpuChoiceText } from "../components/GpuChoice";
 import { AutoscaleLine } from "../components/Replicas";
 import { usePoll, WORKLOADS_POLL_MS } from "../lib/poll";
 import { elapsed, seconds, sleepState, wakeSeconds } from "../lib/sleep";
@@ -109,6 +110,7 @@ export function DeploymentDetailPage() {
       {error && <Notice tone="error">{error}</Notice>}
       {message && <Notice tone={message.tone}>{message.text}</Notice>}
       {w && <NotPickedUpNotice w={w} />}
+      {d?.pinned && d.gpu_choice && <GpuChoiceNotice machine={d.pinned.name ?? t("deployment.machineN", { id: d.pinned.id })} cards={d.gpu_choice} />}
       {d?.sleep?.asleep && (
         <Notice tone="info">
           {t("deployment.asleepNotice", { since: d.sleep.asleep_since ? t("deployment.since", { when: when(d.sleep.asleep_since) }) : "",
@@ -126,11 +128,12 @@ export function DeploymentDetailPage() {
         <>
           <div className="wl-status">
             <SleepBadge d={d} big fallback={<span className={`chip chip-big chip-tone-${STATUS_TONE[w.status]}`}>{statusLabel(w.status)}</span>} />
-            <span>{t("deployment.ready", { ready: w.ready, total: w.replicas })}</span>
+            <ReadyCount d={d} />
             {d.rollout && <span className="chip chip-tone-wait" title={t("deployment.rolloutTitle")}>
               {t("deployment.rollout", { updated: d.rollout.updated, total: d.rollout.total })}</span>}
             <span className="small">{d.pinned ? t.rich("deployment.pinnedTo", { name: <span className="mono">{d.pinned.name ?? t("deployment.machineN", { id: d.pinned.id })}</span> })
-              : <span className="muted">{t("deployment.machineAuto")}</span>}</span>
+              : <span className="muted">{t("deployment.machineAuto")}</span>}
+              {d.pinned && d.gpu_choice && d.gpu_choice.length > 0 && <> · {t.rich("deployment.gpuChoice.cards", { cards: <span className="mono">{gpuChoiceText(d.gpu_choice)}</span> })}</>}</span>
             {d.estimate.device === "gpu" && <span className="small">{d.params.share === "vram" ? t("deployment.sharesVram") : <span className="muted">{t("deployment.exclusiveGpu")}</span>}</span>}
             {d.route && <span className="muted small">{API_LABEL[d.route.api] ?? d.route.api}</span>}
             {d.team && <Link to={`/teams/${d.team.name}`} className="chip chip-tone-run" title={t("teams.chipTitle", { name: d.team.title })}>{t("teams.chip", { name: d.team.title })}</Link>}
@@ -308,7 +311,9 @@ function Gateway({ d }: { d: Deployment }) {
                 <span className={`chip ${e.protected ? "chip-tone-ok" : "chip-tone-wait"}`} title={e.guarded
                   ? t("deployment.gw.guardedTitle") : e.protected ? t("deployment.gw.protectedTitle") : t("deployment.gw.openTitle")}>
                   {e.guarded ? t("deployment.gw.guarded") : e.protected ? t("deployment.gw.protected") : t("deployment.gw.open")}</span>
-                <span className="muted small mono gw-addr">{e.url}</span>
+                {e.tunnel
+                  ? <span className="muted small gw-addr" title={t("deployment.gw.tunnelTitle")}>{t("deployment.gw.tunnel")}</span>
+                  : <span className="muted small mono gw-addr">{e.url}</span>}
               </li>
             ))}
           </ul>
@@ -382,6 +387,26 @@ function Memory({ d }: { d: Deployment }) {
   );
 }
 
+// 1.7.0 (#442): the header's count: ready = what the gateway uses (as routing and Try it count); a healthy replica it
+// does not use says why.
+function ReadyCount({ d }: { d: Deployment }) {
+  const t = useT();
+  const r = readinessOf(d);
+  const total = d.workload.replicas;
+  return <span data-testid="dep-ready">{r.unused.length
+    ? t.rich("deployment.readyUnused", { healthy: r.healthy, total, ready: r.ready, why: <UnusedWhy reason={r.unused[0].reason} /> })
+    : t("deployment.ready", { ready: r.ready, total })}</span>;
+}
+
+// 1.7.0 (#442): why the gateway does not use a replica healthy on its machine (the header and Try it say the same).
+function UnusedWhy({ reason }: { reason: UnusedReason }) {
+  const t = useT();
+  const link = (text: string) => <Link to="/start#setup-health">{text}</Link>;
+  return reason === "address_refused" ? t.rich("deployment.unused.address_refused", { link })
+    : reason === "unreachable" ? t.rich("deployment.unused.unreachable", { link })
+    : <>{t("deployment.unused.no_address")}</>;
+}
+
 function TryIt({ d }: { d: Deployment }) {
   const t = useT();
   const [input, setInput] = useState("");
@@ -389,7 +414,8 @@ function TryIt({ d }: { d: Deployment }) {
   const [out, setOut] = useState<TryResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const ready = d.endpoints.some((e) => e.ready);
+  const ready = readinessOf(d).ready > 0;
+  const unused = readinessOf(d).unused[0];
   const api_ = d.route?.api;
   // 1.5.4: a zero-shot text classifier is told the labels; an embedding model that takes images gets the test image.
   const zeroShot = api_ === "classify" && !!d.model.classify?.zero_shot;
@@ -427,7 +453,8 @@ function TryIt({ d }: { d: Deployment }) {
       )}
       <div className="row-gap" style={{ marginTop: 10 }}>
         <button type="button" className="btn" disabled={!ready || busy} onClick={() => void go()}><IconSend size={15} aria-hidden="true" /> {busy ? t("deployment.try.waiting") : t("deployment.try.send")}</button>
-        {!ready && <span className="muted small">{t("deployment.try.notReady")}</span>}
+        {!ready && <span className="muted small" data-testid="try-not-ready">{unused
+          ? t.rich("deployment.try.notUsed", { why: <UnusedWhy reason={unused.reason} /> }) : t("deployment.try.notReady")}</span>}
       </div>
       {error && <div style={{ marginTop: 12 }}><Notice tone="error">{error}</Notice></div>}
       {out && (

@@ -36,6 +36,9 @@ down_revision = '0021_single_sign_on'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "additive"
+forgeyard_note = "adds the teams tables and team columns"
+
 
 def upgrade() -> None:
     op.create_table(

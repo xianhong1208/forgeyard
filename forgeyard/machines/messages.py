@@ -12,7 +12,9 @@ from typing import Annotated, Any, Literal, Optional
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
-from forgeyard.machines.protocol import DOWNLOAD_STATES, MAX_LOG_CHARS, REPLICA_STATES, RUNTIMES, VENDORS
+from forgeyard.machines.protocol import (
+    DOWNLOAD_STATES, FEATURE_TUNNEL, MAX_LOG_CHARS, REPLICA_STATES, RUNTIMES, VENDORS,
+)
 from forgeyard.models.cache_keys import parse
 
 log = logging.getLogger("forgeyard.machines")
@@ -340,6 +342,8 @@ def _runtime_info(value: Any) -> dict:
     census = parse_gpu_census(value.get("gpu_census"))
     if census is not None:
         out["gpu_census"] = census
+    if value.get("tunnel") is True:
+        out["tunnel"] = True   # 1.7.0 (#194): HelloIn makes it the "tunnel" feature
     return out
 
 
@@ -474,6 +478,14 @@ class HelloIn(_Msg):
     model_cache: Annotated[Optional[dict], BeforeValidator(_model_cache)] = None
     # Added in 1.4.2: how the agent runs, for its update command (older agents do not send it).
     install: Annotated[Optional[dict], BeforeValidator(_install)] = None
+
+    @model_validator(mode="after")
+    def _tunnel(self):
+        """1.7.0 (#194): an agent's `features` stay at the 16 servers up to 1.4.0 accept, so it declares the tunnel
+        as `runtime_info.tunnel`; from here on it is the feature like any other."""
+        if self.runtime_info.pop("tunnel", None) is True and FEATURE_TUNNEL not in self.features:
+            self.features.append(FEATURE_TUNNEL)
+        return self
 
 
 class GpuCheckIn(_Msg):

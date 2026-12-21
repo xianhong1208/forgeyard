@@ -20,10 +20,20 @@ ROUTE_TO instead (when set); notify_hold holds every alert while HOLD_UNTIL is i
 
 Batches (1.6.6): batch_admit refuses a batch of a key named in BATCH_REFUSE (402 `sample_batch_quota`), batch_order
 serves the newest batch first while BATCH_ORDER holds "newest", and batch_hold holds every batch off the deployments
-named in BATCH_HOLD. BATCH_SEEN records what each hook was given."""
+named in BATCH_HOLD. BATCH_SEEN records what each hook was given.
+
+What leaves your network (1.7.0, #193): `cloud_body` does what CLOUD["body"] says: "mask" replaces every SECRET-<digits>
+in the texts forgeyard.gateway.texts.walk names with [MASKED]; "raise", "slow" (sleeps past the timeout), "wrong" (answers a
+list) and "refuse" (400 `sample_pii`) are the other answers; unset, it answers None. `cloud_tiers` keeps a request
+local (422 `sample_keep_local`) when CLOUD["tiers"] is "keep" and the body holds a SECRET-, raises when it is "raise".
+`answer_tap` (while CLOUD["tap"] is set; "raise" makes its tap raise) records each send in TAPPED: the provider, the
+bytes sent, the answer bytes and how it ended. CLOUD_SEEN records what the two cloud hooks were asked."""
 
 from __future__ import annotations
 
+import asyncio
+import json
+import re
 from pathlib import Path
 
 from fastapi import APIRouter
@@ -31,7 +41,7 @@ from sqlalchemy import text
 
 from forgeyard import __version__, audit
 from forgeyard.advisor import Finding
-from forgeyard.gateway import requestlog
+from forgeyard.gateway import requestlog, texts
 
 REFUSE_PLACEMENT: set[str] = set()
 REFUSE_ADDING: set[str] = set()
@@ -55,6 +65,10 @@ BATCH_REFUSE: set[str] = set()     # key names whose new batches batch_admit ref
 BATCH_ORDER: set[str] = set()      # "newest": batch_order serves the newest batch first
 BATCH_HOLD: set[str] = set()       # deployment names batch_hold holds every batch off
 BATCH_SEEN: list[dict] = []        # what the batch hooks were given
+CLOUD: dict[str, str] = {}         # "body", "tiers", "tap": what the cloud hooks do (1.7.0)
+CLOUD_SEEN: list[dict] = []        # what cloud_body and cloud_tiers were asked
+TAPPED: list[dict] = []            # each send the answer tap saw
+SECRET = re.compile(r"SECRET-\d+")
 NOTIFY_DEFAULTS = {
     # repeat_hours on a warning: dropped at registration with a log line (only errors are sent again).
     "sample-licence": {
@@ -157,6 +171,55 @@ def batch_hold(db, batch, deployment, now):
     return "sample batch window" if deployment.name in BATCH_HOLD else None
 
 
+def _seen(hook: str, ctx) -> None:
+    CLOUD_SEEN.append({"hook": hook, "endpoint": ctx.endpoint, "route": ctx.route, "key": ctx.caller.key_name,
+                       "request_id": ctx.request_id, "target": ctx.target, "obj": json.loads(json.dumps(ctx.obj))})
+
+
+async def cloud_body(ctx):
+    _seen("cloud_body", ctx)
+    mode = CLOUD.get("body")
+    if mode == "raise":
+        raise RuntimeError("sample cloud body hook is broken")
+    if mode == "slow":
+        await asyncio.sleep(30)
+    if mode == "wrong":
+        return ["not", "a", "body"]
+    if mode == "refuse":
+        return 400, "sample_pii", "The sample extension refuses personal data on its way out."
+    if mode == "mask":
+        return await asyncio.to_thread(texts.walk, ctx.endpoint, ctx.obj, lambda t: SECRET.sub("[MASKED]", t))
+    return None
+
+
+async def cloud_tiers(ctx):
+    _seen("cloud_tiers", ctx)
+    mode = CLOUD.get("tiers")
+    if mode == "raise":
+        raise RuntimeError("sample cloud tiers hook is broken")
+    if mode == "keep" and SECRET.search(json.dumps(ctx.obj)):
+        return 422, "sample_keep_local", "The sample extension keeps personal data inside your network."
+    return None
+
+
+class _Tap:
+    def __init__(self, ctx):
+        self.entry = {"target": ctx.target, "sent": ctx.sent, "answer": b"", "end": None}
+        TAPPED.append(self.entry)
+
+    def feed(self, data: bytes) -> None:
+        if CLOUD.get("tap") == "raise":
+            raise RuntimeError("sample answer tap is broken")
+        self.entry["answer"] += data
+
+    def end(self, status: int, truncated: bool) -> None:
+        self.entry["end"] = (status, truncated)
+
+
+def answer_tap(ctx):
+    return _Tap(ctx) if CLOUD.get("tap") else None
+
+
 def switch_policy(db, deployment, recipe):
     if deployment.served_name in REFUSE_PLACEMENT:
         return "not_tried", f"{recipe.name} has not passed a trial."
@@ -209,6 +272,9 @@ class SampleExtension:
         reg.batch_admit(batch_admit)
         reg.batch_order(batch_order)
         reg.batch_hold(batch_hold)
+        reg.cloud_body(cloud_body)
+        reg.cloud_tiers(cloud_tiers)
+        reg.answer_tap(answer_tap)
 
 
 def extension() -> SampleExtension:
@@ -221,5 +287,5 @@ def reset() -> None:
               BATCH_HOLD):
         s.clear()
     for x in (OBSERVED, ASKED, FILTERED, EXTRA_FIELDS, EXPORTED, CURSORS, RUNS, FLOOR, LICENCE_ENDS, ROUTE_TO, HOLD_UNTIL,
-              BATCH_SEEN):
+              BATCH_SEEN, CLOUD, CLOUD_SEEN, TAPPED):
         x.clear()

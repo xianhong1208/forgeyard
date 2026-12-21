@@ -28,6 +28,7 @@
 | 紀錄內容 | 原因 | 做法 |
 |---|---|---|
 | `Connection to https://… lost or refused: [Errno 111] Connection refused` | 伺服器沒有在執行，或不在那個位址或連接埠上 | 啟動伺服器；檢查 `HOST=0.0.0.0` 和防火牆 |
+| `… is not the server this agent trusts: it answers with a certificate issued by …`（1.7.0） | 伺服器前面有 proxy（Cloudflare、ngrok）提供自己的憑證，而 agent 指定信任的是伺服器的 CA | 不帶指紋、用新的狀態目錄重新加入（Docker：新的 volume）：[前面是有自己憑證的 proxy](how-to.md#use-your-own-certificate-or-a-reverse-proxy) |
 | `… is not the server this agent trusts: certificate verify failed` | 伺服器的 CA 換了，或中間有別的東西代替伺服器回應 | 如果 CA 是刻意更換的：用新的指紋執行 `sudo forgeyard agent trust --server https://… --ca-fingerprint sha256:…`，然後重新啟動 agent |
 | `The server refused this machine's credential (revoked or removed)` | 管理員撤銷或移除了這台機器 | 用新的權杖重新加入：`sudo forgeyard agent join --rejoin --join-token fyj_…` |
 | `The server does not answer to the host name in --server` | agent 用了一個伺服器不接受的名稱連線（HTTP 421） | 把這個名稱加到伺服器的 `ALLOWED_HOSTS`，或改用它的 IP 位址 |
@@ -184,6 +185,15 @@ HTTP 錯誤（檔案不存在、受限模型回 401）、checksum 不符或磁�
 - 停止再啟動這個部署：它會依照當下的可用記憶體重新放置；
 - 或降低它的需求：縮短 **Context length**、減少 **Concurrent requests**，或換一個較小的模型。部署頁面會在你部署前顯示新的估算。
 
+## AMD 副本無法啟動：「HIP 算出的」可用記憶體不夠
+
+**你會看到：** AMD 卡上的副本停在 backoff，原因是 *GPU #1 has 6.6 GiB free as HIP counts it, the replica needs 12.0 GiB
+(5.4 GiB short): …*，但 **機器** 頁面上這張卡的可用記憶體比較多。
+
+**原因：** 在某些 AMD 主機上，HIP（vLLM 和 llama.cpp 用的介面）看到的可用記憶體，比 amd-smi 和驅動程式的計數少好幾 GiB；而 agent 回報、放置時採用的是後者。從 1.7.0 起，會保留記憶體的 ROCm 引擎在容器中啟動前，agent 會用同一個映像檔、同樣的卡開一個短暫的容器問 HIP，卡上不夠時就不啟動引擎，照一般的 backoff 稍後再試。問不到 HIP 時（映像檔裡沒有 `python3` 或 HIP 函式庫、60 秒內沒有回應），引擎照舊啟動，agent 的 log 會有一行 WARNING：*could not ask HIP for the free memory*。Vulkan 引擎、process 副本和 NVIDIA 卡不做這項檢查。
+
+**做法：** 釋出這張卡上的記憶體（停掉卡上其他工作），或停止再啟動部署讓它重新放置，或降低它的需求（同 [vLLM 在共用的卡上無法啟動](#vllm-does-not-start-on-a-shared-card)）。
+
 ## llama.cpp 用 FP8 KV cache 時無法啟動
 
 **你會看到：** *KV cache type* 設為 `f8_e4m3` 的 `llama-cpp` 部署一啟動就失敗，輸出的最後是
@@ -277,7 +287,7 @@ sudo forgeyard agent runtimes   # the last line shows the range the agent uses
 
 ## 伺服器拒絕了機器回報的位址
 
-**你會看到：** **開始使用 → 設定健康檢查** 和機器的頁面出現 *The gateway does not dial gpu-02's replicas*，那台機器上的部署回應 503，並說明 *the server does not dial the address its machine reported*。
+**你會看到：** **開始使用 → 設定健康檢查** 和機器的頁面出現 *The gateway does not dial gpu-02's replicas*，那台機器上的部署回應 503，並說明 *the server does not dial the address its machine reported*。從 1.7.0 起，部署頁面會寫「1/1 健康，0 就緒：伺服器不會連到機器回報的位址」，**試試看**也會說明同樣的原因。
 
 **原因：** 從 1.6.5 起，閘道要把副本的請求送到哪裡，由伺服器決定，不再直接採用 agent 回報的位址。伺服器只會連到符合以下條件的 IP 位址：是那台機器連到伺服器時所用的位址（伺服器看到的位址，會考慮 `TRUSTED_PROXIES`），或落在 `REPLICA_NETWORKS` 裡；連接埠也必須在 agent 宣告的連接埠範圍內。agent 會把副本公開在它這一端的連線位址上，所以 LAN 上的機器、伺服器本機上的機器，以及透過指南中 [SSH tunnel](how-to.md#run-a-machine-without-internet-access) 連線的機器（它從伺服器主機的 `127.0.0.1` 連進來，它的連接埠也轉送到那裡），都不需要任何設定。設定了 `FORGEYARD_BIND_ADDRESS` 指向其他位址的 agent，或在 NAT 後面的 agent，則不符合。
 
@@ -286,13 +296,14 @@ sudo forgeyard agent runtimes   # the last line shows the range the agent uses
 - 如果警告中的位址是對的（伺服器連得到的機器 LAN 或 VPN 位址），就把它或它所在的網段加進伺服器 `.env` 的 `REPLICA_NETWORKS`，例如 `REPLICA_NETWORKS=198.51.100.0/24`，然後重新啟動伺服器。agent 會重新連線，副本也會重新檢查。
 - 如果伺服器前面的反向代理讓每台機器看起來都從代理的位址連進來，就把 `TRUSTED_PROXIES` 設成代理的位址（[做法](how-to.md#use-your-own-certificate-or-a-reverse-proxy)）。
 - 如果那個位址出乎你的預期，先檢查那台機器上執行的東西：被改過的 agent 可以回報任何位址。
+- 從 1.7.0 起，agent 是 1.7.0 以上的機器不會出現這個結果：閘道會改用 agent 主動連到伺服器的連線連到它的副本（[經由 agent 的通道](how-to.md#through-the-agents-tunnel)）。請更新 agent；如果機器頁面的 **閘道連到副本的方式** 是 **只直接連線**，改回 **自動**。
 
 ## 副本顯示健康，請求卻回 502
 
 **你會看到：**部署頁面顯示副本健康，但送給它的請求回 `502`，訊息是 *No replica of 'chat' could be reached
 (ConnectTimeout).* 或 *(ConnectError)*，代碼 `upstream_unreachable`。
 
-**原因：**agent 是在自己的機器上檢查副本，閘道則是從伺服器連到副本，用的是部署頁面上這個副本的位址和連接埠。如果兩者之間有防火牆或 NAT，或伺服器在另一個網路（例如雲端），agent 往外的連線可以通過，伺服器往內的連線卻被擋住。副本在它的機器上是健康的，只是伺服器連不到它。從 1.6.10 起，伺服器會自己檢查：連續兩次連不到（每 15 秒檢查一次）之後，**設定健康檢查**會出現 *The server cannot reach gpu-02's replicas*，並寫出位址和連接埠；部署頁面會在副本旁標示「伺服器連不到」；502 的訊息也會寫出那個位址。
+**原因：**agent 是在自己的機器上檢查副本，閘道則是從伺服器連到副本，用的是部署頁面上這個副本的位址和連接埠。如果兩者之間有防火牆或 NAT，或伺服器在另一個網路（例如雲端），agent 往外的連線可以通過，伺服器往內的連線卻被擋住。副本在它的機器上是健康的，只是伺服器連不到它。從 1.6.10 起，伺服器會自己檢查：連續兩次連不到（每 15 秒檢查一次）之後，**設定健康檢查**會出現 *The server cannot reach gpu-02's replicas*，並寫出位址和連接埠；部署頁面會在副本旁標示「伺服器連不到」；502 的訊息也會寫出那個位址。從 1.7.0 起，這樣的副本不再算就緒：部署頁面會寫「1/1 健康，0 就緒：伺服器連不到它」，路由也算 0 個就緒，**試試看**會直接說明原因，不會再送出請求。
 
 **做法：**在伺服器的主機上，連那個位址和連接埠：
 
@@ -300,7 +311,7 @@ sudo forgeyard agent runtimes   # the last line shows the range the agent uses
 curl -sk -m 5 -o /dev/null -w '%{http_code}\n' https://192.168.1.21:30000/
 ```
 
-逾時（`000`，結束代碼 28）或 *connection refused* 表示伺服器沒有路可以連到那台機器。對伺服器開放機器的連接埠範圍，或用 VPN 把兩者連起來（[伺服器和 GPU 在不同網路](how-to.md#run-the-server-and-the-gpus-on-different-networks)）。
+逾時（`000`，結束代碼 28）或 *connection refused* 表示伺服器沒有路可以連到那台機器。把機器的 agent 更新到 1.7.0 以上，閘道就會改用 agent 主動連到伺服器的連線（[經由 agent 的通道](how-to.md#through-the-agents-tunnel)）。或對伺服器開放機器的連接埠範圍，或用 VPN 把兩者連起來（[伺服器和 GPU 在不同網路](how-to.md#run-the-server-and-the-gpus-on-different-networks)）。
 
 ## 機器上的新行程打不開它的 GPU
 

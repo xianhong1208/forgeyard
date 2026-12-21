@@ -38,6 +38,7 @@ machine's own addresses; add a missing name to `TLS_EXTRA_NAMES` and restart the
 | The log says | Why | Do |
 |---|---|---|
 | `Connection to https://… lost or refused: [Errno 111] Connection refused` | the server is not running, or not on that address or port | start the server; check `HOST=0.0.0.0` and the firewall |
+| `… is not the server this agent trusts: it answers with a certificate issued by …` (1.7.0) | a proxy in front of the server (Cloudflare, ngrok) serves its own certificate, and the agent pinned the server's CA | join again without the fingerprint and with a new state directory (Docker: a new volume): [a proxy with its own certificate](how-to.md#use-your-own-certificate-or-a-reverse-proxy) |
 | `… is not the server this agent trusts: certificate verify failed` | the server's CA changed, or something in between answers instead | if the CA changed on purpose: `sudo forgeyard agent trust --server https://… --ca-fingerprint sha256:…` with the new fingerprint, then restart the agent |
 | `The server refused this machine's credential (revoked or removed)` | an admin revoked or removed the machine | join again with a new token: `sudo forgeyard agent join --rejoin --join-token fyj_…` |
 | `The server does not answer to the host name in --server` | the agent reaches the server by a name the server does not accept (HTTP 421) | add the name to the server's `ALLOWED_HOSTS`, or use its IP address |
@@ -313,6 +314,22 @@ between placing and starting, there is no longer enough.
 - or lower what it needs: a shorter **Context length**, fewer **Concurrent requests**, or a
   smaller model. The deploy page shows the new estimate before you deploy.
 
+## An AMD replica does not start: less free memory "as HIP counts it"
+
+**You see:** a replica on an AMD card waits in backoff with the reason *GPU #1 has 6.6 GiB free as HIP counts it, the
+replica needs 12.0 GiB (5.4 GiB short): …*, while **Machines** shows more free memory on that card.
+
+**Why:** on some AMD hosts HIP (what vLLM and llama.cpp use) sees several GiB less free memory than amd-smi and the
+driver's counters, which are what the agent reports and what placement uses. From 1.7.0, before a ROCm engine that
+reserves memory starts in a container, its agent asks HIP in a short-lived container from the same image, with the
+same cards, and does not start the engine on a card that is short. The agent tries again after the usual backoff.
+When HIP cannot be asked (no `python3` or HIP library in the image, no answer within 60 s), the engine starts as
+before and the agent's log has a WARNING line *could not ask HIP for the free memory*. Vulkan engines, process
+replicas and NVIDIA cards are not checked this way.
+
+**Do:** free memory on that card (stop other work on it), or stop and start the deployment so it is placed again,
+or lower what it needs (as in [vLLM does not start on a shared card](#vllm-does-not-start-on-a-shared-card)).
+
 ## llama.cpp does not start with the FP8 KV cache
 
 **You see:** a `llama-cpp` deployment whose *KV cache type* is `f8_e4m3` fails right after it starts,
@@ -469,6 +486,8 @@ proxy on the server's host, say), snooze the warning.
 
 **You see:** *The gateway does not dial gpu-02's replicas* under **Get started → Setup health** and on the
 machine's page, and its deployments answer 503 with *the server does not dial the address its machine reported*.
+From 1.7.0 the deployment's page says *1 of 1 healthy, 0 ready: the server does not dial the address its machine
+reported*, and **Try it** gives the same reason.
 
 **Why:** from 1.6.5 the server decides where the gateway sends a replica's requests, instead of taking the address
 the agent reports as it comes. It dials a replica only on an IP address that is either the address the machine
@@ -488,6 +507,10 @@ server's host's `127.0.0.1`, where its ports are forwarded). It does not hold fo
   `TRUSTED_PROXIES` to the proxy's address ([how](how-to.md#use-your-own-certificate-or-a-reverse-proxy)).
 - If you did not expect that address, check what runs on that machine before anything else: a changed agent can
   report any address.
+- From 1.7.0 this finding does not appear for a machine whose agent is 1.7.0 or later: the gateway reaches its
+  replicas through connections the agent opens ([Through the agent's tunnel](how-to.md#through-the-agents-tunnel)).
+  Update the agent, or set **How the gateway reaches replicas** back to **Auto** on the machine's page if it says
+  **Direct only**.
 
 ## A healthy replica answers 502
 
@@ -500,7 +523,9 @@ another network (at a cloud provider, say), lets the agent's connection out and 
 The replica is healthy where it runs, and the server cannot reach it. From 1.6.10 the server checks this itself:
 after two failed connections in a row (one check every 15 s), Setup health shows *The server cannot reach gpu-02's
 replicas* with the address and port, the deployment's page marks the replica *server cannot reach it*, and the 502
-names the address.
+names the address. From 1.7.0 such a replica no longer counts as ready: the deployment's page says *1 of 1 healthy,
+0 ready: the server cannot reach it*, its routing counts 0 ready, and **Try it** answers with that reason instead
+of trying it.
 
 **Do:** on the server's host, connect to that address and port:
 
@@ -508,8 +533,10 @@ names the address.
 curl -sk -m 5 -o /dev/null -w '%{http_code}\n' https://192.168.1.21:30000/
 ```
 
-A timeout (`000`, exit code 28) or *connection refused* means the server has no path to the machine. Open the
-machine's port range to the server, or connect the two with a VPN
+A timeout (`000`, exit code 28) or *connection refused* means the server has no path to the machine. Update the
+machine's agent to 1.7.0 or later, and the gateway goes through connections the agent opens
+([Through the agent's tunnel](how-to.md#through-the-agents-tunnel)). Or open the machine's port range to the server,
+or connect the two with a VPN
 ([Run the server and the GPUs on different networks](how-to.md#run-the-server-and-the-gpus-on-different-networks)).
 
 ## New processes on a machine cannot open its GPUs

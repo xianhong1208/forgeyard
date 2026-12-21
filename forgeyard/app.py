@@ -17,6 +17,7 @@ from forgeyard.api import (
     advisor as advisor_api,
     audit_log,
     auth,
+    backups as backups_api,
     batches as batches_api,
     budgets,
     deployments,
@@ -46,19 +47,21 @@ from forgeyard.api import (
     workloads,
 )
 from forgeyard.api.deps import Caller, current
+from forgeyard.backup import runs as backup_runs, state as backup_state
 from forgeyard.bootstrap import bootstrap
 from forgeyard.config import get_settings
 from forgeyard.db import get_engine, new_session
 from forgeyard.gateway import (batches as gateway_batches, batchfiles, budgets as gateway_budgets,
                                egress as gateway_egress, proxy as gateway_proxy, requestlog, videojobs)
 from forgeyard.gateway.usage import FLUSH_SECONDS as USAGE_FLUSH_SECONDS, recorder as usage_recorder
-from forgeyard.machines import agent_api, imagecopy, liveness, peers, reachability, relay, upload
+from forgeyard.machines import agent_api, imagecopy, liveness, peers, reachability, relay, tunnel, upload
 from forgeyard.machines.hub import hub
 from forgeyard.machines.protocol import CLOSE_RESTART
 from forgeyard.migrate import upgrade
 from forgeyard.security import crypto, tls
 from forgeyard.security.middleware import GuardMiddleware, WebSocketHostGuard
 from forgeyard.models import trials
+from forgeyard.notify import sending as notify_sending
 from forgeyard.notify import events as notify_events, heartbeat as notify_heartbeat, outbox as notify_outbox
 from forgeyard.workloads import autoscale, pins, sleep
 
@@ -77,11 +80,26 @@ def check_secret_key() -> None:
         crypto.check_database(conn)
 
 
+def check_pieces() -> None:
+    """1.7.0 (#195): refuse a start whose data folder lacks a piece the database records (forgeyard/backup/state.py)."""
+    with get_engine().connect() as conn:
+        backup_state.check_pieces(conn)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     check_secret_key()  # before migrations: never make a new key for a database that names one
+    check_pieces()      # 1.7.0 (#195): nor a new CA for a database that names one
     upgrade()
     check_secret_key()
+    db = new_session()
+    try:
+        backup_state.apply_marker(db)   # 1.7.0 (#195): the first start after `forgeyard restore`
+        backup_state.record_ca(db)      # the CA this database belongs with, once
+        db.commit()
+        backup_state.load(db)           # a restored copy holds notifications and exports until an admin clears it
+    finally:
+        db.close()
     bootstrap(_base_url())
     settings = get_settings()
     if settings.public_url_upgraded:
@@ -129,6 +147,8 @@ async def lifespan(_app: FastAPI):
     notify_evaluator = asyncio.create_task(notify_events.run_forever())
     # 1.6.10 (#437): whether the server reaches each ready replica on the port the gateway dials
     reach = asyncio.create_task(reachability.run_forever())
+    # 1.7.0 (#195): the backup schedule (nothing runs until an admin sets a backup passphrase)
+    backups = asyncio.create_task(backup_runs.run_forever())
     # 1.6.3 (#40): an extension's jobs (exporters, checkpoints); none without one
     jobs = [asyncio.create_task(extensions.run_background(fn, seconds))
             for fn, seconds in extensions.registry.background_jobs]
@@ -138,7 +158,7 @@ async def lifespan(_app: FastAPI):
              "sleep": sleeper, "autoscale": scaler, "trials": trial_runs, "request log": request_prune,
              "batch files": batch_prune, "batches": batch_runs,
              "notifications sender": notify_sender, "notifications prune": notify_prune, "alerts": notify_evaluator,
-             "replica reachability": reach,
+             "replica reachability": reach, "backups": backups,
              **{f"extension job {i + 1}": job for i, job in enumerate(jobs)}}
     notify_heartbeat.watch(loops)
     pinger = asyncio.create_task(notify_heartbeat.run_forever())
@@ -147,7 +167,7 @@ async def lifespan(_app: FastAPI):
     finally:
         hub.close_all(CLOSE_RESTART, "server restarting")  # agents reconnect on their own
         for task in (sweeper, usage_writer, renewer, alerts, videos, sleeper, scaler, trial_runs, request_prune, batch_prune,
-                     batch_runs, notify_sender, notify_prune, notify_evaluator, reach, pinger, *jobs):
+                     batch_runs, notify_sender, notify_prune, notify_evaluator, reach, backups, pinger, *jobs):
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
@@ -206,7 +226,9 @@ def create_app() -> FastAPI:
                 "build": webbuild.build_id(STATIC / "index.html"),
                 # 1.6.4 (#191): False with FORGEYARD_NOTIFY=off: no notification or heartbeat ping goes out (a copy of
                 # a server's data); the console says so on Notifications.
-                "notify_sending": get_settings().notify_sending}
+                "notify_sending": notify_sending(),
+                # 1.7.0 (#195): a restored copy whose notifications and exports are held until an admin clears it.
+                "outbound_held": backup_state.outbound_held()}
 
     app.include_router(auth.router)
     app.include_router(mfa_api.router)
@@ -218,6 +240,7 @@ def create_app() -> FastAPI:
     app.include_router(requests_api.router)
     app.include_router(batches_api.router)
     app.include_router(notify_api.router)
+    app.include_router(backups_api.router)
     app.include_router(machines.router)
     app.include_router(workloads.router)
     app.include_router(models.router)
@@ -238,6 +261,7 @@ def create_app() -> FastAPI:
     app.include_router(gateway.router)
     app.include_router(passthrough.router)  # /x/: 410 since 1.5.3 (#89, forgeyard/removed.py)
     app.include_router(agent_api.router)
+    app.include_router(tunnel.router)
     app.include_router(relay.router)
     app.include_router(peers.router)
     app.include_router(upload.router)

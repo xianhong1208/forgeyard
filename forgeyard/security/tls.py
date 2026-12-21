@@ -335,6 +335,7 @@ def ensure(settings: Optional[Settings] = None) -> Material:
         if (d / "ca.crt").exists() or (d / "server.crt").exists():
             raise TlsError(f"{d}/ca.key is missing but certificates are there: restore it from a backup, or move "
                            f"{d} away to make a new CA (every agent and browser must then trust the new one).")
+        refuse_new_ca(d)
         make_ca(d)
         log.info("Made Forgeyard's certificate authority in %s (fingerprint %s).", d,
                  fingerprint((d / "ca.crt").read_bytes()))
@@ -351,6 +352,15 @@ def ensure(settings: Optional[Settings] = None) -> Material:
         log.info("Made a new server certificate (%s): %s", reason, ", ".join(names + ips))
     _tighten(d / "server.key")
     return Material("forgeyard-ca", d / "server.crt", d / "server.key", (d / "ca.crt").read_text())
+
+
+def refuse_new_ca(d: Path) -> None:
+    """1.7.0 (#195): never make a CA in the server's tls/ folder while the database records one (forgeyard/backup/state.py)."""
+    from forgeyard.backup import state
+
+    if state.expected_ca and Path(d).resolve() == get_settings().tls_dir.resolve():
+        raise TlsError(f"{d} has no CA, but this database belongs with the CA {state.expected_ca}: a new one is not "
+                       "made. Restore the tls/ folder from your backup, or run `python -m forgeyard tls forget-ca`.")
 
 
 def server_context(material: Material) -> ssl.SSLContext:

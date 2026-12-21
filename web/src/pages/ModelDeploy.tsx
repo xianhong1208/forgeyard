@@ -5,6 +5,7 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { useAuth } from "../auth";
 import { EngineImage } from "../components/EngineImage";
+import { GpuChoiceField } from "../components/GpuChoice";
 import { ReplicasField, ScaleAdvancedFields } from "../components/Replicas";
 import { Notice, PageHeader } from "../components/ui";
 import { ApiError, api, errorText } from "../lib/api";
@@ -109,6 +110,8 @@ export function ModelDeployPage() {
   const shown = relevant.filter(([, p]) => !p.advanced);
   const advanced = relevant.filter(([, p]) => p.advanced);
   const usable = (machines?.machines ?? []).filter((m) => m.status !== "revoked");
+  // 1.7.0 (#433): with one machine named, its cards can be chosen.
+  const chosenMachine = f.machine ? usable.find((m) => String(m.id) === f.machine) : undefined;
   const same = sameModelStart(deps?.deployments ?? [], view.model, view.recipe);
   // 1.5.6 (#282): once a machine is chosen, whether it has the engine's image now and how it comes (from the estimate
   // that placed a replica there; nothing while the estimate is for another choice).
@@ -197,12 +200,16 @@ export function ModelDeployPage() {
                 <ReplicasField id="d" count={f.replicas} onCount={(v) => set("replicas", v)} scale={scale} onScale={setScale}
                   allowAuto={canAutoscale(recipe)} sleepOn={f.sleepOn} />
                 <div className="field"><label htmlFor="d-machine">{t("deployment.col.machine")}</label>
-                  <select id="d-machine" value={f.machine} onChange={(e) => set("machine", e.target.value)}>
+                  <select id="d-machine" value={f.machine} onChange={(e) => setF((cur) => ({ ...cur, machine: e.target.value, gpuKeys: [] }))}>
                     <option value="">{t("deploy.bestFit")}</option>
                     {usable.map((m) => <option key={m.id} value={m.id}>{m.name} · {t.maybe(`common.status.${m.status}`, m.status)}</option>)}
                   </select>
                   {chosenEngine && <p className="field-hint deploy-engine-there">{chosenEngine}</p>}</div>
               </div>
+              {view.device === "gpu" && chosenMachine && (
+                <GpuChoiceField key={chosenMachine.id} id="d" machine={chosenMachine} value={f.gpuKeys} onChange={(keys) => set("gpuKeys", keys)}
+                  gpus={Number(f.gpus || "1")} />
+              )}
               {view.device === "gpu" && (f.share || recipe.share) === "exclusive" && est?.placement.share_hint && (
                 <ShareHintNotice hint={est.placement.share_hint} onShare={() => set("share", "vram")} />
               )}

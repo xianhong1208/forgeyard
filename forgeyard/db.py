@@ -25,6 +25,7 @@ from sqlalchemy import (
     UniqueConstraint,
     create_engine,
     event,
+    func,
     text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
@@ -310,6 +311,8 @@ class Node(Base):
     # the server after a network failure), "server" (always through the server) or "direct" (never through
     # it). Set by admins only. Stored now; relaying through the server comes in a later 1.4 change.
     fetch_via: Mapped[str] = mapped_column(String(16), default="auto", server_default="auto")
+    # 1.7.0 (#194): how the gateway reaches its replicas: "auto", "tunnel" or "direct" (protocol.REACH_VIA).
+    reach_via: Mapped[str] = mapped_column(String(16), default="auto", server_default="auto")
 
     accelerators: Mapped[list["Accelerator"]] = relationship(
         back_populates="node", cascade="all, delete-orphan", order_by="Accelerator.position"
@@ -503,6 +506,9 @@ class Deployment(Base):
     # manage every deployment, as before). NULL: no team (every deployment from before 1.6.1).
     team_id: Mapped[Optional[int]] = mapped_column(ForeignKey("teams.id"), index=True,
                                                    nullable=True)
+    # 1.7.0 (#433): the cards of its machine it may use, by accelerator key ("<vendor>:<uuid>", as in the machine's GPU
+    # allowlist; never by index, which can change after a reboot). Empty: Automatic (every allowed card), as before.
+    gpu_keys: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
 
     model: Mapped[CatalogModel] = relationship()
     workload: Mapped[Workload] = relationship()
@@ -679,9 +685,9 @@ class ApiKey(Base):
 
 
 class UsageDaily(Base):
-    """Gateway traffic per day, source, key, user and model: the Usage page and a deployment's
+    """Gateway traffic per day, source, key, user, model, target and deployment: the Usage page and a deployment's
     numbers. Counted in memory and written every few seconds. Rows outlive keys, users and
-    deployments (no foreign keys), so history stays readable."""
+    deployments (no foreign keys), so history stays readable. Readers sum rows: one slot may have several."""
 
     __tablename__ = "usage_daily"
 
@@ -695,6 +701,9 @@ class UsageDaily(Base):
     # Who answered: "local" (a deployment's replica) or "pm:<provider model id>" (1.2), so cost can
     # be priced per provider model later.
     target: Mapped[str] = mapped_column(String(32), default="local", server_default="local")
+    # The deployment that answered; None when none did (a cloud target, or refused before one was chosen). Part of the
+    # row's slot since 1.7.0 (#458, migration 0030): two local deployments under one served name keep their own rows.
+    # Rows from before keep the deployment of the last request of their day.
     deployment_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     requests: Mapped[int] = mapped_column(Integer, default=0)
     errors: Mapped[int] = mapped_column(Integer, default=0)               # answered with a 4xx/5xx
@@ -734,7 +743,11 @@ class UsageDaily(Base):
     team_id: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
     __table_args__ = (
-        Index("ix_usage_daily_slot", "day", "source", "key_id", "user_id", "model", "target", unique=True),
+        # The deployment as coalesce(deployment_id, 0), so rows without one (None) are one slot too: a plain column
+        # would let any number of NULL rows in. SQLite cannot reflect an expression index: a batch-mode rebuild of
+        # usage_daily drops it, so a later migration must not rebuild this table in batch mode (see 0030).
+        Index("ix_usage_daily_slot", "day", "source", "key_id", "user_id", "model", "target",
+              func.coalesce(text("deployment_id"), 0), unique=True),
         Index("ix_usage_daily_user_day", "user_id", "day"),
         Index("ix_usage_daily_deployment_day", "deployment_id", "day"),
         Index("ix_usage_daily_team_day", "team_id", "day"),
@@ -913,6 +926,26 @@ class Batch(Base):
     woken: Mapped[bool] = mapped_column(Boolean, default=False)          # it woke its deployment (at its start)
     # The client's output_expires_after (seconds after an output or error file is made); None: the server's retention.
     output_expires_seconds: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+
+class BackupRun(Base):
+    """A backup the server made or tried (1.7.0, #195; forgeyard/backup/): its kind (scheduled, manual, cli, or an
+    extension's own), when, whether it worked, the archive's name, size and SHA-256, and `detail` (the error, seconds,
+    whether the database was in it). The archives themselves are files in the backup folder."""
+
+    __tablename__ = "backup_runs"
+    __table_args__ = STABLE_IDS
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    ok: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    file: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    bytes: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
 class ServerSetting(Base):

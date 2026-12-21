@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable, Optional
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 
 from forgeyard import extensions
@@ -123,7 +123,7 @@ def day_of(ts: float) -> str:
 def _written(slot: tuple, c: _Count, team_id: int = 0) -> dict:
     """One row's increment as an extension's usage observer gets it: where it was counted and what was added (cost in
     pico-USD, as counted)."""
-    day, source, key_id, user_id, username, model, target = slot
+    day, source, key_id, user_id, username, model, target, _deployment = slot
     return {"day": day, "source": source, "key_id": key_id, "user_id": user_id, "username": username, "model": model,
             "target": target, "deployment_id": c.deployment_id, "team_id": team_id,
             **{name: getattr(c, name) for name in COUNTS}}
@@ -165,14 +165,14 @@ class Recorder:
         `units`: the request's counts of UNITS ({"media_items": 2}); unknown names are ignored. `request` False (1.5.5):
         only the units are added, to the request counted on its own when it ends (a video job's start image, counted
         when the job is accepted)."""
+        # 1.7.0 (#458): the deployment is part of the slot, so two local deployments under one served name keep
+        # their own counts.
         slot = (day_of(self.clock()), source, int(key_id or 0), int(user_id or 0), username or "", (model or "")[:128],
-                (target or "local")[:32])
+                (target or "local")[:32], deployment_id)
         with self._lock:
             c = self._pending.get(slot)
             if c is None:
-                c = self._pending[slot] = _Count()
-            if deployment_id is not None:
-                c.deployment_id = deployment_id
+                c = self._pending[slot] = _Count(deployment_id=deployment_id)
             for name, n in (units or {}).items():
                 if name in UNITS:
                     setattr(c, name, getattr(c, name) + max(0, int(n or 0)))
@@ -203,25 +203,24 @@ class Recorder:
                 # 1.6.1 (#190): an API key's requests count to its team (none for the Playground and personal keys).
                 teams = teams_of_keys(db, {slot[2] for slot in pending if slot[1] in KEY_SOURCES and slot[2]})
                 for slot, c in pending.items():
-                    day, source, key_id, user_id, username, model, target = slot
+                    day, source, key_id, user_id, username, model, target, deployment_id = slot
                     picos = c.cost_picos + self._carry.get(slot, 0)
                     micros = pricing.micros_of(picos)
                     if picos != micros * pricing.PICOS_PER_MICRO:
                         carry[slot] = picos - micros * pricing.PICOS_PER_MICRO
                     row = db.scalar(select(UsageDaily).where(
                         UsageDaily.day == day, UsageDaily.source == source, UsageDaily.key_id == key_id,
-                        UsageDaily.user_id == user_id, UsageDaily.model == model, UsageDaily.target == target))
+                        UsageDaily.user_id == user_id, UsageDaily.model == model, UsageDaily.target == target,
+                        func.coalesce(UsageDaily.deployment_id, 0) == (deployment_id or 0)))
                     if row is None:
                         row = UsageDaily(day=day, source=source, key_id=key_id, user_id=user_id, username=username,
-                                         model=model, target=target,
+                                         model=model, target=target, deployment_id=deployment_id,
                                          team_id=teams.get(key_id, 0) if source in KEY_SOURCES else 0, requests=0, errors=0, limited=0, prompt_tokens=0,
                                          completion_tokens=0, cached_tokens=0, reasoning_tokens=0, spilled=0,
                                          cost_micros=0, unpriced=0, cost_reported=0, cost_estimated=0,
                                          **{name: 0 for name in UNITS}, latency_ms_sum=0,
                                          latency_buckets=[0] * (len(BUCKETS_MS) + 1))
                         db.add(row)
-                    if c.deployment_id is not None:
-                        row.deployment_id = c.deployment_id
                     row.username = username or row.username
                     row.requests += c.requests
                     row.errors += c.errors

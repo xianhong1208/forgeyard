@@ -6,6 +6,166 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.7.0] — 2026-12-21
+
+Machines behind NAT, backups and isolated replicas. When the server cannot connect to a replica (a server in the
+cloud or behind a proxy, machines behind NAT), the gateway sends its requests over a connection the machine's agent
+opens. The server backs up its own data every day once an admin sets a passphrase, `forgeyard restore` brings it back,
+and `forgeyard check-upgrade` says what an upgrade will change. Replica containers leave the container engine's
+default network. A deployment can be held to chosen GPUs. 1.7.0 ships the four release candidates 1.7.0rc1 to
+1.7.0rc4 as one release; the entries below cover all of them.
+
+**Upgrade notes.**
+
+- **Four migrations run on start**: `0028_reach_via` (adds `nodes.reach_via`), `0029_gpu_choice` (adds
+  `deployments.gpu_keys`), `0030_usage_per_deployment` (replaces the unique index of `usage_daily`) and
+  `0031_backup_runs` (adds the table `backup_runs`). None changes a stored row. As since 1.6.5, a SQLite database is
+  copied before it is migrated; with PostgreSQL, run `pg_dump` first. `python -m forgeyard check-upgrade` with the
+  new version lists the pending migrations before you start it.
+- **Keep `data/tls/` with the database.** The first start of 1.7.0 records the CA's fingerprint; from then on a
+  server whose `tls/` folder is missing or holds another CA refuses to start (exit 2) instead of making a new CA.
+- **Update the agents to 1.7.0, after the server.** An agent older than 1.7.0rc4 still puts replica containers on the
+  container engine's default network (#461), and agents older than 1.7.0 are never reached through the reverse tunnel
+  (#194) and skip the HIP free-memory check on AMD cards (#427). An older agent keeps working with a 1.7.0 server:
+  its replicas are dialled directly, as before. After the update, containers an older agent started keep running on
+  the default network until their next start; Stop, then Start a deployment to move them at once. On Podman the
+  replica networks need netavark 1.7 (Podman 4.6).
+- An installed extension must be its build for 1.7.0: the server refuses to start with one built for another
+  version, a 1.7.0 release candidate included.
+- No backup is made until an admin sets a backup passphrase on **Backups**.
+
+### Added
+
+- The gateway reaches replicas through their agent (#194). A server behind a proxy (Cloudflare, ngrok) or on another
+  network than its machines could not connect to their replicas: the address was refused
+  (`replica-address-refused`) or the connection timed out (`replica-unreachable`), and requests answered 503 or 502.
+  From 1.7.0 the gateway then sends those requests over WebSocket connections the agent opens to the server
+  (`/agent/v1/tunnel/<id>`, with the machine's credential), one request at a time per connection, kept for reuse up
+  to 60 s. The machine's key guard still checks each request's internal key. A machine's page has **How the gateway
+  reaches replicas**: Auto (default), Always through the agent's tunnel, Direct only (`PUT
+  /api/machines/{id}/reach-via`, admins; audit `node.reach_via_changed`). The deployment's page shows *through its
+  agent*; Setup health shows `replica-via-tunnel` (information) instead of the errors. Server and agent must both be
+  1.7.0: older agents are never asked, and their replicas are dialled as before. Migration `0028_reach_via` adds
+  `nodes.reach_via` (default `auto`).
+- Choose the GPUs of a deployment (#433). When the deploy form names one machine, **GPU on <machine>** offers
+  **Automatic** (default: any allowed card, as before) or **Only these GPUs**, some of that machine's allowed cards;
+  the deployment's **Change** page offers the same. The cards are stored by their accelerator key
+  (`"nvidia:GPU-<uuid>"`, as in the GPU allowlist), not by index, which can change after a reboot. A replica takes
+  as many of the chosen cards as it needs GPUs; when they cannot hold it, it waits with the reason (*its GPU choice:
+  #4 only*) and is never placed on another card. A chosen card taken off GPU access or no longer reported by the
+  machine is named on the deployment's page. API: `gpu_keys` on `POST /api/deployments`, `/estimate` and `PATCH
+  /api/deployments/{id}` (422 `gpu_choice_needs_machine`, `gpu_choice_cpu`, `unknown_gpu`, `gpu_not_allowed`,
+  `too_few_gpus`); every deployment answers `gpu_keys` and `gpu_choice`. Migration `0029_gpu_choice` adds
+  `deployments.gpu_keys` (default `[]`: Automatic, so existing deployments place as before). Agents need no update.
+- Extension hooks for what leaves your network (#193), for the enterprise edition's masking of personal data before
+  a request goes to a cloud provider. `cloud_body` is asked once per request, just before its body is first sent to
+  a provider outside your network (`CloudSending._send_cloud`, the one place a body leaves for one), and may answer
+  the body to send instead or refuse the request; `cloud_tiers` may keep a request inside your network (the answer
+  names why in the new header `X-Forgeyard-Kept-Local`); `answer_tap` gets the bytes sent and the answer bytes the
+  client gets. `cloud_body` and `cloud_tiers` are the first hooks that fail closed: a hook that raises, takes longer
+  than 10 s or answers something else keeps the request from every provider outside your network (a local tier
+  still serves it; with none, 503 `pii_filter_unavailable`), is logged and counted in
+  `forgeyard_cloud_hook_failures_total`. `forgeyard.gateway.texts.walk` gives an extension the text of the five body
+  shapes a provider takes (chat completions, completions, embeddings, messages and count_tokens, responses), tool
+  call arguments included. Without an extension nothing changes: no hook is asked, bodies and answers (streamed too)
+  are passed as before.
+
+- Scheduled backups, restore and an upgrade check (#195). **Backups** (user menu, admins): once an admin sets a backup
+  passphrase (password again, or the MFA code without one; audit `backup.passphrase_set`), the server makes an
+  archive every day at 03:00 server time and keeps the newest 7 (`PUT /api/backups/schedule`; **Back up now**,
+  `POST /api/backups/run`; `python -m forgeyard backup` on the host, also while the server runs). An archive
+  (`forgeyard-backup-<version>-<time>.fybak` in `data/backups/`, moved by the new `BACKUP_DIR`) holds a `VACUUM INTO`
+  copy of the SQLite database, `secret.key`, the CA and the batch files, sealed in 1 MiB AES-256-GCM chunks under a
+  key derived from the passphrase with Argon2id. The server stores that key sealed with `secret.key`, never the
+  passphrase; setting it downloads an emergency kit that opens archives too. PostgreSQL: pass your `pg_dump` with
+  `--pg-dump-file`. `python -m forgeyard restore FILE` (`--kit`, `--copy`, `--force`, `--check`, `--data-dir`) writes
+  nothing for a wrong passphrase, a changed or cut-off file, an archive from a newer version or one with migrations
+  this install does not know, or a data folder that is not empty. The first start after a restore ends every session,
+  audits `server.restored` and shows `restored-review` in Setup health until an admin marks keys and machines
+  reviewed; `--copy` holds notifications, the heartbeat and extension exports until an admin clears it
+  (`restored-copy`). `python -m forgeyard check-upgrade` (`--json`; exit 0, 1 or 2) lists pending migrations with
+  each one's declared effect, agents behind the server, the extension package and the newest archive; the server
+  logs the same before it migrates, and `UPGRADE_REQUIRE_BACKUP_HOURS` (default 0) makes a migrating start refuse
+  without a recent archive. New Setup health findings: `backup-passphrase`, `backup-passphrase-unreadable`,
+  `backup-failed`, `backup-stale`, `backup-no-database`, `backup-same-disk`, `restored-review`, `restored-copy`. New
+  extension hooks: `backup_files`, `backup_pg_dump`, `backup_recipients`, `backup_unwrap`, `backup_made`,
+  `backup_retention`, `start_check`, `restored`. **Upgrade:** migration `0031_backup_runs` adds the table
+  `backup_runs` and changes no row; the server writes four `server_settings` rows as they are needed (`backup_key`,
+  `backup_schedule`, `ca_fingerprint`, `restored`). No backup is made until an admin sets a passphrase. Agents need no
+  update.
+
+### Changed
+
+- A server whose `data/tls/` is missing or holds another CA than the one its database belongs with now refuses to
+  start (exit 2) and says so (#195). Before, a missing folder made a new CA at start, and every agent and browser
+  stopped trusting the server. The database records its CA's fingerprint on the first start of 1.7.0; `python -m
+  forgeyard tls forget-ca --yes` makes a new CA on purpose (audit `tls.ca_forgotten`).
+
+### Security
+
+- **Replica containers no longer join the container engine's default network** (#461). The agent started them
+  without `--network`, so they sat on Docker's default bridge (Podman's `podman` network), where any other container
+  on the same host could connect to an engine's own port at the container's address, around the key guard and with
+  no key. Only someone who can already run a container on that host could do this; nothing was open to the network
+  outside the host. Now, on Docker, every replica joins one bridge network the agent makes, `forgeyard-replicas`, with
+  inter-container traffic off (`com.docker.network.bridge.enable_icc=false`): containers on it cannot reach each
+  other, and containers on other networks cannot reach them. One shared network, not one per replica: Docker's default
+  address pools hold about 30 networks, and a machine can run more replicas than that. A `forgeyard-replicas` network
+  that lets containers reach each other (made by someone else) is never joined: the replica does not start and says
+  how to remove it. On Podman, whose bridges have no such option, each replica gets a network of its own, named as
+  its container and isolated from every other network (`isolate=strict`, which needs netavark 1.7, Podman 4.6); it is
+  removed with the replica, and one left by an agent that stopped half way is removed when the agent starts again.
+  Published ports, the key guard, health checks and the reverse tunnel work as before; outbound traffic from the
+  containers too. **Agents need an update.** Containers an older agent started keep running on the default network
+  after the update: the agent adopts them, does not restart them (a model would be down while it loads), and logs a
+  warning naming each one; each moves at its next start. Restart a deployment (Stop, then Start) to move its replicas
+  at once. The same fix is in 1.4.8 for the 1.4 long-term support line.
+
+### Fixed
+
+- Usage per deployment was wrong when one served name had more than one local deployment on a day (route tiers, or
+  weighted local targets) (#458). Usage was stored as one row per day, key, person, served name and target, and the
+  row kept the deployment of the last request: 10,000 prompt tokens answered by one deployment and 10 by another
+  showed up as 10,010 tokens on the second. The deployment is now part of the row, so each deployment's page counts
+  what it answered; the Usage page's totals are the same as before. **Upgrade:** migration
+  `0030_usage_per_deployment` replaces the unique index of `usage_daily` and changes no stored row (about 15 ms on a
+  database with 2,440 usage rows); rows written before it keep their mixed counts. Agents need no update.
+- An AMD replica could be placed on a card that HIP saw as too full, and vLLM then refused to start (#427). On a
+  busy MI210 host, HIP in a container reported 5.3 and 5.5 GiB less free memory per card than amd-smi and the
+  driver's counters, which the agent reports. Before a ROCm engine that reserves memory starts in a container, the
+  agent now asks HIP in a short-lived container from the replica's image, with the replica's cards and groups and no
+  network, and does not start the engine on a card with less free memory than it reserves: the reason names the card
+  and both numbers, and the usual backoff follows. When HIP cannot be asked (no `python3` or HIP library in the image,
+  no answer within 60 s), the engine starts as before and the agent logs why at WARNING. Vulkan engines, process
+  replicas and NVIDIA cards are unchanged. No migration; agents need 1.7.0.
+- The agent counted a request through the reverse tunnel only after it had sent the end of the answer, so a caller
+  that had the whole answer could still see the old count; FY-TUN-001 failed now and then in CI (#453). The count
+  now moves before the end frame. No migration; agent 1.7.0.
+- A server behind a proxy with its own certificate (Cloudflare, ngrok, a load balancer) and Forgeyard's CA at the
+  origin gave join commands that pin that CA; an agent joining through the proxy got the proxy's certificate and
+  refused the server over and over (#441). The server now checks who signed the certificate its address serves (at
+  most every 10 minutes): when its CA did not, the join, install, Docker and `agent trust` commands carry no CA
+  fingerprint, the join dialog names the issuer (`proxy_certificate` in `POST /api/machines/join-tokens`), and Setup
+  health shows `proxy-certificate`. With no answer from the address, the commands keep the fingerprint. An agent
+  that pinned the CA and meets a publicly trusted certificate now names its issuer and says to join again without
+  the fingerprint and with a new state directory. No migration; agents need no update for the commands, 1.7.0 for
+  the clearer message.
+- Dependencies with published advisories: uv 0.9.24 → 0.13.15 for CI and the server image (bundled CA store
+  trusted a compromised emSign root; file write through entry point names), filelock 4.2.10 → 4.6.1 in the vision
+  image (lock races and file overwrites, mostly on shared or Windows paths), and the web build's development tools
+  cross-spawn 7.0.6 → 7.1.2 and minimatch 11.0.8 → 11.0.13 (not shipped in the console). No other pin moved.
+- The web build's Vite 8.3.6 → 8.3.8 (GHSA-p4f5-76q4-ffq7: `npm run dev` exposed on the network let a remote caller
+  run code). Only the development server was affected: the server serves the built console and never runs Vite.
+  Vite's bundler Rolldown moves 1.2.16 → 1.2.19 with it.
+- A deployment's page counts as ready only the replicas the gateway uses (#442). A replica healthy on its machine
+  whose address the server refused (`replica-address-refused`) or cannot reach (`replica-unreachable`), with no
+  tunnel to it, showed *1/1 ready* in the header while Routing and fallback said *0/1 ready* and **Try it** said
+  *No replica is ready yet* with no reason. The header now says *1 of 1 healthy, 0 ready* and why (the same words as
+  Setup health), and **Try it** gives that reason; its 409 `not_ready` carries `reason` (`address_refused`,
+  `unreachable` or `no_address`). An unreachable replica no longer counts as ready in the routing either, and its
+  `endpoints` entry has `ready: false`; the gateway still tries it as before. `GET /api/deployments` and
+  `/api/deployments/{id}` add `readiness` (`healthy`, `ready`, `unused`). The Serving list counts the same way.
+
 ## [1.6.10] — 2026-12-15
 
 The server says when it cannot reach a replica. A replica healthy on its machine, whose port the server cannot

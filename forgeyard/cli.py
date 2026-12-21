@@ -12,6 +12,10 @@
     python -m forgeyard secrets restore FILE [--data-dir DIR] [--force]
                                                    # put back a key backup downloaded from the console
     python -m forgeyard check-apps [--json]        # what the 1.5.3 upgrade removes (apps, /x/ key access), read only
+    python -m forgeyard backup [--pg-dump-file F]  # an archive of everything the server needs (1.7.0)
+    python -m forgeyard restore FILE [--copy] [--check]   # put one back (the server stopped), or only check it
+    python -m forgeyard check-upgrade [--json]     # run with the new version: what its first start would do
+    python -m forgeyard tls forget-ca --yes        # make (or take) another CA on purpose at the next start
     python -m forgeyard users reset-mfa NAME       # lost authenticator and recovery codes: remove the account's
                                                    # two-factor sign-in and end its sessions (audited, actor cli)
     python -m forgeyard users password-link NAME   # lost password (the owner too): print a one-time set-password
@@ -59,7 +63,15 @@ def _serve() -> int:
     except SecretKeyError as e:
         log.error("%s", e)
         return 2
+    from forgeyard.app import check_pieces
+    from forgeyard.backup.state import PieceMissing
     from forgeyard.extensions import ExtensionError
+
+    try:
+        check_pieces()   # 1.7.0 (#195): never a new CA for a database that names one, nor a start without a piece
+    except PieceMissing as e:
+        log.error("%s", e)
+        return 2
 
     try:
         config = tls.uvicorn_config(create_app())
@@ -710,6 +722,35 @@ def build_parser() -> argparse.ArgumentParser:
                                             "removed, without changing anything (exit 1: something will be removed)")
     chk.add_argument("--json", action="store_true", help="machine-readable output")
 
+    bk = sub.add_parser("backup", help="make a backup archive of everything the server needs (database, secret key, "
+                                       "CA, batch files), sealed with the backup passphrase")
+    bk.add_argument("--passphrase-file", metavar="PATH", help="the passphrase's first line, when none is set on the "
+                                                               "server (else it is asked for)")
+    bk.add_argument("--pg-dump-file", metavar="FILE", help="PostgreSQL: a pg_dump you made, to put in the archive")
+    bk.add_argument("--out", metavar="DIR", help="where to write it (default: BACKUP_DIR, else data/backups)")
+    rs = sub.add_parser("restore", help="put back a backup archive into an empty data folder (the server stopped), "
+                                        "or only check it (--check)")
+    rs.add_argument("file", help="the archive (forgeyard-backup-<version>-<time>.fybak)")
+    rs.add_argument("--data-dir", metavar="DIR", help="the data folder to restore into (default: DATA_DIR)")
+    rs.add_argument("--passphrase-file", metavar="PATH", help="read the passphrase from this file's first line")
+    rs.add_argument("--kit", metavar="FILE", help="open it with the emergency kit instead of the passphrase")
+    rs.add_argument("--identity", metavar="FILE", help="open it with a private key an extension sealed it to")
+    rs.add_argument("--copy", action="store_true", help="a copy (the server it came from still runs): no notification, "
+                                                        "heartbeat or export until an admin clears it")
+    rs.add_argument("--force", action="store_true", help="the data folder holds data: move it into "
+                                                         "data/replaced-<time>/ first")
+    rs.add_argument("--check", action="store_true", help="open and check it in a temporary folder; restore nothing "
+                                                         "(exit 0 restorable, 1 with warnings, 2 not)")
+    cu = sub.add_parser("check-upgrade", help="run with the new version before its first start: the migrations it "
+                                              "would run and their effect, agents to update, the extension, the last "
+                                              "backup (read only; exit 1: something needs you, 2: cannot run)")
+    cu.add_argument("--json", action="store_true", help="machine-readable output")
+    tl = sub.add_parser("tls", help="Forgeyard's certificate authority")
+    tl_sub = tl.add_subparsers(dest="tls_command")
+    fc = tl_sub.add_parser("forget-ca", help="forget the CA this database belongs with, so the next start makes (or "
+                                             "takes) another one; every agent and browser must trust it again")
+    fc.add_argument("--yes", action="store_true", help="really do it")
+
     usr = sub.add_parser("users", help="accounts, from the server host")
     usr_sub = usr.add_subparsers(dest="users_command")
     rmfa = usr_sub.add_parser("reset-mfa", help="remove an account's two-factor sign-in (authenticators and recovery "
@@ -805,6 +846,19 @@ def main(argv: Optional[list[str]] = None) -> int:
         return _secrets_cmd(args)
     if args.command == "users":
         return _users_cmd(args)
+    if args.command in ("backup", "restore", "check-upgrade", "tls"):
+        from forgeyard.backup import cli as backup_cli
+
+        if args.command == "check-upgrade":
+            from forgeyard.backup import upgrade
+
+            return upgrade.run(as_json=args.json)
+        if args.command == "tls":
+            if args.tls_command != "forget-ca":
+                logging.getLogger("forgeyard").error("Usage: python -m forgeyard tls forget-ca --yes")
+                return 2
+            return backup_cli.forget_ca_cmd(args)
+        return backup_cli.backup_cmd(args) if args.command == "backup" else backup_cli.restore_cmd(args)
     if args.command == "check-apps":
         from forgeyard import apps_check
 

@@ -112,7 +112,7 @@ def test_fy_rk_003_env_only_never_argv():
     argv = plan.container_run_argv("docker", name="n", image="img", command=None, args=["--port", "8000"],
                                    env_file="/state/env", labels={}, ports=[], bind="127.0.0.1", cpu=None,
                                    memory=None, gpus=[], gpu_mode=None, render_devices=[], render_gids=[],
-                                   log_max_bytes=1 << 20)
+                                   log_max_bytes=1 << 20, network="n")
     assert SECRET not in " ".join(argv) and "--env-file" in argv
 
 

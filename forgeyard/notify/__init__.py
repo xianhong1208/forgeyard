@@ -16,7 +16,8 @@ Nothing is sent while no channel exists, and nothing here runs on a request's pa
 notification (it only counts outcomes, a dict update, while a channel is on).
 
 **FORGEYARD_NOTIFY=off** (a copy of a server's data: a restored backup, a test or staging server, which keeps the
-real server's channels and heartbeat URL): alerts are still worked out and shown in the console, but nothing is
+real server's channels and heartbeat URL), and a copy restored with `forgeyard restore --copy` until an admin clears it
+on Backups (1.7.0): alerts are still worked out and shown in the console, but nothing is
 queued for sending (events.py), messages already waiting in the outbox (left from the server the data came from) are
 dropped with OFF_CODE instead of being sent (outbox.py), a test message is refused (409 notify_off) and the heartbeat
 sends no ping (heartbeat.py). Turned on again, the alerts still firing then go out, as after a mute: nothing queued
@@ -34,14 +35,16 @@ if TYPE_CHECKING:
 
 EVENTS = ("fire", "resolve", "repeat", "flapping")
 OFF_CODE = "notify_off"
-OFF_REASON = "Sending is off on this server (FORGEYARD_NOTIFY=off)."
+OFF_REASON = "Sending is off on this server (FORGEYARD_NOTIFY=off, or a restored copy not cleared yet)."
 
 
 def sending() -> bool:
-    """Whether this server sends notifications and heartbeat pings: False with FORGEYARD_NOTIFY=off (read at start)."""
+    """Whether this server sends notifications and heartbeat pings: False with FORGEYARD_NOTIFY=off (read at start),
+    and on a restored copy until an admin clears it (1.7.0, #195: `forgeyard restore --copy`)."""
+    from forgeyard.backup import state
     from forgeyard.config import get_settings
 
-    return get_settings().notify_sending
+    return get_settings().notify_sending and not state.outbound_held()
 
 
 def enqueue(db: "DbSession", alert_id: int, channel_id: int, event: str) -> Optional["NotifyDelivery"]:

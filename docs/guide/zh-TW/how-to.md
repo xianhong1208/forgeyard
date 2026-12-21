@@ -101,7 +101,7 @@ sudo docker save ghcr.io/ggml-org/llama.cpp:server-vulkan-v1.0.0-b12359-b1b770d 
      -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
      -e FORGEYARD_JOIN_TOKEN=fyj_… \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.10
+     docker.io/tonyhuang1101/forgeyard-agent:1.7.0
    ```
 
    它就是 NVIDIA 的指令少了 `$(for d in /dev/nvidia…)` 那一行：WSL2 透過 `/dev/dxg` 提供 GPU，沒有 `/dev/nvidia*` 裝置。模型目錄請放在發行版自己的磁碟上（預設的 `/srv/forgeyard-models`）。放在 `/mnt/c` 底下也能用，但每個檔案都要經過 WSL 的檔案共用，慢上好幾倍；輸入這種目錄時，頁面會提醒你。
@@ -144,7 +144,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.10
+  docker.io/tonyhuang1101/forgeyard-agent:1.7.0
 ```
 
 `$(for d in …)` 那一行會再用 `--device` 傳入主機上每個 NVIDIA 裝置節點（`/dev/nvidiactl`、`/dev/nvidia-uvm`、`/dev/nvidia-uvm-tools`、`/dev/nvidia-modeset` 和每個 `/dev/nvidiaN`），主機沒有的會跳過。Docker 可以同時接受它們和 `--gpus all`，而且這很重要：`--gpus` 給的裝置是在 Docker 和 systemd 不知道的情況下設定的，主機下一次執行 `systemctl daemon-reload` 時，容器裡的新行程就會失去它們；用 `--device` 給的則會留著（[機器上的新行程打不開它的 GPU](troubleshooting.md#new-processes-on-a-machine-cannot-open-its-gpus)）。如果還沒有 `/dev/nvidia-uvm`（主機開機後還沒跑過 CUDA 程式），先執行 `sudo nvidia-modprobe -u -c=0`。設定好 CDI（`sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`）的話，可以改用 `--device nvidia.com/gpu=all` 取代這兩者：CDI 會宣告這些裝置，所以它們也會留著。
@@ -178,7 +178,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.10
+  docker.io/tonyhuang1101/forgeyard-agent:1.7.0
 ```
 
 主機的 ROCm 以唯讀方式掛載，讓 agent 可以用 `amdsmi`、`amd-smi` 和 `rocm-smi` 讀取顯示卡資訊。群組要用主機上的**編號**指定：Docker 會到映像檔裡查群組*名稱*，而映像檔裡沒有 `render` 群組（`Unable to find group render`）。如果是沒有 `render` 群組的舊系統（`getent group render` 什麼都沒印），就把那個 `--group-add` 拿掉。
@@ -189,7 +189,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
 sudo docker run --rm --device /dev/kfd --device /dev/dri \
   --group-add "$(getent group video | cut -d: -f3)" --group-add "$(getent group render | cut -d: -f3)" \
   -v /opt/rocm:/opt/rocm:ro \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.10 inventory
+  docker.io/tonyhuang1101/forgeyard-agent:1.7.0 inventory
 ```
 
 ### 純 CPU
@@ -203,7 +203,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.10
+  docker.io/tonyhuang1101/forgeyard-agent:1.7.0
 ```
 
 ### 為什麼要用這些選項
@@ -221,8 +221,8 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
 頁面把這些放在 **進階／離線** 底下。連不到 Docker Hub 的機器（沒有網路，或被 DNS 過濾），可以用檔案取得映像檔。在連得到的機器上拉取並存成檔案：
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.10 && \
-  sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.10 | gzip > forgeyard-agent.tar.gz
+sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.7.0 && \
+  sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.7.0 | gzip > forgeyard-agent.tar.gz
 ```
 
 把 `forgeyard-agent.tar.gz` 複製到新機器（`scp` 或 USB 隨身碟），在那裡載入：
@@ -236,16 +236,16 @@ gunzip -c forgeyard-agent.tar.gz | sudo docker load
 或者在那台機器上，用和伺服器同版本的 Forgeyard 原始碼，以相同名稱建置映像檔：
 
 ```bash
-sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent:1.6.10 .
+sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent:1.7.0 .
 ```
 
-沒有指定已發布映像檔的伺服器（見[容器映像檔](reference.md#container-images)）會在指令裡使用本機建置的 `forgeyard-agent:1.6.10`，頁面的第一步就是這個 `docker build`。
+沒有指定已發布映像檔的伺服器（見[容器映像檔](reference.md#container-images)）會在指令裡使用本機建置的 `forgeyard-agent:1.7.0`，頁面的第一步就是這個 `docker build`。
 
 ### 把已安裝的 agent 搬到 Docker
 
 已經加入的機器，只要容器拿到它的狀態目錄，就能保留原本的身分：
 
-1. 拉取映像檔：`sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.10`（或像上面那樣用檔案帶過去）。
+1. 拉取映像檔：`sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.7.0`（或像上面那樣用檔案帶過去）。
 2. 停止舊的 agent：`sudo systemctl disable --now forgeyard-agent`（安裝版），或停止你自己啟動的行程。它在容器裡的模型會繼續執行。
 3. 用舊的狀態目錄和同一個模型快取啟動容器，而且**不要**帶加入用的變數：
 
@@ -256,7 +256,7 @@ sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent
      -v /var/lib/forgeyard-agent:/var/lib/forgeyard-agent \
      -v /srv/forgeyard-models:/srv/forgeyard-models \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.10
+     docker.io/tonyhuang1101/forgeyard-agent:1.7.0
    ```
 
 4. `sudo docker logs -f forgeyard-agent` 會為每個正在執行的模型顯示 `Adopted replica …`：新的 agent 會接手舊 agent 啟動的容器（容器上帶有 agent 的 id，而這個 id 存在狀態目錄裡）。
@@ -325,8 +325,8 @@ sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent
 伺服器升級後，機器的頁面會在 **更新 agent** 顯示完整的指令（[更新 agent](#update-an-agent)）。設成 **一律經由伺服器** 的機器，指令會改為搬運 agent 映像檔，而不是拉取。在連得到 Docker Hub 的機器上執行第一步（把 `USER` 換掉；如果你用別的名稱連到那台機器，主機名稱也要換）：
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.10 && \
-sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.10 | gzip | ssh USER@amd-01 'gunzip -c | sudo docker load'
+sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.7.0 && \
+sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.7.0 | gzip | ssh USER@amd-01 'gunzip -c | sudo docker load'
 ```
 
 再到 `amd-01` 上執行第二步：`docker rm -f`，然後用載入的映像檔執行同樣的 `docker run`。沒有 `ssh` 連得到那台機器？把映像檔存成檔案帶過去（[離線機器，或自己建置映像檔](#offline-machines-or-build-it-yourself)）。1.4.2 之前的 agent 不會回報它的執行方式：請先用這種方式手動更新一次，之後它的頁面就會顯示指令。
@@ -343,11 +343,20 @@ sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.10 | gzip | ssh USE
 
 連線是由 agent 主動連到伺服器的，所以在 NAT 或防火牆後面的機器也能加入、回報狀態、接收指令。閘道的方向則相反：每個模型副本都在 agent 連接埠範圍（預設 `30000-32767`）裡的一個主機連接埠上等待連線，每個請求都由伺服器連到那個連接埠。伺服器連不到時（例如伺服器放在雲端，GPU 在辦公室的路由器後面），副本仍然顯示健康，但送給它的請求會在連線逾時後回 `502 upstream_unreachable`（從 1.6.10 起，設定健康檢查也會指出來：`replica-unreachable`）。伺服器前面的公開入口（Cloudflare Tunnel、ngrok、反向代理）只負責**連到**伺服器的連線，也就是使用者和 agent 的連線，不會幫伺服器連到機器。
 
-有三種方式讓伺服器連得到機器：
+從 1.7.0 起，agent 會自己帶這些連線，不用另外設定：請看[經由 agent 的通道](#through-the-agents-tunnel)。agent 版本較舊，或你希望閘道直接連線時，還有三種方式讓伺服器連得到機器：
 
 - **VPN 疊加網路**（WireGuard、Tailscale 之類）把伺服器和機器連起來。機器那邊不用開放任何對內的連接埠：VPN 和 agent 一樣是往外連。步驟如下。
 - **開放或轉送連接埠範圍**到那台機器，只允許伺服器的位址。機器那邊需要有公開位址。
 - 從伺服器的主機開 **SSH tunnel**，轉送一個小範圍裡的每個連接埠：請看[加入](#join-it)。
+
+### 經由 agent 的通道
+
+從 1.7.0 起，伺服器不接受副本的位址（agent 看起來是從代理的位址連進來，`replica-address-refused`），或連不到它的連接埠（`replica-unreachable`）時，閘道會改用機器的 agent 主動連到伺服器的連線，把請求送給那個副本，方向和 agent 自己的連線一樣。伺服器和 agent 都要是 1.7.0 以上；其他都不用設定，機器那邊也不用開放任何連接埠。
+
+- 機器頁面的 **Agent** 區塊有 **閘道連到副本的方式**：**自動**（預設：直接連線，直接連不通時改走 agent）、**一律經由 agent 的通道**（給伺服器永遠連不進去的機器用：閘道就不會先試直接連線），或 **只直接連線**。
+- 這樣連到的副本，在部署頁面上會顯示 **經由 agent**，不顯示位址。設定健康檢查會顯示 `replica-via-tunnel`（資訊），取代那兩個錯誤。
+- 每個請求仍然帶著副本的內部金鑰，由機器上的 key guard 檢查：通道只到得了 agent 執行的副本，到不了機器上其他的位址或連接埠。
+- 通道走的是 agent 到伺服器的連線，所以請求和 agent 的流量走同一條路：伺服器前面有代理的話，也會經過它。伺服器和機器距離很遠時，VPN 或開放連接埠會比較快。
 
 ### 透過 VPN 疊加網路
 
@@ -1115,6 +1124,21 @@ vLLM 每次啟動都會編譯模型（torch.compile，以及 Inductor 和 Triton
 
 如果要讓模型和其他程式共用同一張卡，部署時選擇 **GPU 共用** → **共用 VRAM**：這樣它只會保留估算的記憶體量，vLLM 也會被設定成只使用這麼多（請看 [vLLM 在共用的卡上無法啟動](troubleshooting.md#vllm-does-not-start-on-a-shared-card)）。
 
+## 讓部署跑在指定的 GPU 上
+
+1.7.0。GPU 存取決定 Forgeyard 在一台機器上可以用哪些卡；在這些卡裡由排程器選擇（binpack：還放得下的卡中最滿的那張）。如果要把某個部署放在你指定的卡上，例如為它空出來的一張卡，或是避開一張溫度偏高的卡：
+
+1. 在 **部署模型**（或部署的 **變更** 頁面）選擇 **機器**。
+2. 在 **<機器> 上的 GPU** 選擇 **只用這些 GPU**，再勾選卡片。這裡只會列出這台機器允許使用的卡，並顯示可用記憶體和誰在使用。
+3. 估算會顯示它會放在哪裡。按 **部署**（或 **儲存**）。
+
+每個副本需要幾張 GPU（**每個副本的 GPU 數**），就從選定的卡中取幾張。卡片以 UUID 記錄，重新開機後編號不同也不受影響。**自動**（預設）就是 1.7.0 之前的做法。
+
+- 選定的卡放不下副本時（記憶體不夠，或卡上已經有獨占的副本），副本會等待並說明原因，結尾是 *(its GPU choice: #4 only)*。它不會自行改用其他卡。
+- 選定的卡被移出 GPU 存取範圍，或機器不再回報這張卡時，部署頁面會說明是哪張卡、副本為什麼無法放置。請把卡加回來，或改選其他卡。
+- 固定在某張卡上的部署，在那張卡故障時不會移走：把它的 GPU 改回 **自動**，就能在其他允許使用的卡上執行。
+- 改選其他機器或不指定機器時，GPU 選擇會回到自動。
+
 ## 在機器上加裝或拆下 GPU
 
 在機器上裝好 GPU（或拆下一張），而且主機的驅動程式列得出它（`nvidia-smi` 或 `amd-smi`）之後：
@@ -1387,6 +1411,10 @@ sudo forgeyard agent trust --server https://forge.example.com
 
 （如果是公司的 CA，請加上 `--ca-file company-ca.pem`），然後執行 `sudo systemctl restart forgeyard-agent`。
 
+**前面是有自己憑證的 proxy，後面仍是 Forgeyard 的 CA**（Cloudflare、ngrok、負載平衡器）：proxy 用自己的憑證處理 TLS，伺服器則保留自己 CA 簽發的憑證。從 1.7.0 起，伺服器會連到 join 指令裡的位址（`PUBLIC_URL`，或開啟這個頁面時用的位址），檢查拿到的憑證是誰簽發的，最多每 10 分鐘檢查一次。如果不是伺服器的 CA 簽發的，指令就不帶 CA 指紋，加入機器的對話框會寫出提供這個位址的憑證簽發者，設定健康檢查也會出現 `proxy-certificate`：agent 改用系統內建的信任憑證檢查伺服器，而系統認得 proxy 的公開憑證。伺服器連不到那個位址時，指令照樣帶指紋。
+
+在這之前用指紋加入的 agent，經過 proxy 時會一直拒絕伺服器，它的 log 會寫出憑證的簽發者。請不帶指紋、用新的狀態目錄重新加入（Docker：刪除容器和它的 `forgeyard-agent` volume，再執行機器頁的指令）。經由不經過 proxy 的位址（例如 VPN 位址）連到伺服器的 agent，會保留指紋。
+
 ## 用 Docker 執行伺服器
 
 每個版本也會發布伺服器映像檔：`docker.io/tonyhuang1101/forgeyard`，支援 linux/amd64 和 linux/arm64。只需要 Docker，不需要原始碼、uv 或 Node。伺服器以無特權帳號（uid 10001）執行，所有要保存的資料都放在掛載於 `/data` 的 volume 裡：
@@ -1396,7 +1424,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.10
+  docker.io/tonyhuang1101/forgeyard:1.7.0
 sudo docker logs forgeyard
 ```
 
@@ -1414,7 +1442,7 @@ sudo docker logs forgeyard
 ```bash
 sudo docker stop forgeyard
 sudo docker run --rm --user 0 -v forgeyard-data:/data:ro -v "$PWD":/backup \
-  docker.io/tonyhuang1101/forgeyard:1.6.10 tar czf /backup/forgeyard-data.tar.gz -C /data .
+  docker.io/tonyhuang1101/forgeyard:1.7.0 tar czf /backup/forgeyard-data.tar.gz -C /data .
 sudo docker start forgeyard
 ```
 
@@ -1422,7 +1450,7 @@ sudo docker start forgeyard
 
 ```bash
 sudo docker run --rm --user 0 -v forgeyard-data:/data -v "$PWD":/backup \
-  docker.io/tonyhuang1101/forgeyard:1.6.10 tar xzf /backup/forgeyard-data.tar.gz -C /data
+  docker.io/tonyhuang1101/forgeyard:1.7.0 tar xzf /backup/forgeyard-data.tar.gz -C /data
 ```
 
 在原本的伺服器旁邊執行的還原複本，請加上 `-e FORGEYARD_NOTIFY=off`，否則它會送出原本伺服器的警示和心跳偵測（[原因](notifications.md#copies-of-a-server)）。
@@ -1432,13 +1460,13 @@ sudo docker run --rm --user 0 -v forgeyard-data:/data -v "$PWD":/backup \
 **升級**靠 tag。先備份，再拉取新版本，用它執行同一個指令；volume 會保留所有資料，資料庫的變更會在啟動時執行：
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard:1.6.10
+sudo docker pull docker.io/tonyhuang1101/forgeyard:1.7.0
 sudo docker rm -f forgeyard
 sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.10
+  docker.io/tonyhuang1101/forgeyard:1.7.0
 ```
 
 `1.6.5` 就是那個版本；`1.6` 會跟著它最新的修補版本；`latest` 則是最新的正式版本。建議指定完整版本：agent 的指令使用伺服器的版本，所以升級伺服器後要接著升級 agent（[做法](#upgrade-the-server-and-the-agents)）。
@@ -1446,12 +1474,12 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
 **釘選 digest**：當某個 tag 絕對不能在你不知情時改變。先查出 digest：
 
 ```bash
-sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.6.10
+sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.7.0
 ```
 
 輸出裡有一行 `Digest: sha256:…`：改用 `docker.io/tonyhuang1101/forgeyard@sha256:…` 取代 tag。agent 的部分，在伺服器上設定 `AGENT_IMAGE=docker.io/tonyhuang1101/forgeyard-agent@sha256:…`：**機器** 就會在每台 agent 的指令裡使用這個 digest。每個映像檔也附有建置來源證明（provenance）和 SBOM（`docker buildx imagetools inspect --format '{{ json .SBOM }}' …`）。
 
-**自己建置**，從原始碼：`sudo docker build -f Dockerfile.server -t forgeyard:1.6.10 .`
+**自己建置**，從原始碼：`sudo docker build -f Dockerfile.server -t forgeyard:1.7.0 .`
 
 ## 把伺服器當成服務執行
 
@@ -1484,7 +1512,7 @@ sudo systemctl enable --now forgeyard
 
 ## 升級伺服器和 agent
 
-1. 先**備份**伺服器（[做法](#back-up-and-restore)）。1.6.5 起，用 SQLite 的伺服器在啟動要變更資料庫之前，也會自己先複製一份資料庫（[回到前一個版本](#go-back-to-the-previous-version)）；用 PostgreSQL 的話，請現在先執行 `pg_dump`。
+1. 先**備份**伺服器（[做法](#back-up-and-restore)）：在 **備份** 頁面按 **立即備份**，或執行 `python -m forgeyard backup`。1.6.5 起，用 SQLite 的伺服器在啟動要變更資料庫之前，也會自己先複製一份資料庫（[回到前一個版本](#go-back-to-the-previous-version)）；用 PostgreSQL 的話，請現在先執行 `pg_dump`。設定 `UPGRADE_REQUIRE_BACKUP_HOURS` 後，沒有近期封存檔時，會遷移資料庫的啟動會被拒絕。
 2. **伺服器**：在它的資料夾裡執行：
 
    ```bash
@@ -1492,6 +1520,14 @@ sudo systemctl enable --now forgeyard
    cd web && npm ci && npm run build && cd ..
    uv sync --extra server
    ```
+
+   重新啟動之前，先用新版本檢查資料（1.7.0，不會變更任何東西）：
+
+   ```bash
+   uv run --no-sync python -m forgeyard check-upgrade
+   ```
+
+   它會列出啟動時要執行的遷移和各自的影響（`additive`、`rewrites` 或 `removes`）、需要更新的 agent、擴充套件、已移除的設定和最新的備份。不需要額外步驟時以 0 結束，有事要先處理時以 1 結束，無法執行時（例如資料庫比這個版本新）以 2 結束。伺服器啟動時也會在紀錄裡寫下同樣的清單，**備份** 頁面也會顯示。
 
    然後重新啟動它（`sudo systemctl restart forgeyard`）。資料庫的變更會在啟動時自動執行。請閱讀 CHANGELOG，看看有沒有需要額外處理的步驟。用 Docker 的話：拉取新的 tag，再用它執行同一個 `docker run`（[做法](#run-the-server-in-docker)）。
 
@@ -1544,7 +1580,7 @@ Backed up the database to data/backups/forgeyard-before-1.6.5-20261201T080000Z.d
 
 ```bash
 docker stop forgeyard
-docker run --rm -v forgeyard-data:/data --entrypoint sh tonyhuang1101/forgeyard:1.6.10 -c \
+docker run --rm -v forgeyard-data:/data --entrypoint sh tonyhuang1101/forgeyard:1.7.0 -c \
   'rm -f /data/forgeyard.db-wal /data/forgeyard.db-shm && cp /data/backups/forgeyard-before-1.6.5-20261201T080000Z.db /data/forgeyard.db'
 ```
 
@@ -1562,7 +1598,7 @@ pg_restore --clean --if-exists -d forgeyard forgeyard-before-1.6.5.dump
 - **在 Docker 裡執行**：agent 透過它本來就在用的容器引擎讀取自己的容器：名稱、映像檔、網路、重新啟動政策、GPU（`--gpus`）、裝置與群組 ID（AMD 的 `/dev/kfd`、`/dev/dri` 與數字形式的 `--group-add`）、掛載，以及用 `-e` 給它的變數。指令會拉取伺服器版本的 agent 映像檔，移除舊容器，再用新映像檔啟動同樣的容器：
 
    ```bash
-   sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.10 && \
+   sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.7.0 && \
    sudo docker rm -f forgeyard-agent && \
    sudo docker run -d \
      --name forgeyard-agent \
@@ -1577,7 +1613,7 @@ pg_restore --clean --if-exists -d forgeyard forgeyard-before-1.6.5.dump
      -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
      -e HF_TOKEN="$HF_TOKEN" \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.10
+     docker.io/tonyhuang1101/forgeyard-agent:1.7.0
    ```
 
    在 NVIDIA 機器上，指令還會在 `--gpus all` 旁邊用 `--device` 傳入 GPU 的裝置節點，所以主機執行 `systemctl daemon-reload` 時，agent 不會失去它的 GPU。從 1.5.4 起，這些節點是在你執行指令時才從主機上找出來的，用的是和[新增機器](#run-the-agent-in-docker)的 Docker 指令同一行 `$(for d in …)`：當下主機上有的每個 `/dev/nvidia*` 節點都會傳入，所以 agent 啟動後才裝上的 GPU 也包含在內，同一個指令在 1 張或 8 張 GPU 的機器上都能用。shell 會在 Docker 啟動前把這一行展開成一般的 `--device /dev/nvidiaN` 選項，所以 Docker 記錄每個裝置的方式和手動輸入時一樣，這正是 `daemon-reload` 之後裝置還在的原因。傳入每個裝置並不會擴大 Forgeyard 使用的範圍：它可以分配哪些 GPU，仍然由這台機器的 [GPU 存取](#restrict-gpus-on-a-shared-machine)設定決定。只用部分 GPU 啟動的 agent（`--gpus "device=0,2"`）會保留它回報的那些節點，逐一列出名稱；agent 回報、但這一行找不到的節點（其他 `/dev/nvidia…` 名稱）也一樣。
@@ -1735,6 +1771,30 @@ scrape_configs:
 伺服器重新啟動時計數器會從 0 開始（Prometheus 的 `rate()` 會處理）。狀態類的指標（副本、機器、記憶體、花費）在每次收集時從資料庫讀取：每 15 到 60 秒收集一次就好，不要更快。
 
 ## 備份與還原
+
+**排程備份**（1.7.0）。管理員設定備份密語之後，Forgeyard 每天會自己備份：
+
+1. 打開 **備份**（使用者選單，只有管理員看得到），設定**備份密語**：輸入你的密碼（用單一登入的話，輸入驗證器 App 的代碼），再輸入兩次密語，至少 12 個字元，而且不能是你的密碼。
+2. 瀏覽器會存下**緊急備援檔** `forgeyard-backup-kit-<日期>.txt`，它和密語一樣能打開封存檔。密語和緊急備援檔都要和伺服器分開存放：封存檔裡有所有儲存的機密。
+3. 之後伺服器每天在伺服器時間 03:00 產生一個封存檔，保留最新的 7 個（在 **排程** 可以改時間和數量，或關閉）。按 **立即備份** 會馬上產生一個；在伺服器上執行 `python -m forgeyard backup` 也一樣，伺服器執行中也能用。
+
+每個封存檔（`data/backups/` 裡的 `forgeyard-backup-<版本>-<時間>.fybak`）都包含資料庫的一致副本、`secret.key`、CA（`tls/ca.key`、`tls/ca.crt`）和批次檔案，用密語加密（[格式](reference.md#the-backup-archive)）。用 `BACKUP_DIR` 把它放到另一顆硬碟（和資料在同一顆硬碟時，設定健康檢查會提醒），或把封存檔複製到別台機器。用 **PostgreSQL** 的話，封存檔裡除了資料庫什麼都有：請自己執行 `pg_dump`，再用 `forgeyard backup --pg-dump-file FILE` 把兩者放進同一個封存檔。沒有設定密語、備份失敗，或兩天內沒有備份時，設定健康檢查會提醒。
+
+**還原封存檔**：伺服器要先停止，還原到空的資料資料夾：
+
+```bash
+uv run --no-sync python -m forgeyard restore data/backups/forgeyard-backup-1.7.0-20261217T030000Z.fybak
+```
+
+它會詢問密語（`--passphrase-file PATH` 從檔案讀取，`--kit FILE` 改用緊急備援檔）。密語錯誤、檔案被改過或不完整、封存檔來自較新版的 Forgeyard，或資料資料夾不是空的（`--force` 會先把裡面的東西移到 `data/replaced-<時間>/`），都不會寫入任何東西。較舊版本的封存檔沒問題：伺服器啟動時會執行遷移。`--check` 會在暫存資料夾打開並檢查封存檔，不還原任何東西。PostgreSQL：還原會把 dump 寫到 `data/restored-pg.dump`，並印出 `pg_restore` 指令；把它載入空的資料庫後再啟動。
+
+還原後第一次啟動會登出所有人、在稽核紀錄寫下 `server.restored`，並在設定健康檢查加上一項提醒：備份之後才撤銷的 API 金鑰、帳號和機器憑證又能用了。請檢查 **API 金鑰**、**使用者** 和 **機器**，然後在 **備份** 頁面按 **標示為已檢查**。
+
+**在還在執行的伺服器旁邊還原一份複本**（測試、預備用的伺服器）：還原時加上 `--copy`。這份複本在管理員到 **備份** 頁面按 **讓這台伺服器開始送通知** 之前，不會送出任何通知、心跳偵測或匯出。
+
+**缺少的部分會被拒絕，不會重新產生。** 1.7.0 起資料庫會記下它的 CA。`data/tls/` 不見了或裡面是別的 CA 時，伺服器會拒絕啟動並說明原因，而不是產生一個每個 agent 和瀏覽器都得重新信任的新 CA。請把資料夾放回去，或執行 `python -m forgeyard tls forget-ca --yes`，刻意產生新的。
+
+### 手動備份
 
 **伺服器上要備份的東西**，除非你搬過位置，否則都在它的 `data/` 資料夾裡（用 Docker 的話是 `/data` volume，[這樣備份](#run-the-server-in-docker)）：
 

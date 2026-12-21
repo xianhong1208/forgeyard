@@ -176,6 +176,16 @@ that came from the environment as *from .env*.
 
 The channels, event kinds and heartbeat URL are set on **Notifications**, not here.
 
+### Backups
+
+| Variable | Default | What it does |
+|---|---|---|
+| `BACKUP_DIR` | `data/backups` | 1.7.0: where backup archives go (folder mode 700, files 600). Another disk or a mounted share keeps them when the data disk is lost; on the data's own file system Setup health says so (`backup-same-disk`). The copies made before a migration stay in `data/backups/` |
+| `UPGRADE_REQUIRE_BACKUP_HOURS` | `0` | 1.7.0: a start that would migrate the database is refused (nothing changed) unless an archive that holds the database, at most this many hours old, is in the backup folder. `0`: never refused; the start logs a warning when there is none |
+
+The passphrase, the schedule (daily at 03:00 server time, keep 7) and **Back up now** are on **Backups** (admins); see
+[Back up and restore](how-to.md#back-up-and-restore).
+
 ### Removed settings
 
 **Removed in 1.4.** These settings were deprecated in 1.3.1 and are no longer read. A server that
@@ -1155,6 +1165,7 @@ SDK.
 | `X-Forgeyard-Spilled` | answer | Why the request left the first tier: `unavailable`, `busy`, `refused`, `too_long` or `budget`. Missing when the first tier answered |
 | `X-Forgeyard-Voice` | answer | Text to speech: the voice the gateway chose because the request named none, or an OpenAI voice the model does not have; `default` when the model has only its own voice |
 | `X-Forgeyard-Dropped-Params` | answer | The request parameters Forgeyard left out on the way to the provider that answered (engine-only ones such as `top_k`, `chat_template_kwargs`; a model's own drop list), comma-separated. Also on that provider's error. Missing when nothing was left out ([structured output](cloud-providers.md#when-a-request-spills) is never left out: such a request skips that provider) |
+| `X-Forgeyard-Kept-Local` | answer | 1.7.0: an extension (the enterprise edition's personal-data policy) kept this request inside your network: no provider outside it was tried. Its value is the extension's code; `pii_filter_unavailable` when the extension's check could not run. Missing otherwise |
 | `X-Forgeyard-Budget-Exhausted` | answer | The budgets that kept the request from a cloud provider, comma-separated: `key`, `person`, `team` (1.6.1) or `provider:<name>`. Also on a successful answer that another target served |
 | `X-Request-Id` | answer | 1.6.3: every answer of `/v1` (and of the Playground), errors included: 26 characters (a ULID: the first 10 the time, so ids sort by time). Quote it to an admin, who finds the request in the [request log](#the-request-log). A client's own `X-Request-Id` is not read |
 | `Retry-After` | answer | Seconds to wait, on 429 `rate_limit_exceeded`, on 429 `provider_rate_limited` when the provider said, on 503 `local_busy` (1), and on a replica's or provider's own 429 or 503 passed on as it was |
@@ -1285,6 +1296,7 @@ Errors have OpenAI's shape, so every OpenAI client library reads them (on `/v1/m
 | 503 | `local_busy` | Every replica was at its *Concurrent requests* and nothing else could take the request. The gateway then sends it to a local replica anyway, where the engine queues it, so you should not normally see it. Carries `Retry-After: 1` | Retry after `Retry-After` seconds |
 | 503 | `no_target` | Every target of the route is disabled, or none serves this endpoint | An admin checks the route |
 | 503 | `budget_unavailable` | This month's spend could not be read, so no cloud request is sent under a budget | Retry shortly |
+| 503 | `pii_filter_unavailable` | 1.7.0: an extension's check of what a request would send outside your network (the enterprise edition's personal-data masking) could not run, so it was sent to no provider outside your network, and nothing inside it could serve it | Retry shortly; an admin checks the extension's filter or DLP service |
 | 503 | `queue_timeout` | Images: the request waited longer than the deployment's *Timeout* for a free replica | Retry later, or add a replica |
 | 504 | `first_answer_timeout` | Streamed requests only: the replica took the request but sent no status line and first bytes within the deployment's *Wait for the first answer* (120 s by default). Stopped, never sent to another replica | Retry later, or raise the deployment's wait (a long prompt takes long before its first token) |
 | 504 | `upstream_timeout` | The replica gave no non-streamed answer, or no next piece of a stream, within `GATEWAY_READ_TIMEOUT`; for images, no answer within the deployment's *Timeout*; for a video, it did not take the job within 60 s | Lower `max_tokens`, or raise the setting; for images, a smaller size or fewer steps |
@@ -1335,6 +1347,7 @@ they end:
 | `forgeyard_batch_lines_total` | counter | `status` | 1.6.6: lines of [batches](#batches): `completed` (a 2xx answer), `failed` (another answer, or none could be had), `expired` and `cancelled` (never ran) |
 | `forgeyard_batches` | gauge | `status` | 1.6.6: batches by status (`validating`, `in_progress`, `finalizing`, `cancelling`, `completed`, `failed`, `expired`, `cancelled`) |
 | `forgeyard_batch_slots_in_flight` | gauge | `deployment` | 1.6.6: batch lines in flight now on a deployment's replicas |
+| `forgeyard_cloud_hook_failures_total` | counter | `hook` | 1.7.0: an extension's `cloud_body` or `cloud_tiers` hook failed (raised, timed out, answered something else); each time the request was not sent to a provider outside your network |
 
 When a replica of a model deployment becomes ready (1.5.0):
 
@@ -1494,8 +1507,8 @@ detection, segmentation, depth and image classification models deployed from **M
 
 ### What answers 410
 
-These addresses answer **410 Gone** in 1.5.3 and later, 1.6.10 included, so a script or program that still calls them
-learns why. A later 1.6.x release makes them ordinary 404s; its release notes will say so.
+These addresses answer **410 Gone** in 1.5.3 and later, 1.7.0 included, so a script or program that still calls them
+learns why. A later release makes them ordinary 404s; its release notes will say so.
 
 | Address | Was |
 |---|---|
@@ -1647,6 +1660,7 @@ value.
 | `params` | The parameters to change: the recipe's own (`context`, `concurrency`…), `gpus`, `share` (`exclusive` or `vram`), `vram` (memory per device, e.g. `"20Gi"`), `extra_args` (a list), `first_answer_timeout` (seconds, 5 to 3,600; not for image and video deployments; changing only it restarts nothing), (1.5.0) `sleep_when_idle`, `idle_minutes` and `wake_wait` ([Sleep when idle](#sleep-when-idle)), and the automatic replicas' `autoscale`, `min_replicas`, `max_replicas`, `autoscale_target`, `scale_up_seconds` and `scale_down_minutes` ([Automatic replicas](#automatic-replicas)); changing those restarts nothing. Only the names sent change; a name sent as `null` goes back to the recipe's default (`vram`: back to the estimate) |
 | `replicas` | 1 to 16. With automatic replicas on (1.5.0), only the number it has now (else 422 `replicas_automatic`): change `min_replicas` and `max_replicas` instead ([Automatic replicas](#automatic-replicas)) |
 | `machine_id` | A machine's id pins the deployment there; `null` makes it automatic |
+| `gpu_keys` | (1.7.0) The cards of that machine it may use, by key; `null` or `[]`: Automatic ([Choose the GPUs of a deployment](#choose-the-gpus-of-a-deployment)). Left out: kept, unless `machine_id` changes, which sets it back to Automatic |
 | `wait` | `true`: save even though it does not fit now; the restarted replicas wait for room |
 | `dry_run` | `true`: only check. The answer is the same, without `deployment`, and nothing is saved |
 | `recipe` | (1.5.2) Another version of its engine: the built-in recipe it runs or was copied from, or a copy of that built-in (`based_on`), which serves the model with the same protocol. The name, served name, keys and routes stay; the estimate is made again with it; parameters it does not take are dropped (`dropped`) |
@@ -1657,7 +1671,7 @@ The model, the name and the served name cannot be changed (422). The answer:
 |---|---|
 | `estimate` | The new estimate |
 | `placement` | Where each replica would go, as for a deploy; `previous` marks a replica that stays on its machine, and `share_hint` is set when an exclusive model needs half its card or less |
-| `changes` | `{name: {before, after}}` for each parameter, `replicas` and `machine_id` that changes; `{}` when nothing does |
+| `changes` | `{name: {before, after}}` for each parameter, `replicas`, `machine_id` and (1.7.0) `gpu_keys` that changes; `{}` when nothing does |
 | `restart` | `rolling` (one replica at a time), `all` (the only replica restarts), `none`, `on_start` (stopped: the settings apply when it starts), or (1.5.0) `on_wake` (asleep: the settings apply when it wakes) |
 | `restart_text` | The same in a sentence |
 | `recipe` | (1.5.2) The engine it would run |
@@ -1689,6 +1703,31 @@ deployment's `workload` (as in `GET /api/workloads/{id}`) names it back: `deploy
 `placement`, each machine and each placed replica lists `needs` (what it would download there:
 `model`, `engine`, `image`) and, when that machine could not reach one of those sources in the last
 hour, `unreachable`.
+
+### Choose the GPUs of a deployment
+
+1.7.0 ([how-to](how-to.md#run-a-deployment-on-chosen-gpus)). `POST /api/deployments` (and `/estimate`) and `PATCH
+/api/deployments/{id}` take `gpu_keys`: the cards of the machine named in `machine_id` that its replicas may use, as
+the accelerator keys of `GET /api/machines` (`"nvidia:GPU-<uuid>"`, the keys of the machine's GPU allowlist; never an
+index, which can change after a reboot). `[]` (the default) is Automatic: any allowed card, as before 1.7.0. A replica
+takes as many of the chosen cards as `gpus` says; if they cannot hold it, it stays unplaced with the reason, ending
+*(its GPU choice: #4 only)*, and is never placed on another card.
+
+| Status | `code` | When |
+|---|---|---|
+| 422 | `gpu_choice_needs_machine` | `gpu_keys` without `machine_id` |
+| 422 | `gpu_choice_cpu` | `gpu_keys` for a deployment with `gpus: 0` |
+| 422 | `unknown_gpu` | A key the machine does not report as a GPU |
+| 422 | `gpu_not_allowed` | A card not in the machine's GPU access (its allowlist) |
+| 422 | `too_few_gpus` | Fewer cards than `gpus` |
+
+A change may send back a key that has left the machine or its allowlist since; only keys new to the choice are
+checked. Every deployment (in the list and alone) has `gpu_keys` and `gpu_choice`: `[{key, index, vendor, model,
+state}]` per chosen card, with `state` `ok`, `not_allowed` (taken off the GPU allowlist) or `gone` (the machine no
+longer reports it; `index` and `model` are `null`). Then a replica that cannot be placed says so: *chosen GPU #4 is no
+longer allowed for Forgeyard here; it needs 1 GPU of its GPU choice, 0 left*. The deploy and change are audited with
+`gpu_keys`. An agent that reports a card under a new key (`detail.aliases`) carries the choice over, as it does the
+allowlist.
 
 (1.5.0) Every deployment, in the list and alone, also has `last_start`: how long its latest start
 took, `{seconds, phases, source, at, replica}`, from its events. `phases` holds the parts an agent
@@ -2270,6 +2309,7 @@ to use it: [Check the setup health](how-to.md#check-the-setup-health).
 | `secret-key-backup` | warning | No admin has confirmed a backup of the current secret key. **Download a backup…** (a passphrase-encrypted file, see [The key backup file](#the-key-backup-file)) or **I have a backup of key id …** ticks it off; it comes back when the key changes |
 | `host-loopback` | error | `HOST` is a loopback address, but a machine joined from another address (and no proxy is in front) |
 | `public-url-unset` | note | `PUBLIC_URL` is empty on a server other machines can reach. A warning when you opened the page as `127.0.0.1` or `localhost` |
+| `proxy-certificate` | info | `PUBLIC_URL` (or an address a join dialog was opened at) answers with a certificate the server's CA did not sign: a proxy in front ends TLS (Cloudflare, ngrok). Join commands for it carry no CA fingerprint. A warning when no system trust store accepts that certificate either, since agents would refuse it (1.7.0, [how it works](how-to.md#use-your-own-certificate-or-a-reverse-proxy)) |
 | `certificate-name-missing` | error | Your own certificate does not name `PUBLIC_URL`'s host |
 | `certificate-expiring` | warning | Your own certificate expires within 30 days, or Forgeyard's CA within 90. An error within 14 days |
 | `registrations-pending` | note | People are waiting for approval |
@@ -2287,6 +2327,7 @@ to use it: [Check the setup health](how-to.md#check-the-setup-health).
 | `machine-offline-with-replicas` | warning | A machine has been offline for over 5 minutes with replicas placed on it |
 | `machine-loopback-address` | warning | A machine that is not the server's host publishes its replicas on a loopback address (through a tunnel or a proxy), and its port range is not forwarded to the server's host ([what to do](troubleshooting.md#a-machine-publishes-its-replicas-on-a-loopback-address)) |
 | `replica-address-refused` | error | A machine's agent reported a replica address the server does not dial: not an IP address, neither the address the machine connects from nor in `REPLICA_NETWORKS`, or a port outside its range (1.6.5). Its replicas get no requests ([what to do](troubleshooting.md#the-server-refuses-the-address-a-machine-reported)) |
+| `replica-via-tunnel` | info | The gateway reaches a machine's replicas through connections its agent opens to the server, because the server does not accept or cannot connect to their ports, or the machine is set to the tunnel (1.7.0). Nothing needs doing ([how it works](how-to.md#run-the-server-and-the-gpus-on-different-networks)) |
 | `replica-unreachable` | error | A machine reports a healthy replica, but the server's TCP connections to its port fail twice in a row (checked every 15 s; 1.6.10). Requests to it answer 502: a firewall or NAT between the server and the machine ([what to do](troubleshooting.md#a-healthy-replica-answers-502)) |
 | `machine-gpu-access-lost` | error | New processes on an online machine cannot open its GPUs (the agent checks every 5 minutes as its workload account; an agent container started with `--gpus` alone loses that access when the host runs `systemctl daemon-reload`). Process workloads are not placed on those GPUs meanwhile; the fix opens the machine's update command ([what to do](troubleshooting.md#new-processes-on-a-machine-cannot-open-its-gpus)) |
 | `machine-gpus-hidden` | warning | An online machine's host has more GPUs of a vendor on its PCI bus than its agent sees (agents from 1.5.4 count them), the agent sees some of them, and nothing limits it to those, with the PCI address of each one it does not see: usually a GPU installed after the agent container was created. An agent that sees none of them (a CPU-only agent on a GPU host) or was limited to some on purpose is not warned; the machine's page says so. The fix opens the machine's update command ([what to do](how-to.md#add-or-remove-a-gpu-on-a-machine)) |
@@ -2321,6 +2362,14 @@ to use it: [Check the setup health](how-to.md#check-the-setup-health).
 | `batch-storage-full` | error | 1.6.6: batch files take all of that storage: uploads to `/v1/files` answer 413 `storage_full` until files are deleted, expire, or the storage is raised |
 | `notify-channel-failing` | warning | 1.6.4: a notification channel's alert messages have failed for an hour or more and none has gone through since (a revoked webhook, a changed password, a used-up LINE quota); the alert also goes to the other channels. Fix it on [Notifications](notifications.md), then send a test |
 | `notify-off` | info | 1.6.4: the server was started with `FORGEYARD_NOTIFY=off`: no alert, test message or heartbeat ping goes out. Right on a copy of a server's data; on the server people rely on, remove the setting and restart ([Copies of a server](notifications.md#copies-of-a-server)) |
+| `backup-passphrase` | warning | 1.7.0: no backup passphrase is set, so no scheduled backup is made. Set one on **Backups** |
+| `backup-passphrase-unreadable` | error | 1.7.0: the stored backup passphrase cannot be read with this server's secret key (the key changed since): set it again |
+| `backup-failed` | error | 1.7.0: the last backup (scheduled, from the console or `forgeyard backup`) failed; the finding quotes the error. Gone after the next good one |
+| `backup-stale` | warning | 1.7.0: scheduled backups are on and a passphrase is set, but no archive was made in the last two days |
+| `backup-no-database` | warning | 1.7.0: the server uses PostgreSQL, so archives hold the secret key, the CA and batch files but not the database: back it up with `pg_dump` (or pass one with `forgeyard backup --pg-dump-file`) |
+| `backup-same-disk` | note | 1.7.0: the backup folder is on the data's own file system: a lost disk loses both. Set `BACKUP_DIR`, or copy the archives elsewhere |
+| `restored-review` | warning | 1.7.0: the data was restored from a backup: API keys, accounts and machine credentials revoked or removed after the backup was made are valid again. Review them, then **Mark reviewed** on **Backups** |
+| `restored-copy` | warning | 1.7.0: restored with `forgeyard restore --copy`: no notification, heartbeat ping or enterprise export goes out until an admin clears it on **Backups** |
 
 ## Command line
 
@@ -2334,6 +2383,10 @@ to use it: [Check the setup health](how-to.md#check-the-setup-health).
 | `python -m forgeyard users reset-mfa NAME` | Remove an account's two-factor sign-in (authenticators, recovery codes) and end its sessions, for someone, the owner included, who lost both the phone and the codes ([how](how-to.md#if-you-lose-your-authenticator-and-recovery-codes)). Audited as `user.mfa_reset` with the actor `cli`. Works with the server running; needs no secret key. Exit 2: no such account or no database there; 0: done, or nothing to remove |
 | `python -m forgeyard users password-link NAME` | Print a one-time set-password link (24 hours) for an account, the owner included, for someone who lost the password ([how](how-to.md#if-the-owner-loses-the-password)). Setting a password with it ends the account's sessions. The link uses `PUBLIC_URL`, else `https://localhost:<PORT>` (`http://` with `TLS=off`): change the address if that is not how you reach Forgeyard. Audited as `user.password_link_issued` with the actor `cli`. Works with the server running; needs no secret key. Exit 2: no such account, an account waiting for approval, or no database there |
 | `python -m forgeyard check-apps` | Lists what upgrading to 1.5.3 removes (apps, API keys' `/x/` access), or removed, without changing anything ([Before you upgrade](#before-you-upgrade)). Exit 1: something will be removed; 0: nothing will, or the database is already upgraded. `--json`: machine-readable |
+| `python -m forgeyard backup` | 1.7.0: make a backup archive now ([The backup archive](#the-backup-archive)) in `BACKUP_DIR` (or `--out DIR`), sealed with the backup passphrase set on **Backups**; without one it asks for a passphrase (`--passphrase-file PATH`: from a file's first line). Works with the server running (SQLite is copied with `VACUUM INTO`). PostgreSQL: `--pg-dump-file FILE` puts a `pg_dump` you made into the archive; without it the archive holds everything but the database. Exit 2: it failed, nothing left behind |
+| `python -m forgeyard restore FILE` | 1.7.0: put back an archive into an empty data folder (stop the server first). Opens it with the passphrase (asked, or `--passphrase-file PATH`), `--kit FILE` (the emergency kit) or `--identity FILE` (an enterprise offline key). Refuses, writing nothing, an archive made by a newer Forgeyard, one whose database this version does not know (an enterprise database without the package), a changed or cut-off file, and a data folder that holds data (`--force` moves it into `data/replaced-<time>/` first). `--copy`: the server it came from still runs, so this one sends no notification, heartbeat or export until an admin clears it. `--data-dir DIR`: another data folder. The next start ends every session and asks an admin to review keys and machines. `--check`: open and check it in a temporary folder, restore nothing (exit 0 restorable, 1 with a warning such as missing batch files, 2 not) |
+| `python -m forgeyard check-upgrade` | 1.7.0: run with the **new** version against the server's data before its first start (read only): the migrations its start would run with each one's effect (`additive`, `rewrites`, `removes`), agents to update, the extension package, removed settings, the newest backup and free disk. Exit 0: nothing needs a step; 1: something needs you first; 2: it cannot run (no database, or a database newer than this version: a downgrade). `--json`: machine-readable |
+| `python -m forgeyard tls forget-ca --yes` | 1.7.0: forget the CA this database belongs with, so the next start makes a new one when `data/tls/` is empty (or takes the one there). Every agent and browser must then trust it again. Audited as `tls.ca_forgotten` |
 | `python -m forgeyard --version` | The version |
 
 ### The key backup file
@@ -2360,6 +2413,33 @@ the ciphertext, so a changed header fails like a changed ciphertext. The plain t
 version 1 only, refuses KDF parameters below these or above 1 GiB of memory, 16 passes or 16 lanes,
 and checks that the key matches its id and the CA's key matches its certificate before it writes
 anything.
+
+### The backup archive
+
+`forgeyard backup`, the schedule and **Back up now** (1.7.0) write `forgeyard-backup-<version>-<UTC time>.fybak`:
+
+| Bytes | What |
+|---|---|
+| 0–7 | `FYBACKUP` |
+| 8–11 | N, the header's length (big-endian) |
+| 12 … 12+N | The header, UTF-8 JSON readable without a key: `format` `forgeyard-backup`, `version` 1, `created_at`, `server_version`, `edition`, `database` (whether the database is in it), `cipher` (`name` `aes-256-gcm-chunks`, `chunk_bytes`, `nonce_prefix`: 7 random bytes), `recipients` |
+| the rest | The body: a gzip-compressed tar in chunks of `chunk_bytes`, each sealed with AES-256-GCM |
+
+Every archive has its own random 32-byte data key. Chunk *i* uses the nonce `nonce_prefix`, *i* (4 bytes, big-endian)
+and 1 on the last chunk (0 on the others), and the SHA-256 of every byte before the body as associated data: a changed
+header or chunk, chunks in another order and a cut-off file are all refused. A `passphrase` recipient holds the data
+key sealed (AES-256-GCM, associated data `forgeyard-backup-key`) with the passphrase's key: Argon2id of the
+passphrase with the recipient's `kdf`, the same parameters as [the key backup file](#the-key-backup-file). The server
+keeps that key, not the passphrase, sealed with its secret key (`server_settings` row `backup_key`), so schedules run
+unattended. The emergency kit is that key in a small JSON text file. The enterprise edition adds recipients of its
+own (an offline public key).
+
+The tar holds `forgeyard.db` (a `VACUUM INTO` copy that passed `PRAGMA quick_check`) or `pg.dump` (PostgreSQL, when
+given), `secret.key`, `files/tls/ca.key` and `files/tls/ca.crt`, `files/batches/…` (the batch files the database copy
+names), an extension's `files/…`, and last `manifest.json`: the version, edition and extensions, the database's
+revisions, the secret key's id and the CA's fingerprint (and those the database records), each member's SHA-256 and
+size, counts, the batch files that were missing, and the names (never the values) of the settings that were set. Not in
+it: `.env`, `secrets.json`, the copies made before migrations, other archives.
 
 ### The agent
 
@@ -2787,7 +2867,7 @@ pins by digest):
 | `docker.io/tonyhuang1101/forgeyard` | The server (`Dockerfile.server`) | linux/amd64, linux/arm64 |
 | `docker.io/tonyhuang1101/forgeyard-agent` | The agent (`Dockerfile.agent`) | linux/amd64, linux/arm64 (AMD GPUs: amd64 only) |
 
-- **Tags**: `1.6.10` (exactly that release), `1.6` (its newest patch release), `latest` (the newest
+- **Tags**: `1.7.0` (exactly that release), `1.7` (its newest patch release), `latest` (the newest
   release). A pre-release only gets its own version. Each image carries OCI labels (source,
   licence, version, revision), its build provenance and an SBOM.
 - **The server image** runs `python main.py` as the account `forgeyard` (uid 10001), with

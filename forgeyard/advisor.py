@@ -332,6 +332,78 @@ def secret_key_backup(ctx: Context) -> Iterator[Finding]:
 
 
 @check
+def backups(ctx: Context) -> Iterator[Finding]:
+    """1.7.0 (#195): scheduled backups need a passphrase; the last one failed, or none is recent; where they are kept;
+    a PostgreSQL server's archives without the database."""
+    from forgeyard.backup import keys, make, runs
+    from forgeyard.security import crypto
+
+    try:
+        pk = keys.server_key(ctx.db)
+    except (crypto.SecretError, crypto.SecretKeyError):
+        yield Finding("backup-passphrase-unreadable", "error", "Set the backup passphrase again",
+                      "The stored backup passphrase cannot be read with this server's secret key (the key changed "
+                      "since it was set), so no scheduled backup can be made. Set it again on Backups.",
+                      "/backups", "Open Backups")
+        return
+    sched = runs.schedule(ctx.db)
+    if pk is None:
+        if sched["enabled"]:
+            yield Finding("backup-passphrase", "warning", "Turn on scheduled backups: set a backup passphrase",
+                          "Forgeyard backs up its database, secret key, CA and batch files every day once an admin "
+                          "sets a backup passphrase, which seals the archives. Set one on Backups and keep it (or the "
+                          "emergency kit) apart from the server.", "/backups", "Open Backups")
+        return
+    last = runs.last_run(ctx.db)
+    if last is not None and last.ok is False:
+        yield Finding("backup-failed", "error", "The last backup failed",
+                      f"The {last.kind} backup of {as_utc(last.started_at):%Y-%m-%d %H:%M} UTC failed: "
+                      f"{(last.detail or {}).get('error', 'see the log')}", "/backups", "Open Backups")
+    elif runs.stale(ctx.db, ctx.now):
+        yield Finding("backup-stale", "warning", "No backup in the last two days",
+                      "Scheduled backups are on, but no archive was made in the last two days. Check the server's "
+                      "log and Backups.", "/backups", "Open Backups")
+    if ctx.s.db_url.startswith("postgresql") and not extensions.registry.backup_pg_dumps:
+        yield Finding("backup-no-database", "warning", "Backups do not hold the PostgreSQL database",
+                      "Archives hold the secret key, the CA and batch files; the database is PostgreSQL's: back it up "
+                      "with pg_dump (or pass a dump to `forgeyard backup --pg-dump-file`).",
+                      "/guide/en/how-to#back-up-and-restore", "How to back up")
+    folder = make.folder(ctx.s)
+    try:
+        same = folder.is_dir() and folder.stat().st_dev == ctx.s.data_dir.stat().st_dev
+    except OSError:
+        same = False
+    if same:
+        yield Finding("backup-same-disk", "info", "Backups are kept on the data's own disk",
+                      f"Archives go to {folder}, on the same file system as the data: a lost disk loses both. Set "
+                      "BACKUP_DIR to another disk or a mounted share, or copy the archives elsewhere.",
+                      "/guide/en/reference#backups", "Open the reference")
+
+
+@check
+def restored_review(ctx: Context) -> Iterator[Finding]:
+    """1.7.0 (#195): after a restore, keys and credentials revoked after the backup work again; a copy holds its
+    notifications and exports."""
+    from forgeyard.backup import state
+
+    info = state.restored(ctx.db)
+    if not info:
+        return
+    when = info.get("created_at") or "?"
+    if not info.get("reviewed"):
+        yield Finding("restored-review", "warning", f"Restored from a backup of {when}: review keys and machines",
+                      f"This data was restored from {info.get('archive')}. API keys, sessions' accounts and machine "
+                      "credentials revoked or removed after that time are valid again, and machines joined since then "
+                      "must join again. Review API keys, users and machines, then mark it reviewed on Backups.",
+                      "/backups", "Open Backups", facts={"created_at": when, "archive": info.get("archive")})
+    if info.get("held"):
+        yield Finding("restored-copy", "warning", "A restored copy: notifications and exports are held",
+                      "This server was restored as a copy (`restore --copy`): it sends no notification, heartbeat or "
+                      "export, so it never posts as the server the data came from. Clear it on Backups once this "
+                      "server is the one people rely on.", "/backups", "Open Backups", pages=("notifications",))
+
+
+@check
 def host_loopback(ctx: Context) -> Iterator[Finding]:
     """V2: listening on loopback only, while machines joined from other addresses."""
     s = ctx.s
@@ -367,6 +439,43 @@ def public_url_unset(ctx: Context) -> Iterator[Finding]:
                       "opened Forgeyard with. Set PUBLIC_URL so they are always the one other machines use.",
                       f"{REFERENCE}#common-settings", "Open the reference")
 
+
+
+@check
+def proxy_certificate(ctx: Context) -> Iterator[Finding]:
+    """1.7.0 (#441): PUBLIC_URL (or an address a join dialog was opened at) serves a certificate the server's CA did
+    not sign: a proxy in front ends TLS. Join commands for it carry no CA fingerprint."""
+    from forgeyard.security import front, tls
+
+    anchor = tls.trust_anchor_pem(ctx.s)
+    if not anchor:
+        return
+    found = {f.url: f for f in front.others()}
+    url = ctx.s.public_url.strip().rstrip("/")
+    if url.startswith("https://"):
+        f = front.state(url, anchor)
+        found.pop(url, None)
+        if f.ours is False:
+            found[url] = f
+    for f in found.values():
+        issuer = f"issued by {f.issuer}" if f.issuer else "of another issuer"
+        if f.public:
+            yield Finding("proxy-certificate", "info", f"{f.url} is served by another certificate",
+                          f"{f.url} answers with a certificate {issuer}, not one the server's CA signed: a proxy in "
+                          "front of the server (Cloudflare, ngrok, a load balancer) ends TLS. Join commands for this "
+                          "address carry no CA fingerprint, so agents check the server with their system's trust "
+                          "store. An agent that joined with the fingerprint keeps refusing the server: join it again "
+                          "with a new state directory (Docker: a new volume).",
+                          "/guide/en/how-to#use-your-own-certificate-or-a-reverse-proxy", "How it works",
+                          scope=f"front:{f.url}", pages=("machines",))
+        else:
+            yield Finding("proxy-certificate", "warning", f"{f.url} is served by another certificate",
+                          f"{f.url} answers with a certificate {issuer}, not one the server's CA signed, and a "
+                          "system's trust store does not accept it either. Agents that join through this address "
+                          "refuse the server. Give them that CA with --ca-file, or let the proxy use a publicly "
+                          "trusted certificate.",
+                          "/guide/en/how-to#use-your-own-certificate-or-a-reverse-proxy", "How it works",
+                          scope=f"front:{f.url}", pages=("machines",))
 
 def _covers(names: list[str], ips: list[str], host: str) -> bool:
     try:
@@ -855,12 +964,12 @@ def replica_address_refused(ctx: Context) -> Iterator[Finding]:
     """1.6.5: the server refused the address a machine's agent reported for a replica (machines/replica_address.py),
     so the gateway does not send it requests. Honest agents report the address they connect from; one that
     publishes on another address needs that address in REPLICA_NETWORKS."""
-    from forgeyard.machines import replica_address
+    from forgeyard.machines import replica_address, tunnel
 
     found: dict[int, list] = {}
     for r in ctx.db.scalars(select(Replica).where(Replica.node_id.is_not(None))).all():
         port = replica_address.refused(r.ports)
-        if port is not None:
+        if port is not None and not tunnel.use_tunnel(r, next(iter(r.ports or []), None)):  # 1.7.0: not if tunnelled
             found.setdefault(r.node_id, []).append(port)
     for n in ctx.nodes:
         ports = found.get(n.id)
@@ -872,7 +981,8 @@ def replica_address_refused(ctx: Context) -> Iterator[Finding]:
                       f"{p.get('host_port')}, and the server refused it: {p['refused']}. An agent publishes its "
                       "replicas on the address it connects to the server from, unless FORGEYARD_BIND_ADDRESS names "
                       "another. If that address is right, add it (or its network) to REPLICA_NETWORKS in the "
-                      "server's settings and restart the server. If it is not, check what runs on that machine.",
+                      "server's settings and restart the server. If it is not, check what runs on that machine."
+                      + _tunnel_hint(n),
                       "/guide/en/troubleshooting#the-server-refuses-the-address-a-machine-reported",
                       "What to do", scope=f"machine:{n.id}", pages=("machines",))
 
@@ -882,12 +992,12 @@ def replica_unreachable(ctx: Context) -> Iterator[Finding]:
     """1.6.10 (#437): the server's connections to a ready replica's port fail (machines/reachability.py), so the
     gateway's requests to it fail too while its agent reports it healthy: a firewall or NAT between the server and
     the machine, or a server on another network."""
-    from forgeyard.machines import reachability
+    from forgeyard.machines import reachability, tunnel
 
     found: dict[int, list] = {}
     for r in ctx.db.scalars(select(Replica).where(Replica.node_id.is_not(None))).all():
         c = reachability.unreachable(r.uid)
-        if c is not None:
+        if c is not None and not tunnel.use_tunnel(r, next(iter(r.ports or []), None)):  # 1.7.0: not if tunnelled
             found.setdefault(r.node_id, []).append(c)
     for n in ctx.nodes:
         checks = found.get(n.id)
@@ -899,9 +1009,45 @@ def replica_unreachable(ctx: Context) -> Iterator[Finding]:
                       f"{c.address} port {c.port} ({c.error}, since {c.since:%Y-%m-%d %H:%M} UTC), so requests to "
                       "it fail with 502. The machine's agent connects out to the server; the gateway connects in to "
                       "the machine's port range. Open that range to the server, or connect the server and the "
-                      "machine with a VPN.",
+                      "machine with a VPN." + _tunnel_hint(n),
                       "/guide/en/troubleshooting#a-healthy-replica-answers-502",
                       "What to do", scope=f"machine:{n.id}", pages=("machines",))
+
+
+def _tunnel_hint(n) -> str:
+    """1.7.0 (#194): what else fixes a replica the server does not dial: the agent's tunnel."""
+    from forgeyard.machines.protocol import FEATURE_TUNNEL
+
+    if (n.reach_via or "auto") == "direct":
+        return (" Or set How the gateway reaches replicas to Auto on its page: the gateway then goes through "
+                "connections the agent opens to the server.")
+    if FEATURE_TUNNEL not in (n.features or []):
+        return (" Or update its agent: from 1.7.0 the gateway goes through connections the agent opens to the "
+                "server.")
+    return ""
+
+
+@check
+def replica_via_tunnel(ctx: Context) -> Iterator[Finding]:
+    """1.7.0 (#194): the gateway reaches a machine's replicas through its agent's tunnel. It works; the finding says
+    why requests take that way."""
+    from forgeyard.machines import tunnel
+
+    found: dict[int, int] = {}
+    for r in ctx.db.scalars(select(Replica).where(Replica.node_id.is_not(None))).all():
+        if r.state in ("healthy", "running") and tunnel.use_tunnel(r, next(iter(r.ports or []), None)):
+            found[r.node_id] = found.get(r.node_id, 0) + 1
+    for n in ctx.nodes:
+        count = found.get(n.id)
+        if not count:
+            continue
+        why = ("its page says so" if (n.reach_via or "auto") == "tunnel"
+               else "the server does not accept or cannot connect to their ports")
+        yield Finding("replica-via-tunnel", "info", f"The gateway reaches {n.name}'s replicas through its agent",
+                      f"Requests to {_plural(count, 'replica')} on {n.name} go over connections its agent opens to "
+                      f"the server, because {why}. Nothing needs doing.",
+                      "/guide/en/how-to#run-the-server-and-the-gpus-on-different-networks",
+                      "How it works", scope=f"machine:{n.id}", pages=("machines",))
 
 
 @check

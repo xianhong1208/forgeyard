@@ -138,6 +138,24 @@ names the one Forgeyard version it was built for, and the server refuses to star
   lowest request-log id the extension still needs (None: none): the hourly prune keeps rows from it up, until they
   are 30 days past the retention (a floor that raises keeps every row, with the same limit). FY-EXT-021 to
   FY-EXT-025 check them; FY-EXT-025 runs on PostgreSQL only.
+- **What leaves your network** (1.7.0, #193): `reg.cloud_body(async fn(ctx))` is asked once per request, just before
+  its body is first sent to a provider outside your network (`CloudSending._send_cloud`; a provider inside your
+  network and local replicas are never asked about), and answers `None` (send it as it came), a dict (send this
+  instead) or `(status, code, text)` (refuse it). `reg.cloud_tiers(async fn(ctx))` is asked before the first tier is
+  tried and answers `None` or `(status, code, text)`: the request is kept inside your network (`X-Forgeyard-Kept-Local:
+  <code>`), and answered with that error only when nothing inside is left. **These two fail closed**, unlike every
+  other hook: one that raises, takes longer than `CLOUD_HOOK_TIMEOUT_S` (10 s) or answers anything else keeps the
+  request from every provider outside your network (a local tier still serves it, else 503 `pii_filter_unavailable`),
+  is logged and counted (`forgeyard_cloud_hook_failures_total`). A masking bug that sent personal data out could not
+  be undone; a refused request can be tried again. `reg.answer_tap(fn(ctx))` is asked for each send to such a
+  provider; its tap gets `feed(bytes)` with the answer as the client gets it (at most 8 MiB) and `end(status,
+  truncated)` once, and fails open. `ctx` is a `CloudBody`: the caller, the route, the endpoint, `obj` (a copy of the
+  body), the request id, the provider (`target`), the bytes sent (`sent`, for a tap) and `state` (the extension's own,
+  for the request). Hooks run on the event loop: a scan of a long body goes to a worker thread.
+  `forgeyard.gateway.texts.walk(endpoint, obj, fn, opaque)` calls `fn` on every text of the five body shapes a provider
+  takes and answers the rewritten copy (tool-call arguments in JSON strings stay valid JSON); `opaque` names what it
+  cannot read (a base64 document, token ids, a new block type). FY-EXT-026 to FY-EXT-034 and FY-TXT-001 to FY-TXT-005
+  check them against stand-in providers that record every byte.
 - Community code never checks a licence; it only asks the registry.
 
 ## Before a release

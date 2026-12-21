@@ -14,6 +14,9 @@ down_revision = '0002_machines'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "additive"
+forgeyard_note = "makes the workloads tables; adds columns to machines"
+
 
 def upgrade() -> None:
     with op.batch_alter_table('nodes', schema=None) as batch_op:

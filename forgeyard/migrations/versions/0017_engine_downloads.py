@@ -22,6 +22,9 @@ down_revision = '0016_image_pins'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "additive"
+forgeyard_note = "makes model_downloads.model_id nullable"
+
 
 def upgrade() -> None:
     with op.batch_alter_table('model_downloads', schema=None) as batch_op:

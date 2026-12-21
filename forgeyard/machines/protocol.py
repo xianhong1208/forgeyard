@@ -139,7 +139,7 @@ CLOSE_RESTART = 1012
 AGENT_MESSAGES = ("hello", "heartbeat", "inventory", "status", "logs", "cache_removed", "image_loaded", "relay_sent",
                   "image_listed", "image_saved", "image_removed", "cert_request", "gpu_check")
 SERVER_MESSAGES = ("welcome", "error", "desired", "logs_request", "cache_remove", "cache_prune", "image_load",
-                   "relay_send", "image_list", "image_save", "image_remove", "certificate")
+                   "relay_send", "image_list", "image_save", "image_remove", "certificate", "tunnel_open")
 
 # The agent stops on these instead of reconnecting.
 FATAL_CLOSE_CODES = {CLOSE_REVOKED, CLOSE_PROTOCOL, CLOSE_REPLACED}
@@ -300,13 +300,31 @@ ENGINE_CACHE_PREFIX_PARTS = 2
 # <deployment id>-<its creation time, hex>-<ordinal>-<12 hex digits of the image's SHA-256> (forgeyard/models/enginecache.py)
 ENGINE_CACHE_KEY_RE = re.compile(r"^[0-9]{1,12}-[0-9a-f]{1,16}-[0-9]{1,4}-[0-9a-f]{12}$")
 ENGINE_CACHE_PREFIX_RE = re.compile(r"^[0-9]{1,12}-[0-9a-f]{1,16}$")
+# 1.7.0 (#194): the reverse tunnel. When the gateway cannot dial a replica (the machine is behind NAT or a firewall,
+# or the server behind a proxy such as Cloudflare: its connection arrives from another address than the one it
+# publishes on), the server sends `tunnel_open {tunnel: <id>}` on the agent's stream, and the agent opens a WebSocket
+# to TUNNEL_PATH with its machine credential, through the CA it pins, like everything else it sends the server. On
+# it, the server sends one HTTP request at a time (a `request` text frame: replica uid, method, path, headers; the
+# body as binary frames; an `end` frame), and the agent answers it from that replica's key guard on its own machine
+# (a `response` frame: status, headers; the body as binary frames; `end`, or `error` instead). The agent forwards
+# only to its own replicas' guards, which check the internal key as for a direct request. A tunnel that finished
+# its exchange waits for the next request (the server keeps a few per machine); an idle one is closed after
+# TUNNEL_IDLE_SECONDS. An agent without the feature, or a server without it, keeps the direct connection.
+# The agent declares it as hello's `runtime_info.tunnel: true`, not in `features`: those stay at the 16 servers up to
+# 1.4.0 accept. The server (messages.HelloIn) then treats it as the feature "tunnel"; older servers drop the key.
+FEATURE_TUNNEL = "tunnel"
+TUNNEL_PATH = "/agent/v1/tunnel"
+TUNNEL_IDLE_SECONDS = 90.0
 SERVER_FEATURES = (FEATURE_WORKLOADS, FEATURE_MODELS, FEATURE_REPLICA_KEYS, FEATURE_PULL_PROGRESS,
                    FEATURE_CACHE_ADMIN, FEATURE_PREFETCH, FEATURE_RELAY, FEATURE_RELAY_IMAGES, FEATURE_IMAGE_LOAD,
                    FEATURE_RELAY_SOURCE, FEATURE_IMAGE_SAVE, FEATURE_IMAGE_REMOVE, FEATURE_GUARD_TLS,
-                   FEATURE_GPU_CHECK, FEATURE_START_TIMES)
+                   FEATURE_GPU_CHECK, FEATURE_START_TIMES, FEATURE_TUNNEL)
 # How a machine fetches models and engines (nodes.fetch_via, 1.4): directly first and through the server after
 # a network failure; always through the server; never through the server.
 FETCH_VIA = ("auto", "server", "direct")
+# How the gateway reaches a machine's replicas (nodes.reach_via, 1.7.0, #194): directly when the server can, else
+# through the agent's tunnel; always through the tunnel; never through it.
+REACH_VIA = ("auto", "tunnel", "direct")
 # What an agent reports of a download (1.4, prefetch). "queued": waiting for another download on that machine.
 DOWNLOAD_STATES = ("queued", "downloading", "done", "failed", "cancelled")
 RUNTIMES = ("process", "container")

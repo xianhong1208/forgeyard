@@ -93,6 +93,10 @@ export type Accelerator = {
   assigned_to?: string | null;
 };
 
+// 1.7.0 (#433): a card a deployment chose: on its machine and allowed ("ok"), taken off the machine's GPU allowlist
+// ("not_allowed"), or no longer reported by the machine ("gone": index and model unknown).
+export type GpuChoiceCard = { key: string; index: number | null; vendor: string; model: string | null; state: "ok" | "not_allowed" | "gone" };
+
 export type RuntimeInfo = {
   ok: boolean;
   reason?: string;
@@ -131,6 +135,9 @@ export type Machine = {
   features?: string[];
   // 1.4: how it fetches models, engines and images (admins set it): directly, through the server, or both.
   fetch_via?: FetchVia;
+  // 1.7.0 (#194): how the gateway reaches its replicas (admins set it), and whether its agent can open a tunnel.
+  reach_via?: ReachVia;
+  tunnel?: boolean;
   // 1.4: the largest image file an admin may upload to it (IMAGE_UPLOAD_MAX_GB).
   image_upload_max_bytes?: number;
   // 1.4.5 (#171): `address`, where its replicas are published (what the gateway dials); `same_host`, whether its
@@ -200,6 +207,9 @@ export type NewJoinToken = JoinToken & {
   // The CA the join command pins (null: plain HTTP, or a publicly trusted certificate), and the
   // one-time command for agents that joined before.
   ca_fingerprint?: string | null; trust_command?: string | null;
+  // 1.7.0 (#441): the address is served by another certificate (a proxy such as Cloudflare ends TLS), so the
+  // commands carry no fingerprint; null otherwise. Older servers leave it out.
+  proxy_certificate?: { url: string; issuer: string | null; publicly_trusted: boolean } | null;
   // The three ways to add the machine (forgeyard/install/commands.py): null install_command when the
   // server is not reached over HTTPS (install.sh is served over HTTPS only).
   install_command?: string | null;
@@ -477,7 +487,12 @@ export type Endpoint = {
   protected?: boolean; guarded?: boolean; served?: number; in_flight?: number;
   // 1.6.10 (#437): the server's own connections to this replica's port fail (a firewall or NAT in between).
   unreachable?: { error: string; since: string };
+  // 1.7.0 (#194): the gateway reaches it through its agent's tunnel (`url` then names no address).
+  tunnel?: boolean;
 };
+
+export type UnusedReason = "address_refused" | "unreachable" | "no_address";
+export type Readiness = { healthy: number; ready: number; unused: { replica: number; machine: string | null; reason: UnusedReason }[] };
 
 export type LiveCard = { replica: number; machine: string | null; key: string; index: number | null; vendor: string; model: string; total: number | null; free: number | null; used: number | null; reserved: number | null; updated_at: string };
 
@@ -497,11 +512,16 @@ export type Deployment = {
   team?: TeamBrief | null; can_manage?: boolean;
   route: { served_name: string; api: string; upstream_model: string } | null;
   endpoints: Endpoint[]; workload: Workload; cards?: LiveCard[];
+  // 1.7.0 (#442): replicas healthy on their machines, the ones the gateway uses (ready), and why not the others.
+  readiness?: Readiness;
   // 1.2: the deployment's own route with its tiers, and other routes it is a target of.
   routing?: RouteInfo | null; also_in?: string[];
   usage?: { days: number; total: UsageRow; by_day: UsageRow[]; gpu?: GpuMonth };
   // 1.3.1: the machine a person chose (null: Forgeyard chooses), and an edit's restarts in progress.
   pinned?: { id: number; name: string | null } | null;
+  // 1.7.0 (#433): the cards of that machine it chose (keys; [] = Automatic), and where each stands now.
+  gpu_keys?: string[];
+  gpu_choice?: GpuChoiceCard[];
   rollout?: { generation: number; updated: number; total: number; next: number } | null;
   // 1.5.0 (#37): sleep when idle, the last request the server saw, and when it would go to sleep.
   sleep?: DeploymentSleep;
@@ -770,6 +790,7 @@ export type UpstreamModel = { id: string; owned_by: string | null; context_lengt
 
 // 1.4, "Download to…" (issue #35): a model (and by default its engine) downloaded to a machine ahead of a deployment.
 export type FetchVia = "auto" | "server" | "direct";
+export type ReachVia = "auto" | "tunnel" | "direct";
 
 export type DownloadProgress = {
   phase: "model" | "engine" | "image"; done: number; total: number; file?: string;

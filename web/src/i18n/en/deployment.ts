@@ -27,6 +27,11 @@ export default {
     "Waking: woken by {by} {elapsed} ago; it should be ready in about {about}. Requests to it wait until a replica is ready (up to {wait} s){waiting}.",
   "deployment.waitingNow": ": {count} waiting now",
   "deployment.ready": "{ready} of {total} ready",
+  // 1.7.0 (#442): healthy replicas the gateway does not use, and why (the first one's reason).
+  "deployment.readyUnused": "{healthy} of {total} healthy, {ready} ready: {why}",
+  "deployment.unused.address_refused": "the server does not dial the address its machine reported (<link>Setup health</link>)",
+  "deployment.unused.unreachable": "the server cannot reach it (<link>Setup health</link>)",
+  "deployment.unused.no_address": "its machine reported no address for it",
   "deployment.rolloutTitle": "An edit restarts the replicas one at a time: the next one once the one before it is ready.",
   "deployment.rollout": "updating: {updated} of {total} on the new settings",
   "deployment.pinnedTo": "Pinned to {name}",
@@ -87,6 +92,8 @@ export default {
   "deployment.gw.behind": "Replicas behind it",
   "deployment.gw.ready": "ready",
   "deployment.gw.unreachable": "server cannot reach it",
+  "deployment.gw.tunnel": "through its agent",
+  "deployment.gw.tunnelTitle": "The gateway sends this replica's requests over connections the machine's agent opens to the server (the machine's page says why).",
   "deployment.gw.unreachableTitle":
     "The server cannot connect to this replica's port ({error}, since {since}), so requests to it fail with 502. A firewall or NAT stands between the server and its machine: see Setup health.",
   "deployment.gw.on": " on {machine}",
@@ -132,6 +139,7 @@ export default {
   "deployment.try.waiting": "Waiting…",
   "deployment.try.send": "Send",
   "deployment.try.notReady": "No replica is ready yet.",
+  "deployment.try.notUsed": "No replica is ready: {why}.",
   "deployment.try.took": "{status} in {ms} ms",
   "deployment.try.answer": "Answer",
   "deployment.time.s": "{s} s",
@@ -169,4 +177,8 @@ export default {
   "deployment.scale.paused": "Not scaling now: {reason}.",
   "deployment.scale.last": "Last: {text}",
   "deployment.runsCopy": "Runs a copy: {engine} (based on {builtin}).",
+  "deployment.gpuChoice.cards": "GPU {cards}",
+  "deployment.gpuChoice.notAllowed": "GPU {card}, chosen for this deployment, is no longer in the GPU access of {machine}.",
+  "deployment.gpuChoice.gone": "GPU {card}, chosen for this deployment, is no longer on {machine}.",
+  "deployment.gpuChoice.what": "Its replicas use only the chosen GPUs that are left ({count}) and never move to another card: give the GPU back to Forgeyard on the machine's page, or Change the GPU choice or set it to Automatic.",
 } as const;

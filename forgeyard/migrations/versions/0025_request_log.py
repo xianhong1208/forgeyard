@@ -26,6 +26,9 @@ down_revision = '0024_stable_ids'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "additive"
+forgeyard_note = "adds the request_log table"
+
 
 def upgrade() -> None:
     op.create_table(

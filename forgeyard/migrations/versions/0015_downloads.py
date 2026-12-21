@@ -21,6 +21,9 @@ down_revision = '0014_video_jobs'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "additive"
+forgeyard_note = "adds the model_downloads table"
+
 
 def upgrade() -> None:
     # Plain ALTER TABLE … ADD COLUMN, never batch mode (a table rebuild; see 0011_budgets).

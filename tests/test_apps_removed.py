@@ -35,7 +35,11 @@ LATER_COLUMNS = (("sessions", "mfa_at", "TIMESTAMP"), ("sessions", "auth_method"
                  ("sessions", "fresh_until", "TIMESTAMP"),
                  # 1.6.1, 0022: teams (no foreign keys here: the teams table is not there at 0018).
                  ("api_keys", "team_id", "INTEGER"), ("api_keys", "created_by", "VARCHAR(64)"),
-                 ("deployments", "team_id", "INTEGER"), ("usage_daily", "team_id", "INTEGER NOT NULL DEFAULT 0"))
+                 ("deployments", "team_id", "INTEGER"), ("usage_daily", "team_id", "INTEGER NOT NULL DEFAULT 0"),
+                 # 1.7.0, 0028: how the gateway reaches a machine's replicas (#194).
+                 ("nodes", "reach_via", "VARCHAR(16) NOT NULL DEFAULT 'auto'"),
+                 # 1.7.0, 0029: the cards a deployment may use on its machine (#433).
+                 ("deployments", "gpu_keys", "JSON NOT NULL DEFAULT '[]'"))
 
 
 def down_to_1_5_2() -> None:

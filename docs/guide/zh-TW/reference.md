@@ -135,6 +135,15 @@
 
 通知管道、事件種類和心跳偵測網址都在 **通知** 頁面設定，不在這裡。
 
+### 備份
+
+| 變數 | 預設值 | 用途 |
+|---|---|---|
+| `BACKUP_DIR` | `data/backups` | 1.7.0：備份封存檔存放的資料夾（資料夾權限 700、檔案 600）。放在另一顆硬碟或掛載的共用空間，資料硬碟壞掉時封存檔還在；如果和資料在同一個檔案系統，設定健康檢查會提醒（`backup-same-disk`）。遷移前自動做的複本仍放在 `data/backups/` |
+| `UPGRADE_REQUIRE_BACKUP_HOURS` | `0` | 1.7.0：會遷移資料庫的啟動，必須在備份資料夾裡找到這幾個小時內、含資料庫的封存檔，否則拒絕啟動（不做任何變更）。`0`：不拒絕，沒有備份時只在記錄檔裡警告 |
+
+備份密語、排程（每天伺服器時間 03:00，保留 7 份）和 **立即備份** 都在 **備份** 頁面（管理員）；見[備份與還原](how-to.md#back-up-and-restore)。
+
 ### 已移除的設定
 
 **在 1.4 移除。** 這些設定在 1.3.1 標為淘汰，現在已經不再讀取。如果伺服器的環境或 `.env` 裡還設著其中一個，啟動時會記下一則警告，說明它被忽略、改用什麼，設定健康檢查也會列出（`setting-removed`），直到你把它移除。
@@ -773,6 +782,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | `X-Forgeyard-Spilled` | 回應 | 請求離開第一層的原因：`unavailable`、`busy`、`refused`、`too_long` 或 `budget`。第一層回答時沒有這個標頭 |
 | `X-Forgeyard-Voice` | 回應 | 文字轉語音：請求沒指定聲音、或指定了模型沒有的 OpenAI 聲音時，閘道所選的聲音；模型只有自己的一種聲音時為 `default` |
 | `X-Forgeyard-Dropped-Params` | 回應 | Forgeyard 在送往回答的供應商途中拿掉的請求參數（只有推論引擎才有的，例如 `top_k`、`chat_template_kwargs`；模型自己的拿掉清單），以逗號分隔。該供應商回錯誤時也會帶上。沒有拿掉任何參數時沒有這個標頭（[結構化輸出](cloud-providers.md#when-a-request-spills)永遠不會被拿掉：這種請求會略過那個供應商） |
+| `X-Forgeyard-Kept-Local` | 回應 | 1.7.0：擴充功能（企業版的個人資料政策）讓這個請求留在內網，沒有嘗試任何內網以外的供應商。值是擴充功能的代碼；擴充功能的檢查無法執行時是 `pii_filter_unavailable`。其他情況沒有這個標頭 |
 | `X-Forgeyard-Budget-Exhausted` | 回應 | 讓請求無法送往雲端供應商的預算，以逗號分隔：`key`、`person`、`team`（1.6.1）或 `provider:<name>`。由其他目標成功回答時也會帶上 |
 | `X-Request-Id` | 回應 | 1.6.3：`/v1`（以及試用區）的每個回應都有，錯誤也不例外：26 個字元（ULID：前 10 個字元是時間，所以依時間排序）。把它告訴管理員，就能在[請求紀錄](#the-request-log)找到這個請求。不會讀取用戶端自己送來的 `X-Request-Id` |
 | `Retry-After` | 回應 | 要等待的秒數，出現在 429 `rate_limit_exceeded`、供應商有提供時的 429 `provider_rate_limited`、503 `local_busy`（1），以及原樣轉回的副本或供應商自己的 429 或 503 |
@@ -900,6 +910,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | 503 | `local_busy` | 每個副本都達到它的 *Concurrent requests*，也沒有其他目標能接手。閘道接著還是會把它送到本機副本，由推論引擎排隊處理，所以通常不會看到它。帶 `Retry-After: 1` | 等 `Retry-After` 秒後重試 |
 | 503 | `no_target` | 路由的每個目標都停用了，或沒有目標提供這個端點 | 由管理員檢查路由 |
 | 503 | `budget_unavailable` | 無法讀取本月的花費，所以在預算下不送出任何雲端請求 | 稍後重試 |
+| 503 | `pii_filter_unavailable` | 1.7.0：擴充功能（企業版的個人資料遮罩）無法檢查這個請求要送出內網的內容，所以沒有送到任何內網以外的供應商，內網裡也沒有目標可以服務 | 稍後重試；請管理員檢查擴充功能的過濾器或 DLP 服務 |
 | 503 | `queue_timeout` | 圖片：請求等待空出副本的時間超過部署的 *Timeout* | 稍後重試，或加一個副本 |
 | 504 | `first_answer_timeout` | 只限串流請求：副本接下了請求，但沒有在部署的 *等待首次回應*（預設 120 秒）內送出狀態列和第一批位元組。請求已停止，絕不會送到另一個副本 | 稍後重試，或調高部署的等待（長提示在第一個 token 之前要花不少時間） |
 | 504 | `upstream_timeout` | 副本在 `GATEWAY_READ_TIMEOUT` 內沒有送出非串流的回應，或串流的下一段；圖片則是在部署的 *Timeout* 內沒有回應；影片則是副本在 60 秒內沒有接下工作 | 降低 `max_tokens`，或調高設定；圖片則用小一點的尺寸或少一點步數 |
@@ -942,6 +953,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | `forgeyard_batch_lines_total` | counter | `status` | 1.6.6：[批次](#batches)裡的請求：`completed`（2xx 回應）、`failed`（其他回應，或拿不到回應）、`expired` 和 `cancelled`（從沒執行） |
 | `forgeyard_batches` | gauge | `status` | 1.6.6：各狀態的批次數（`validating`、`in_progress`、`finalizing`、`cancelling`、`completed`、`failed`、`expired`、`cancelled`） |
 | `forgeyard_batch_slots_in_flight` | gauge | `deployment` | 1.6.6：部署的副本上正在執行的批次請求數 |
+| `forgeyard_cloud_hook_failures_total` | counter | `hook` | 1.7.0：擴充功能的 `cloud_body` 或 `cloud_tiers` hook 失敗（拋出例外、逾時、回答了其他東西）的次數；每一次請求都沒有送到內網以外的供應商 |
 
 模型部署的副本就緒時（1.5.0）：
 
@@ -1056,7 +1068,7 @@ rm fy.cookies
 
 ### 回 410 的位址
 
-下面這些位址從 1.5.3 起都回 **410 Gone**（1.6.10 也是），讓還在呼叫它們的腳本或程式知道原因。之後的某個 1.6.x 版會改回一般的 404，屆時的版本說明會寫出來。
+下面這些位址從 1.5.3 起都回 **410 Gone**（1.7.0 也是），讓還在呼叫它們的腳本或程式知道原因。之後的某個版本會改回一般的 404，屆時的版本說明會寫出來。
 
 | 位址 | 原本是 |
 |---|---|
@@ -1171,6 +1183,7 @@ docker run --rm -v forgeyard-data:/data tonyhuang1101/forgeyard:1.5.3 python -m 
 | `params` | 要修改的參數：recipe 自己的（`context`、`concurrency`…）、`gpus`、`share`（`exclusive` 或 `vram`）、`vram`（每個裝置的記憶體，例如 `"20Gi"`）、`extra_args`（清單）、`first_answer_timeout`（秒，5 到 3,600；圖片和影片部署不適用；只改它不會重新啟動任何東西），（1.5.0）`sleep_when_idle`、`idle_minutes` 和 `wake_wait`（[閒置時休眠](#sleep-when-idle)），以及自動副本數的 `autoscale`、`min_replicas`、`max_replicas`、`autoscale_target`、`scale_up_seconds` 和 `scale_down_minutes`（[自動副本數](#automatic-replicas)）；修改這些不會重新啟動任何東西。只有送出的名稱會改變；送 `null` 的名稱會回到 recipe 的預設值（`vram`：回到估算值） |
 | `replicas` | 1 到 16。開啟自動副本數時（1.5.0），只能是它現在的數量（否則 422 `replicas_automatic`）：改 `min_replicas` 和 `max_replicas`（[自動副本數](#automatic-replicas)） |
 | `machine_id` | 機器的 id 會把部署固定在那台機器；`null` 讓它變成自動 |
+| `gpu_keys` | （1.7.0）它可以使用那台機器上的哪些卡，以金鑰表示；`null` 或 `[]`：自動（[選擇部署使用的 GPU](#choose-the-gpus-of-a-deployment)）。不送時維持原值，但 `machine_id` 改變時會回到自動 |
 | `wait` | `true`：即使目前放不下也儲存；重新啟動的副本會等到有空間 |
 | `dry_run` | `true`：只檢查。回應內容相同，但沒有 `deployment`，也不會儲存任何東西 |
 | `recipe` | （1.5.2）它的推論引擎的其他版本：它執行的、或被複製來源的內建配方，或是那個內建配方的複本（`based_on`），而且要用同樣的協定提供這個模型。名稱、對外的模型名稱、金鑰和路由都不變；會用它重新估算；它不接受的參數會被拿掉（`dropped`） |
@@ -1181,7 +1194,7 @@ docker run --rm -v forgeyard-data:/data tonyhuang1101/forgeyard:1.5.3 python -m 
 |---|---|
 | `estimate` | 新的估算 |
 | `placement` | 每個副本會放在哪裡，和部署時一樣；`previous` 標示留在原機器上的副本；獨占的模型只需要它那張卡一半以下的記憶體時，會有 `share_hint` |
-| `changes` | 每個會改變的參數、`replicas` 和 `machine_id`：`{name: {before, after}}`；沒有任何改變時是 `{}` |
+| `changes` | 每個會改變的參數、`replicas`、`machine_id` 和（1.7.0）`gpu_keys`：`{name: {before, after}}`；沒有任何改變時是 `{}` |
 | `restart` | `rolling`（一次一個副本）、`all`（唯一的副本重新啟動）、`none`、`on_start`（已停止：啟動時才套用），或（1.5.0）`on_wake`（休眠中：喚醒時才套用） |
 | `restart_text` | 用一句話說明同一件事 |
 | `recipe` | （1.5.2）它會執行的推論引擎 |
@@ -1200,6 +1213,20 @@ docker run --rm -v forgeyard-data:/data tonyhuang1101/forgeyard:1.5.3 python -m 
 | 403 | | 不是管理員或操作員 |
 
 每次儲存的修改都會以 `deployment.changed` 記入稽核紀錄，包含改了什麼和重新啟動的方式（1.5.2：換了推論引擎時，還有 `recipe: {from, to}`、`engine_versions: {from, to}` 和 `dropped`）。`GET /api/deployments/{id}` 另外提供（1.5.2）`engine`（`{name, title, version, builtin, based_on}`）和 `engines`（它可以換過去的版本，含 `current`）、 `pinned`（選定的機器，或 `null`）、`rollout`（副本重新啟動期間：`{generation, updated, total, next}`），以及每個副本的 `not_picked_up`：副本被放到一台已連線的機器上，而它的 agent 超過 2 分鐘都沒有回報這個副本時才會有（[副本一直停在 pending](troubleshooting.md#a-replica-stays-pending)），和（1.4）`placement_note`：當一台無法取得所需檔案的機器影響了副本的放置位置時，說明副本為什麼在這台機器上，例如 *cpu-01 could not reach huggingface.co; placed on cpu-02 instead*（[機器連不到 Hugging Face](troubleshooting.md#a-machine-cannot-reach-hugging-face)）。部署的 `workload`（與 `GET /api/workloads/{id}` 相同）會反過來指出它：`deployment: {id, name}`。在 `placement` 裡，每台機器和每個已放置的副本會列出 `needs`（在那裡要下載的東西：`model`、`engine`、`image`），如果那台機器在過去一小時內連不到其中某個來源，還會有 `unreachable`。
+
+### 選擇部署使用的 GPU
+
+1.7.0（[操作說明](how-to.md#run-a-deployment-on-chosen-gpus)）。`POST /api/deployments`（和 `/estimate`）以及 `PATCH /api/deployments/{id}` 接受 `gpu_keys`：`machine_id` 指定的機器上，副本可以使用的卡，用 `GET /api/machines` 裡加速器的金鑰表示（`"nvidia:GPU-<uuid>"`，也就是機器 GPU 允許清單用的金鑰；不用編號，因為重新開機後編號可能改變）。`[]`（預設）是自動：任何允許使用的卡，和 1.7.0 之前一樣。每個副本依 `gpus` 從選定的卡中取用；放不下時，副本會維持未放置並說明原因，結尾是 *(its GPU choice: #4 only)*，而且不會被放到其他卡上。
+
+| 狀態 | `code` | 什麼時候 |
+|---|---|---|
+| 422 | `gpu_choice_needs_machine` | 有 `gpu_keys` 但沒有 `machine_id` |
+| 422 | `gpu_choice_cpu` | `gpus: 0` 的部署帶了 `gpu_keys` |
+| 422 | `unknown_gpu` | 機器沒有回報這個金鑰的 GPU |
+| 422 | `gpu_not_allowed` | 這張卡不在機器的 GPU 存取範圍內（允許清單） |
+| 422 | `too_few_gpus` | 選的卡比 `gpus` 少 |
+
+修改時可以把後來已離開機器或允許清單的卡原樣送回；只有新加入選擇的金鑰會被檢查。每個部署（列表裡和單獨查詢時）都有 `gpu_keys` 和 `gpu_choice`：每張選定的卡一筆 `[{key, index, vendor, model, state}]`，`state` 是 `ok`、`not_allowed`（已從 GPU 允許清單移除）或 `gone`（機器不再回報它；`index` 和 `model` 是 `null`）。這時無法放置的副本會說明原因，例如 *chosen GPU #4 is no longer allowed for Forgeyard here; it needs 1 GPU of its GPU choice, 0 left*。部署和修改的稽核紀錄會帶 `gpu_keys`。agent 以新的金鑰回報同一張卡（`detail.aliases`）時，GPU 選擇會跟著轉過去，和允許清單一樣。
 
 （1.5.0）每個部署（列表裡和單獨查詢時）還有 `last_start`：最近一次啟動花了多久，`{seconds, phases, source, at, replica}`，取自它的事件。`phases` 是 agent 分得出來的各部分：`model`、`waiting`、`image` 和 `engine`，加起來就是 `seconds`；`source` 是 `agent`，或是 `server`（agent 比 1.5.0 舊，由伺服器只量了推論引擎的部分）。1.5.0 之後還沒有副本就緒過時是 `null`（[查看模型啟動花了多久](how-to.md#see-how-long-a-model-takes-to-start)）。
 
@@ -1572,6 +1599,7 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 | `secret-key-backup` | 警告 | 還沒有管理員確認已備份目前的機密金鑰。按 **下載備份…**（用通關密語加密的檔案，見[金鑰備份檔](#the-key-backup-file)）或勾選 **我已經備份了識別碼 … 的金鑰** 就會消失；金鑰更換後會再出現 |
 | `host-loopback` | 錯誤 | `HOST` 是 loopback 位址，卻有機器從其他位址加入（而且前面沒有代理） |
 | `public-url-unset` | 提示 | 其他機器連得到這台伺服器，`PUBLIC_URL` 卻是空白。如果你是以 `127.0.0.1` 或 `localhost` 開啟頁面，則是警告 |
+| `proxy-certificate` | 資訊 | `PUBLIC_URL`（或開啟加入機器對話框時用的位址）回應的憑證不是伺服器的 CA 簽發的：前面有 proxy 處理 TLS（Cloudflare、ngrok）。這個位址的 join 指令不帶 CA 指紋。如果系統內建的信任憑證也不接受那張憑證，則是警告，因為 agent 會拒絕連線（1.7.0，[運作方式](how-to.md#use-your-own-certificate-or-a-reverse-proxy)） |
 | `certificate-name-missing` | 錯誤 | 你自己的憑證沒有包含 `PUBLIC_URL` 的主機 |
 | `certificate-expiring` | 警告 | 你自己的憑證在 30 天內到期，或 Forgeyard 的 CA 在 90 天內到期。14 天內到期則是錯誤 |
 | `registrations-pending` | 提示 | 有人在等待核准 |
@@ -1589,6 +1617,7 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 | `machine-offline-with-replicas` | 警告 | 某台機器離線超過 5 分鐘，上面還有放置的副本 |
 | `machine-loopback-address` | 警告 | 不是伺服器主機的機器把副本公開在 loopback 位址上（透過 tunnel 或 proxy），而且它的連接埠範圍沒有轉送到伺服器的主機（[做法](troubleshooting.md#a-machine-publishes-its-replicas-on-a-loopback-address)） |
 | `replica-address-refused` | 錯誤 | 機器的 agent 回報了伺服器不會連過去的副本位址：不是 IP 位址、既不是機器連線時所用的位址也不在 `REPLICA_NETWORKS` 裡，或連接埠超出它的範圍（1.6.5）。它的副本收不到任何請求（[做法](troubleshooting.md#the-server-refuses-the-address-a-machine-reported)） |
+| `replica-via-tunnel` | 資訊 | 閘道經由 agent 主動連到伺服器的連線，連到某台機器的副本：伺服器不接受或連不到它們的連接埠，或那台機器設成一律走通道（1.7.0）。不需要處理（[運作方式](how-to.md#run-the-server-and-the-gpus-on-different-networks)） |
 | `replica-unreachable` | 錯誤 | 機器回報副本健康，但伺服器連到它連接埠的 TCP 連線連續兩次失敗（每 15 秒檢查一次；1.6.10）。送給它的請求會回 502：伺服器和那台機器之間有防火牆或 NAT（[做法](troubleshooting.md#a-healthy-replica-answers-502)） |
 | `machine-gpu-access-lost` | 錯誤 | 線上機器的新行程打不開它的 GPU（agent 每 5 分鐘以workload 帳號檢查一次；只用 `--gpus` 啟動的 agent 容器，在主機執行 `systemctl daemon-reload` 後會失去這份存取權）。這段期間不會把行程類 workload放到那些 GPU 上；修正連結會開啟機器的更新指令（[做法](troubleshooting.md#new-processes-on-a-machine-cannot-open-its-gpus)） |
 | `machine-gpus-hidden` | 警告 | 線上機器的主機 PCI 匯流排上某個廠商的 GPU 比它的 agent 看到的多（1.5.4 起的 agent 會清點），agent 看得到其中幾張，而且沒有任何設定把它限制在這幾張，並列出每張看不到的卡的 PCI 位址：通常是 agent 容器建立之後才裝上的 GPU。一張都看不到的 agent（例如 GPU 主機上只用 CPU 的 agent），或刻意只給部分 GPU 的 agent，不會收到警告；機器頁面會說明這種情況。修正連結會開啟機器的更新指令（[做法](how-to.md#add-or-remove-a-gpu-on-a-machine)） |
@@ -1623,6 +1652,14 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 | `batch-storage-full` | 錯誤 | 1.6.6：批次檔案用滿了這個儲存空間：在刪除檔案、檔案到期或調高空間之前，上傳到 `/v1/files` 都會回應 413 `storage_full` |
 | `notify-channel-failing` | 警告 | 1.6.4：某個通知管道的警示訊息已經失敗一小時以上，之後也沒有成功送出過（webhook 被撤銷、密碼改了、LINE 的月額度用完）；這則警示也會送到其他通知管道。請到[通知](notifications.md)修正設定，再傳一則測試訊息 |
 | `notify-off` | 資訊 | 1.6.4：伺服器以 `FORGEYARD_NOTIFY=off` 啟動，不會送出任何警示、測試訊息或心跳偵測。伺服器資料的複本這樣設定沒錯；在大家實際使用的伺服器上，請拿掉這項設定再重新啟動（見[伺服器的複本](notifications.md#copies-of-a-server)） |
+| `backup-passphrase` | 警告 | 1.7.0：還沒設定備份密語，所以不會有排程備份。請到 **備份** 頁面設定 |
+| `backup-passphrase-unreadable` | 錯誤 | 1.7.0：這台伺服器的加密金鑰讀不出已存的備份密語（之後換過金鑰）：請重新設定 |
+| `backup-failed` | 錯誤 | 1.7.0：最近一次備份（排程、主控台或 `forgeyard backup`）失敗，會引述錯誤訊息。下一次成功後就會消失 |
+| `backup-stale` | 警告 | 1.7.0：排程備份已開啟、也設了密語，但兩天內沒有產生任何封存檔 |
+| `backup-no-database` | 警告 | 1.7.0：伺服器使用 PostgreSQL，封存檔裡有加密金鑰、CA 和批次檔案，但沒有資料庫：請用 `pg_dump` 備份（或用 `forgeyard backup --pg-dump-file` 放進封存檔） |
+| `backup-same-disk` | 資訊 | 1.7.0：備份資料夾和資料在同一個檔案系統，硬碟壞掉會一起遺失。請設定 `BACKUP_DIR`，或把封存檔另外複製一份 |
+| `restored-review` | 警告 | 1.7.0：資料是從備份還原的：備份之後才撤銷或移除的 API 金鑰、帳號和機器憑證又能用了。檢查完後到 **備份** 頁面按 **標示為已檢查** |
+| `restored-copy` | 警告 | 1.7.0：以 `forgeyard restore --copy` 還原：在管理員到 **備份** 頁面解除前，不會送出任何通知、心跳偵測或企業版匯出 |
 
 ## 命令列
 
@@ -1636,6 +1673,10 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 | `python -m forgeyard users reset-mfa NAME` | 移除某個帳號的雙重驗證（驗證器和備用碼），並結束它的工作階段，給手機和備用碼都遺失的人用，擁有者也可以（[做法](how-to.md#if-you-lose-your-authenticator-and-recovery-codes)）。稽核紀錄會記下 `user.mfa_reset`，執行者是 `cli`。伺服器執行中也能用，不需要加密金鑰。以 2 結束：沒有這個帳號，或那裡沒有資料庫；以 0 結束：完成，或沒有東西要移除 |
 | `python -m forgeyard users password-link NAME` | 為某個帳號印出一個只能用一次的設定密碼連結（24 小時），給忘記密碼的人用，擁有者也可以（[做法](how-to.md#if-the-owner-loses-the-password)）。用它設定密碼後，這個帳號的工作階段都會結束。連結使用 `PUBLIC_URL`，沒有設定時是 `https://localhost:<PORT>`（`TLS=off` 時是 `http://`）；如果你不是用這個位址連到 Forgeyard，請自行換掉位址。稽核紀錄會記下 `user.password_link_issued`，執行者是 `cli`。伺服器執行中也能用，不需要加密金鑰。以 2 結束：沒有這個帳號、帳號還在等待核准，或那裡沒有資料庫 |
 | `python -m forgeyard check-apps` | 列出升級到 1.5.3 會移除（或已移除）的東西（應用程式、API 金鑰的 `/x/` 存取權），不做任何變更（[升級之前](#before-you-upgrade)）。以 1 結束：有東西會被移除；以 0 結束：沒有，或資料庫已經升級。`--json`：機器可讀的輸出 |
+| `python -m forgeyard backup` | 1.7.0：立即產生一個備份封存檔（見[備份封存檔](#the-backup-archive)），放在 `BACKUP_DIR`（或 `--out DIR`），用 **備份** 頁面設定的備份密語加密；伺服器沒設密語時會詢問（`--passphrase-file PATH`：從檔案第一行讀取）。伺服器運作中也能執行（SQLite 用 `VACUUM INTO` 複製）。PostgreSQL：用 `--pg-dump-file FILE` 把你做好的 `pg_dump` 放進封存檔；沒給的話，封存檔裡除了資料庫什麼都有。以 2 結束：失敗，不會留下半成品 |
+| `python -m forgeyard restore FILE` | 1.7.0：把封存檔還原到空的資料資料夾（請先停止伺服器）。用密語（詢問，或 `--passphrase-file PATH`）、`--kit FILE`（緊急備援檔）或 `--identity FILE`（企業版的離線金鑰）打開。以下情況會拒絕且不寫入任何東西：較新版 Forgeyard 產生的封存檔、這個版本不認得的資料庫（沒裝企業版套件的企業版資料庫）、被改過或不完整的檔案，以及已經有資料的資料資料夾（`--force` 會先把它移到 `data/replaced-<time>/`）。`--copy`：來源伺服器還在運作，這台在管理員解除前不送任何通知、心跳偵測或匯出。`--data-dir DIR`：其他資料資料夾。下次啟動會結束所有工作階段，並請管理員檢查金鑰和機器。`--check`：在暫存資料夾打開並檢查，不還原（以 0 結束：可以還原；1：有警告，例如缺少批次檔案；2：不能還原） |
+| `python -m forgeyard check-upgrade` | 1.7.0：在新版第一次啟動前，用**新版本**對伺服器的資料執行（唯讀）：啟動時會跑的資料庫遷移和各自的影響（`additive`、`rewrites`、`removes`）、需要更新的 agent、擴充套件、已移除的設定、最新的備份和剩餘空間。以 0 結束：不需要額外步驟；1：有事要先處理；2：無法執行（沒有資料庫，或資料庫比這個版本新，也就是降版）。`--json`：機器可讀的輸出 |
+| `python -m forgeyard tls forget-ca --yes` | 1.7.0：忘掉這個資料庫所屬的 CA，下次啟動時如果 `data/tls/` 是空的就產生新的（或採用裡面的那一個）。之後每個 agent 和瀏覽器都要重新信任它。稽核紀錄為 `tls.ca_forgotten` |
 | `python -m forgeyard --version` | 顯示版本 |
 
 ### 金鑰備份檔
@@ -1650,6 +1691,21 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 | 其餘 | AES-256-GCM 密文，後面接 16 位元組的 tag |
 
 32 位元組的加密金鑰是通關密語（正規化為 Unicode NFC、以 UTF-8 編碼）用標頭的 salt 和參數做 Argon2id（RFC 9106）得到的。附加資料（associated data）是密文之前的所有位元組，所以標頭被改過和密文被改過一樣會失敗。明文是 JSON：`kid`、`secret_key`（base64url，和 `secret.key` 相同）、`tls`（`{"ca.key": PEM, "ca.crt": PEM}`，沒有 Forgeyard 自己的 CA 時為 `null`）、`created_at` 和 `server_version`。`secrets restore` 只讀取第 1 版，拒絕低於上述值、或高於 1 GiB 記憶體、16 次、16 lanes 的 KDF 參數，並在寫入任何東西之前檢查金鑰和它的 id 相符、CA 的金鑰和它的憑證相符。
+
+### 備份封存檔
+
+`forgeyard backup`、排程和 **立即備份**（1.7.0）會寫出 `forgeyard-backup-<version>-<UTC time>.fybak`：
+
+| 位元組 | 內容 |
+|---|---|
+| 0–7 | `FYBACKUP` |
+| 8–11 | N，標頭的長度（big-endian） |
+| 12 … 12+N | 標頭，UTF-8 JSON，不需要金鑰就能讀：`format` `forgeyard-backup`、`version` 1、`created_at`、`server_version`、`edition`、`database`（是否含資料庫）、`cipher`（`name` `aes-256-gcm-chunks`、`chunk_bytes`、`nonce_prefix`：7 個隨機位元組）、`recipients` |
+| 其餘 | 內容：用 gzip 壓縮的 tar，切成 `chunk_bytes` 大小的區塊，每塊各自用 AES-256-GCM 加密 |
+
+每個封存檔都有自己隨機的 32 位元組資料金鑰。第 *i* 塊的 nonce 是 `nonce_prefix`、*i*（4 位元組，big-endian），最後一塊再接 1（其他塊接 0），附加資料是內容之前所有位元組的 SHA-256：標頭或區塊被改過、區塊順序被調換、檔案被截斷，都會被拒絕。`passphrase` 收件者保存用密語金鑰加密的資料金鑰（AES-256-GCM，附加資料 `forgeyard-backup-key`）；密語金鑰是密語以收件者的 `kdf` 做 Argon2id 的結果，參數和[金鑰備份檔](#the-key-backup-file)相同。伺服器保存的是這把金鑰（用加密金鑰封存在 `server_settings` 的 `backup_key`），不是密語本身，所以排程可以自動執行。緊急備援檔就是這把金鑰，存成一個小的 JSON 文字檔。企業版會加上自己的收件者（離線公鑰）。
+
+tar 裡有 `forgeyard.db`（通過 `PRAGMA quick_check` 的 `VACUUM INTO` 複本）或 `pg.dump`（PostgreSQL，有提供時）、`secret.key`、`files/tls/ca.key` 和 `files/tls/ca.crt`、`files/batches/…`（資料庫複本裡記錄的批次檔案）、擴充套件的 `files/…`，最後是 `manifest.json`：版本、版別和擴充套件、資料庫的 revision、加密金鑰的識別碼和 CA 指紋（以及資料庫記錄的值）、每個成員的 SHA-256 和大小、統計數字、缺少的批次檔案，以及有設定的設定名稱（不含值）。不包含：`.env`、`secrets.json`、遷移前的複本和其他封存檔。
 
 ### agent
 
@@ -1878,7 +1934,7 @@ Variant 的欄位：`name`、`when`（`vendor`：`nvidia`、`amd` 或 `cpu`；`a
 | `docker.io/tonyhuang1101/forgeyard` | 伺服器（`Dockerfile.server`） | linux/amd64、linux/arm64 |
 | `docker.io/tonyhuang1101/forgeyard-agent` | agent（`Dockerfile.agent`） | linux/amd64、linux/arm64（AMD 顯示卡只支援 amd64） |
 
-- **tag**：`1.6.10`（就是那個版本）、`1.6`（它最新的修補版本）、`latest`（最新的正式版本）。預發布版本只會有它自己的版本號。每個映像檔都帶有 OCI 標籤（原始碼、授權、版本、revision）、建置來源證明（provenance）和 SBOM。
+- **tag**：`1.7.0`（就是那個版本）、`1.7`（它最新的修補版本）、`latest`（最新的正式版本）。預發布版本只會有它自己的版本號。每個映像檔都帶有 OCI 標籤（原始碼、授權、版本、revision）、建置來源證明（provenance）和 SBOM。
 - **伺服器映像檔**以帳號 `forgeyard`（uid 10001）執行 `python main.py`，設定 `DATA_DIR=/data`（一個 volume）、`HOST=0.0.0.0` 和 `PORT=7860`（對外公開），並有針對 `/api/health` 的健康檢查。見[用 Docker 執行伺服器](how-to.md#run-the-server-in-docker)。
 - **agent 映像檔**在 `tini` 底下執行 `forgeyard agent`，身分是 root（它要操作主機的 Docker），設定 `FORGEYARD_LIMITS=rlimit`、執行行程的帳號 `forgeyard-run`（uid 990），以及掛載在 `/var/lib/forgeyard-agent` 的 volume。見[用 Docker 執行 agent](how-to.md#run-the-agent-in-docker)。
 - **伺服器指定哪個 agent 映像檔**：[`AGENT_IMAGE`](#machines)，否則就是伺服器版本的已發布映像檔。還沒有任何發布（`forgeyard/install/images.py` 裡的 namespace 是空的）而且沒有設定 `AGENT_IMAGE` 時，會指定本機建置的 `forgeyard-agent:<version>`，**加入機器** 會說明怎麼建置。

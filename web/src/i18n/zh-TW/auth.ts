@@ -26,6 +26,7 @@ export default {
   "auth.ended.password_changed": "你的密碼已變更，所以這個工作階段結束了。",
   "auth.ended.account_disabled": "你的帳號已被停用。",
   "auth.ended.mfa_reset": "管理員重設了你的雙重驗證，所以這個工作階段結束了。請用密碼登入。",
+  "auth.ended.restored": "這台伺服器的資料剛從備份還原，所有工作階段都已結束。請重新登入。",
   "auth.mfa.title": "雙重驗證",
   "auth.mfa.lead": "請輸入驗證器 App 為 Forgeyard 顯示的 6 位數驗證碼。",
   "auth.mfa.leadRecovery": "請輸入一組備用碼。每組只能用一次。",

@@ -12,6 +12,7 @@ import { TASK_LABEL, VISION_TASKS, downloadFraction, downloadText, gib } from ".
 import { embedSummary, embedsImages } from "../lib/encoders";
 import { engineHref, modelHref } from "../lib/pages";
 import { FALLBACK_ANCHOR, fallbackProviders } from "../lib/routing";
+import { readinessOf } from "../lib/gateway";
 import type { CatalogResponse, Deployment, DeploymentsResponse, Machine, MachinesResponse, RouteInfo, RoutesResponse } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { STATUS_TONE, stateLabel, statusLabel } from "../lib/workloads";
@@ -199,7 +200,7 @@ export function DeploymentRow({ d, machines, cloud }: { d: Deployment; machines:
       </div>
       <span className="deprow-mem">{d.estimate.device === "gpu" ? t("serving.perGpu", { size: gib(d.estimate.per_gpu) }) : t("serving.ram", { size: gib(d.estimate.ram) })}</span>
       <SleepBadge d={d} fallback={<span className={`chip chip-tone-${tone} deprow-state`}>{w.status === "running"
-        ? t("serving.ready", { ready: w.ready, replicas: w.replicas }) : statusLabel(w.status)}</span>} />
+        ? t("serving.ready", { ready: readinessOf(d).ready, replicas: w.replicas }) : statusLabel(w.status)}</span>} />
       {notes.length > 0 && <div className="deprow-notes">{notes}</div>}
     </div>
   );

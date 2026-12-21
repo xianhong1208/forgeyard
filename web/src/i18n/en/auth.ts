@@ -25,6 +25,7 @@ export default {
   "auth.ended.password_changed": "Your password changed, so this session ended.",
   "auth.ended.account_disabled": "Your account was disabled.",
   "auth.ended.mfa_reset": "An admin reset your two-factor sign-in, so this session ended. Sign in with your password.",
+  "auth.ended.restored": "This server's data was restored from a backup, so every session ended. Sign in again.",
   "auth.mfa.title": "Two-factor sign-in",
   "auth.mfa.lead": "Type the 6-digit code your authenticator app shows for Forgeyard.",
   "auth.mfa.leadRecovery": "Type one of your recovery codes. Each one works once.",

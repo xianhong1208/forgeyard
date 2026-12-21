@@ -38,6 +38,9 @@ down_revision = '0018_engine_trials'
 branch_labels = None
 depends_on = None
 
+forgeyard_effect = "removes"
+forgeyard_note = "stops and deletes apps and takes /x/ access away from API keys"
+
 REMOVED_IN = "1.5.3"
 AUDIT_APP = "workload.removed_in_upgrade"
 AUDIT_KEY = "api_key.x_access_removed"

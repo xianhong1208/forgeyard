@@ -119,6 +119,16 @@ replica 會停在 *pending* 並寫明原因，一有空間就自動放上去。w
   的 transient scope；否則只有 rlimit：不產生 core dump，沒有 GPU 的 workload 用位址空間上限限制記憶體（GPU
   runtime 會保留很大的位址空間）。這時 CPU 不會被限制，只在放置時計算。容器用 `--cpus` 與 `--memory`。
 - **Port。** 容器的 port 只綁在一個位址：agent 連到 server 時用的本機位址（可用 `--bind-address` 改）。server 只會連到機器連線時所用的位址（或 `REPLICA_NETWORKS` 裡的位址），而且 port 必須在 agent 宣告的範圍內（1.6.5，`forgeyard/machines/replica_address.py`）：位址由 agent 回報，由 server 決定。
+- **網路**（1.7，#461）。replica 容器不會加入引擎的預設網路：在那裡，主機上任何其他容器都能直接連到容器位址上的
+  引擎 port，繞過金鑰守門員。Docker 上，所有 replica 都加入同一個 bridge `forgeyard-replicas`（不存在時由 agent
+  建立），並關閉容器之間的連線（`com.docker.network.bridge.enable_icc=false`）；Docker 會隔開不同的自訂 bridge，所以
+  其他網路上的容器也連不到。同名網路若允許容器互連，agent 不會加入，replica 啟動失敗並寫出原因。Podman 的 bridge
+  沒有這個選項，所以每個 replica 有自己的網路，名稱與容器相同，設 `isolate=strict`（需要 netavark 1.7、Podman 4.6）
+  與 label `forgeyard.agent`；replica 移除時一併移除，agent 啟動時也會移除沒有容器在用的自家網路。沒採用的做法：
+  Docker 上每個 replica 一個網路（預設位址池大約只夠 30 個網路，主機上有 Compose 專案時更少，超過後 replica 會
+  啟動失敗），以及 `--network none`（無法發布 port）。沒有 recipe 需要兩個容器互連：gateway 都經過守門員連到各
+  replica。HIP 探測容器（#427）維持 `--network none`。舊版 agent 啟動的容器會留在預設網路，直到下次啟動；agent
+  會接管它們，並對每一個寫一則警告 log（`owned()` 回報 `isolated`）。
 - 能建立 workload 的人就能在機器上執行程式，所以只開放給 admin 與 operator。
 
 ### 期望狀態與 agent
@@ -297,6 +307,7 @@ client.chat.completions.create(model="qwen3-4b", messages=[{"role": "user", "con
   - 用量會計算媒體項目（`media_items`）；圖片的 token 依引擎回報包含在 `prompt_tokens` 裡（vLLM 帶 `--enable-prompt-tokens-details`）。
 - **每個部署的請求大小上限（1.3）。** 部署的 `max_body_mb`（vLLM 與 llama.cpp 為 64 MiB）就是它的上限；沒有這個參數的配方沿用 `GATEWAY_MAX_BODY_MB`。gateway 先讀到所有部署中最大的上限為止（最多每 5 秒從資料庫讀一次），知道模型之後再套用該路由自己的上限，媒體內嵌後再檢查一次（413 `request_too_large`）。
 - **用量單位（1.3，migration 0012）。** `usage_daily` 為新模型類型的每種單位各加一欄：`media_items`、`characters`、`images`、`kilopixels`、`media_ms`、`bytes_in`、`bytes_out`、`busy_ms`；預設 0，所以舊的資料列意義不變。多模態對話會填 `media_items`；文字轉語音填 `characters` 與 `media_ms`；圖片填 `images`、`kilopixels` 與 `busy_ms`；影片填 `media_ms` 與 `busy_ms`；/x/ 的工作負載填 `bytes_in`、`bytes_out` 與 `busy_ms`。
+- **每個部署的用量（1.7.0，migration 0030，#458）。** `usage_daily` 一列的位置是（日期、來源、金鑰、使用者、服務名稱、目標、部署），唯一索引用 `coalesce(deployment_id, 0)`，所以沒有部署的資料列（雲端目標、還沒選定部署就被拒絕的請求）也只占一個位置。同一個服務名稱底下的兩個本機部署（路由的層級、加權的本機目標）各有自己的資料列；讀取的程式會把資料列加總，一個位置可以有好幾列。0030 之前的資料列保留當天最後一個請求的部署。SQLite 無法反射運算式索引：之後的 migration 不能用 batch mode 重建 `usage_daily`，否則索引會不見。
 - **文字轉語音（1.3，** forgeyard/gateway/speech.py**）。** `POST /v1/audio/speech` 接受 OpenAI 的請求格式。gateway 在送出任何東西之前先檢查（要有 `input`、OpenAI 的格式、`speed`、`stream_format`），並拒絕**聲音複製**：任何參考錄音欄位（`ref_audio`、`speaker_ref_b64` 等）、以資料或連結當作聲音、`task_type: "Base"`，以及上傳或刪除聲音，都回應 400 `voice_cloning_not_supported`（vLLM-Omni 的聲音登錄沒有分使用者，而 `ref_audio` 網址會讓引擎去抓任何東西）。路由會縮小到能處理這個請求的部署：在它的 *Longest input*（`max_input_chars`；0 代表文字和音訊編碼放在同一個上下文的引擎取上下文的四分之一，否則 4,096）之內、格式與串流格式在配方列表裡，而且 speaches 不收中日韓文（它已發布的版本會刪掉這些字）。接著每個部署拿到自己的請求內容：沒指定格式時用它的預設 `response_format`（gateway 才知道回來的是什麼）；沒有聲音、或用了模型沒有的 OpenAI 名稱時，改用配方的預設聲音（或引擎列出的第一個；聲音向副本詢問並保留 5 分鐘），並以 `X-Forgeyard-Voice` 標出；llama.cpp 另依文字的書寫系統補上 `lang`，並補上 `n_predict`（每字元十幀，至少 512，最多到上下文長度）。回應一塊一塊（原始音訊）或一個事件一個事件（vLLM-Omni 的 SSE）地轉給用戶端，並在途中量測長度：wav 與 pcm 看檔頭或標明的取樣率，flac、mp3、aac、opus 看各自的框架，SSE 看片段大小。用量計入有回應的請求的字元數與毫秒數，金鑰的 tpm 以一個字元算一個 token，送出前先預留。語音從不送往供應商（`openai-speech` 的路由不能加供應商目標）。`GET /v1/audio/voices?model=` 以一致的格式列出模型的聲音（不含 vLLM-Omni 上傳的聲音）與它能產生的格式。
 - **圖片（1.3，** forgeyard/gateway/imagegen.py**）。** `POST /v1/images/generations` 接受 OpenAI 的請求，只以 base64 回應：`response_format: url` 回應 400 `response_format_not_supported`（圖片不保留，所以沒有網址），`stream` 也一樣。每個部署都有上限，各有能用的預設值（*Images per request* 4、*Largest side* 為模型自己的、*Most steps* 50、*Longest prompt* 4,000）；路由會縮小到請求符合上限的部署，否則回應最能說明問題的 400（`too_many_images`、`image_too_large`、邊長不是 16 的倍數（UNet 為 64）時的 `invalid_size`、`too_many_steps`、`prompt_too_long`）。引擎只拿到 Forgeyard 認得的欄位：對 vLLM-Omni 以欄位傳送並設 `response_format: b64_json`（它的 `lora` 會載入伺服器上的路徑）；對 sd-server 則放在提示裡、由 gateway 產生的一個 `<sd_cpp_extra_args>` 區塊（跳脫過、單行），用戶端不能自己送。沒指定尺寸時用部署的預設值，而且一定會送出。**佇列：**一個副本接 `concurrency` 個圖片請求（1）；其餘依序在 gateway 裡等待（每個路由與層級各有號碼牌，只有第一個能拿空出的位子），最多 `queue` 個（8）；再多一個就回應 429 `queue_full`，Retry-After 依請求耗時的移動平均計算；等待超過部署 `timeout` 的請求回應 503 `queue_timeout`；用戶端離開的請求會離開佇列，絕不會送到引擎。引擎的回應整個讀完，去掉額外內容（sd-server 的 `generation_info`、vLLM-Omni 的各階段耗時），每張圖片的尺寸從檔頭讀出：用量計入 `images`、`kilopixels` 與 `busy_ms`（副本的時間 × 部署占用的 GPU 數）。引擎錯誤以 OpenAI 的格式傳回（`engine_error`）。不計 token、不送雲端、不過濾提示。`/variations` 回應 404 `endpoint_not_supported`。**圖片編輯（1.5.5，** forgeyard/gateway/imageedit.py**）**：`POST /v1/images/edits` 接受 multipart 或 OpenAI 的 JSON（`images[].image_url`，http(s) 網址由閘道依媒體規則下載），每張輸入圖片的張數、大小、類型（看開頭的位元組）與尺寸（只讀檔頭，絕不解碼）都先檢查，只送給模型會編輯的部署（目錄的 `meta.image.edit`，從 pipeline 類別判斷），一定帶明確的尺寸，推論引擎的請求只用檢查過的檔案重新組成（vLLM-Omni 會自己下載它的 `url` 欄位，而且不過濾位址）；佇列與用量和圖片生成相同，另計 `media_items` 與 `bytes_in`。
 - **影片（1.3，** forgeyard/gateway/videogen.py、videojobs.py**）。** `POST /v1/videos` 接受 OpenAI 的 Videos 請求（JSON、OpenAI SDK 送的 multipart，或 URL 編碼表單），並立刻回應一個**工作**：影片要好幾分鐘，而每一種影片 API（OpenAI、Replicate、fal、Veo）都是非同步的。檢查與上限和圖片一樣（*Longest video* 5 秒、*Largest side* 為模型自己的，而且每格像素不超過預設尺寸放大到該邊時的像素、邊長為 16 的倍數（Wan2.2-5B 為 32）、*Most steps* 50、*Longest prompt* 2,000；`video_too_long`、`video_too_large`、`invalid_size`、`too_many_steps`、`prompt_too_long`）。vLLM-Omni 的 `image_reference`、`video_reference`、`audio_reference` 與 `input_references` 一律拒絕（`input_reference_not_supported`：推論引擎會自己下載這些網址，而且會跟著轉址）。**起始圖片（1.5.5，#143）**就是 OpenAI 的 `input_reference`：multipart 檔案或 JSON 的 `{"image_url"}`（data: URL，或在確認金鑰可以使用模型後，由閘道依媒體規則下載的 http(s) 網址），檢查方式和圖片編輯的輸入圖片相同（大小、開頭位元組、檔頭尺寸不超過部署的 `max_input_side`）；`image_input` 是 `none` 的模型會拒絕，是 `required` 的則一定要有。推論引擎拿到的 multipart 只有提示、它的模型名稱、尺寸（一定會送）、影格數（秒數 × 部署的每秒影格數，取到 Wan 會做的 4k + 1：16 fps 的 5 秒是 81 格）與每秒影格數，再加上步數、guidance、seed、負面提示，以及檢查過的起始圖片（檔案欄位 `input_reference`）；絕不送網址、`lora`、`extra_params` 或影格插補的路徑。起始圖片在工作被接受時計入 `media_items` 1 張和它的 `bytes_in`。
@@ -577,3 +588,25 @@ Kong 與 GPUStack 之後決定。
   並記入稽核。`secrets restore` 把它放回去。
 - **新設定的規則**寫在 `CONTRIBUTING.md`：預設值要能用、要有文件（有測試比對 `Settings`、`.env.example` 與參考資料）、
   除非必要都算進階設定，而且設錯有風險時要加一項顧問檢查。
+
+## 備份、還原與升級檢查（1.7.0，#195）
+
+- **一個封存檔，線上產生。** `forgeyard/backup/make.py` 用 `VACUUM INTO` 複製 SQLite（server 寫入時也是一致的快照；複本會跑
+  `PRAGMA quick_check`），和 `secret.key`、CA 以及複本記錄的批次檔案放進同一個 tar，最後放 `manifest.json`（每個成員的 SHA-256）。
+  PostgreSQL 由管理者自己 `pg_dump`（`--pg-dump-file`）；社群版的 server 不會自己執行它。
+- **分塊加密。** 每個封存檔一把隨機資料金鑰；gzip 串流切成 1 MiB 的區塊，每塊用 AES-256-GCM 加密，nonce 是計數器加最後一塊的旗標，
+  附加資料是標頭的雜湊。標頭被改、區塊順序被調換或檔案被截斷，都會在寫入任何東西之前被拒絕。收件者負責包住資料金鑰：
+  密語收件者用 Argon2id 衍生的金鑰（和 `.fykey` 相同參數）；擴充套件可以加上自己的（`backup_recipients`、`backup_unwrap`）。
+- **server 保存衍生的金鑰，不保存密語**，用 `secret.key` 封存（`server_settings` 的 `backup_key`），所以排程不需要人。
+  緊急備援檔就是這把金鑰的文字檔。設定時要再輸入 admin 的密碼（沒有密碼時用 MFA 代碼），和下載金鑰備份一樣。
+- **排程。** 一個迴圈每分鐘醒來一次；今天的時間到了、而且最後一次執行（`backup_runs`）在那之前開始，就該備份了。每天 03:00，
+  保留 7 個，設定密語之前不會執行。保留數量只刪除名稱像封存檔的檔案；擴充套件可以改用自己的規則（`backup_retention`）。
+- **還原只拒絕，不猜測。** 較新的 server 版本、這個安裝不認得的資料庫 revision、雜湊和 manifest 不同的成員、不是空的資料資料夾：
+  一律拒絕，不寫入任何東西。較舊的封存檔沒問題：下次啟動會執行遷移。還原會寫下 `data/restored.json`；第一次啟動讀到它時會結束所有
+  session、稽核 `server.restored`、寫入 `restored` 設定（在 admin 標示為已檢查前，顯示在備份頁面和設定健康檢查），然後移除標記。
+  `--copy` 還會擋下所有對外訊息（`notify.sending()` 和擴充套件的匯出都檢查 `backup.state.outbound_held()`），直到 admin 解除。
+- **分開的狀態在啟動時拒絕。** 資料庫記下它的 CA 指紋（`ca_fingerprint`）；`tls/` 不見了或不同時 server 不會啟動（結束碼 2），
+  而且記有指紋時，`tls.ensure` 和副本的 CA 都不會產生新的。`tls forget-ca` 是明確的出路。擴充套件可以加上自己的檢查（`start_check`）。
+- **升級檢查。** 每個 migration 都宣告 `forgeyard_effect`（`additive`、`rewrites`、`removes`）和說明；沒宣告的會讓測試失敗。
+  `check-upgrade` 以唯讀方式打開資料庫，列出待執行的 migration、版本落後的 agent、擴充套件和最新的封存檔，結束碼 0/1/2；
+  server 在遷移前也會記錄同樣的內容。`UPGRADE_REQUIRE_BACKUP_HOURS` 把「沒有近期備份」從警告改成拒絕。

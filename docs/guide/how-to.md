@@ -155,7 +155,7 @@ command here runs in that distribution's shell (type `wsl` in PowerShell to open
      -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
      -e FORGEYARD_JOIN_TOKEN=fyj_… \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.10
+     docker.io/tonyhuang1101/forgeyard-agent:1.7.0
    ```
 
    It is the NVIDIA command without the `$(for d in /dev/nvidia…)` line: WSL2 passes the GPU through
@@ -230,7 +230,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.10
+  docker.io/tonyhuang1101/forgeyard-agent:1.7.0
 ```
 
 The `$(for d in …)` line passes each NVIDIA device node of the host (`/dev/nvidiactl`, `/dev/nvidia-uvm`,
@@ -272,7 +272,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.10
+  docker.io/tonyhuang1101/forgeyard-agent:1.7.0
 ```
 
 The host's ROCm is mounted read-only so the agent can use `amdsmi`, `amd-smi` and `rocm-smi` to
@@ -287,7 +287,7 @@ To check what the agent sees before it joins, run its `inventory` command with t
 sudo docker run --rm --device /dev/kfd --device /dev/dri \
   --group-add "$(getent group video | cut -d: -f3)" --group-add "$(getent group render | cut -d: -f3)" \
   -v /opt/rocm:/opt/rocm:ro \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.10 inventory
+  docker.io/tonyhuang1101/forgeyard-agent:1.7.0 inventory
 ```
 
 ### CPU only
@@ -301,7 +301,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
   -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
   -e FORGEYARD_JOIN_TOKEN=fyj_… \
   -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-  docker.io/tonyhuang1101/forgeyard-agent:1.6.10
+  docker.io/tonyhuang1101/forgeyard-agent:1.7.0
 ```
 
 ### Why these options
@@ -334,8 +334,8 @@ internet access, or a DNS filter) gets the image as a file. On a machine that ca
 it:
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.10 && \
-  sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.10 | gzip > forgeyard-agent.tar.gz
+sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.7.0 && \
+  sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.7.0 | gzip > forgeyard-agent.tar.gz
 ```
 
 Copy `forgeyard-agent.tar.gz` to the new machine (`scp`, a USB disk) and load it there:
@@ -354,18 +354,18 @@ Or build the image on that machine, in a Forgeyard checkout of the server's vers
 name:
 
 ```bash
-sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent:1.6.10 .
+sudo docker build -f Dockerfile.agent -t docker.io/tonyhuang1101/forgeyard-agent:1.7.0 .
 ```
 
 A server that names no published image ([Container images](reference.md#container-images)) puts a
-local build, `forgeyard-agent:1.6.10`, in the command, and the page shows that `docker build` as its
+local build, `forgeyard-agent:1.7.0`, in the command, and the page shows that `docker build` as its
 first step.
 
 ### Move an installed agent into Docker
 
 A machine that already joined keeps its identity if the container gets its state directory:
 
-1. Pull the image: `sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.10` (or bring it
+1. Pull the image: `sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.7.0` (or bring it
    over, as above).
 2. Stop the old agent: `sudo systemctl disable --now forgeyard-agent` (installed), or stop the
    process you started. Its models in containers keep running.
@@ -379,7 +379,7 @@ A machine that already joined keeps its identity if the container gets its state
      -v /var/lib/forgeyard-agent:/var/lib/forgeyard-agent \
      -v /srv/forgeyard-models:/srv/forgeyard-models \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.10
+     docker.io/tonyhuang1101/forgeyard-agent:1.7.0
    ```
 
 4. `sudo docker logs -f forgeyard-agent` shows `Adopted replica …` for every running model: the new
@@ -506,8 +506,8 @@ carries the agent image instead of pulling it. Run its first step on a machine t
 (replace `USER`, and the host name if you reach the machine by another):
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.10 && \
-sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.6.10 | gzip | ssh USER@amd-01 'gunzip -c | sudo docker load'
+sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.7.0 && \
+sudo docker save docker.io/tonyhuang1101/forgeyard-agent:1.7.0 | gzip | ssh USER@amd-01 'gunzip -c | sudo docker load'
 ```
 
 Then run its second step on `amd-01`: the `docker rm -f` and the same `docker run` on the loaded image.
@@ -542,13 +542,33 @@ still shows healthy, and requests to it answer `502 upstream_unreachable` after 
 A public front for the server (Cloudflare Tunnel, ngrok, a reverse proxy) carries connections **to** the
 server only: people's and agents'. It does not carry the server's connections to the machines.
 
-Three ways to give the server that path:
+From 1.7.0 the agent carries them itself, with nothing to set up: see [Through the agent's
+tunnel](#through-the-agents-tunnel). With an older agent, or when you want the gateway to connect directly, there
+are three other ways to give the server that path:
 
 - **A VPN overlay** (WireGuard, Tailscale or similar) between the server and the machines. Nothing opens
   inbound at the machines' site: the VPN connects out, like the agent. The steps follow.
 - **Open or forward the port range** to the machine, allowing only the server's address. This needs a
   public address at the machines' site.
 - **An SSH tunnel** from the server's host, which forwards each port of a small range: [Join it](#join-it).
+
+### Through the agent's tunnel
+
+From 1.7.0, when the server does not accept a replica's address (the agent seems to connect from a proxy's
+address, `replica-address-refused`) or cannot connect to its port (`replica-unreachable`), the gateway sends that
+replica's requests back over connections the machine's agent opens to the server, like its own connection. Server
+and agent must both be 1.7.0 or later; nothing else needs setting, and nothing opens at the machines' site.
+
+- The machine's page, **Agent**, has **How the gateway reaches replicas**: **Auto** (the default: directly, and
+  through the agent while the direct way does not work), **Always through the agent's tunnel** (for a machine the
+  server can never connect to: the gateway then does not even try), or **Direct only**.
+- On the deployment's page a replica reached this way shows **through its agent** instead of an address. Setup
+  health shows `replica-via-tunnel` (information) instead of the two errors.
+- Each request still carries the replica's internal key, and the machine's key guard checks it: the tunnel
+  reaches only the replicas the agent runs, never another address or port on the machine.
+- The tunnel uses the agent's connection to the server, so requests take the same path as the agent's
+  traffic: through the proxy in front of the server, if there is one. A VPN or an open port is faster when the
+  server and the machines are far apart.
 
 ### Over a VPN overlay
 
@@ -1731,6 +1751,29 @@ To keep a model on one card next to other programs, deploy it with **GPU sharing
 **Share VRAM**: it then reserves only its estimate, and vLLM is told to use just that much (see
 [vLLM does not start on a shared card](troubleshooting.md#vllm-does-not-start-on-a-shared-card)).
 
+## Run a deployment on chosen GPUs
+
+1.7.0. GPU access says which cards Forgeyard may use on a machine; within them the scheduler chooses (binpack: the
+fullest card that still fits). To put one deployment on a card you choose, for example an empty card you opened for
+it, or to keep it off a card that runs hot:
+
+1. On **Deploy a model** (or the deployment's **Change** page), choose the **Machine**.
+2. Under **GPU on <machine>**, choose **Only these GPUs** and tick the cards. Only the machine's allowed cards are
+   listed, with their free memory and what uses them.
+3. The estimate shows where it would go. **Deploy** (or **Save**).
+
+A replica takes as many of the chosen cards as it needs GPUs (**GPUs per replica**). The cards are kept by their
+UUID, so a reboot that numbers them differently changes nothing. **Automatic** (the default) is the behaviour before
+1.7.0.
+
+- If the chosen cards cannot hold a replica (memory, or an exclusive replica already on them), it waits with the
+  reason, ending *(its GPU choice: #4 only)*. It never moves to another card by itself.
+- If a chosen card is taken off GPU access, or the machine no longer reports it, the deployment's page says which
+  card and why its replicas cannot be placed. Give the card back, or change the choice.
+- A deployment pinned to a card does not move when that card fails: set its GPU back to **Automatic** to run it on
+  the other allowed cards.
+- Choosing another machine, or none, sets the GPU choice back to Automatic.
+
 ## Add or remove a GPU on a machine
 
 After you install a GPU in a machine (or take one out), and the host's driver lists it (`nvidia-smi` or `amd-smi`):
@@ -2172,6 +2215,19 @@ sudo forgeyard agent trust --server https://forge.example.com
 
 (add `--ca-file company-ca.pem` for a company CA), then `sudo systemctl restart forgeyard-agent`.
 
+**A proxy with its own certificate in front, Forgeyard's CA behind it** (Cloudflare, ngrok, a load balancer): the
+proxy ends TLS with its own certificate, and the server keeps the certificate its CA signed. From 1.7.0 the server
+connects to the address a join command names (`PUBLIC_URL`, or the address the page was opened at) and checks who
+signed the certificate it gets back, at most every 10 minutes. When its CA did not, the commands carry no CA
+fingerprint, the join dialog says which issuer served the address, and Setup health shows `proxy-certificate`:
+agents check the server with their system's trust store, which knows the proxy's public certificate. When the
+server gets no answer from that address, the commands keep the fingerprint.
+
+An agent that joined with the fingerprint before that keeps refusing the server through the proxy: its log names
+the certificate's issuer. Join it again without the fingerprint and with a new state directory (Docker: remove the
+container and its `forgeyard-agent` volume, then run the machine page's command). Agents that reach the server on an
+address that bypasses the proxy, such as a VPN address, keep the pin.
+
 ## Run the server in Docker
 
 Each release also publishes the server, as `docker.io/tonyhuang1101/forgeyard` for linux/amd64 and linux/arm64.
@@ -2183,7 +2239,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.10
+  docker.io/tonyhuang1101/forgeyard:1.7.0
 sudo docker logs forgeyard
 ```
 
@@ -2217,7 +2273,7 @@ To read the token again later: `sudo docker logs forgeyard 2>&1 | grep -A 2 "set
 ```bash
 sudo docker stop forgeyard
 sudo docker run --rm --user 0 -v forgeyard-data:/data:ro -v "$PWD":/backup \
-  docker.io/tonyhuang1101/forgeyard:1.6.10 tar czf /backup/forgeyard-data.tar.gz -C /data .
+  docker.io/tonyhuang1101/forgeyard:1.7.0 tar czf /backup/forgeyard-data.tar.gz -C /data .
 sudo docker start forgeyard
 ```
 
@@ -2226,7 +2282,7 @@ owner, the server's account):
 
 ```bash
 sudo docker run --rm --user 0 -v forgeyard-data:/data -v "$PWD":/backup \
-  docker.io/tonyhuang1101/forgeyard:1.6.10 tar xzf /backup/forgeyard-data.tar.gz -C /data
+  docker.io/tonyhuang1101/forgeyard:1.7.0 tar xzf /backup/forgeyard-data.tar.gz -C /data
 ```
 
 A restored copy that runs next to the original takes `-e FORGEYARD_NOTIFY=off`, or it sends the
@@ -2238,13 +2294,13 @@ As with any backup, keep `secret.key` apart from the database ([why](#back-up-an
 volume keeps everything, and database changes run on start:
 
 ```bash
-sudo docker pull docker.io/tonyhuang1101/forgeyard:1.6.10
+sudo docker pull docker.io/tonyhuang1101/forgeyard:1.7.0
 sudo docker rm -f forgeyard
 sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
   -p 7860:7860 \
   -v forgeyard-data:/data \
   -e PUBLIC_URL=https://192.168.1.20:7860 \
-  docker.io/tonyhuang1101/forgeyard:1.6.10
+  docker.io/tonyhuang1101/forgeyard:1.7.0
 ```
 
 `1.6.5` is exactly that release, `1.6` follows its newest patch release and `latest` the newest
@@ -2254,7 +2310,7 @@ right after it ([how](#upgrade-the-server-and-the-agents)).
 **Pin a digest** when a tag must never change under you. Look it up:
 
 ```bash
-sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.6.10
+sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.7.0
 ```
 
 It prints, among other lines, `Digest: sha256:…`: run `docker.io/tonyhuang1101/forgeyard@sha256:…` instead of the tag. For
@@ -2262,7 +2318,7 @@ the agents, set `AGENT_IMAGE=docker.io/tonyhuang1101/forgeyard-agent@sha256:…`
 digest in every agent's command. Each image also carries its build provenance and an SBOM
 (`docker buildx imagetools inspect --format '{{ json .SBOM }}' …`).
 
-**Build it yourself**, from a checkout: `sudo docker build -f Dockerfile.server -t forgeyard:1.6.10 .`
+**Build it yourself**, from a checkout: `sudo docker build -f Dockerfile.server -t forgeyard:1.7.0 .`
 
 ## Run the server as a service
 
@@ -2297,9 +2353,10 @@ the journal: `journalctl -u forgeyard -f`.
 
 ## Upgrade the server and the agents
 
-1. **Back up** the server first ([how](#back-up-and-restore)). From 1.6.5 on, a server on SQLite also copies its
-   database by itself before a start changes it ([Go back to the previous version](#go-back-to-the-previous-version));
-   on PostgreSQL take a `pg_dump` now.
+1. **Back up** the server first ([how](#back-up-and-restore)): **Back up now** on **Backups**, or
+   `python -m forgeyard backup`. From 1.6.5 on, a server on SQLite also copies its database by itself before a start
+   changes it ([Go back to the previous version](#go-back-to-the-previous-version)); on PostgreSQL take a `pg_dump`
+   now. `UPGRADE_REQUIRE_BACKUP_HOURS` makes a start that migrates refuse without a recent archive.
 2. **The server**, in its folder:
 
    ```bash
@@ -2307,6 +2364,17 @@ the journal: `journalctl -u forgeyard -f`.
    cd web && npm ci && npm run build && cd ..
    uv sync --extra server
    ```
+
+   Before you restart, run the new version's check against the data (1.7.0; it changes nothing):
+
+   ```bash
+   uv run --no-sync python -m forgeyard check-upgrade
+   ```
+
+   It lists the migrations the start will run and what each one does (`additive`, `rewrites` or `removes`), the
+   agents to update, the extension package, removed settings and the newest backup. It exits 0 when nothing needs
+   a step, 1 when something does, 2 when it cannot run (for example the database is newer than this version). The
+   server logs the same list when it starts, and **Backups** shows it.
 
    Then restart it (`sudo systemctl restart forgeyard`). Database changes run by themselves on
    start. Read the CHANGELOG for anything that needs a step. In Docker: pull the new tag and start
@@ -2380,7 +2448,7 @@ start the previous tag with the same volume:
 
 ```bash
 docker stop forgeyard
-docker run --rm -v forgeyard-data:/data --entrypoint sh tonyhuang1101/forgeyard:1.6.10 -c \
+docker run --rm -v forgeyard-data:/data --entrypoint sh tonyhuang1101/forgeyard:1.7.0 -c \
   'rm -f /data/forgeyard.db-wal /data/forgeyard.db-shm && cp /data/backups/forgeyard-before-1.6.5-20261201T080000Z.db /data/forgeyard.db'
 ```
 
@@ -2404,7 +2472,7 @@ that machine's agent to the server's version, made from what the agent reported 
   of the server's version, removes the old container and starts the same one on the new image:
 
    ```bash
-   sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.6.10 && \
+   sudo docker pull docker.io/tonyhuang1101/forgeyard-agent:1.7.0 && \
    sudo docker rm -f forgeyard-agent && \
    sudo docker run -d \
      --name forgeyard-agent \
@@ -2419,7 +2487,7 @@ that machine's agent to the server's version, made from what the agent reported 
      -e FORGEYARD_CA_FINGERPRINT=sha256:3f9a… \
      -e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models \
      -e HF_TOKEN="$HF_TOKEN" \
-     docker.io/tonyhuang1101/forgeyard-agent:1.6.10
+     docker.io/tonyhuang1101/forgeyard-agent:1.7.0
    ```
 
    On an NVIDIA machine the command also passes the GPU device nodes with `--device` next to `--gpus all`, so the
@@ -2705,6 +2773,52 @@ Counters start again from 0 when the server restarts (Prometheus' `rate()` handl
 machines, memory, spend) is read from the database at each scrape: scrape every 15 to 60 seconds, not faster.
 
 ## Back up and restore
+
+**Scheduled backups** (1.7.0). Forgeyard backs itself up every day once an admin sets a backup passphrase:
+
+1. Open **Backups** (the user menu, admins only) and set a **backup passphrase**: type your password (or, with
+   single sign-on, the code from your authenticator app) and the passphrase twice, at least 12 characters and not
+   your password.
+2. The browser saves the **emergency kit**, `forgeyard-backup-kit-<date>.txt`. It opens the archives like the
+   passphrase does. Keep the passphrase and the kit apart from the server: an archive holds every stored secret.
+3. From then on the server makes an archive every day at 03:00 server time and keeps the newest 7 (**Schedule**
+   changes the hour and the count, or turns it off). **Back up now** makes one at once; so does
+   `python -m forgeyard backup` on the server, which works while the server runs.
+
+Each archive, `forgeyard-backup-<version>-<time>.fybak` in `data/backups/`, holds a consistent copy of the database,
+`secret.key`, the CA (`tls/ca.key`, `tls/ca.crt`) and the batch files, encrypted with the passphrase
+([format](reference.md#the-backup-archive)). Put it on another disk with `BACKUP_DIR` (Setup health says when it
+shares a disk with the data) or copy the archives off the machine. On **PostgreSQL** the archive holds everything
+but the database: run `pg_dump` yourself, and pass it with `forgeyard backup --pg-dump-file FILE` to put both in one
+archive. Setup health warns when no passphrase is set, a backup failed, or none was made in two days.
+
+**Restore an archive** on a stopped server, into an empty data folder:
+
+```bash
+uv run --no-sync python -m forgeyard restore data/backups/forgeyard-backup-1.7.0-20261217T030000Z.fybak
+```
+
+It asks for the passphrase (`--passphrase-file PATH` reads it from a file, `--kit FILE` uses the emergency kit
+instead) and writes nothing when the passphrase is wrong, the file was changed or cut off, the archive comes from a
+newer Forgeyard, or the data folder is not empty (`--force` moves what is there to `data/replaced-<time>/` first). An
+archive from an older version is fine: the server runs the migrations when it starts. `--check` opens and checks an
+archive in a temporary folder and restores nothing. PostgreSQL: the restore writes the dump to
+`data/restored-pg.dump` and prints the `pg_restore` command; load it into an empty database, then start.
+
+The first start after a restore signs everyone out, writes `server.restored` to the audit log and adds a Setup
+health finding: API keys, accounts and machine credentials revoked after the backup was made are valid again.
+Review **API keys**, **Users** and **Machines**, then click **Mark reviewed** on **Backups**.
+
+**A restored copy next to the server that still runs** (a test, a staging server): restore with `--copy`. The copy
+then sends no notification, heartbeat or export until an admin clicks **Send notifications from this server** on
+**Backups**.
+
+**Missing pieces are refused, not remade.** From 1.7.0 the database records its CA. A server whose `data/tls/` is
+missing or holds another CA refuses to start and says so, instead of making a new CA that every agent and browser
+would have to trust again. Put the folder back, or run `python -m forgeyard tls forget-ca --yes` to make a new one
+on purpose.
+
+### Back up by hand
 
 **What to back up on the server**, all in its `data/` folder unless you moved it (in Docker: the
 `/data` volume, [backed up like this](#run-the-server-in-docker)):

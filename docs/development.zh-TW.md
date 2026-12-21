@@ -100,6 +100,18 @@ Forgeyard 版本建置的，伺服器遇到其他版本就拒絕啟動。
   已經過了 10 分鐘仍沒出現，就當作從未提交（交易復原後留下空號是正常的）。`reg.retention_floor(fn(db, stream))` 回傳擴充功能還需要的最小請求紀錄 id
   （None 表示沒有）：每小時的清理會保留從這個 id 起的資料列，但最多保留到超過保存天數 30 天為止（保留下限拋出例外時會保留全部資料列，上限相同）。
   FY-EXT-021 到 FY-EXT-025 檢查這些行為；FY-EXT-025 只在 PostgreSQL 上執行。
+- **送出內網的內容**（1.7.0，#193）：`reg.cloud_body(async fn(ctx))` 在每個請求的內容第一次要送到內網以外的供應商之前問一次
+  （`CloudSending._send_cloud`；內網裡的供應商和本機副本都不會問），回答 `None`（照原樣送出）、一個 dict（改送這份）或
+  `(status, code, text)`（拒絕這個請求）。`reg.cloud_tiers(async fn(ctx))` 在嘗試第一層之前詢問，回答 `None` 或
+  `(status, code, text)`：請求會留在內網（回應標頭 `X-Forgeyard-Kept-Local: <code>`），只有內網裡沒有別的目標時才回這個錯誤。
+  **這兩個 hook 失敗時會擋下請求**，跟其他 hook 都不同：拋出例外、超過 `CLOUD_HOOK_TIMEOUT_S`（10 秒）或回答其他東西時，請求不會送到任何內網以外的供應商
+  （本機層照樣可以服務，沒有的話回 503 `pii_filter_unavailable`），並記錄在日誌、計入 `forgeyard_cloud_hook_failures_total`。
+  遮罩出錯把個人資料送出去就收不回來，被拒絕的請求還可以重送。`reg.answer_tap(fn(ctx))` 在每次送到這類供應商時詢問；它回傳的 tap
+  會收到 `feed(bytes)`（用戶端拿到的回應內容，最多 8 MiB）和一次 `end(status, truncated)`，失敗時不影響回應。`ctx` 是一個 `CloudBody`：
+  呼叫者、路由、端點、`obj`（請求內容的副本）、請求 id、供應商（`target`）、送出的位元組（`sent`，給 tap 用）和 `state`（擴充功能自己在這個請求裡用的）。
+  hook 在事件迴圈上執行：掃描很長的內容要交給工作執行緒。`forgeyard.gateway.texts.walk(endpoint, obj, fn, opaque)` 對供應商接受的五種請求格式裡每段文字呼叫 `fn`，
+  回傳改寫後的副本（JSON 字串形式的工具呼叫參數仍是合法 JSON）；`opaque` 會列出它讀不到的部分（base64 文件、token id、新的區塊類型）。
+  FY-EXT-026 到 FY-EXT-034 和 FY-TXT-001 到 FY-TXT-005 用會記下每個位元組的替身供應商檢查這些行為。
 - 社群版的程式碼從不檢查授權，只詢問這份登錄表。
 
 ## 發布之前

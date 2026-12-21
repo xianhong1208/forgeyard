@@ -214,6 +214,13 @@ class Settings(BaseSettings):
     # Read at start.
     forgeyard_notify: str = "on"
 
+    # Backups (1.7.0, #195; forgeyard/backup/). Where archives go: empty is data_dir/backups (with the copies made before
+    # a migration). A folder on another disk or a mounted share keeps them when the data disk is lost.
+    backup_dir: str = ""
+    # A start that would migrate the database is refused unless a backup at most this many hours old exists (an
+    # archive in the backup folder that holds the database). 0: never refused, only warned in the log.
+    upgrade_require_backup_hours: int = Field(default=0, ge=0, le=24 * 365)
+
     @field_validator("gateway_cloud_default", "gateway_cloud_max")
     @classmethod
     def _cloud(cls, v: str) -> str:
@@ -332,6 +339,11 @@ class Settings(BaseSettings):
     @property
     def db_url(self) -> str:
         return self.database_url or f"sqlite:///{(self.data_dir / 'forgeyard.db').as_posix()}"
+
+    @property
+    def backup_path(self) -> Path:
+        """BACKUP_DIR, else data_dir/backups."""
+        return Path(self.backup_dir.strip()) if self.backup_dir.strip() else self.data_dir / "backups"
 
     @property
     def secrets_path(self) -> Path:
