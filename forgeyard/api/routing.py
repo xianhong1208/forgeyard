@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session as DbSession, selectinload
 from forgeyard import audit
 from forgeyard.api.deployments import SERVED_NAME_RE
 from forgeyard.api.deps import Caller, current, fail, require_admin
+from forgeyard.machines import sight
 from forgeyard.db import Deployment, GatewayRoute, Provider, ProviderModel, RouteTarget, get_db
 from forgeyard.gateway import keys as gkeys
 from forgeyard.gateway.proxy import CLOUD_APIS, MAX_WAIT_MS, visible
@@ -117,6 +118,10 @@ def _summary(targets: list[RouteTarget]) -> list[str]:
 
 def _usable(db: DbSession, caller: Caller, out: list[dict]) -> list[dict]:
     cloud = gkeys.console_cloud(db, caller.user)
+    view = sight.for_caller(db, caller)
+    if not view.all:   # 1.7.1 (#465): no replica address, no machine the caller does not see
+        out = view.redact([{**r, "endpoints": [{k: v for k, v in e.items() if k not in ("url", "unreachable")}
+                                               | {"url": None} for e in r.get("endpoints") or []]} for r in out])
     return [{**r, "usable": visible(cloud, r["has_local"])} for r in out]
 
 

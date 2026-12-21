@@ -18,7 +18,8 @@ from forgeyard.security import mfa, mfa_policy, sessions
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
-Role = Literal["admin", "operator", "user"]
+# 1.7.1 (#465): install-wide roles; operator is a team role (forgeyard/teams.py).
+Role = Literal["admin", "user"]
 Status = Literal["active", "disabled"]
 
 
@@ -35,6 +36,8 @@ class MfaPolicyIn(BaseModel):
 
 class UserPatchIn(BaseModel):
     role: Optional[Role] = None
+    # 1.7.1 (#465): an operator of the shared pool (the machines in no team) without a team role.
+    pool_operator: Optional[bool] = None
     status: Optional[Status] = None
     email: Optional[str] = Field(default=None, max_length=255)
 
@@ -122,6 +125,9 @@ def update_user(user_id: int, body: UserPatchIn, caller: Caller = Depends(requir
             raise fail(409, "owner_protected", "The owner is always an admin.")
         changes["role"] = [user.role, body.role]
         user.role = body.role
+    if body.pool_operator is not None and body.pool_operator != bool(user.pool_operator):
+        changes["pool_operator"] = [bool(user.pool_operator), body.pool_operator]
+        user.pool_operator = body.pool_operator
     if body.status is not None and body.status != user.status:
         if user.id == caller.user.id and not user.is_owner:  # the owner gets owner_protected, below
             raise fail(409, "self_protected", "You cannot disable your own account.")

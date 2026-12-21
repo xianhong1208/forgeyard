@@ -92,7 +92,7 @@ provider on **Users → Sign-in** (`GET` / `PUT` / `DELETE /api/identity-provide
 removes it, and answers only say `has_client_secret`. Left out of a `PUT` that moves the issuer to another origin
 (scheme, host or port), it is removed instead (1.6.5): the answer's `dropped_secrets` is then `["client_secret"]`. `new_accounts` is `approve` (default) or `automatic`, which
 needs `allowed_domains`; `role_claim` with `role_mapping` (`{"<claim value>": "admin" | "operator" | "user"}`) sets
-roles at each sign-in. Since 1.6.8 every provider has an id: `GET /api/identity-provider` also lists `providers` and
+roles at each sign-in (since 1.7.1 `operator` means a user with the shared machine pool, `pool_operator`). Since 1.6.8 every provider has an id: `GET /api/identity-provider` also lists `providers` and
 `max_providers` (1 in the community edition, an extension may allow more), `POST /api/identity-provider` adds one
 (`409 provider_limit` past the limit), and `PUT` / `DELETE /api/identity-provider/<id>` change and remove one; the
 routes without an id work on the first provider, as before. The sign-in itself is `POST /api/auth/sso/start`
@@ -1836,12 +1836,12 @@ Teams (1.6.1; [Teams](concepts.md#teams)). A team's `name` follows the username 
 
 | Request | Who | What |
 |---|---|---|
-| `GET /api/teams` | everyone | Admins and operators: every team; others: the teams they are in. Each has `my_role` (`member`, `manager` or `null`), `can_manage`, counts of `members`, `managers`, working `keys` and `deployments`, and `budget` (this month's spend) |
+| `GET /api/teams` | everyone | Admins: every team; others: the teams they are in. Each has `my_role` (`member`, `operator`, `manager` or `null`), `can_manage`, counts of `members`, `managers`, working `keys` and `deployments`, and `budget` (this month's spend) |
 | `POST /api/teams` | admins | `{"name", "title", "budget_micros"}`; 201. `422 bad_team_name`, `409 team_name_taken` |
-| `GET /api/teams/{name}` | admins and members | The above with `member_list`, `deployment_list`, and for admins and managers `key_list`. Someone outside the team gets `404 not_found` |
+| `GET /api/teams/{name}` | admins and members | The above with `member_list`, `deployment_list`, for admins and managers `key_list`, and `machine_list` (`[{id, name, status}]`; `null` for a member who is not an operator or manager). Someone outside the team gets `404 not_found` |
 | `PATCH /api/teams/{name}` | admins | `name`, `title`, `budget_micros` (micro-USD a month; `null`: none). A field left out keeps its value |
 | `DELETE /api/teams/{name}` | admins | `409 team_has_keys` (with `keys`) while one of its keys works; `409 team_has_deployments` (with `deployments`) while a deployment belongs to it. Its revoked and expired keys go with it |
-| `PUT /api/teams/{name}/members/{username}` | admins; managers | `{"role": "member"}` or `{"role": "manager"}`. Managers add people as members only: anything else is `403 admins_only`. `404 no_such_user`; a member who is not a manager gets `403 not_team_manager` |
+| `PUT /api/teams/{name}/members/{username}` | admins; managers | `{"role": "member"}`, `{"role": "operator"}` or `{"role": "manager"}`. Managers add people as members only: anything else is `403 admins_only`. `404 no_such_user`; a member who is not a manager gets `403 not_team_manager` |
 | `DELETE /api/teams/{name}/members/{username}` | admins; managers | Managers remove members, not managers (`403 admins_only`). `404 not_a_member` |
 
 Elsewhere:
@@ -1850,10 +1850,20 @@ Elsewhere:
   for a member, `404 team_not_found` outside the team). Every key answer has the key's `team` (`{id, name, title}` or
   `null`) and `created_by`; a team key's `user` is `{"id": null, "username": null}`. `GET /api/keys` also lists the
   keys of the teams you manage, and `teams`: the teams you may make keys for.
-- `POST /api/deployments` and `PATCH /api/deployments/{id}` take `team` (a name; `null` on a change: none); only admins
-  and operators set it (`404 team_not_found`). A deployment answers `team` and `can_manage`. A team's managers who are
-  not operators may stop, start and change it, but not `recipe`, `params.extra_args` or `team` (`403 operators_only`,
-  with `fields`); others get `403 forbidden`.
+- `POST /api/deployments` and `PATCH /api/deployments/{id}` take `team` (a name; `null` on a change: none). Since
+  1.7.1 the caller must be an operator or manager of that team (`403 not_team_operator`; `404 team_not_found`
+  outside it); a deployment in no team needs an operator of any team or a shared-pool operator. A machine the caller
+  cannot see is `404 machine_not_found`. A deployment answers `team` and `can_manage`; its team's operators and
+  managers stop, start, change (engine version and extra args included) and delete it; others get `403 forbidden`.
+- `PUT /api/machines/{id}/teams` with `{"teams": ["<name>", …]}` (admins, 1.7.1): the teams the machine belongs to
+  (`[]`: none, the shared pool). `404 team_not_found`. Audit action `machine.teams_changed` with `before` and `after`.
+  A team with machines places its deployments only on them; a team without machines and a deployment without a
+  team place anywhere.
+- Who sees a machine (1.7.1): admins see all. A team's operators and managers see that team's machines, and every
+  operator (of any team, or with `pool_operator`) also sees the machines in no team. Others see none: a hidden
+  machine answers `404 not_found`, and where an answer names one (a replica, an event, a download, a request) its
+  machine fields are `null` and its name, host name and address are replaced. Non-admins never get a machine's
+  `hostname`, `ip`, `runtime_info`, network settings or endpoint addresses.
 - `GET /api/usage` and `GET /api/usage/series` take `team=<name>` (admins and the team's managers; else `403
   not_team_manager` or `404 team_not_found`), and `group=team` / `split=team`. `GET /api/usage` answers `team` and
   `teams` (the teams whose usage you may see).
@@ -1866,7 +1876,7 @@ GPU hours (1.6.1, [GPU hours](concepts.md#gpu-hours)):
   `team=<name>`): `{from, to, days, group_by, total, rows, team, teams, everything, counting_since}`. Each row and the
   total have `gpu_ms` (GPU-milliseconds, weighted by share), `busy_ms` (the busy part of it), `busy_share` (`busy_ms` ÷
   `gpu_ms`, `null` without GPU time), `ram_mib_ms` and `cpu_busy_ms` (CPU replicas); rows by GPU model also `vendor`.
-  Admins and operators see every deployment's, or one team's with `team=`; a team's managers only their team's, with
+  Admins and shared-pool operators see every deployment's, or one team's with `team=`; a team's managers only their team's, with
   `team=` (`403 not_team_manager` for a member, `404 team_not_found` outside the team, `403 forbidden` without
   `team=`). `422 bad_group`. `counting_since`: when this server started counting (time before it is not counted).
 - `GET /api/deployments/{id}` has `usage.gpu`: this UTC month's `gpu_ms`, `busy_ms`, `busy_share`, `ram_mib_ms`,
@@ -2307,6 +2317,7 @@ to use it: [Check the setup health](how-to.md#check-the-setup-health).
 | `admin-password-left` | warning | `ADMIN_PASSWORD` is still set after the owner exists |
 | `env-seed-ignored` | note | A first-value setting (`MODEL_URL_HOSTS`, `MODEL_LOCAL_DIRS`, `GATEWAY_DEFAULT_*`, `GATEWAY_MAX_*`, `GATEWAY_CLOUD_*`) differs from what an admin saved, which wins |
 | `secret-key-backup` | warning | No admin has confirmed a backup of the current secret key. **Download a backup…** (a passphrase-encrypted file, see [The key backup file](#the-key-backup-file)) or **I have a backup of key id …** ticks it off; it comes back when the key changes |
+| `machines-in-no-team` | info | Teams exist and some machines are in no team. Those machines are the shared pool: every operator sees them and deploys on them. An admin puts a machine in a team on its page; then only that team's operators (and admins) see and use it |
 | `host-loopback` | error | `HOST` is a loopback address, but a machine joined from another address (and no proxy is in front) |
 | `public-url-unset` | note | `PUBLIC_URL` is empty on a server other machines can reach. A warning when you opened the page as `127.0.0.1` or `localhost` |
 | `proxy-certificate` | info | `PUBLIC_URL` (or an address a join dialog was opened at) answers with a certificate the server's CA did not sign: a proxy in front ends TLS (Cloudflare, ngrok). Join commands for it carry no CA fingerprint. A warning when no system trust store accepts that certificate either, since agents would refuse it (1.7.0, [how it works](how-to.md#use-your-own-certificate-or-a-reverse-proxy)) |

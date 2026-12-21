@@ -83,7 +83,7 @@ export function ModelDeployPage() {
     return () => { alive = false; window.clearTimeout(timer); };
   }, [bodyKey, recipe, hintKey]);
 
-  if (user && user.role === "user") {
+  if (user && user.role !== "admin" && !user.is_operator) {
     return (<><PageHeader index={t("deploy.eyebrow")} title={t("deploy.title")} /><Notice>{t("deploy.notAllowed")}</Notice></>);
   }
 
@@ -163,7 +163,8 @@ export function ModelDeployPage() {
                 <div className="field"><label htmlFor="d-team">{t("teams.field.label")}</label>
                   <select id="d-team" value={team} onChange={(e) => setTeam(e.target.value)}>
                     <option value="">{t("teams.field.none")}</option>
-                    {teamList!.teams.map((x) => <option key={x.id} value={x.name}>{x.title}</option>)}
+                    {teamList!.teams.filter((x) => user?.role === "admin" || x.my_role === "operator" || x.my_role === "manager")
+                      .map((x) => <option key={x.id} value={x.name}>{x.title}</option>)}
                   </select>
                   <p className="field-hint">{t("teams.field.deployHint")}</p></div>
               </div>

@@ -51,6 +51,7 @@ export default {
   "deployment.draining": "draining",
   "deployment.downloadProgress": "Download progress",
   "deployment.notPlaced": "not placed",
+  "deployment.eventsHidden": "Its events are not shown: it runs on a machine you do not see.",
   "deployment.events": "Events",
   "deployment.sleep.title": "When not in use",
   "deployment.sleep.label": "Sleep when idle",

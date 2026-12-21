@@ -37,6 +37,7 @@ from sqlalchemy.orm import Session as DbSession
 from forgeyard import audit, teams as tm
 from forgeyard.api.deps import Caller, current, fail, require_admin
 from forgeyard.api.keys import _usage_team, _usage_teams
+from forgeyard.machines import sight
 from forgeyard.db import ApiKey, Batch, Deployment, Node, RequestLog, Team, User, as_utc, get_db, new_session
 from forgeyard.gateway import requestlog
 from forgeyard.gateway.usage import target_info
@@ -101,7 +102,7 @@ def id_time(request_id: str) -> Optional[datetime]:
     return datetime.fromtimestamp(ms / 1000, tz=timezone.utc)
 
 
-def _out(rows: list[RequestLog], db: DbSession, admin: bool) -> list[dict]:
+def _out(rows: list[RequestLog], db: DbSession, admin: bool, view: sight.Sight = sight.EVERYTHING) -> list[dict]:
     n = names_for(db, rows)
     out = []
     for r in rows:
@@ -117,7 +118,8 @@ def _out(rows: list[RequestLog], db: DbSession, admin: bool) -> list[dict]:
             "user": {"id": r.user_id, "username": u.username if u else None},
             "endpoint": r.endpoint, "model": r.model,
             "deployment": {"id": r.deployment_id, "name": d.name if d else None} if r.deployment_id else None,
-            "machine": {"id": r.node_id, "name": m.name if m else None} if r.node_id else None,
+            # 1.7.1 (#465): null for a machine the caller does not see.
+            "machine": {"id": r.node_id, "name": m.name if m else None} if r.node_id and view.sees(r.node_id) else None,
             "replica_id": r.replica_id, "target": r.target, "target_name": n.targets.get(r.target),
             "tier": r.tier, "spilled": r.spilled, "stream": r.stream,
             "status": r.status, "error_code": r.error_code,
@@ -215,6 +217,8 @@ def _scoped(db: DbSession, f: Filter, caller: Caller) -> Scoped:
                           (RequestLog.error_code, f.error_code)):
         if value is not None:
             stmt = stmt.where(column == value)
+    if f.machine is not None and not sight.for_caller(db, caller).sees(f.machine):
+        nothing = True   # 1.7.1 (#465): a machine the caller does not see answers nothing, as a missing one
     if f.errors:
         stmt = stmt.where(RequestLog.status >= 400)
     if f.since is not None:
@@ -240,7 +244,7 @@ def list_requests(
     more = len(rows) > limit
     rows = rows[:limit]
     return {
-        "requests": _out(rows, db, s.admin),
+        "requests": _out(rows, db, s.admin, sight.for_caller(db, caller)),
         "next_before": rows[-1].id if more else None,
         "everyone": s.everyone,
         "team": tm.brief(s.team),
@@ -338,6 +342,7 @@ def download(
     stmt = None if top is None else s.stmt.where(RequestLog.id <= top)
 
     columns = fields(admin)
+    view = sight.for_caller(db, caller)
 
     def chunks():
         if fmt == "csv":
@@ -359,6 +364,8 @@ def download(
                     d = requestlog.export_row(r)
                     if not admin:
                         d.pop("ip", None)   # the client address is for admins only, as on the page
+                    if not view.sees(d.get("node_id")):
+                        d["node_id"] = None   # 1.7.1 (#465): a machine the caller does not see
                     out.append(d)
                 yield _csv(out, None, columns) if fmt == "csv" else _jsonl(out)
                 left -= len(rows)
@@ -394,4 +401,4 @@ def find_request(request_id: str, caller: Caller = Depends(current), db: DbSessi
     if row is None:
         raise fail(404, "request_not_found", "No request with this id that you may see. Rows are kept "
                    f"{requestlog.current.value.retention_days} days.")
-    return {"request": _out([row], db, admin)[0], "settings": requestlog.current.value.out()}
+    return {"request": _out([row], db, admin, sight.for_caller(db, caller))[0], "settings": requestlog.current.value.out()}

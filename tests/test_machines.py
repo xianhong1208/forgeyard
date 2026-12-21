@@ -119,14 +119,15 @@ MANAGE = [("post", "/api/machines/join-tokens"), ("get", "/api/machines/join-tok
 
 
 @pytest.mark.parametrize("role", ["operator", "user"])
-def test_fy_mch_010_everyone_sees_machines_only_admins_manage(owner, role):
-    """FY-MCH-010"""
+def test_fy_mch_010_operators_see_machines_only_admins_manage(owner, role):
+    """FY-MCH-010: an operator (of the shared pool) sees the machine in no team; since 1.7.1 (#465) a user who
+    operates nothing sees none. Neither manages machines."""
     j = joined(owner)
     add_user(owner, "bob", role=role)
     bob = sign_in(owner, "bob", "quiet-meadow-4821")
     r = bob.get("/api/machines")
     assert r.status_code == 200 and r.json()["can_manage"] is False
-    assert [m["name"] for m in r.json()["machines"]] == ["gpu-box"]
+    assert [m["name"] for m in r.json()["machines"]] == (["gpu-box"] if role == "operator" else [])
     for method, path in MANAGE:
         r = getattr(bob, method)(path.replace("/1/", f"/{j['node_id']}/"))
         assert r.status_code == 403, (method, path)

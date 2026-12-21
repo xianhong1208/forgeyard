@@ -107,9 +107,9 @@ def test_fy_idh_002_without_an_extension_the_users_api_answers_as_before(no_exte
     sign_in(owner, "dora", PASSWORD)
     ada = sign_in(owner, "ada", PASSWORD)
     dora = user_id("dora")
-    r = owner.patch(f"/api/users/{dora}", json={"email": "d@example.com", "role": "operator"})
+    r = owner.patch(f"/api/users/{dora}", json={"email": "d@example.com", "pool_operator": True})
     assert r.status_code == 200 and r.json()["user"]["email"] == "d@example.com"
-    assert r.json()["user"]["role"] == "operator" and r.json()["user"]["managed_by"] is None
+    assert r.json()["user"]["pool_operator"] is True and r.json()["user"]["managed_by"] is None
     assert live_sessions("dora") == 1
     r = owner.patch(f"/api/users/{dora}", json={"status": "disabled"})
     assert r.status_code == 200 and r.json()["user"]["status"] == "disabled" and live_sessions("dora") == 0
@@ -142,7 +142,7 @@ def test_fy_idh_003_sso_resolve_links_a_first_sign_in_to_the_existing_account(ow
     hooks.sso_resolve(by_email)
     b, r = sso_sign_in(owner, idp, "sub-dora", email="dora@example.com", preferred_username="dora", groups=["ops"])
     assert r.status_code == 200, r.text
-    assert r.json()["user"]["username"] == "dora" and r.json()["user"]["role"] == "operator"
+    assert r.json()["user"]["username"] == "dora" and r.json()["user"]["pool_operator"] is True
     assert b.get("/api/auth/state").json()["session"]["auth_method"] == "sso"
     assert one(User, username="dora-2") is None
     ident = one(UserIdentity, subject="sub-dora")
@@ -362,9 +362,9 @@ def test_fy_idh_011_a_managed_account_keeps_its_email_and_cannot_be_deleted_here
     assert r.json()["detail"]["managed_by"] == "Okta directory" and "Okta directory" in r.json()["detail"]["message"]
     r = owner.delete(f"/api/users/{dora}")
     assert r.status_code == 409 and code_of(r) == "managed_by_directory" and one(User, username="dora") is not None
-    r = owner.patch(f"/api/users/{dora}", json={"email": "", "role": "operator", "status": "disabled"})
+    r = owner.patch(f"/api/users/{dora}", json={"email": "", "pool_operator": True, "status": "disabled"})
     assert r.status_code == 200 and r.json()["user"]["managed_by"] == "Okta directory"
-    assert r.json()["user"]["role"] == "operator" and r.json()["user"]["status"] == "disabled"
+    assert r.json()["user"]["pool_operator"] is True and r.json()["user"]["status"] == "disabled"
     assert {u["username"]: u["managed_by"] for u in owner.get("/api/users").json()["users"]} == {
         OWNER[0]: None, "dora": "Okta directory", "free": None}
     free = user_id("free")

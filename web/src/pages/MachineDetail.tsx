@@ -25,7 +25,7 @@ import { memoryProblems, recentXids } from "../lib/gpuHealth";
 import { ageSeconds, ago, archLabel, bytes, replicaAddressNote } from "../lib/machines";
 import { tlsLine } from "../lib/replicaTls";
 import { useDocumentTitle } from "../lib/title";
-import type { Accelerator, Machine, MachinesResponse, ReachVia } from "../lib/types";
+import type { Accelerator, Machine, MachinesResponse, ReachVia, TeamsResponse } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { AsleepHereLine } from "../components/Sleep";
 import { allowlistSummary, canRunWorkloads, gpuCards, runtimeLine } from "../lib/workloads";
@@ -195,6 +195,9 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
 
       {m.status !== "revoked" && <EngineImagesSection m={m} machines={machines} canManage={canManage} onChanged={onChanged} onError={onError} />}
 
+      {/* 1.7.1 (#465): the teams it belongs to; admins change them. */}
+      <MachineTeams m={m} canManage={canManage} onChanged={onChanged} onError={onError} />
+
       {m.status !== "revoked" && <GpuAccess m={m} ramFree={ram?.free ?? null} canManage={canManage} onChanged={onChanged} onError={onError} />}
 
       <section className="panel mk-section" aria-labelledby="mk-agent">
@@ -314,6 +317,43 @@ function CpuModelsLine({ m, ramFree }: { m: Machine; ramFree: number | null }) {
 }
 
 // Which GPUs Forgeyard may hand to workloads on this machine, and (for admins) the editor.
+function MachineTeams({ m, canManage, onChanged, onError }: {
+  m: Machine; canManage: boolean; onChanged: (text: string) => void; onError: (text: string) => void;
+}) {
+  const t = useT();
+  const { data } = useApi<TeamsResponse>(canManage ? "/teams" : null);
+  const mine = (m.teams ?? []).map((x) => x.name);
+  const set = async (names: string[]) => {
+    try {
+      await api(`/machines/${m.id}/teams`, { method: "PUT", body: { teams: names } });
+      onChanged(names.length ? t("machine.teams.now", { name: m.name, teams: names.join(", ") }) : t("machine.teams.pool", { name: m.name }));
+    } catch (err) {
+      onError(errorText(err));
+    }
+  };
+  return (
+    <section className="panel mk-section" aria-labelledby="mk-teams">
+      <h2 id="mk-teams">{t("machine.teams.title")}</h2>
+      {canManage ? (
+        (data?.teams ?? []).length === 0 ? <p className="muted small">{t("machine.teams.noTeams")}</p> : (
+          <div className="row-gap" role="group" aria-label={t("machine.teams.title")}>
+            {(data?.teams ?? []).map((x) => (
+              <label key={x.id} className="check">
+                <input type="checkbox" checked={mine.includes(x.name)}
+                  onChange={(e) => void set(e.target.checked ? [...mine, x.name] : mine.filter((n) => n !== x.name))} />
+                {" "}{x.title}
+              </label>
+            ))}
+          </div>
+        )
+      ) : (
+        <p>{mine.length ? (m.teams ?? []).map((x) => x.title).join(", ") : t("machine.teams.shared")}</p>
+      )}
+      <p className="muted small">{t("machine.teams.lead")}</p>
+    </section>
+  );
+}
+
 function GpuAccess({ m, ramFree, canManage, onChanged, onError }: {
   m: Machine; ramFree: number | null; canManage: boolean; onChanged: (text: string) => void; onError: (text: string) => void;
 }) {

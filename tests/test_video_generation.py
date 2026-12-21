@@ -796,7 +796,7 @@ def test_fy_vid_026_the_migration_adds_only_the_jobs_table(owner):
                                  "user_identities", "teams", "team_members", "gpu_usage_daily",
                                  "request_log", "notify_channels", "notify_alerts",
                                  "notify_deliveries", "batch_files", "batches",
-                                 "backup_runs"} and keys() == n
+                                 "backup_runs", "node_teams"} and keys() == n
     upgrade()
     assert tables() == before and keys() == n
     with get_engine().connect() as conn:

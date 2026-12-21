@@ -10,11 +10,12 @@ import App from "../App";
 import { AuthProvider } from "../auth";
 import { LANG_KEY } from "../i18n/lang";
 import { rowName } from "../lib/charts";
-import type { CatalogResponse, Deployment, EditResponse, Team } from "../lib/types";
+import type { CatalogResponse, Deployment, EditResponse, Team, TeamRole } from "../lib/types";
 
 const OWNER = { id: 1, username: "owner", email: null, role: "admin", status: "active", is_owner: true, has_password: true, created_at: "2026-11-09T00:00:00Z", last_login_at: null };
 const MIA = { ...OWNER, id: 2, username: "mia", role: "user", is_owner: false };
-const OLA = { ...OWNER, id: 3, username: "ola", role: "operator", is_owner: false };
+// 1.7.1 (#465): operator is a team role; is_operator says the person operates some team (or the shared pool).
+const OLA = { ...OWNER, id: 3, username: "ola", role: "user", is_owner: false, is_operator: true };
 type Reply = { status: number; body: unknown };
 
 function server(user: Record<string, unknown>, route: (url: string, init?: RequestInit) => Reply | undefined) {
@@ -302,36 +303,33 @@ const plan = (b: { params: Record<string, unknown>; team?: string | null }): Edi
   changes: "team" in b ? { team: { before: "ml", after: b.team ?? null } } : {}, restart: "none", restart_text: "Nothing restarts.",
 });
 
-function deploymentServer(user: Record<string, unknown>, operator: boolean) {
+function deploymentServer(user: Record<string, unknown>, operator: boolean, roles: [TeamRole | null, TeamRole | null] = ["operator", "operator"]) {
   return server(user, (url, init) => {
     if (url === "/api/deployments/3" && init?.method === "PATCH") {
       const b = JSON.parse(String(init.body));
       return { status: 200, body: b.dry_run ? plan(b) : { ...plan(b), deployment: dep() } };
     }
-    if (url === "/api/deployments/3") return { status: 200, body: { deployment: dep(), events: [], server_time: "", can_manage: operator } };
+    if (url === "/api/deployments/3") return { status: 200, body: { deployment: dep({ can_manage: operator }), events: [], server_time: "", can_manage: operator } };
     if (url === "/api/models") return { status: 200, body: catalog };
     if (url === "/api/machines") return { status: 200, body: { machines: [], server_time: "", heartbeat_interval: 10, offline_after: 30, can_manage: operator } };
-    if (url === "/api/teams") return { status: 200, body: teams([team({ my_role: null, can_manage: false }), team({ id: 5, name: "ops", title: "Operations", my_role: null })]) };
+    if (url === "/api/teams") return { status: 200, body: teams([team({ my_role: roles[0], can_manage: false }), team({ id: 5, name: "ops", title: "Operations", my_role: roles[1] })]) };
     return undefined;
   });
 }
 
 describe("a deployment's team", () => {
-  it("FY-WEB-1042 a team's manager changes the deployment but not its engine, extra arguments or team; Delete stays with operators", async () => {
-    deploymentServer(MIA, false);
-    mount("/serving/3");
-    expect(await screen.findByRole("link", { name: "Team Machine learning" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Edit" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
-    cleanup();
-    deploymentServer(MIA, false);
+  it("FY-WEB-1042 a team's manager has operator rights: engine, extra arguments and a team picker of the teams they operate; a member gets no Change page", async () => {
+    const MANAGER = { ...MIA, is_operator: true };
+    deploymentServer(MANAGER, true, ["manager", "member"]);
     mount("/serving/3/edit");
-    expect(await screen.findByText(/You manage this deployment as a manager of the team Machine learning/)).toBeTruthy();
+    const pick = await screen.findByLabelText("Team");
+    expect([...(pick as HTMLSelectElement).options].map((o) => o.value)).toEqual(["", "ml"]);
     expect(screen.getByLabelText("Context length (tokens)")).toBeTruthy();
-    expect(screen.queryByLabelText("Engine version")).toBeNull();
-    expect(screen.queryByLabelText("Extra engine arguments")).toBeNull();
-    expect(screen.queryByLabelText("Team")).toBeNull();
+    cleanup();
+    deploymentServer(MIA, false, ["member", null]);
+    mount("/serving/3/edit");
+    expect(await screen.findByText(/Only admins and the operators of its team change deployments/)).toBeTruthy();
+    expect(screen.queryByLabelText("Context length (tokens)")).toBeNull();
   });
 
   it("FY-WEB-1043 an operator moves a deployment to another team or to none: the change is listed and saved with the PATCH", async () => {
@@ -349,12 +347,7 @@ describe("a deployment's team", () => {
 });
 
 describe("a deployment's team and GPU hours", () => {
-  it("FY-WEB-1046 the Advanced summary of the Change page names engine arguments only to those who may change them", async () => {
-    deploymentServer(MIA, false);
-    mount("/serving/3/edit");
-    const manager = await screen.findByText(/^Advanced: /);
-    expect(manager.textContent).toBe("Advanced: memory override, first-answer wait, wake wait");
-    cleanup();
+  it("FY-WEB-1046 the Advanced summary of the Change page names engine arguments to a team's operator", async () => {
     deploymentServer(OLA, true);
     mount("/serving/3/edit");
     expect((await screen.findByText(/^Advanced: /)).textContent).toBe("Advanced: memory override, engine arguments, first-answer wait, wake wait");

@@ -34,7 +34,7 @@ from functools import cached_property
 from typing import Callable, Iterable, Iterator, Optional
 from urllib.parse import urlsplit
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession, selectinload
 
 from forgeyard import __version__, extensions, settings_check
@@ -329,6 +329,23 @@ def secret_key_backup(ctx: Context) -> Iterator[Finding]:
                   "Download a backup here (encrypted with a passphrase you choose, with the CA), or confirm here "
                   f"once you have your own backup of key id {kid}.",
                   "/guide/en/how-to#back-up-and-restore", "How to back up", scope=f"secret-key:{kid}")
+
+
+@check
+def machines_in_no_team(ctx: Context) -> Iterator[Finding]:
+    """1.7.1 (#465): while teams exist, machines in no team are the shared pool: every operator sees them and deploys
+    on them, and a team's operators see only those and their team's."""
+    from forgeyard.db import Team
+    from forgeyard.machines import sight
+
+    teams = ctx.db.scalar(select(func.count()).select_from(Team)) or 0
+    loose = sight.in_no_team(ctx.db)
+    if teams and loose:
+        yield Finding("machines-in-no-team", "info", f"{_plural(len(loose), 'machine')} in no team",
+                      f"{_names(n.name for n in loose)} {'is' if len(loose) == 1 else 'are'} in no team: the shared "
+                      f"pool, which every operator sees and deploys on. Put a machine in a team (its page, Teams) to "
+                      f"keep it to that team's operators; members who are not operators see no machine.",
+                      "/machines", "Open Machines")
 
 
 @check

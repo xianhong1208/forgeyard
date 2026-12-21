@@ -9,7 +9,7 @@ export default {
   "admin.users.tab.users": "Users",
   "admin.users.tab.signIn": "Sign-in",
   "admin.users.lead":
-    "Who can sign in, and with which role. Admins manage users, machines and the model catalog; operators deploy models; users call the models with their own API keys and see their own usage.",
+    "Who can sign in, and with which role. Admins manage users, machines and the model catalog; team operators deploy models on their team's machines (an admin sets them on the team's page); users call the models with their own API keys and see their own usage.",
   "admin.users.add": "Add user",
   "admin.users.linkFor": "One-time link for {name}",
   "admin.users.linkBody": "Send this to {name}. It sets their password, works once and expires in {hours} hours. It is shown only now.",
@@ -34,6 +34,9 @@ export default {
   "admin.users.roleOf": "Role of {name}",
   "admin.users.ownerAdmin": "The owner is always an admin",
   "admin.users.nowRole": "{name} is now {role}.",
+  "admin.users.pool": "Operator of the shared pool",
+  "admin.users.poolOn": "{name} now deploys on the shared pool (the machines in no team).",
+  "admin.users.poolOff": "{name} no longer deploys on the shared pool.",
   "admin.users.approve": "Approve",
   "admin.users.reject": "Reject",
   "admin.users.passwordLink": "Password link",

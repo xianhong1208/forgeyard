@@ -13,7 +13,7 @@ import { budgetInput, parseBudget, resetText } from "../lib/budgets";
 import { exact, when } from "../lib/format";
 import { shown, useInfo } from "../lib/info";
 import { requestsLink } from "../lib/requests";
-import type { Team, TeamResponse, TeamRole, TeamsResponse, User } from "../lib/types";
+import type { MachinesResponse, Team, TeamResponse, TeamRole, TeamsResponse, User } from "../lib/types";
 import { useApi } from "../lib/useApi";
 
 // Teams (1.6.1, #190): people who share API keys, deployments and a cloud budget. Admins make, rename and delete
@@ -25,7 +25,7 @@ type Message = { tone: "ok" | "error"; text: string } | null;
 export function RoleChip({ role }: { role: TeamRole | null }) {
   const t = useT();
   if (!role) return <span className="muted">—</span>;
-  return <span className={`chip ${role === "manager" ? "chip-tone-run" : "chip-tone-off"}`}>{t(`teams.role.${role}`)}</span>;
+  return <span className={`chip ${role === "manager" ? "chip-tone-run" : role === "operator" ? "chip-tone-wait" : "chip-tone-off"}`}>{t(`teams.role.${role}`)}</span>;
 }
 
 export function TeamsPage() {
@@ -188,6 +188,7 @@ export function TeamPage() {
               {admin ? t("teams.budget.admin") : t("teams.budget.others")}</p>
           </section>
           <Members team={team} admin={admin} run={run} />
+          {team.machine_list != null && <TeamMachines team={team} admin={admin} run={run} />}
           {team.key_list && <TeamKeys team={team} />}
           <section className="panel" aria-labelledby="team-deps-title">
             <h2 id="team-deps-title">{t("teams.deployments.title")}</h2>
@@ -208,6 +209,55 @@ export function TeamPage() {
         </>
       )}
     </>
+  );
+}
+
+// 1.7.1 (#465): the team's machines. Its operators and managers see them and deploy there; admins add and remove them
+// (a machine may be in several teams; one in none is in the shared pool, which every operator uses).
+function TeamMachines({ team, admin, run }: { team: Team; admin: boolean; run: (fn: () => Promise<unknown>, ok: string) => Promise<void> }) {
+  const t = useT();
+  const { data: all } = useApi<MachinesResponse>(admin ? "/machines" : null);
+  const [pick, setPick] = useState("");
+  const list = team.machine_list ?? [];
+  const inTeam = new Set(list.map((m) => m.id));
+  const others = (all?.machines ?? []).filter((m) => !inTeam.has(m.id) && m.status !== "revoked");
+  const teamsOf = (id: number) => ((all?.machines ?? []).find((m) => m.id === id)?.teams ?? []).map((x) => x.name);
+  const put = (id: number, names: string[], ok: string) =>
+    run(() => api(`/machines/${id}/teams`, { method: "PUT", body: { teams: names } }), ok);
+  return (
+    <section className="panel" aria-labelledby="team-machines-title">
+      <h2 id="team-machines-title">{t("teams.machines.title")}</h2>
+      {list.length === 0 ? <p className="muted small">{t("teams.machines.none")}</p> : (
+        <ul className="team-list">
+          {list.map((m) => (
+            <li key={m.id}>
+              <Link to={`/machines/${m.id}`}>{m.name}</Link> <StatusChip status={m.status} />
+              {admin && (
+                <button type="button" className="btn btn-quiet btn-small" aria-label={t("teams.machines.removeOf", { name: m.name })}
+                  onClick={() => void put(m.id, teamsOf(m.id).filter((n) => n !== team.name), t("teams.machines.removed", { name: m.name }))}>
+                  <IconTrash size={14} aria-hidden="true" /> {t("teams.machines.remove")}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {admin && others.length > 0 && (
+        <div className="row-gap">
+          <label htmlFor="team-machine-add" className="sr-only">{t("teams.machines.add")}</label>
+          <select id="team-machine-add" value={pick} onChange={(e) => setPick(e.target.value)}>
+            <option value="">{t("teams.machines.choose")}</option>
+            {others.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+          </select>
+          <button type="button" className="btn btn-small" disabled={!pick}
+            onClick={() => { const id = Number(pick); const name = others.find((m) => m.id === id)?.name ?? ""; setPick("");
+              void put(id, [...teamsOf(id), team.name], t("teams.machines.added", { name })); }}>
+            <IconPlus size={14} aria-hidden="true" /> {t("teams.machines.add")}
+          </button>
+        </div>
+      )}
+      <p className="muted small">{t("teams.machines.lead")}</p>
+    </section>
   );
 }
 
@@ -291,6 +341,7 @@ function Members({ team, admin, run }: { team: Team; admin: boolean; run: (fn: (
                           onChange={(e) => void run(() => api(`/teams/${team.name}/members/${encodeURIComponent(m.username)}`, { method: "PUT", body: { role: e.target.value } }),
                             t("teams.members.nowRole", { name: m.username, role: t(`teams.role.${e.target.value as TeamRole}`) }))}>
                           <option value="member">{t("teams.role.member")}</option>
+                          <option value="operator">{t("teams.role.operator")}</option>
                           <option value="manager">{t("teams.role.manager")}</option>
                         </select>
                       ) : <RoleChip role={m.role} />}

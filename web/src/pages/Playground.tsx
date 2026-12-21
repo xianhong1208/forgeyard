@@ -37,7 +37,7 @@ export function PlaygroundPage() {
   // For the kind of a chat model (multimodal when its deployment reads images, audio or video).
   const deps = useApi<DeploymentsResponse>("/deployments");
   const { user } = useAuth();
-  const canDeploy = user?.role === "admin" || user?.role === "operator";
+  const canDeploy = user?.role === "admin" || !!user?.is_operator;   // 1.7.1 (#465): operator is a team role
   const [search, setSearch] = useSearchParams();
   const loaded = !!data && (!!deps.data || !!deps.error);
   // Cloud-only models need the cloud setting the signed-in person may give a key.

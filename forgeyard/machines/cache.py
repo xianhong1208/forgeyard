@@ -15,7 +15,7 @@ from typing import Optional
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session as DbSession
 
-from forgeyard.api.deps import WORKLOAD_ROLES, fail
+from forgeyard.api.deps import can_run_workloads, fail
 from forgeyard.db import CatalogModel, Deployment, Node, Replica, User, Workload
 from forgeyard.machines.hub import hub
 from forgeyard.machines.protocol import FEATURE_CACHE_ADMIN, PROTOCOL_VERSION
@@ -119,7 +119,7 @@ def _parts_target(entry: dict, part: dict) -> dict:
 
 def remove_note(node: Node, user: User) -> Optional[str]:
     """Why this person cannot remove anything from this machine's cache right now (None: they can)."""
-    if user.role not in WORKLOAD_ROLES:
+    if not can_run_workloads(user):
         return "Only admins and operators can remove models from a machine's cache."
     if FEATURE_CACHE_ADMIN not in (node.features or []):
         return "This machine's agent is too old to remove models from its cache. Update the agent."

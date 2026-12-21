@@ -40,8 +40,8 @@ def sized_cache() -> dict:
                           "parts": [{"key": MODEL_KEY, "file": MODEL_FILE, "bytes": 1282439264}]}])
 
 
-def viewer(owner):
-    add_user(owner, "viewer")
+def viewer(owner, role="user"):
+    add_user(owner, "viewer", role=role)
     return sign_in(owner, "viewer", "quiet-meadow-4821")
 
 
@@ -58,14 +58,15 @@ def test_fy_page_001_a_models_page_for_everyone_signed_in(owner):
     """FY-PAGE-001: GET /api/models/{name} (everyone signed in; also by id): the model, its files with sizes, each
     machine (not revoked) with its cache entry (size there, what uses it), the engine variant it would run and
     whether that program is there, where the model fits with each engine's defaults on each device (the estimate
-    and every machine's verdict), and its deployments. A plain user may look and gets can_manage/can_deploy false;
-    an unknown name is 404, a signed-out caller 401."""
+    and every machine's verdict), and its deployments. An operator of the shared pool sees every machine in no team
+    and gets can_manage false; a plain user may look too, with no machine (1.7.1, #465) and can_deploy false; an
+    unknown name is 404, a signed-out caller 401."""
     mid = gguf_id()
     a = joined(owner, "box-a")
     joined(owner, "box-b")                       # joined, never connected: no cache report
     gone = joined(owner, "box-gone")
     assert owner.post(f"/api/machines/{gone['node_id']}/revoke").status_code == 200   # a revoked machine is not listed
-    user = viewer(owner)
+    user = viewer(owner, "operator")
     with connect(owner, a["credential"]) as ws:
         online(ws, features=FEATURES + ["cache_admin"], model_cache=sized_cache())
         deployment(a["node_id"], mid, "chat-gguf")
@@ -73,7 +74,7 @@ def test_fy_page_001_a_models_page_for_everyone_signed_in(owner):
         assert r.status_code == 200, r.text
         body = r.json()
         assert body["model"]["id"] == mid and body["model"]["deployments"] == 1
-        assert body["can_manage"] is False and body["can_deploy"] is False
+        assert body["can_manage"] is False and body["can_deploy"] is True
         assert [x["name"] for x in body["recipes"]] == ["llama-cpp"]
         assert body["files"] == {"recorded": True, "downloaded_count": 1, "downloaded_bytes": 1282439264,
                                  "files": [{"path": MODEL_FILE, "size": 1282439264, "role": "model file",
@@ -100,6 +101,9 @@ def test_fy_page_001_a_models_page_for_everyone_signed_in(owner):
         assert body["deployments"] == [{"id": body["deployments"][0]["id"], "name": "chat-gguf", "recipe": "llama-cpp"}]
         assert user.get(f"/api/models/{mid}").json()["model"]["name"] == "qwen3-1.7b-gguf"
     assert user.get("/api/models/no-such-model").status_code == 404
+    add_user(owner, "plain")
+    plain = sign_in(owner, "plain", "quiet-meadow-4821").get("/api/models/qwen3-1.7b-gguf").json()
+    assert plain["machines"] == [] and plain["can_deploy"] is False and plain["model"]["deployments"] == 1
     owner.post("/api/auth/logout")
     assert owner.get("/api/models/qwen3-1.7b-gguf").status_code == 401
 
@@ -236,7 +240,7 @@ def test_fy_page_007_an_engines_page_says_where_its_image_is(owner):
     recipe(owner, "tts", TAGGED)
     a = joined(owner, "box-a")
     b = joined(owner, "box-b")
-    user = viewer(owner)
+    user = viewer(owner, "operator")   # sees the machines in no team (1.7.1)
     with connect(owner, a["credential"]) as wa, connect(owner, b["credential"]) as wb:
         online(wa, features=LISTS, runtime_info=DOCKER)
         online(wb, features=LISTS, runtime_info=DOCKER)

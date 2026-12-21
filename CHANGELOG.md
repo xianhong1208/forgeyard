@@ -36,6 +36,34 @@ default network. A deployment can be held to chosen GPUs. 1.7.0 ships the four r
 
 ### Added
 
+- Machines belong to teams; operator is a team role (#465). An admin puts a machine in one or more teams (the
+  machine's page, **Teams**, or the team's page, **Machines**; `PUT /api/machines/{id}/teams`, audit
+  `machine.teams_changed`). Install-wide roles are now `admin` and `user`; team roles are member < operator < manager
+  (a manager can do what an operator can). A team's operators see its machines and the shared pool (the machines in
+  no team), and deploy, stop, start, change (the engine version and extra arguments too) and delete the team's
+  deployments; every operator also uses the shared pool (deployments without a team). A team with machines places
+  its deployments only there; a team with none, and a deployment without a team, place anywhere, as before.
+  `users.pool_operator` (**Operator of the shared pool** on Users) makes someone an operator of the shared pool
+  without a team role; an identity provider's role mapping to `operator` sets it. Only admins see machine addresses,
+  host names and network settings. For a machine the caller does not see, answers keep their shape with the machine
+  fields null; the events and placement reasons of a deployment on such a machine are withheld (`events_hidden`),
+  and other free text loses the machine's name. Deployments stay listed for everyone, and the Playground, Try it and
+  the model pages keep working. Setup health shows `machines-in-no-team` while teams exist. API changes: team role
+  `operator`; `POST /api/users` and `PATCH /api/users/{id}` take `admin` or `user` (`pool_operator` on PATCH); users
+  answer `pool_operator` and `is_operator`; machines answer `teams`; a team answers `machine_list`; deploy and
+  estimate answer 403 `not_team_operator` for a team the caller does not operate and 404 `machine_not_found` for a
+  machine they do not see. **Upgrade:** migration `0032_node_teams` adds `node_teams` and `users.pool_operator`, and
+  turns each install-wide operator into a user with `pool_operator` and operator in every team they were a member of
+  (a manager stays manager). Every machine starts in no team, so operators see and deploy on every machine as before.
+  People who are neither admins nor operators no longer see machines (the Machines page, replica machines, model
+  cache rows, downloads) until an admin makes them operators of a team; operators no longer see machine addresses,
+  host names or network settings. Team operators see and act on their own teams' deployments only (before, operators
+  acted on every deployment). Agents need no update.
+- An extension hook for the GPUs a deployment may use on a machine (#465): `gpu_filter(fn(db, ctx, node, cards) ->
+  cards or (cards, reason))` beside `placement_filter` (forgeyard/extensions.py). The scheduler never picks a card
+  the hook leaves out; a machine left with none gives the hook's reason, or "none of the GPUs it may use here".
+  Without an extension nothing is filtered and placement is unchanged. The enterprise edition uses it to reserve
+  cards for teams.
 - The gateway reaches replicas through their agent (#194). A server behind a proxy (Cloudflare, ngrok) or on another
   network than its machines could not connect to their replicas: the address was refused
   (`replica-address-refused`) or the connection timed out (`replica-unreachable`), and requests answered 503 or 502.

@@ -48,6 +48,7 @@ export default {
   "deployment.draining": "排空中",
   "deployment.downloadProgress": "下載進度",
   "deployment.notPlaced": "尚未放置",
+  "deployment.eventsHidden": "看不到它的事件：它跑在你看不到的機器上。",
   "deployment.events": "事件",
   "deployment.sleep.title": "沒有使用時",
   "deployment.sleep.label": "閒置時休眠",

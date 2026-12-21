@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session as DbSession, selectinload
 
 from forgeyard.api.deps import Caller, can_run_workloads, current, fail, require_operator
 from forgeyard.db import CatalogModel, ModelDownload, Node, get_db
+from forgeyard.machines import sight
 from forgeyard.machines.hub import hub
 from forgeyard.models import prefetch
 from forgeyard.models.catalog import all_recipes
@@ -79,9 +80,10 @@ def list_downloads(model_id: Optional[int] = Query(default=None), machine_id: Op
         q = q.where(ModelDownload.model_id == model_id)
     if machine_id is not None:
         q = q.where(ModelDownload.node_id == machine_id)
-    rows = list(db.scalars(q).all())
+    view = sight.for_caller(db, caller)   # 1.7.1 (#465): the downloads to machines the caller sees
+    rows = [r for r in db.scalars(q).all() if view.sees(r.node_id)]
     rows.sort(key=lambda r: (r.state not in prefetch.ACTIVE, -r.id))
-    return {"downloads": [prefetch.row_out(r) for r in rows], "can_download": can_run_workloads(caller.user)}
+    return {"downloads": view.redact([prefetch.row_out(r) for r in rows]), "can_download": can_run_workloads(caller.user)}
 
 
 @router.get("/targets")
@@ -91,18 +93,23 @@ def download_targets(model_id: Optional[int] = Query(default=None), recipe: Opti
     """For the dialog: each machine, and whether it can take this model (and the recipe's engine): it fits,
     it is already there, it is offline, its agent is too old, its disk is too small. Without a model (1.5.2): the
     recipe's engine alone, and whether a variant of it runs on each machine."""
+    view = sight.for_caller(db, caller)   # 1.7.1 (#465): the machines the caller sees
+
+    def seen(machines: list[dict]) -> list[dict]:
+        return view.redact([m for m in machines if view.sees(m.get("id", m.get("machine_id")))])
+
     if model_id is None:
         r = _engine(db, recipe)
         return {"model": None, "engine": {"name": r.name, "title": r.title, "version": r.version,
                                           "based_on": r.based_on, "builtin": r.builtin},
-                "recipes": [r.name], "recipe": r.name, "machines": prefetch.engine_targets(db, r),
+                "recipes": [r.name], "recipe": r.name, "machines": seen(prefetch.engine_targets(db, r)),
                 "can_download": can_run_workloads(caller.user)}
     model = _model(db, model_id)
     chosen = _recipe(db, model, recipe)
     return {"model": {"id": model.id, "name": model.name, "title": model.title, "size_bytes": model.size_bytes,
                       "kind": model.kind, "file": model.file},
             "recipes": _recipes(db, model), "recipe": chosen.name if chosen is not None else None,
-            "machines": prefetch.targets(db, model, chosen if engine else None),
+            "machines": seen(prefetch.targets(db, model, chosen if engine else None)),
             "can_download": can_run_workloads(caller.user)}
 
 
@@ -126,6 +133,8 @@ def start_downloads(body: DownloadIn, caller: Caller = Depends(require_operator)
         recipe = _recipe(db, model, body.recipe) if body.engine else None
     ids = list(dict.fromkeys(body.machine_ids))
     nodes = list(db.scalars(select(Node).options(selectinload(Node.accelerators)).where(Node.id.in_(ids))).all())
+    view = sight.for_caller(db, caller)   # 1.7.1 (#465): a machine the caller does not see is a missing one
+    nodes = [n for n in nodes if view.sees(n.id)]
     missing = sorted(set(ids) - {n.id for n in nodes})
     if missing:
         raise fail(404, "not_found", f"No machine with id {missing[0]}.")
@@ -149,7 +158,7 @@ def start_downloads(body: DownloadIn, caller: Caller = Depends(require_operator)
 @router.post("/{download_id}/cancel")
 def cancel_download(download_id: int, caller: Caller = Depends(require_operator), db: DbSession = Depends(get_db)):
     row = db.get(ModelDownload, download_id)
-    if row is None:
+    if row is None or not sight.for_caller(db, caller).sees(row.node_id):
         raise fail(404, "not_found", "No such download.")
     if row.state not in prefetch.ACTIVE:
         raise fail(409, "download_finished", f"This download is already {row.state}.")

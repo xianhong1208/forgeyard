@@ -78,8 +78,9 @@ export function UsagePage() {
   const nameLabel = GROUPS.find((g) => g.id === data?.group_by)?.label ?? t("usage.name");
   const groups = (tab === "cost" ? COST_GROUPS : GROUPS).filter((g) => !g.admin || (data?.is_admin && everyone && !team));
   const teams = data?.teams ?? [];
-  // 1.6.1 (#190): GPU hours, for admins and operators (every deployment) and a team's managers (their team's).
-  const allGpu = user?.role === "admin" || user?.role === "operator";
+  // 1.6.1 (#190): GPU hours, for admins and operators of the shared pool (every deployment; 1.7.1) and a team's
+  // managers (their team's).
+  const allGpu = user?.role === "admin" || !!user?.pool_operator;
   const gpuTab = useGpuTab(teams.length);
   // Back from a view that had the person or team grouping: to a grouping every view has.
   const plainGroups = () => {

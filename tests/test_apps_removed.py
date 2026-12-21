@@ -39,7 +39,9 @@ LATER_COLUMNS = (("sessions", "mfa_at", "TIMESTAMP"), ("sessions", "auth_method"
                  # 1.7.0, 0028: how the gateway reaches a machine's replicas (#194).
                  ("nodes", "reach_via", "VARCHAR(16) NOT NULL DEFAULT 'auto'"),
                  # 1.7.0, 0029: the cards a deployment may use on its machine (#433).
-                 ("deployments", "gpu_keys", "JSON NOT NULL DEFAULT '[]'"))
+                 ("deployments", "gpu_keys", "JSON NOT NULL DEFAULT '[]'"),
+                 # 1.7.1, 0032: the operators of the shared pool (#465).
+                 ("users", "pool_operator", "BOOLEAN NOT NULL DEFAULT false"))
 
 
 def down_to_1_5_2() -> None:
