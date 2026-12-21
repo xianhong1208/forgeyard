@@ -6,6 +6,34 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.7.0] — 2026-12-21
+
+Machines behind NAT, backups and isolated replicas. When the server cannot connect to a replica (a server in the
+cloud or behind a proxy, machines behind NAT), the gateway sends its requests over a connection the machine's agent
+opens. The server backs up its own data every day once an admin sets a passphrase, `forgeyard restore` brings it back,
+and `forgeyard check-upgrade` says what an upgrade will change. Replica containers leave the container engine's
+default network. A deployment can be held to chosen GPUs. 1.7.0 ships the four release candidates 1.7.0rc1 to
+1.7.0rc4 as one release; the entries below cover all of them.
+
+**Upgrade notes.**
+
+- **Four migrations run on start**: `0028_reach_via` (adds `nodes.reach_via`), `0029_gpu_choice` (adds
+  `deployments.gpu_keys`), `0030_usage_per_deployment` (replaces the unique index of `usage_daily`) and
+  `0031_backup_runs` (adds the table `backup_runs`). None changes a stored row. As since 1.6.5, a SQLite database is
+  copied before it is migrated; with PostgreSQL, run `pg_dump` first. `python -m forgeyard check-upgrade` with the
+  new version lists the pending migrations before you start it.
+- **Keep `data/tls/` with the database.** The first start of 1.7.0 records the CA's fingerprint; from then on a
+  server whose `tls/` folder is missing or holds another CA refuses to start (exit 2) instead of making a new CA.
+- **Update the agents to 1.7.0, after the server.** An agent older than 1.7.0rc4 still puts replica containers on the
+  container engine's default network (#461), and agents older than 1.7.0 are never reached through the reverse tunnel
+  (#194) and skip the HIP free-memory check on AMD cards (#427). An older agent keeps working with a 1.7.0 server:
+  its replicas are dialled directly, as before. After the update, containers an older agent started keep running on
+  the default network until their next start; Stop, then Start a deployment to move them at once. On Podman the
+  replica networks need netavark 1.7 (Podman 4.6).
+- An installed extension must be its build for 1.7.0: the server refuses to start with one built for another
+  version, a 1.7.0 release candidate included.
+- No backup is made until an admin sets a backup passphrase on **Backups**.
+
 ### Added
 
 - The gateway reaches replicas through their agent (#194). A server behind a proxy (Cloudflare, ngrok) or on another
