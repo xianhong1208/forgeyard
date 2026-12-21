@@ -740,8 +740,8 @@ def _estimates(c) -> list[bytes]:
     return out
 
 
-def test_fy_ext_026_a_gpu_filter_that_keeps_every_card_changes_no_placement(fleet, monkeypatch):  # noqa: F811
-    """FY-EXT-026 (rule 1): with no GPU filter, with one that keeps every card, and with one that raises (logged,
+def test_fy_ext_035_a_gpu_filter_that_keeps_every_card_changes_no_placement(fleet, monkeypatch):  # noqa: F811
+    """FY-EXT-035 (rule 1): with no GPU filter, with one that keeps every card, and with one that raises (logged,
     every card stays), the estimates of four deployments are byte for byte the same, and a deployment lands on the
     same card (speech on the 4090's #1, binpack)."""
     c, _, _ = fleet
@@ -761,8 +761,8 @@ def test_fy_ext_026_a_gpu_filter_that_keeps_every_card_changes_no_placement(flee
     assert (r["machine"]["name"], [g["index"] for g in r["gpus"]]) == ("rtx", [1])
 
 
-def test_fy_ext_027_a_gpu_filter_keeps_a_deployment_to_its_cards(fleet, monkeypatch):  # noqa: F811
-    """FY-EXT-027: a GPU filter that leaves the 4090's #0 only puts speech there (binpack alone picks #1), and the
+def test_fy_ext_036_a_gpu_filter_keeps_a_deployment_to_its_cards(fleet, monkeypatch):  # noqa: F811
+    """FY-EXT-036: a GPU filter that leaves the 4090's #0 only puts speech there (binpack alone picks #1), and the
     A100, left with none of its cards, says "none of the GPUs it may use here"; the filter is asked with the
     deployment's context and each machine."""
     c, _, _ = fleet
@@ -779,3 +779,20 @@ def test_fy_ext_027_a_gpu_filter_keeps_a_deployment_to_its_cards(fleet, monkeypa
     assert {("faster-whisper", "a100"), ("faster-whisper", "rtx")} <= seen
     r = reps(c, sch_deploy(c, "asr", "faster-whisper-small", "faster-whisper"))[0]
     assert (r["machine"]["name"], [g["index"] for g in r["gpus"]]) == ("rtx", [0])
+
+
+def test_fy_ext_037_a_gpu_filter_may_say_why_a_machine_has_no_card(fleet, monkeypatch):  # noqa: F811
+    """FY-EXT-037: a GPU filter that answers (cards, reason) and leaves the A100 none of its cards: the A100's verdict
+    gives that reason; on the 4090, where cards are left, the reason is not used and speech is placed there."""
+    c, _, _ = fleet
+
+    def reserved(db, ctx, node, cards):
+        return ([], "reserved elsewhere") if node.name == "a100" else (cards, "never shown")
+
+    monkeypatch.setattr(extensions.registry, "gpu_filters", [reserved])
+    est = c.post("/api/deployments/estimate", json=ESTIMATES[2]).json()
+    verdicts = {m["name"]: m for m in est["placement"]["machines"]}
+    assert verdicts["a100"]["fits"] is False and verdicts["a100"]["reason"] == "reserved elsewhere"
+    assert verdicts["rtx"]["fits"] is True and verdicts["rtx"].get("reason") in (None, "")
+    r = reps(c, sch_deploy(c, "asr", "faster-whisper-small", "faster-whisper"))[0]
+    assert r["machine"]["name"] == "rtx"

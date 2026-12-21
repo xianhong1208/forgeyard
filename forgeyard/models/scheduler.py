@@ -309,9 +309,11 @@ def evaluate_node(db: DbSession, node: Node, ctx: Context, *, exclude: Optional[
     # 1.7.1 (#465): an extension may keep a deployment to some of a machine's cards (a team's card allowlist).
     # None: no GPU filter registered, every card as before.
     team_cards: Optional[set[str]] = None
+    cards_reason: Optional[str] = None
     if want_gpu and extensions.registry.gpu_filters:
         gpus = [a for a in node.accelerators if placement.is_gpu(a)]
-        team_cards = {a.key for a in extensions.registry.allowed_gpus(db, ctx, node, gpus)}
+        kept, cards_reason = extensions.registry.allowed_gpus(db, ctx, node, gpus)
+        team_cards = {a.key for a in kept}
     problems: list[str] = []
     shortfalls: list[tuple[int, str]] = []
     matched_hw = False
@@ -439,7 +441,7 @@ def evaluate_node(db: DbSession, node: Node, ctx: Context, *, exclude: Optional[
     elif problems:
         v.reason = "; ".join(dict.fromkeys(problems))[:300]
     elif not matched_hw and team_cards is not None and not team_cards:
-        v.reason = "none of the GPUs it may use here"
+        v.reason = cards_reason or "none of the GPUs it may use here"
     elif not matched_hw:
         kind = "GPU" if want_gpu else "CPU"
         v.reason = f"no allowed {kind} that {ctx.recipe.name} supports"
