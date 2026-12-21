@@ -16,6 +16,7 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `router(APIRouter)` | create_app, after the community routers | no route |
 | `migrations(path)` | migrate.upgrade(): the path joins Alembic's version locations; `upgrade heads` | `heads` = `head` |
 | `placement_filter(fn(db, ctx, nodes) -> nodes)` | scheduler.evaluate(): machines left out are refused with a reason | every machine |
+| `gpu_filter(fn(db, ctx, node, cards) -> cards)` (1.7.1, #465) | scheduler.evaluate_node(): the GPUs of a machine (Accelerator rows, already on the machine's GPU allowlist and the deployment's GPU choice) the deployment may use; the others are never picked, and a machine left with too few says "none of the GPUs it may use here" | every card |
 | `placement_check(fn(db, ctx, ask) -> None or (code, text))` | scheduler.preview() (deploy, edit, trials, model pages), scheduler.place_replica() (start, wake, restart, move, new replicas), autoscale's room check | allowed |
 | `gateway_check(fn(caller, route) -> None or (status, code, text[, extra]))` | the gateway, before the key's rate limits and before routing (forward(), video jobs) | allowed |
 | `usage_observer(fn(rows))` | the usage recorder, after each write: the counts it added | — |
@@ -303,6 +304,7 @@ class Registry:
     routers: list = field(default_factory=list)
     migration_paths: list[str] = field(default_factory=list)
     placement_filters: list[Callable] = field(default_factory=list)
+    gpu_filters: list[Callable] = field(default_factory=list)
     placement_checks: list[Callable] = field(default_factory=list)
     gateway_checks: list[Callable] = field(default_factory=list)
     usage_observers: list[Callable] = field(default_factory=list)
@@ -348,6 +350,9 @@ class Registry:
 
     def placement_filter(self, fn: Callable) -> None:
         self.placement_filters.append(fn)
+
+    def gpu_filter(self, fn: Callable) -> None:
+        self.gpu_filters.append(fn)
 
     def placement_check(self, fn: Callable) -> None:
         self.placement_checks.append(fn)
@@ -460,6 +465,15 @@ class Registry:
             except Exception:
                 log.exception("Extension placement filter %s failed; every machine stays", _name(fn))
         return nodes
+
+    def allowed_gpus(self, db, ctx, node, cards: list) -> list:
+        """1.7.1 (#465): the cards (Accelerator rows) of `node` this deployment may use, after every GPU filter."""
+        for fn in self.gpu_filters:
+            try:
+                cards = list(fn(db, ctx, node, cards))
+            except Exception:
+                log.exception("Extension GPU filter %s failed; every card stays", _name(fn))
+        return cards
 
     def placement_refused(self, db, ctx, ask: Ask) -> Optional[tuple[str, str]]:
         return self._first(self.placement_checks, "placement check", db, ctx, ask)

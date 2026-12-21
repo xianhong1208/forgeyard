@@ -31,6 +31,10 @@ version until 1.0.
   cache rows, downloads) until an admin makes them operators of a team; operators no longer see machine addresses,
   host names or network settings. Team operators see and act on their own teams' deployments only (before, operators
   acted on every deployment). Agents need no update.
+- An extension hook for the GPUs a deployment may use on a machine (#465): `gpu_filter(fn(db, ctx, node, cards) ->
+  cards)` beside `placement_filter` (forgeyard/extensions.py). The scheduler never picks a card the hook leaves out;
+  a machine left with none says "none of the GPUs it may use here". Without an extension nothing is filtered and
+  placement is unchanged. The enterprise edition uses it for per-team card allowlists.
 - The gateway reaches replicas through their agent (#194). A server behind a proxy (Cloudflare, ngrok) or on another
   network than its machines could not connect to their replicas: the address was refused
   (`replica-address-refused`) or the connection timed out (`replica-unreachable`), and requests answered 503 or 502.

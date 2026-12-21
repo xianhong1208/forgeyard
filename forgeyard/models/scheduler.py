@@ -37,7 +37,7 @@
 A replica in backoff because its download failed for a network reason is placed again on another
 machine that fits (unpinned deployments only; a pinned one stays and says why): see fetch_failed.
 
-Extensions (1.6.1, #190; forgeyard/extensions.py) may leave machines out (a team's machine pool; those machines say
+Extensions (1.6.1, #190; forgeyard/extensions.py) may leave machines out, or cards with `gpu_filter` (1.7.1) (a team's machine pool; those machines say
 "not one of the machines this deployment may use") and refuse a placement before any machine is looked at (a quota):
 the preview then does not fit and says why with the extension's code (`refused`), and a replica being placed waits
 with "Cannot be placed: <why>". Without an extension neither happens.
@@ -306,6 +306,12 @@ def evaluate_node(db: DbSession, node: Node, ctx: Context, *, exclude: Optional[
     if chosen and (why := choice_problem(node, ctx)):
         v.reason = why
         return v
+    # 1.7.1 (#465): an extension may keep a deployment to some of a machine's cards (a team's card allowlist).
+    # None: no GPU filter registered, every card as before.
+    team_cards: Optional[set[str]] = None
+    if want_gpu and extensions.registry.gpu_filters:
+        gpus = [a for a in node.accelerators if placement.is_gpu(a)]
+        team_cards = {a.key for a in extensions.registry.allowed_gpus(db, ctx, node, gpus)}
     problems: list[str] = []
     shortfalls: list[tuple[int, str]] = []
     matched_hw = False
@@ -319,6 +325,8 @@ def evaluate_node(db: DbSession, node: Node, ctx: Context, *, exclude: Optional[
             compatible = []
             for a in node.accelerators:
                 if not placement.is_gpu(a) or not placement.is_allowed(node, a) or (chosen and a.key not in chosen):
+                    continue
+                if team_cards is not None and a.key not in team_cards:
                     continue
                 why = variant_matches(variant, _hw(a))
                 if why is None:
@@ -430,6 +438,8 @@ def evaluate_node(db: DbSession, node: Node, ctx: Context, *, exclude: Optional[
         v.short_by, v.reason = (None if v.share_fits is not None and "fits if" in text else short), text
     elif problems:
         v.reason = "; ".join(dict.fromkeys(problems))[:300]
+    elif not matched_hw and team_cards is not None and not team_cards:
+        v.reason = "none of the GPUs it may use here"
     elif not matched_hw:
         kind = "GPU" if want_gpu else "CPU"
         v.reason = f"no allowed {kind} that {ctx.recipe.name} supports"

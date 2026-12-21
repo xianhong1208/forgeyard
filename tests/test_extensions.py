@@ -720,3 +720,62 @@ def test_fy_ext_025_on_postgresql_a_lower_id_committed_after_a_higher_one_is_rea
     assert [e["row"]["action"] for e in later.rows] == ["sample.first"] and later.missing == ()
     assert later.rows[0]["row"]["row_id"] < page.rows[0]["row"]["row_id"]
 
+
+
+# ------------------------------------------------------------------ GPU filter (1.7.1, #465)
+from tests.test_scheduler import deploy as sch_deploy, fleet, reps  # noqa: E402,F401  (the fixture)
+
+ESTIMATES = [{"name": "chat", "model": "qwen3-4b", "recipe": "vllm", "params": {"share": "vram"}},
+             {"name": "embed", "model": "qwen3-embedding-0.6b", "recipe": "vllm-pooling"},
+             {"name": "asr", "model": "faster-whisper-small", "recipe": "faster-whisper"},
+             {"name": "big", "model": "qwen3-4b", "recipe": "vllm", "params": {"gpus": 2}}]
+
+
+def _estimates(c) -> list[bytes]:
+    out = []
+    for body in ESTIMATES:
+        r = c.post("/api/deployments/estimate", json=body)
+        assert r.status_code == 200, r.text
+        out.append(r.content)
+    return out
+
+
+def test_fy_ext_026_a_gpu_filter_that_keeps_every_card_changes_no_placement(fleet, monkeypatch):  # noqa: F811
+    """FY-EXT-026 (rule 1): with no GPU filter, with one that keeps every card, and with one that raises (logged,
+    every card stays), the estimates of four deployments are byte for byte the same, and a deployment lands on the
+    same card (speech on the 4090's #1, binpack)."""
+    c, _, _ = fleet
+    before = _estimates(c)
+    calls = []
+
+    def keep_all(db, ctx, node, cards):
+        calls.append(node.name)
+        return cards
+
+    monkeypatch.setattr(extensions.registry, "gpu_filters", [keep_all])
+    assert _estimates(c) == before and calls
+    monkeypatch.setattr(extensions.registry, "gpu_filters", [lambda db, ctx, node, cards: 1 / 0])
+    assert _estimates(c) == before
+    monkeypatch.setattr(extensions.registry, "gpu_filters", [keep_all])
+    r = reps(c, sch_deploy(c, "asr", "faster-whisper-small", "faster-whisper"))[0]
+    assert (r["machine"]["name"], [g["index"] for g in r["gpus"]]) == ("rtx", [1])
+
+
+def test_fy_ext_027_a_gpu_filter_keeps_a_deployment_to_its_cards(fleet, monkeypatch):  # noqa: F811
+    """FY-EXT-027: a GPU filter that leaves the 4090's #0 only puts speech there (binpack alone picks #1), and the
+    A100, left with none of its cards, says "none of the GPUs it may use here"; the filter is asked with the
+    deployment's context and each machine."""
+    c, _, _ = fleet
+    seen = set()
+
+    def only_rtx0(db, ctx, node, cards):
+        seen.add((ctx.recipe.name, node.name))
+        return [a for a in cards if node.name == "rtx" and a.index == 0]
+
+    monkeypatch.setattr(extensions.registry, "gpu_filters", [only_rtx0])
+    est = c.post("/api/deployments/estimate", json=ESTIMATES[2]).json()
+    verdicts = {m["name"]: m for m in est["placement"]["machines"]}
+    assert verdicts["a100"]["fits"] is False and verdicts["a100"]["reason"] == "none of the GPUs it may use here"
+    assert {("faster-whisper", "a100"), ("faster-whisper", "rtx")} <= seen
+    r = reps(c, sch_deploy(c, "asr", "faster-whisper-small", "faster-whisper"))[0]
+    assert (r["machine"]["name"], [g["index"] for g in r["gpus"]]) == ("rtx", [0])
