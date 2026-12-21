@@ -17,7 +17,7 @@ notification (it only counts outcomes, a dict update, while a channel is on).
 
 **FORGEYARD_NOTIFY=off** (a copy of a server's data: a restored backup, a test or staging server, which keeps the
 real server's channels and heartbeat URL), and a copy restored with `forgeyard restore --copy` until an admin clears it
-on Backups (1.7.2): alerts are still worked out and shown in the console, but nothing is
+on Backups (1.7.0): alerts are still worked out and shown in the console, but nothing is
 queued for sending (events.py), messages already waiting in the outbox (left from the server the data came from) are
 dropped with OFF_CODE instead of being sent (outbox.py), a test message is refused (409 notify_off) and the heartbeat
 sends no ping (heartbeat.py). Turned on again, the alerts still firing then go out, as after a mute: nothing queued
@@ -40,7 +40,7 @@ OFF_REASON = "Sending is off on this server (FORGEYARD_NOTIFY=off, or a restored
 
 def sending() -> bool:
     """Whether this server sends notifications and heartbeat pings: False with FORGEYARD_NOTIFY=off (read at start),
-    and on a restored copy until an admin clears it (1.7.2, #195: `forgeyard restore --copy`)."""
+    and on a restored copy until an admin clears it (1.7.0, #195: `forgeyard restore --copy`)."""
     from forgeyard.backup import state
     from forgeyard.config import get_settings
 

@@ -180,8 +180,8 @@ The channels, event kinds and heartbeat URL are set on **Notifications**, not he
 
 | Variable | Default | What it does |
 |---|---|---|
-| `BACKUP_DIR` | `data/backups` | 1.7.2: where backup archives go (folder mode 700, files 600). Another disk or a mounted share keeps them when the data disk is lost; on the data's own file system Setup health says so (`backup-same-disk`). The copies made before a migration stay in `data/backups/` |
-| `UPGRADE_REQUIRE_BACKUP_HOURS` | `0` | 1.7.2: a start that would migrate the database is refused (nothing changed) unless an archive that holds the database, at most this many hours old, is in the backup folder. `0`: never refused; the start logs a warning when there is none |
+| `BACKUP_DIR` | `data/backups` | 1.7.0: where backup archives go (folder mode 700, files 600). Another disk or a mounted share keeps them when the data disk is lost; on the data's own file system Setup health says so (`backup-same-disk`). The copies made before a migration stay in `data/backups/` |
+| `UPGRADE_REQUIRE_BACKUP_HOURS` | `0` | 1.7.0: a start that would migrate the database is refused (nothing changed) unless an archive that holds the database, at most this many hours old, is in the backup folder. `0`: never refused; the start logs a warning when there is none |
 
 The passphrase, the schedule (daily at 03:00 server time, keep 7) and **Back up now** are on **Backups** (admins); see
 [Back up and restore](how-to.md#back-up-and-restore).
@@ -1165,7 +1165,7 @@ SDK.
 | `X-Forgeyard-Spilled` | answer | Why the request left the first tier: `unavailable`, `busy`, `refused`, `too_long` or `budget`. Missing when the first tier answered |
 | `X-Forgeyard-Voice` | answer | Text to speech: the voice the gateway chose because the request named none, or an OpenAI voice the model does not have; `default` when the model has only its own voice |
 | `X-Forgeyard-Dropped-Params` | answer | The request parameters Forgeyard left out on the way to the provider that answered (engine-only ones such as `top_k`, `chat_template_kwargs`; a model's own drop list), comma-separated. Also on that provider's error. Missing when nothing was left out ([structured output](cloud-providers.md#when-a-request-spills) is never left out: such a request skips that provider) |
-| `X-Forgeyard-Kept-Local` | answer | 1.7.1: an extension (the enterprise edition's personal-data policy) kept this request inside your network: no provider outside it was tried. Its value is the extension's code; `pii_filter_unavailable` when the extension's check could not run. Missing otherwise |
+| `X-Forgeyard-Kept-Local` | answer | 1.7.0: an extension (the enterprise edition's personal-data policy) kept this request inside your network: no provider outside it was tried. Its value is the extension's code; `pii_filter_unavailable` when the extension's check could not run. Missing otherwise |
 | `X-Forgeyard-Budget-Exhausted` | answer | The budgets that kept the request from a cloud provider, comma-separated: `key`, `person`, `team` (1.6.1) or `provider:<name>`. Also on a successful answer that another target served |
 | `X-Request-Id` | answer | 1.6.3: every answer of `/v1` (and of the Playground), errors included: 26 characters (a ULID: the first 10 the time, so ids sort by time). Quote it to an admin, who finds the request in the [request log](#the-request-log). A client's own `X-Request-Id` is not read |
 | `Retry-After` | answer | Seconds to wait, on 429 `rate_limit_exceeded`, on 429 `provider_rate_limited` when the provider said, on 503 `local_busy` (1), and on a replica's or provider's own 429 or 503 passed on as it was |
@@ -1296,7 +1296,7 @@ Errors have OpenAI's shape, so every OpenAI client library reads them (on `/v1/m
 | 503 | `local_busy` | Every replica was at its *Concurrent requests* and nothing else could take the request. The gateway then sends it to a local replica anyway, where the engine queues it, so you should not normally see it. Carries `Retry-After: 1` | Retry after `Retry-After` seconds |
 | 503 | `no_target` | Every target of the route is disabled, or none serves this endpoint | An admin checks the route |
 | 503 | `budget_unavailable` | This month's spend could not be read, so no cloud request is sent under a budget | Retry shortly |
-| 503 | `pii_filter_unavailable` | 1.7.1: an extension's check of what a request would send outside your network (the enterprise edition's personal-data masking) could not run, so it was sent to no provider outside your network, and nothing inside it could serve it | Retry shortly; an admin checks the extension's filter or DLP service |
+| 503 | `pii_filter_unavailable` | 1.7.0: an extension's check of what a request would send outside your network (the enterprise edition's personal-data masking) could not run, so it was sent to no provider outside your network, and nothing inside it could serve it | Retry shortly; an admin checks the extension's filter or DLP service |
 | 503 | `queue_timeout` | Images: the request waited longer than the deployment's *Timeout* for a free replica | Retry later, or add a replica |
 | 504 | `first_answer_timeout` | Streamed requests only: the replica took the request but sent no status line and first bytes within the deployment's *Wait for the first answer* (120 s by default). Stopped, never sent to another replica | Retry later, or raise the deployment's wait (a long prompt takes long before its first token) |
 | 504 | `upstream_timeout` | The replica gave no non-streamed answer, or no next piece of a stream, within `GATEWAY_READ_TIMEOUT`; for images, no answer within the deployment's *Timeout*; for a video, it did not take the job within 60 s | Lower `max_tokens`, or raise the setting; for images, a smaller size or fewer steps |
@@ -1347,7 +1347,7 @@ they end:
 | `forgeyard_batch_lines_total` | counter | `status` | 1.6.6: lines of [batches](#batches): `completed` (a 2xx answer), `failed` (another answer, or none could be had), `expired` and `cancelled` (never ran) |
 | `forgeyard_batches` | gauge | `status` | 1.6.6: batches by status (`validating`, `in_progress`, `finalizing`, `cancelling`, `completed`, `failed`, `expired`, `cancelled`) |
 | `forgeyard_batch_slots_in_flight` | gauge | `deployment` | 1.6.6: batch lines in flight now on a deployment's replicas |
-| `forgeyard_cloud_hook_failures_total` | counter | `hook` | 1.7.1: an extension's `cloud_body` or `cloud_tiers` hook failed (raised, timed out, answered something else); each time the request was not sent to a provider outside your network |
+| `forgeyard_cloud_hook_failures_total` | counter | `hook` | 1.7.0: an extension's `cloud_body` or `cloud_tiers` hook failed (raised, timed out, answered something else); each time the request was not sent to a provider outside your network |
 
 When a replica of a model deployment becomes ready (1.5.0):
 
@@ -2373,14 +2373,14 @@ to use it: [Check the setup health](how-to.md#check-the-setup-health).
 | `batch-storage-full` | error | 1.6.6: batch files take all of that storage: uploads to `/v1/files` answer 413 `storage_full` until files are deleted, expire, or the storage is raised |
 | `notify-channel-failing` | warning | 1.6.4: a notification channel's alert messages have failed for an hour or more and none has gone through since (a revoked webhook, a changed password, a used-up LINE quota); the alert also goes to the other channels. Fix it on [Notifications](notifications.md), then send a test |
 | `notify-off` | info | 1.6.4: the server was started with `FORGEYARD_NOTIFY=off`: no alert, test message or heartbeat ping goes out. Right on a copy of a server's data; on the server people rely on, remove the setting and restart ([Copies of a server](notifications.md#copies-of-a-server)) |
-| `backup-passphrase` | warning | 1.7.2: no backup passphrase is set, so no scheduled backup is made. Set one on **Backups** |
-| `backup-passphrase-unreadable` | error | 1.7.2: the stored backup passphrase cannot be read with this server's secret key (the key changed since): set it again |
-| `backup-failed` | error | 1.7.2: the last backup (scheduled, from the console or `forgeyard backup`) failed; the finding quotes the error. Gone after the next good one |
-| `backup-stale` | warning | 1.7.2: scheduled backups are on and a passphrase is set, but no archive was made in the last two days |
-| `backup-no-database` | warning | 1.7.2: the server uses PostgreSQL, so archives hold the secret key, the CA and batch files but not the database: back it up with `pg_dump` (or pass one with `forgeyard backup --pg-dump-file`) |
-| `backup-same-disk` | note | 1.7.2: the backup folder is on the data's own file system: a lost disk loses both. Set `BACKUP_DIR`, or copy the archives elsewhere |
-| `restored-review` | warning | 1.7.2: the data was restored from a backup: API keys, accounts and machine credentials revoked or removed after the backup was made are valid again. Review them, then **Mark reviewed** on **Backups** |
-| `restored-copy` | warning | 1.7.2: restored with `forgeyard restore --copy`: no notification, heartbeat ping or enterprise export goes out until an admin clears it on **Backups** |
+| `backup-passphrase` | warning | 1.7.0: no backup passphrase is set, so no scheduled backup is made. Set one on **Backups** |
+| `backup-passphrase-unreadable` | error | 1.7.0: the stored backup passphrase cannot be read with this server's secret key (the key changed since): set it again |
+| `backup-failed` | error | 1.7.0: the last backup (scheduled, from the console or `forgeyard backup`) failed; the finding quotes the error. Gone after the next good one |
+| `backup-stale` | warning | 1.7.0: scheduled backups are on and a passphrase is set, but no archive was made in the last two days |
+| `backup-no-database` | warning | 1.7.0: the server uses PostgreSQL, so archives hold the secret key, the CA and batch files but not the database: back it up with `pg_dump` (or pass one with `forgeyard backup --pg-dump-file`) |
+| `backup-same-disk` | note | 1.7.0: the backup folder is on the data's own file system: a lost disk loses both. Set `BACKUP_DIR`, or copy the archives elsewhere |
+| `restored-review` | warning | 1.7.0: the data was restored from a backup: API keys, accounts and machine credentials revoked or removed after the backup was made are valid again. Review them, then **Mark reviewed** on **Backups** |
+| `restored-copy` | warning | 1.7.0: restored with `forgeyard restore --copy`: no notification, heartbeat ping or enterprise export goes out until an admin clears it on **Backups** |
 
 ## Command line
 
@@ -2394,10 +2394,10 @@ to use it: [Check the setup health](how-to.md#check-the-setup-health).
 | `python -m forgeyard users reset-mfa NAME` | Remove an account's two-factor sign-in (authenticators, recovery codes) and end its sessions, for someone, the owner included, who lost both the phone and the codes ([how](how-to.md#if-you-lose-your-authenticator-and-recovery-codes)). Audited as `user.mfa_reset` with the actor `cli`. Works with the server running; needs no secret key. Exit 2: no such account or no database there; 0: done, or nothing to remove |
 | `python -m forgeyard users password-link NAME` | Print a one-time set-password link (24 hours) for an account, the owner included, for someone who lost the password ([how](how-to.md#if-the-owner-loses-the-password)). Setting a password with it ends the account's sessions. The link uses `PUBLIC_URL`, else `https://localhost:<PORT>` (`http://` with `TLS=off`): change the address if that is not how you reach Forgeyard. Audited as `user.password_link_issued` with the actor `cli`. Works with the server running; needs no secret key. Exit 2: no such account, an account waiting for approval, or no database there |
 | `python -m forgeyard check-apps` | Lists what upgrading to 1.5.3 removes (apps, API keys' `/x/` access), or removed, without changing anything ([Before you upgrade](#before-you-upgrade)). Exit 1: something will be removed; 0: nothing will, or the database is already upgraded. `--json`: machine-readable |
-| `python -m forgeyard backup` | 1.7.2: make a backup archive now ([The backup archive](#the-backup-archive)) in `BACKUP_DIR` (or `--out DIR`), sealed with the backup passphrase set on **Backups**; without one it asks for a passphrase (`--passphrase-file PATH`: from a file's first line). Works with the server running (SQLite is copied with `VACUUM INTO`). PostgreSQL: `--pg-dump-file FILE` puts a `pg_dump` you made into the archive; without it the archive holds everything but the database. Exit 2: it failed, nothing left behind |
-| `python -m forgeyard restore FILE` | 1.7.2: put back an archive into an empty data folder (stop the server first). Opens it with the passphrase (asked, or `--passphrase-file PATH`), `--kit FILE` (the emergency kit) or `--identity FILE` (an enterprise offline key). Refuses, writing nothing, an archive made by a newer Forgeyard, one whose database this version does not know (an enterprise database without the package), a changed or cut-off file, and a data folder that holds data (`--force` moves it into `data/replaced-<time>/` first). `--copy`: the server it came from still runs, so this one sends no notification, heartbeat or export until an admin clears it. `--data-dir DIR`: another data folder. The next start ends every session and asks an admin to review keys and machines. `--check`: open and check it in a temporary folder, restore nothing (exit 0 restorable, 1 with a warning such as missing batch files, 2 not) |
-| `python -m forgeyard check-upgrade` | 1.7.2: run with the **new** version against the server's data before its first start (read only): the migrations its start would run with each one's effect (`additive`, `rewrites`, `removes`), agents to update, the extension package, removed settings, the newest backup and free disk. Exit 0: nothing needs a step; 1: something needs you first; 2: it cannot run (no database, or a database newer than this version: a downgrade). `--json`: machine-readable |
-| `python -m forgeyard tls forget-ca --yes` | 1.7.2: forget the CA this database belongs with, so the next start makes a new one when `data/tls/` is empty (or takes the one there). Every agent and browser must then trust it again. Audited as `tls.ca_forgotten` |
+| `python -m forgeyard backup` | 1.7.0: make a backup archive now ([The backup archive](#the-backup-archive)) in `BACKUP_DIR` (or `--out DIR`), sealed with the backup passphrase set on **Backups**; without one it asks for a passphrase (`--passphrase-file PATH`: from a file's first line). Works with the server running (SQLite is copied with `VACUUM INTO`). PostgreSQL: `--pg-dump-file FILE` puts a `pg_dump` you made into the archive; without it the archive holds everything but the database. Exit 2: it failed, nothing left behind |
+| `python -m forgeyard restore FILE` | 1.7.0: put back an archive into an empty data folder (stop the server first). Opens it with the passphrase (asked, or `--passphrase-file PATH`), `--kit FILE` (the emergency kit) or `--identity FILE` (an enterprise offline key). Refuses, writing nothing, an archive made by a newer Forgeyard, one whose database this version does not know (an enterprise database without the package), a changed or cut-off file, and a data folder that holds data (`--force` moves it into `data/replaced-<time>/` first). `--copy`: the server it came from still runs, so this one sends no notification, heartbeat or export until an admin clears it. `--data-dir DIR`: another data folder. The next start ends every session and asks an admin to review keys and machines. `--check`: open and check it in a temporary folder, restore nothing (exit 0 restorable, 1 with a warning such as missing batch files, 2 not) |
+| `python -m forgeyard check-upgrade` | 1.7.0: run with the **new** version against the server's data before its first start (read only): the migrations its start would run with each one's effect (`additive`, `rewrites`, `removes`), agents to update, the extension package, removed settings, the newest backup and free disk. Exit 0: nothing needs a step; 1: something needs you first; 2: it cannot run (no database, or a database newer than this version: a downgrade). `--json`: machine-readable |
+| `python -m forgeyard tls forget-ca --yes` | 1.7.0: forget the CA this database belongs with, so the next start makes a new one when `data/tls/` is empty (or takes the one there). Every agent and browser must then trust it again. Audited as `tls.ca_forgotten` |
 | `python -m forgeyard --version` | The version |
 
 ### The key backup file
@@ -2427,7 +2427,7 @@ anything.
 
 ### The backup archive
 
-`forgeyard backup`, the schedule and **Back up now** (1.7.2) write `forgeyard-backup-<version>-<UTC time>.fybak`:
+`forgeyard backup`, the schedule and **Back up now** (1.7.0) write `forgeyard-backup-<version>-<UTC time>.fybak`:
 
 | Bytes | What |
 |---|---|

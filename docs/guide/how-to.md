@@ -2371,7 +2371,7 @@ the journal: `journalctl -u forgeyard -f`.
    uv sync --extra server
    ```
 
-   Before you restart, run the new version's check against the data (1.7.2; it changes nothing):
+   Before you restart, run the new version's check against the data (1.7.0; it changes nothing):
 
    ```bash
    uv run --no-sync python -m forgeyard check-upgrade
@@ -2780,7 +2780,7 @@ machines, memory, spend) is read from the database at each scrape: scrape every 
 
 ## Back up and restore
 
-**Scheduled backups** (1.7.2). Forgeyard backs itself up every day once an admin sets a backup passphrase:
+**Scheduled backups** (1.7.0). Forgeyard backs itself up every day once an admin sets a backup passphrase:
 
 1. Open **Backups** (the user menu, admins only) and set a **backup passphrase**: type your password (or, with
    single sign-on, the code from your authenticator app) and the passphrase twice, at least 12 characters and not
@@ -2801,7 +2801,7 @@ archive. Setup health warns when no passphrase is set, a backup failed, or none 
 **Restore an archive** on a stopped server, into an empty data folder:
 
 ```bash
-uv run --no-sync python -m forgeyard restore data/backups/forgeyard-backup-1.7.2-20261217T030000Z.fybak
+uv run --no-sync python -m forgeyard restore data/backups/forgeyard-backup-1.7.0-20261217T030000Z.fybak
 ```
 
 It asks for the passphrase (`--passphrase-file PATH` reads it from a file, `--kit FILE` uses the emergency kit
@@ -2819,7 +2819,7 @@ Review **API keys**, **Users** and **Machines**, then click **Mark reviewed** on
 then sends no notification, heartbeat or export until an admin clicks **Send notifications from this server** on
 **Backups**.
 
-**Missing pieces are refused, not remade.** From 1.7.2 the database records its CA. A server whose `data/tls/` is
+**Missing pieces are refused, not remade.** From 1.7.0 the database records its CA. A server whose `data/tls/` is
 missing or holds another CA refuses to start and says so, instead of making a new CA that every agent and browser
 would have to trust again. Put the folder back, or run `python -m forgeyard tls forget-ca --yes` to make a new one
 on purpose.

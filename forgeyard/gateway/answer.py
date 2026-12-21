@@ -174,7 +174,7 @@ class Answering:
         if response.status_code == 200:
             self.counted(usage)
         if self.tap is not None:
-            self.tap.feed(data)   # 1.7.1: the extension's answer taps (a provider outside your network)
+            self.tap.feed(data)   # 1.7.0: the extension's answer taps (a provider outside your network)
         self.finish(response.status_code, usage)
         return Response(content=data, status_code=response.status_code,
                         headers={**upstream_retry_after(response), **out_headers},

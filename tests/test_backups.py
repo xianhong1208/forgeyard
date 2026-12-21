@@ -1,4 +1,4 @@
-"""Scheduled backups, restore and the upgrade pre-check (1.7.2, issue #195; FY-BAK-*, FY-UPG-*).
+"""Scheduled backups, restore and the upgrade pre-check (1.7.0, issue #195; FY-BAK-*, FY-UPG-*).
 
 Every key, passphrase and CA here is made by the test in its own temporary data folder: no real key material."""
 

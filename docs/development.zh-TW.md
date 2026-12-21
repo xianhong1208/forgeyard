@@ -100,7 +100,7 @@ Forgeyard 版本建置的，伺服器遇到其他版本就拒絕啟動。
   已經過了 10 分鐘仍沒出現，就當作從未提交（交易復原後留下空號是正常的）。`reg.retention_floor(fn(db, stream))` 回傳擴充功能還需要的最小請求紀錄 id
   （None 表示沒有）：每小時的清理會保留從這個 id 起的資料列，但最多保留到超過保存天數 30 天為止（保留下限拋出例外時會保留全部資料列，上限相同）。
   FY-EXT-021 到 FY-EXT-025 檢查這些行為；FY-EXT-025 只在 PostgreSQL 上執行。
-- **送出內網的內容**（1.7.1，#193）：`reg.cloud_body(async fn(ctx))` 在每個請求的內容第一次要送到內網以外的供應商之前問一次
+- **送出內網的內容**（1.7.0，#193）：`reg.cloud_body(async fn(ctx))` 在每個請求的內容第一次要送到內網以外的供應商之前問一次
   （`CloudSending._send_cloud`；內網裡的供應商和本機副本都不會問），回答 `None`（照原樣送出）、一個 dict（改送這份）或
   `(status, code, text)`（拒絕這個請求）。`reg.cloud_tiers(async fn(ctx))` 在嘗試第一層之前詢問，回答 `None` 或
   `(status, code, text)`：請求會留在內網（回應標頭 `X-Forgeyard-Kept-Local: <code>`），只有內網裡沒有別的目標時才回這個錯誤。

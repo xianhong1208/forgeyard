@@ -103,7 +103,7 @@ class StreamResponse(Response):
         self.who = who
         self.first = first                     # bytes already read (the first answer, 1.4.5)
         self.chunks = chunks                   # the rest, when some were read
-        self.tap = tap                         # 1.7.1: an extension's answer taps (extensions.Taps), fed what is sent
+        self.tap = tap                         # 1.7.0: an extension's answer taps (extensions.Taps), fed what is sent
 
     async def __call__(self, scope, receive, send):
         status = self.upstream.status_code

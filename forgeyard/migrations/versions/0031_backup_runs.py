@@ -1,4 +1,4 @@
-"""Scheduled backups (1.7.2, issue #195): one row per backup the server made or tried.
+"""Scheduled backups (1.7.0, issue #195): one row per backup the server made or tried.
 
 - backup_runs: what kind of run (`scheduled`, `manual` from the console, `cli`; an extension adds its own kinds, such
   as an upload or a restore rehearsal), when it started and finished, whether it worked, the archive's file name,

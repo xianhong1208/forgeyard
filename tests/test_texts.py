@@ -1,4 +1,4 @@
-"""The text walker of the extension interface (1.7.1, #193; forgeyard/gateway/texts.py): for each of the five body shapes
+"""The text walker of the extension interface (1.7.0, #193; forgeyard/gateway/texts.py): for each of the five body shapes
 a provider is sent, every string a person or a program wrote is passed to the function and nothing else is; tool-call
 arguments sent as a JSON string stay valid JSON and go out byte for byte when nothing changed; what it cannot read is
 named; the body given is never changed; an endpoint it does not know raises (FY-TXT-*)."""

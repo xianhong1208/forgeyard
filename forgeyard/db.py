@@ -949,7 +949,7 @@ class Batch(Base):
 
 
 class BackupRun(Base):
-    """A backup the server made or tried (1.7.2, #195; forgeyard/backup/): its kind (scheduled, manual, cli, or an
+    """A backup the server made or tried (1.7.0, #195; forgeyard/backup/): its kind (scheduled, manual, cli, or an
     extension's own), when, whether it worked, the archive's name, size and SHA-256, and `detail` (the error, seconds,
     whether the database was in it). The archives themselves are files in the backup folder."""
 

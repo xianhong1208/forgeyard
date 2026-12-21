@@ -1,4 +1,4 @@
-"""What leaves your network (1.7.1, #193; forgeyard/extensions.py "What leaves your network", forgeyard/gateway/cloud.py):
+"""What leaves your network (1.7.0, #193; forgeyard/extensions.py "What leaves your network", forgeyard/gateway/cloud.py):
 the extension hooks `cloud_body`, `cloud_tiers` and `answer_tap`, through the sample extension (tests/fixtures/ext_sample)
 loaded from a real entry point object, against stand-in providers (tests/cloud_helpers.py) that record every byte
 they receive.

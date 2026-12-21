@@ -107,7 +107,7 @@ class UpgradeRefused(RuntimeError):
 
 
 def _report(current: set[str]) -> None:
-    """1.7.2 (#195): what `forgeyard check-upgrade` says about the migrations, in the log, and the backup gate."""
+    """1.7.0 (#195): what `forgeyard check-upgrade` says about the migrations, in the log, and the backup gate."""
     from forgeyard.backup import restore, upgrade as upgrade_check
 
     effects = upgrade_check.migration_effects(restore.pending_after(sorted(current)))

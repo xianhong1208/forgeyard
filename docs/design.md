@@ -1079,7 +1079,7 @@ Two images, both built from this repository and published on Docker Hub by
   compares `Settings` with `.env.example` and the reference), advanced unless essential, and an
   advisor check when getting it wrong is risky.
 
-## Backups, restore and upgrade checks (1.7.2, #195)
+## Backups, restore and upgrade checks (1.7.0, #195)
 
 - **One archive, made online.** `forgeyard/backup/make.py` copies SQLite with `VACUUM INTO` (one consistent snapshot
   while the server writes; `PRAGMA quick_check` on the copy) and puts it in a tar with `secret.key`, the CA and the

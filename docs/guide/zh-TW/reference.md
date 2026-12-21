@@ -139,8 +139,8 @@
 
 | 變數 | 預設值 | 用途 |
 |---|---|---|
-| `BACKUP_DIR` | `data/backups` | 1.7.2：備份封存檔存放的資料夾（資料夾權限 700、檔案 600）。放在另一顆硬碟或掛載的共用空間，資料硬碟壞掉時封存檔還在；如果和資料在同一個檔案系統，設定健康檢查會提醒（`backup-same-disk`）。遷移前自動做的複本仍放在 `data/backups/` |
-| `UPGRADE_REQUIRE_BACKUP_HOURS` | `0` | 1.7.2：會遷移資料庫的啟動，必須在備份資料夾裡找到這幾個小時內、含資料庫的封存檔，否則拒絕啟動（不做任何變更）。`0`：不拒絕，沒有備份時只在記錄檔裡警告 |
+| `BACKUP_DIR` | `data/backups` | 1.7.0：備份封存檔存放的資料夾（資料夾權限 700、檔案 600）。放在另一顆硬碟或掛載的共用空間，資料硬碟壞掉時封存檔還在；如果和資料在同一個檔案系統，設定健康檢查會提醒（`backup-same-disk`）。遷移前自動做的複本仍放在 `data/backups/` |
+| `UPGRADE_REQUIRE_BACKUP_HOURS` | `0` | 1.7.0：會遷移資料庫的啟動，必須在備份資料夾裡找到這幾個小時內、含資料庫的封存檔，否則拒絕啟動（不做任何變更）。`0`：不拒絕，沒有備份時只在記錄檔裡警告 |
 
 備份密語、排程（每天伺服器時間 03:00，保留 7 份）和 **立即備份** 都在 **備份** 頁面（管理員）；見[備份與還原](how-to.md#back-up-and-restore)。
 
@@ -782,7 +782,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | `X-Forgeyard-Spilled` | 回應 | 請求離開第一層的原因：`unavailable`、`busy`、`refused`、`too_long` 或 `budget`。第一層回答時沒有這個標頭 |
 | `X-Forgeyard-Voice` | 回應 | 文字轉語音：請求沒指定聲音、或指定了模型沒有的 OpenAI 聲音時，閘道所選的聲音；模型只有自己的一種聲音時為 `default` |
 | `X-Forgeyard-Dropped-Params` | 回應 | Forgeyard 在送往回答的供應商途中拿掉的請求參數（只有推論引擎才有的，例如 `top_k`、`chat_template_kwargs`；模型自己的拿掉清單），以逗號分隔。該供應商回錯誤時也會帶上。沒有拿掉任何參數時沒有這個標頭（[結構化輸出](cloud-providers.md#when-a-request-spills)永遠不會被拿掉：這種請求會略過那個供應商） |
-| `X-Forgeyard-Kept-Local` | 回應 | 1.7.1：擴充功能（企業版的個人資料政策）讓這個請求留在內網，沒有嘗試任何內網以外的供應商。值是擴充功能的代碼；擴充功能的檢查無法執行時是 `pii_filter_unavailable`。其他情況沒有這個標頭 |
+| `X-Forgeyard-Kept-Local` | 回應 | 1.7.0：擴充功能（企業版的個人資料政策）讓這個請求留在內網，沒有嘗試任何內網以外的供應商。值是擴充功能的代碼；擴充功能的檢查無法執行時是 `pii_filter_unavailable`。其他情況沒有這個標頭 |
 | `X-Forgeyard-Budget-Exhausted` | 回應 | 讓請求無法送往雲端供應商的預算，以逗號分隔：`key`、`person`、`team`（1.6.1）或 `provider:<name>`。由其他目標成功回答時也會帶上 |
 | `X-Request-Id` | 回應 | 1.6.3：`/v1`（以及試用區）的每個回應都有，錯誤也不例外：26 個字元（ULID：前 10 個字元是時間，所以依時間排序）。把它告訴管理員，就能在[請求紀錄](#the-request-log)找到這個請求。不會讀取用戶端自己送來的 `X-Request-Id` |
 | `Retry-After` | 回應 | 要等待的秒數，出現在 429 `rate_limit_exceeded`、供應商有提供時的 429 `provider_rate_limited`、503 `local_busy`（1），以及原樣轉回的副本或供應商自己的 429 或 503 |
@@ -910,7 +910,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | 503 | `local_busy` | 每個副本都達到它的 *Concurrent requests*，也沒有其他目標能接手。閘道接著還是會把它送到本機副本，由推論引擎排隊處理，所以通常不會看到它。帶 `Retry-After: 1` | 等 `Retry-After` 秒後重試 |
 | 503 | `no_target` | 路由的每個目標都停用了，或沒有目標提供這個端點 | 由管理員檢查路由 |
 | 503 | `budget_unavailable` | 無法讀取本月的花費，所以在預算下不送出任何雲端請求 | 稍後重試 |
-| 503 | `pii_filter_unavailable` | 1.7.1：擴充功能（企業版的個人資料遮罩）無法檢查這個請求要送出內網的內容，所以沒有送到任何內網以外的供應商，內網裡也沒有目標可以服務 | 稍後重試；請管理員檢查擴充功能的過濾器或 DLP 服務 |
+| 503 | `pii_filter_unavailable` | 1.7.0：擴充功能（企業版的個人資料遮罩）無法檢查這個請求要送出內網的內容，所以沒有送到任何內網以外的供應商，內網裡也沒有目標可以服務 | 稍後重試；請管理員檢查擴充功能的過濾器或 DLP 服務 |
 | 503 | `queue_timeout` | 圖片：請求等待空出副本的時間超過部署的 *Timeout* | 稍後重試，或加一個副本 |
 | 504 | `first_answer_timeout` | 只限串流請求：副本接下了請求，但沒有在部署的 *等待首次回應*（預設 120 秒）內送出狀態列和第一批位元組。請求已停止，絕不會送到另一個副本 | 稍後重試，或調高部署的等待（長提示在第一個 token 之前要花不少時間） |
 | 504 | `upstream_timeout` | 副本在 `GATEWAY_READ_TIMEOUT` 內沒有送出非串流的回應，或串流的下一段；圖片則是在部署的 *Timeout* 內沒有回應；影片則是副本在 60 秒內沒有接下工作 | 降低 `max_tokens`，或調高設定；圖片則用小一點的尺寸或少一點步數 |
@@ -953,7 +953,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | `forgeyard_batch_lines_total` | counter | `status` | 1.6.6：[批次](#batches)裡的請求：`completed`（2xx 回應）、`failed`（其他回應，或拿不到回應）、`expired` 和 `cancelled`（從沒執行） |
 | `forgeyard_batches` | gauge | `status` | 1.6.6：各狀態的批次數（`validating`、`in_progress`、`finalizing`、`cancelling`、`completed`、`failed`、`expired`、`cancelled`） |
 | `forgeyard_batch_slots_in_flight` | gauge | `deployment` | 1.6.6：部署的副本上正在執行的批次請求數 |
-| `forgeyard_cloud_hook_failures_total` | counter | `hook` | 1.7.1：擴充功能的 `cloud_body` 或 `cloud_tiers` hook 失敗（拋出例外、逾時、回答了其他東西）的次數；每一次請求都沒有送到內網以外的供應商 |
+| `forgeyard_cloud_hook_failures_total` | counter | `hook` | 1.7.0：擴充功能的 `cloud_body` 或 `cloud_tiers` hook 失敗（拋出例外、逾時、回答了其他東西）的次數；每一次請求都沒有送到內網以外的供應商 |
 
 模型部署的副本就緒時（1.5.0）：
 
@@ -1655,14 +1655,14 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 | `batch-storage-full` | 錯誤 | 1.6.6：批次檔案用滿了這個儲存空間：在刪除檔案、檔案到期或調高空間之前，上傳到 `/v1/files` 都會回應 413 `storage_full` |
 | `notify-channel-failing` | 警告 | 1.6.4：某個通知管道的警示訊息已經失敗一小時以上，之後也沒有成功送出過（webhook 被撤銷、密碼改了、LINE 的月額度用完）；這則警示也會送到其他通知管道。請到[通知](notifications.md)修正設定，再傳一則測試訊息 |
 | `notify-off` | 資訊 | 1.6.4：伺服器以 `FORGEYARD_NOTIFY=off` 啟動，不會送出任何警示、測試訊息或心跳偵測。伺服器資料的複本這樣設定沒錯；在大家實際使用的伺服器上，請拿掉這項設定再重新啟動（見[伺服器的複本](notifications.md#copies-of-a-server)） |
-| `backup-passphrase` | 警告 | 1.7.2：還沒設定備份密語，所以不會有排程備份。請到 **備份** 頁面設定 |
-| `backup-passphrase-unreadable` | 錯誤 | 1.7.2：這台伺服器的加密金鑰讀不出已存的備份密語（之後換過金鑰）：請重新設定 |
-| `backup-failed` | 錯誤 | 1.7.2：最近一次備份（排程、主控台或 `forgeyard backup`）失敗，會引述錯誤訊息。下一次成功後就會消失 |
-| `backup-stale` | 警告 | 1.7.2：排程備份已開啟、也設了密語，但兩天內沒有產生任何封存檔 |
-| `backup-no-database` | 警告 | 1.7.2：伺服器使用 PostgreSQL，封存檔裡有加密金鑰、CA 和批次檔案，但沒有資料庫：請用 `pg_dump` 備份（或用 `forgeyard backup --pg-dump-file` 放進封存檔） |
-| `backup-same-disk` | 資訊 | 1.7.2：備份資料夾和資料在同一個檔案系統，硬碟壞掉會一起遺失。請設定 `BACKUP_DIR`，或把封存檔另外複製一份 |
-| `restored-review` | 警告 | 1.7.2：資料是從備份還原的：備份之後才撤銷或移除的 API 金鑰、帳號和機器憑證又能用了。檢查完後到 **備份** 頁面按 **標示為已檢查** |
-| `restored-copy` | 警告 | 1.7.2：以 `forgeyard restore --copy` 還原：在管理員到 **備份** 頁面解除前，不會送出任何通知、心跳偵測或企業版匯出 |
+| `backup-passphrase` | 警告 | 1.7.0：還沒設定備份密語，所以不會有排程備份。請到 **備份** 頁面設定 |
+| `backup-passphrase-unreadable` | 錯誤 | 1.7.0：這台伺服器的加密金鑰讀不出已存的備份密語（之後換過金鑰）：請重新設定 |
+| `backup-failed` | 錯誤 | 1.7.0：最近一次備份（排程、主控台或 `forgeyard backup`）失敗，會引述錯誤訊息。下一次成功後就會消失 |
+| `backup-stale` | 警告 | 1.7.0：排程備份已開啟、也設了密語，但兩天內沒有產生任何封存檔 |
+| `backup-no-database` | 警告 | 1.7.0：伺服器使用 PostgreSQL，封存檔裡有加密金鑰、CA 和批次檔案，但沒有資料庫：請用 `pg_dump` 備份（或用 `forgeyard backup --pg-dump-file` 放進封存檔） |
+| `backup-same-disk` | 資訊 | 1.7.0：備份資料夾和資料在同一個檔案系統，硬碟壞掉會一起遺失。請設定 `BACKUP_DIR`，或把封存檔另外複製一份 |
+| `restored-review` | 警告 | 1.7.0：資料是從備份還原的：備份之後才撤銷或移除的 API 金鑰、帳號和機器憑證又能用了。檢查完後到 **備份** 頁面按 **標示為已檢查** |
+| `restored-copy` | 警告 | 1.7.0：以 `forgeyard restore --copy` 還原：在管理員到 **備份** 頁面解除前，不會送出任何通知、心跳偵測或企業版匯出 |
 
 ## 命令列
 
@@ -1676,10 +1676,10 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 | `python -m forgeyard users reset-mfa NAME` | 移除某個帳號的雙重驗證（驗證器和備用碼），並結束它的工作階段，給手機和備用碼都遺失的人用，擁有者也可以（[做法](how-to.md#if-you-lose-your-authenticator-and-recovery-codes)）。稽核紀錄會記下 `user.mfa_reset`，執行者是 `cli`。伺服器執行中也能用，不需要加密金鑰。以 2 結束：沒有這個帳號，或那裡沒有資料庫；以 0 結束：完成，或沒有東西要移除 |
 | `python -m forgeyard users password-link NAME` | 為某個帳號印出一個只能用一次的設定密碼連結（24 小時），給忘記密碼的人用，擁有者也可以（[做法](how-to.md#if-the-owner-loses-the-password)）。用它設定密碼後，這個帳號的工作階段都會結束。連結使用 `PUBLIC_URL`，沒有設定時是 `https://localhost:<PORT>`（`TLS=off` 時是 `http://`）；如果你不是用這個位址連到 Forgeyard，請自行換掉位址。稽核紀錄會記下 `user.password_link_issued`，執行者是 `cli`。伺服器執行中也能用，不需要加密金鑰。以 2 結束：沒有這個帳號、帳號還在等待核准，或那裡沒有資料庫 |
 | `python -m forgeyard check-apps` | 列出升級到 1.5.3 會移除（或已移除）的東西（應用程式、API 金鑰的 `/x/` 存取權），不做任何變更（[升級之前](#before-you-upgrade)）。以 1 結束：有東西會被移除；以 0 結束：沒有，或資料庫已經升級。`--json`：機器可讀的輸出 |
-| `python -m forgeyard backup` | 1.7.2：立即產生一個備份封存檔（見[備份封存檔](#the-backup-archive)），放在 `BACKUP_DIR`（或 `--out DIR`），用 **備份** 頁面設定的備份密語加密；伺服器沒設密語時會詢問（`--passphrase-file PATH`：從檔案第一行讀取）。伺服器運作中也能執行（SQLite 用 `VACUUM INTO` 複製）。PostgreSQL：用 `--pg-dump-file FILE` 把你做好的 `pg_dump` 放進封存檔；沒給的話，封存檔裡除了資料庫什麼都有。以 2 結束：失敗，不會留下半成品 |
-| `python -m forgeyard restore FILE` | 1.7.2：把封存檔還原到空的資料資料夾（請先停止伺服器）。用密語（詢問，或 `--passphrase-file PATH`）、`--kit FILE`（緊急備援檔）或 `--identity FILE`（企業版的離線金鑰）打開。以下情況會拒絕且不寫入任何東西：較新版 Forgeyard 產生的封存檔、這個版本不認得的資料庫（沒裝企業版套件的企業版資料庫）、被改過或不完整的檔案，以及已經有資料的資料資料夾（`--force` 會先把它移到 `data/replaced-<time>/`）。`--copy`：來源伺服器還在運作，這台在管理員解除前不送任何通知、心跳偵測或匯出。`--data-dir DIR`：其他資料資料夾。下次啟動會結束所有工作階段，並請管理員檢查金鑰和機器。`--check`：在暫存資料夾打開並檢查，不還原（以 0 結束：可以還原；1：有警告，例如缺少批次檔案；2：不能還原） |
-| `python -m forgeyard check-upgrade` | 1.7.2：在新版第一次啟動前，用**新版本**對伺服器的資料執行（唯讀）：啟動時會跑的資料庫遷移和各自的影響（`additive`、`rewrites`、`removes`）、需要更新的 agent、擴充套件、已移除的設定、最新的備份和剩餘空間。以 0 結束：不需要額外步驟；1：有事要先處理；2：無法執行（沒有資料庫，或資料庫比這個版本新，也就是降版）。`--json`：機器可讀的輸出 |
-| `python -m forgeyard tls forget-ca --yes` | 1.7.2：忘掉這個資料庫所屬的 CA，下次啟動時如果 `data/tls/` 是空的就產生新的（或採用裡面的那一個）。之後每個 agent 和瀏覽器都要重新信任它。稽核紀錄為 `tls.ca_forgotten` |
+| `python -m forgeyard backup` | 1.7.0：立即產生一個備份封存檔（見[備份封存檔](#the-backup-archive)），放在 `BACKUP_DIR`（或 `--out DIR`），用 **備份** 頁面設定的備份密語加密；伺服器沒設密語時會詢問（`--passphrase-file PATH`：從檔案第一行讀取）。伺服器運作中也能執行（SQLite 用 `VACUUM INTO` 複製）。PostgreSQL：用 `--pg-dump-file FILE` 把你做好的 `pg_dump` 放進封存檔；沒給的話，封存檔裡除了資料庫什麼都有。以 2 結束：失敗，不會留下半成品 |
+| `python -m forgeyard restore FILE` | 1.7.0：把封存檔還原到空的資料資料夾（請先停止伺服器）。用密語（詢問，或 `--passphrase-file PATH`）、`--kit FILE`（緊急備援檔）或 `--identity FILE`（企業版的離線金鑰）打開。以下情況會拒絕且不寫入任何東西：較新版 Forgeyard 產生的封存檔、這個版本不認得的資料庫（沒裝企業版套件的企業版資料庫）、被改過或不完整的檔案，以及已經有資料的資料資料夾（`--force` 會先把它移到 `data/replaced-<time>/`）。`--copy`：來源伺服器還在運作，這台在管理員解除前不送任何通知、心跳偵測或匯出。`--data-dir DIR`：其他資料資料夾。下次啟動會結束所有工作階段，並請管理員檢查金鑰和機器。`--check`：在暫存資料夾打開並檢查，不還原（以 0 結束：可以還原；1：有警告，例如缺少批次檔案；2：不能還原） |
+| `python -m forgeyard check-upgrade` | 1.7.0：在新版第一次啟動前，用**新版本**對伺服器的資料執行（唯讀）：啟動時會跑的資料庫遷移和各自的影響（`additive`、`rewrites`、`removes`）、需要更新的 agent、擴充套件、已移除的設定、最新的備份和剩餘空間。以 0 結束：不需要額外步驟；1：有事要先處理；2：無法執行（沒有資料庫，或資料庫比這個版本新，也就是降版）。`--json`：機器可讀的輸出 |
+| `python -m forgeyard tls forget-ca --yes` | 1.7.0：忘掉這個資料庫所屬的 CA，下次啟動時如果 `data/tls/` 是空的就產生新的（或採用裡面的那一個）。之後每個 agent 和瀏覽器都要重新信任它。稽核紀錄為 `tls.ca_forgotten` |
 | `python -m forgeyard --version` | 顯示版本 |
 
 ### 金鑰備份檔
@@ -1697,7 +1697,7 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 
 ### 備份封存檔
 
-`forgeyard backup`、排程和 **立即備份**（1.7.2）會寫出 `forgeyard-backup-<version>-<UTC time>.fybak`：
+`forgeyard backup`、排程和 **立即備份**（1.7.0）會寫出 `forgeyard-backup-<version>-<UTC time>.fybak`：
 
 | 位元組 | 內容 |
 |---|---|

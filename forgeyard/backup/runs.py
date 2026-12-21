@@ -1,4 +1,4 @@
-"""Backups the server makes: on a schedule and from the console (1.7.2, #195).
+"""Backups the server makes: on a schedule and from the console (1.7.0, #195).
 
 The schedule is the `server_settings` row "backup_schedule" = {"enabled", "hour", "keep"}; without it: on, at 03:00
 server time, keeping 7 archives. It only runs once an admin set a backup passphrase (forgeyard/backup/keys.py); until
