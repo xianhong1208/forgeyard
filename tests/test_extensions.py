@@ -39,8 +39,8 @@ from tests.workload_helpers import make_node
 
 GIB = 1024**3
 SAMPLE = EntryPoint("sample", "tests.fixtures.ext_sample:extension", extensions.GROUP)
-COMMUNITY_HEAD = "0031_backup_runs"
-COMMUNITY_TABLE = "batches"           # made by the community head
+COMMUNITY_HEAD = "0032_node_teams"
+COMMUNITY_TABLE = "node_teams"        # made by the community head
 
 
 @pytest.fixture()
@@ -328,16 +328,17 @@ def ask(served: str, team_id, replicas: int, adding: int, release=(), replacing:
 def test_fy_ext_012_estimate_and_deploy_ask_with_the_team_and_what_they_add(teams):
     """FY-EXT-012: the estimate and the deploy's preview are asked with the team the request names and every replica
     as added; the machine filter sees the team too; each replica placed after the deploy is asked as one added. No
-    team, or a name no team has (the estimate does not refuse it, as before): no team."""
+    team: no team; a name no team has: 404 team_not_found (1.7.1, #465: the estimate checks the team as the deploy)."""
     c = teams.c
     r = c.post("/api/deployments/estimate", json={"name": "chat", **CPU_BODY, "team": "red", "replicas": 2})
     assert r.status_code == 200 and r.json()["placement"]["fits"] is True, r.text
     assert asked("chat") == [ask("chat", teams.red, 2, 2)]
     assert {f["team_id"] for f in ext_sample.FILTERED if f["served"] == "chat"} == {teams.red}
-    for team in (None, "nobody"):
-        ext_sample.ASKED.clear()
-        assert c.post("/api/deployments/estimate", json={"name": "chat", **CPU_BODY, "team": team}).status_code == 200
-        assert asked("chat") == [ask("chat", None, 1, 1)]
+    ext_sample.ASKED.clear()
+    assert c.post("/api/deployments/estimate", json={"name": "chat", **CPU_BODY, "team": None}).status_code == 200
+    assert asked("chat") == [ask("chat", None, 1, 1)]
+    r = c.post("/api/deployments/estimate", json={"name": "chat", **CPU_BODY, "team": "nobody"})
+    assert r.status_code == 404 and r.json()["detail"]["code"] == "team_not_found"
     ext_sample.ASKED.clear()
     ext_sample.FILTERED.clear()
     deploy(c, "chat", **CPU_BODY, team="red", replicas=2)

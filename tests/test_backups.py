@@ -580,20 +580,22 @@ def _db_at(monkeypatch, revision: str) -> None:
 
 @sqlite_only
 def test_fy_upg_003_check_upgrade_lists_pending_migrations_and_exits_by_what_needs_you(tmp_path, monkeypatch, capsys):
-    """FY-UPG-003: on a database at the head check-upgrade exits 0 and lists nothing; two additive migrations behind,
-    it lists them with their effect and still exits 0; before 0024 (rewrites) it exits 1; the database file is not
-    written (same bytes, no -wal made); a database newer than the code exits 2; no database exits 2."""
+    """FY-UPG-003: check-upgrade lists the pending migrations with their effect; additive ones need nothing, one that
+    rewrites data (0032, 1.7.1) or 0024 needs attention and exits 1; the database file is not written (same bytes, no
+    -wal made); a database newer than the code exits 2; no database exits 2."""
     _db_at(monkeypatch, "0029_gpu_choice")
     db_file = get_settings().data_dir / "forgeyard.db"
     for side in ("-wal", "-shm"):
         Path(str(db_file) + side).unlink(missing_ok=True)
     before = db_file.read_bytes()
     code, r = upgrade_check.report()
-    assert code == 0, r["attention"]
     assert [(m["revision"], m["effect"]) for m in r["migrations"]] == [("0030_usage_per_deployment", "additive"),
-                                                                       ("0031_backup_runs", "additive")]
+                                                                       ("0031_backup_runs", "additive"),
+                                                                       ("0032_node_teams", "rewrites")]
+    assert code == 1 and [a for a in r["attention"] if a.startswith("Migration ")] == [
+        a for a in r["attention"] if a.startswith("Migration 0032_node_teams rewrites")] != []
     assert db_file.read_bytes() == before and not Path(str(db_file) + "-wal").exists()
-    assert cli.main(["check-upgrade", "--json"]) == 0
+    assert cli.main(["check-upgrade", "--json"]) == 1
     assert json.loads(capsys.readouterr().out)["migrations"][0]["revision"] == "0030_usage_per_deployment"
     conn = sqlite3.connect(db_file)
     conn.execute("UPDATE alembic_version SET version_num = '0023_gpu_usage'")
@@ -630,7 +632,7 @@ def test_fy_upg_004_require_backup_hours_refuses_a_migrating_start_without_a_rec
     assert upgrade_check.report()[1]["backup"]["refused"] is False
     migrate.upgrade()
     with get_engine().connect() as conn:
-        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0031_backup_runs"
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0032_node_teams"
 
 
 def test_fy_upg_005_restore_versions_compare_as_releases():

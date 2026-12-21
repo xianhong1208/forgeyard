@@ -97,6 +97,8 @@ def _may_deploy(db: DbSession, caller: Caller, team_name: Optional[str], machine
     """1.7.1 (#465): a deploy (or its estimate) for this team (None: without one, on the shared pool), pinned to this
     machine: the caller operates the team, and sees the machine (another answers as a missing one)."""
     team = _team(db, team_name)
+    if team and caller.user.role != "admin" and tm.role_in(db, caller.user, team.id) is None:
+        raise fail(404, "team_not_found", f"No team named {team_name.strip()}.")  # outside it: as if it did not exist
     if not tm.operates(db, caller.user, team.id if team else None):
         raise fail(403, "not_team_operator", "Only admins and the team's operators deploy for it."
                    if team else "Only admins and operators deploy without a team.")

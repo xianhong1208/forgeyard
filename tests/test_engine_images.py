@@ -120,12 +120,12 @@ def test_fy_eimg_001_the_listing_shows_the_images_a_recipe_names(owner, img):
     recipe names (a pinned one by its recorded ids, a tag-only one by its tag; Docker Hub names compared in full),
     largest first, each with the recipes, the deployments there that use it and why it cannot be removed; the other
     images are only counted; the agent's own image is marked and never removable; the engine's free space is passed
-    on. A plain user sees the list and no Remove; an offline machine or an agent that cannot list says why."""
+    on. An operator sees the list and no Remove; an offline machine or an agent that cannot list says why."""
     recipe(owner, "pinned-engine", img.ref)
     recipe(owner, "tts", TAGGED)
     recipe(owner, "agent-named", AGENT)  # a custom recipe could even name the agent's image
     j = joined(owner)
-    add_user(owner, "viewer")
+    add_user(owner, "viewer", role="operator")          # sees the machine in no team (1.7.1, #465)
     user = sign_in(owner, "viewer", "quiet-meadow-4821")
     r = user.get(f"/api/machines/{j['node_id']}/engine-images")
     assert r.status_code == 200 and r.json()["listed"] is False and "not connected" in r.json()["note"]

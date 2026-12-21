@@ -473,13 +473,13 @@ def test_fy_sso_013_the_role_claim_sets_the_role_on_each_sign_in_but_never_the_o
               role_mapping={"fy-admins": "admin", "fy-ops": "operator"})
     _, r = sso_sign_in(owner, idp, "sub-r", groups=["staff", "fy-ops", "fy-admins"])
     assert r.json()["user"]["role"] == "admin"
-    _, r = sso_sign_in(owner, idp, "sub-r", groups=["fy-ops"])
-    assert r.json()["user"]["role"] == "operator"
+    _, r = sso_sign_in(owner, idp, "sub-r", groups=["fy-ops"])   # 1.7.1 (#465): operator of the shared pool
+    assert (r.json()["user"]["role"], r.json()["user"]["pool_operator"]) == ("user", True)
     assert audit("auth.sso_login")[-1][2]["role"] == ["admin", "operator"]
     _, r = sso_sign_in(owner, idp, "sub-r")  # no groups claim at all
-    assert r.json()["user"]["role"] == "operator"
+    assert (r.json()["user"]["role"], r.json()["user"]["pool_operator"]) == ("user", True)
     _, r = sso_sign_in(owner, idp, "sub-r", groups="staff")
-    assert r.json()["user"]["role"] == "user"
+    assert (r.json()["user"]["role"], r.json()["user"]["pool_operator"]) == ("user", False)
     # The owner links their account, then signs in with a token that maps to "user".
     url = start(owner, "link", password=OWNER[1])
     state, code = idp.authorize(url, "sub-owner")
@@ -772,7 +772,7 @@ def test_fy_sso_025_the_migration_adds_two_tables_and_two_session_columns_and_go
     # so going down to 0020 drops them too.
     assert down_tables == tables - {"identity_providers", "user_identities", "teams", "team_members", "gpu_usage_daily",
                                     "request_log", "notify_channels", "notify_alerts", "notify_deliveries",
-                                    "batch_files", "batches", "backup_runs"}
+                                    "batch_files", "batches", "backup_runs", "node_teams"}
     assert down_cols == cols - {"auth_method", "fresh_until"}
     with get_engine().connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM users")).scalar() == users

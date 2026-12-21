@@ -103,7 +103,7 @@ def _manages(db, caller: Caller, w: Workload) -> bool:
     from forgeyard.db import Deployment
 
     d = db.scalar(select(Deployment).where(Deployment.workload_id == w.id))
-    return d is not None and tm.can_manage_deployment(db, caller.user, d)
+    return tm.operates(db, caller.user, d.team_id if d else None)   # a workload without a deployment: no team
 
 
 def events_out(db: DbSession, caller: Caller, w: Workload) -> tuple[list[dict], bool]:

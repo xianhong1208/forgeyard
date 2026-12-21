@@ -3,7 +3,7 @@ import type en from "../en/deploy";
 export default {
   "deploy.eyebrow": "02 · 服務中",
   "deploy.title": "部署模型",
-  "deploy.notAllowed": "只有管理員和操作員能部署模型：部署會在機器上執行程式。",
+  "deploy.notAllowed": "只有管理員和團隊的操作員能部署模型：部署會在機器上執行程式。請管理員把你設為團隊的操作員。",
   "deploy.lead": "選一個模型和一個推論引擎；調整參數時，估算和放置的位置會跟著更新。放置到機器之前，不會下載任何東西。",
   "deploy.emptyCatalog": "目錄是空的，所以還沒有東西可以部署。",
   "deploy.addToCatalog": "把模型加入目錄",
@@ -77,7 +77,7 @@ export default {
   "deploy.shareFits.others": "要使用它：在 {names} 開啟<strong>共用 VRAM</strong>（在它的頁面按「編輯」）。",
   "deploy.shareFits.here": "要使用它：在這裡開啟<strong>共用 VRAM</strong>。",
   "deploy.edit.title": "變更部署",
-  "deploy.edit.notAllowed": "只有管理員和操作員能變更部署：變更會在機器上重新啟動程式。",
+  "deploy.edit.notAllowed": "只有管理員和部署所屬團隊的操作員能變更部署：變更會在機器上重新啟動程式。",
   "deploy.edit.titleName": "變更 {name}",
   "deploy.edit.lead": "{model} 搭配 {recipe}，以「{served}」提供服務。模型和名稱維持不變，推論引擎可以換成它的其他版本；其他的要變更，請部署一個新的。",
   "deploy.edit.formLabel": "變更部署",

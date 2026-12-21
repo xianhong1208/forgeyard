@@ -497,7 +497,7 @@ def test_fy_team_018_admins_put_machines_in_teams(owner):
 def test_fy_team_019_a_teams_operators_manage_its_deployments(owner):
     """FY-TEAM-019: a team's operators (and managers) deploy for it, and stop, start, change (the engine's extra
     arguments too) and delete its deployments; not another team's (403), not with a machine they do not see (404
-    machine_not_found); a plain member does none of it. Install-wide roles are admin and user only."""
+    machine_not_found; a team they are not in: 404 team_not_found); a plain member does none of it. Install-wide roles are admin and user only."""
     seed_catalog()
     a, b = make_node("box-a", features=MODELS), make_node("box-b", features=MODELS)
     for t in ("ml", "ops"):
@@ -510,6 +510,8 @@ def test_fy_team_019_a_teams_operators_manage_its_deployments(owner):
     assert owner.post("/api/users", json={"username": "op", "role": "operator"}).status_code == 422
     ola, mx = sign_in(owner, "ola", PW), sign_in(owner, "max", PW)
     body = {"model": "qwen3-1.7b-gguf", "recipe": "llama-cpp", "params": {"gpus": 0, "threads": 2}, "wait": True}
+    assert deploy(ola, "x1", **body, team="ops", status=404)["detail"]["code"] == "team_not_found"   # not in it
+    assert owner.put("/api/teams/ops/members/ola", json={"role": "member"}).status_code == 200
     assert deploy(ola, "x1", **body, team="ops", status=403)["detail"]["code"] == "not_team_operator"
     assert deploy(ola, "x2", **body, team="ml", machine_id=b, status=404)["detail"]["code"] == "machine_not_found"
     assert deploy(mx, "x3", **body, team="ml", status=403)["detail"]["code"] == "forbidden"

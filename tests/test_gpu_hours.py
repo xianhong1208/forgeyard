@@ -397,6 +397,6 @@ def test_fy_gpuh_014_the_migration_adds_and_drops_the_table(chat):
     # request_log (0025, 1.6.3), the notification tables (0026, 1.6.4) and the batch tables (0027, 1.6.6) come with
     # later migrations, and so do the backup runs (0031, 1.7.2).
     assert tables() == before - {"gpu_usage_daily", "request_log", "notify_channels", "notify_alerts", "notify_deliveries",
-                                 "batch_files", "batches", "backup_runs"}
+                                 "batch_files", "batches", "backup_runs", "node_teams"}
     upgrade()
     assert tables() == before and rows() == []

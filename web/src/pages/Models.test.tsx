@@ -202,7 +202,7 @@ describe("models", () => {
     expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
     cleanup();
     mount("/serving/deploy");
-    expect(await screen.findByText(/Only admins and operators deploy models/)).toBeTruthy();
+    expect(await screen.findByText(/Only admins and team operators deploy models/)).toBeTruthy();
   });
 
   it("FY-WEB-052 an admin inspects a model, then adds it with the task it suggests", async () => {

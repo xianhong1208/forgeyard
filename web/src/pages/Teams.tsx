@@ -342,8 +342,7 @@ function Members({ team, admin, run }: { team: Team; admin: boolean; run: (fn: (
                             t("teams.members.nowRole", { name: m.username, role: t(`teams.role.${e.target.value as TeamRole}`) }))}>
                           <option value="member">{t("teams.role.member")}</option>
                           <option value="operator">{t("teams.role.operator")}</option>
-                          <option value="operator">{t("teams.role.operator")}</option>
-                <option value="manager">{t("teams.role.manager")}</option>
+                          <option value="manager">{t("teams.role.manager")}</option>
                         </select>
                       ) : <RoleChip role={m.role} />}
                     </div>

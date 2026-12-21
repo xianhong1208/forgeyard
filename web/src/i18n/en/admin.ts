@@ -9,7 +9,7 @@ export default {
   "admin.users.tab.users": "Users",
   "admin.users.tab.signIn": "Sign-in",
   "admin.users.lead":
-    "Who can sign in, and with which role. Admins manage users, machines and the model catalog; operators deploy models; users call the models with their own API keys and see their own usage.",
+    "Who can sign in, and with which role. Admins manage users, machines and the model catalog; team operators deploy models on their team's machines (an admin sets them on the team's page); users call the models with their own API keys and see their own usage.",
   "admin.users.add": "Add user",
   "admin.users.linkFor": "One-time link for {name}",
   "admin.users.linkBody": "Send this to {name}. It sets their password, works once and expires in {hours} hours. It is shown only now.",
