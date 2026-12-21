@@ -185,7 +185,7 @@ def test_fy_i2v_004_json_start_images_and_urls_fetched_by_the_gateway(iv, monkey
     """FY-I2V-004: OpenAI's JSON form: input_reference {"image_url": …} as a data: URL, or an http(s) URL the gateway
     fetches under the media rules and sends as a file (the engine never gets the URL); a file_id is 400
     file_id_not_supported, another scheme media_url_refused, a bad data: URL invalid_image, a string or a list 400; a
-    key that may not use the model makes the gateway fetch nothing (403); with private hosts off the URL is refused
+    key that may not use the model makes the gateway fetch nothing (404); with private hosts off the URL is refused
     before it is fetched. None of these reaches the engine."""
     a = png(320, 192, 50)
     r = iv.api.post("/v1/videos", json={"model": "ti2v", "prompt": "x", "input_reference": {"image_url": data_url(a)}})
@@ -208,7 +208,7 @@ def test_fy_i2v_004_json_start_images_and_urls_fetched_by_the_gateway(iv, monkey
     narrow = api_client(iv.owner, new_key(iv.owner, "narrow", models=["t2v"])["key"])
     hits = len(iv.media.hits)
     r = narrow.post("/v1/videos", json={"model": "ti2v", "prompt": "x", "input_reference": {"image_url": url}})
-    assert r.status_code == 403 and err(r)["code"] == "model_not_allowed" and len(iv.media.hits) == hits
+    assert r.status_code == 404 and err(r)["code"] == "model_not_found" and len(iv.media.hits) == hits
     monkeypatch.setenv("MEDIA_ALLOW_PRIVATE_HOSTS", "false")
     get_settings.cache_clear()
     r = iv.api.post("/v1/videos", json={"model": "ti2v", "prompt": "x", "input_reference": {"image_url": url}})

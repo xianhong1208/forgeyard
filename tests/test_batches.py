@@ -223,8 +223,8 @@ def test_fy_batch_003_ten_active_batches_per_key(farm):
 def test_fy_batch_004_validation_fails_a_batch_with_its_lines(farm):
     """FY-BATCH-004: a file whose lines call another endpoint, name a second model, ask for a stream or carry an image
     ends `failed` with each problem and its line number in `errors`, and nothing reaches the engine; a model the key
-    may not use (model_not_allowed), one that does not exist (model_not_found) and one only a provider serves
-    (no_local_target) fail it too."""
+    may not use and one that does not exist (both model_not_found, the same error: 1.7.1, #467) and one only a provider
+    serves (no_local_target) fail it too."""
     api = farm.api
     bad = [line("a"), line("b", url="/v1/completions"), line("c", model="other"), line("d", stream=True),
            {**line("e"), "body": {"model": "chat", "messages": [{"role": "user", "content": [
@@ -235,11 +235,13 @@ def test_fy_batch_004_validation_fails_a_batch_with_its_lines(farm):
                    ("media_not_supported", 5)}
     assert b["failed_at"] and b["output_file_id"] is None
     deploy(farm.owner, "chat2", "qwen3-1.7b-gguf", "llama-cpp", params={"gpus": 0, "threads": 2}, wait=True)
-    for name, body, want in (("only-other", {"models": ["chat2"]}, "model_not_allowed"), ("plain", {}, None)):
+    seen = []
+    for name, body, model in (("only-other", {"models": ["chat2"]}, "chat"), ("plain", {}, "zzzz")):
         c = api_client(farm.owner, new_key(farm.owner, name, **body)["key"])
-        objs = [line("a")] if want else [line("a", model="ghost")]
-        b = until_status(c, create(c, upload(c, objs)).json()["id"], "failed")
-        assert [e["code"] for e in b["errors"]["data"]] == [want or "model_not_found"]
+        b = until_status(c, create(c, upload(c, [line("a", model=model)])).json()["id"], "failed")
+        seen.append(json.dumps(b["errors"]).replace(model, "MODEL"))
+        assert [e["code"] for e in b["errors"]["data"]] == ["model_not_found"]
+    assert seen[0] == seen[1]   # nothing tells a model the key may not use from one that does not exist
     cloud = FakeCloud("stub")
     try:
         p = add_provider(farm.owner, cloud)

@@ -1607,7 +1607,7 @@ def group_gateway(run: Run) -> None:
     if others:
         got = {n: gw_status(lambda n=n: one.chat.completions.create(model=n, max_tokens=2, messages=[{"role": "user", "content": "x"}]))
                for n in others}
-        run.check("…and gets 403 model_not_allowed for the others", all(v == "403 model_not_allowed" for v in got.values()),
+        run.check("…and gets 404 model_not_found for the others", all(v == "404 model_not_found" for v in got.values()),
                   json.dumps(got))
     else:
         run.skip("a limited key is refused other models", "only one deployment is ready")

@@ -495,9 +495,9 @@ page contain these lines whenever the server uses its own CA.
   to it anyway answers 503 `no_ready_replica` "The deployment is stopped."
 - **Errors** in OpenAI's shape `{"error": {"message", "type", "param", "code"}}`, `type` following the
   status: 400 bad body or wrong endpoint for the model; 401 key missing, wrong, expired or revoked, or
-  its account not active; 402 a budget (below); 403 model not allowed for the key; 404 unknown model or
-  path; 413 body over `GATEWAY_MAX_BODY_MB`; 421 foreign host name; 429 over a limit, with
-  `Retry-After`; 502 replica or provider unreachable, refusing a key, redirecting or failing; 503 no
+  its account not active; 402 a budget (below); 404 unknown model, a model the key may not use (1.7.1: the
+  same answer, so a key cannot learn which other models exist) or path; 413 body over `GATEWAY_MAX_BODY_MB`; 421
+  foreign host name; 429 over a limit, with `Retry-After`; 502 replica or provider unreachable, refusing a key, redirecting or failing; 503 no
   ready replica (with each replica's state), no usable target, or this month's spend unreadable; 504
   no answer in time. Every `code` is listed in docs/guide/reference.md, and a test keeps that list
   complete. An engine's own error answers are passed on with their status and body (not its headers).
