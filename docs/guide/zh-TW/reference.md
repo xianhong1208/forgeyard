@@ -81,6 +81,7 @@
 | `IMAGE_UPLOAD_MAX_GB` | `64` | 管理員從機器頁面（**推論引擎的映像檔** → **上傳映像檔**）上傳到機器的映像檔最大大小，單位 GiB。檔案經由伺服器串流給 agent，不會被儲存 |
 | `AGENT_IMAGE` | — | **加入機器** → **Docker** 指令裡的 agent 映像檔。留空：使用已發布的 `docker.io/tonyhuang1101/forgeyard-agent`，tag 是這台伺服器的版本；還沒有發布時則用本機建置的映像檔。可以設成鏡像站或私有 registry（`registry.example.org/forgeyard/forgeyard-agent`；tag 仍是伺服器的版本），或加上 `:TAG` 或 `@sha256:DIGEST` 指定特定版本。只接受單純的映像檔名稱 |
 | `BOOTSTRAP_JOIN_TOKEN` | — | 單機安裝用的加入權杖（[快速入門](quick-start.md#on-one-host-with-docker)）：`compose/install.sh` 把它寫進 `.env`，伺服器和它的 agent 讀同一個值。格式是 `fyj_` 加上至少 32 個英文字母、數字、`-` 或 `_`。它只讓一台機器加入一次，而且只在伺服器還沒有任何機器時有效；用掉之前，伺服器每次啟動後 15 分鐘內有效。處理和列出的方式和一般加入權杖相同（只存雜湊值，**建立者**是 `BOOTSTRAP_JOIN_TOKEN`）。格式不對、第一次設定時伺服器已經有機器，或和某台機器已經用掉（或管理員已取消）的值不同時，伺服器不會啟動；留空就是關閉 |
+| `AGENT_KEY_REQUIRED` | `false` | 拒絕所有機器的 bearer 憑據：只有持有金鑰對的 agent（1.7.1 起）能連線，加入權杖也只給這種 agent 用。1.7.1 的 agent 第一次連線時就會把 bearer 憑據換成金鑰對，所以等 **設定健康檢查** 不再列出任何還在用 bearer 憑據的機器後再開啟（[操作說明](how-to.md#refuse-bearer-credentials)）。開啟後，還持有 bearer 憑據的機器無法連線：請更新它的 agent 並[重新加入](how-to.md#refuse-bearer-credentials) |
 
 ### 模型
 
@@ -1610,6 +1611,7 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 | `admins-without-mfa` | 提示 | 有管理員只用密碼登入（沒有開啟雙重驗證）。要求管理員開啟雙重驗證時，則是警告 |
 | `mfa-setup-pending` | 提示 | 要求開啟雙重驗證，但它涵蓋的人當中有人還沒加入：還在寬限期內的人數（以及最早的期限）和已經逾期的人數（[要求所有人開啟雙重驗證](how-to.md#require-two-factor-for-everyone)） |
 | `agent-outdated` | 警告 | 某台機器的 agent 比伺服器舊。如果它的協定比較舊，則是錯誤 |
+| `agent-bearer` | 警告 | 某台機器還在用 bearer 憑據證明身分（它的 agent 早於 1.7.1）：任何人拿到它的 `credential.json` 複本就能冒充它。開啟 `AGENT_KEY_REQUIRED` 時是錯誤，因為它無法連線 |
 | `replica-traffic-plain` | 警告 | 送往某台機器的流量沒有加密：它的 agent 比 1.4.5 舊，閘道以純 HTTP 連它；修正連結會開啟它的更新指令（[更多](troubleshooting.md#traffic-to-a-machine-is-not-encrypted)） |
 | `replica-certificate` | 錯誤 | 某台機器的 agent 以 TLS 提供副本，卻沒有這台伺服器簽發的憑證，或憑證已過期、沒有在更新（剩不到 3 天）：連不到它的副本（[做法](troubleshooting.md#a-machine-has-no-certificate-for-its-replicas)） |
 | `gpus-shared-no-allowlist` | 警告 | 某台機器的顯示卡佔用的記憶體比 Forgeyard 在那裡保留的多出至少 1 GiB，而且沒有人選擇它的 GPU 存取 |

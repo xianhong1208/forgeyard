@@ -6,39 +6,18 @@ version until 1.0.
 
 ## [Unreleased]
 
-### Added
+**Upgrade notes.**
 
-- Setup health and the machine's page warn about replicas that still run on the container engine's default network
-  (`replicas-default-network`, #469). After the 1.7 update, containers an older agent started stay there until their
-  next start (#461), where other containers on the machine can reach the engine without its key; the warning names
-  their deployments and says to stop and start them. It needs agents 1.7.1: the agent reports
-  `default_network: true` in the replica's status. An older agent sends nothing and nothing is shown; an older server
-  ignores the field.
-### Fixed
-
-- `scripts/accept_all.py` said "downloading the model" while a replica was still pulling its engine image. It now
-  says "pulling the engine image" (with its layers, and "via the server" through the relay), "downloading the
-  engine" or "downloading the model", from the phase the agent reports (#483).
-- The test FY-RL-006 failed when its seven requests crossed into a new minute of the limiter's clock (the per-minute
-  budget uses fixed one-minute windows). It now runs on the test clock (#483).
-### Security
-
-- **A model a key may not use answers as one that does not exist** (#467). A key limited to some models got
-  `403 model_not_allowed` for a deployed model outside its list and `404 model_not_found` for a model that does not
-  exist, so it could tell which other models are deployed. Every `/v1` route that takes a model (chat, completions,
-  embeddings, rerank, score, audio, images, vision, classify, messages, responses, videos, batches,
-  `GET /v1/models/{model}` and `GET /v1/audio/voices`) now answers both with the same `404 model_not_found`: same
-  status, headers and body. The request log still records such a call as `model_not_allowed`. A client that
-  checked for `403 model_not_allowed` sees `404 model_not_found` instead.
-- **Signed images** (#470): the release workflow signs `forgeyard`, `forgeyard-agent` and `forgeyard-vision` with
-  cosign keyless signing (a Sigstore certificate naming the workflow and the release tag, recorded in the public
-  Rekor log), then verifies each signature with the command SECURITY.md gives. SECURITY.md now says how to verify an
-  image and how to read the SBOM and build provenance every image already carries. Images before 1.7.1 are not signed.
-  SECURITY.md's supported-versions table now names 1.7.x.
-### Added
-
-- **A test checks that test IDs are unique** (#482). `tests/test_test_ids.py` reads every test's ID (`FY-<AREA>-NNN`)
-  from its name and from the start of its docstring and fails on an ID two tests carry, naming both places.
+- **Update the agents to 1.7.1, after the server** (#466). A 1.7.1 agent replaces its machine's bearer credential with
+  a key pair the first time it connects to a 1.7.1 server: from then on the server refuses that credential, so a
+  copy of the old `credential.json` no longer works. Agents older than 1.7.1 keep working with their credential;
+  Setup health names each machine that still has one (`agent-bearer`). A 1.7.1 agent talking to an older server
+  keeps its credential. The agent signs for the host name in its `--server`, and the server registers the key only
+  when that signature checks against the `Host` header it receives: behind a reverse proxy that rewrites `Host`, the
+  machine keeps its credential and Setup health names both host names; set the proxy to keep the header. The
+  migration `0033_node_public_key` adds `nodes.public_key` and changes no stored row.
+- Going back to a server older than 1.7.1 (or restoring a backup made before an agent's upgrade) after an agent
+  registered its key: that machine has no credential the older data accepts and must join again.
 
 ### Security
 
@@ -53,6 +32,46 @@ version until 1.0.
   would refuse them, with the reason. No list: everything runs, as before. A 1.7.1 agent works with a 1.7.0 server
   (which drops the report, so it may still place work there; the agent refuses it) and a 1.7.0 agent with a 1.7.1
   server (no limits shown).
+- **A machine's identity is an Ed25519 key pair** (#466). The agent keeps the private key in its state directory
+  (`identity.key`, mode 0600); the server keeps only the public key (`nodes.public_key`). To open its connection the
+  agent signs a one-time challenge from the server (`POST /agent/v1/challenge`) together with its machine id and the
+  server's host name, so a recorded connection cannot be replayed or passed on to another server. Relay, upload and
+  tunnel requests carry a session token the server hands out over that connection (valid 10 minutes, renewed every 5)
+  instead of a long-lived secret. A machine that joins with a join token sends its public key and gets no bearer
+  credential. `AGENT_KEY_REQUIRED=true` refuses every bearer credential (default off; turn it on once Setup health
+  names no machine with one). A copy of the whole state directory still carries the identity; keeping the key in a
+  TPM is not part of 1.7.1.
+- **A model a key may not use answers as one that does not exist** (#467). A key limited to some models got
+  `403 model_not_allowed` for a deployed model outside its list and `404 model_not_found` for a model that does not
+  exist, so it could tell which other models are deployed. Every `/v1` route that takes a model (chat, completions,
+  embeddings, rerank, score, audio, images, vision, classify, messages, responses, videos, batches,
+  `GET /v1/models/{model}` and `GET /v1/audio/voices`) now answers both with the same `404 model_not_found`: same
+  status, headers and body. The request log still records such a call as `model_not_allowed`. A client that
+  checked for `403 model_not_allowed` sees `404 model_not_found` instead.
+- **Signed images** (#470): the release workflow signs `forgeyard`, `forgeyard-agent` and `forgeyard-vision` with
+  cosign keyless signing (a Sigstore certificate naming the workflow and the release tag, recorded in the public
+  Rekor log), then verifies each signature with the command SECURITY.md gives. SECURITY.md now says how to verify an
+  image and how to read the SBOM and build provenance every image already carries. Images before 1.7.1 are not signed.
+  SECURITY.md's supported-versions table now names 1.7.x.
+
+### Added
+
+- Setup health and the machine's page warn about replicas that still run on the container engine's default network
+  (`replicas-default-network`, #469). After the 1.7 update, containers an older agent started stay there until their
+  next start (#461), where other containers on the machine can reach the engine without its key; the warning names
+  their deployments and says to stop and start them. It needs agents 1.7.1: the agent reports
+  `default_network: true` in the replica's status. An older agent sends nothing and nothing is shown; an older server
+  ignores the field.
+- **A test checks that test IDs are unique** (#482). `tests/test_test_ids.py` reads every test's ID (`FY-<AREA>-NNN`)
+  from its name and from the start of its docstring and fails on an ID two tests carry, naming both places.
+
+### Fixed
+
+- `scripts/accept_all.py` said "downloading the model" while a replica was still pulling its engine image. It now
+  says "pulling the engine image" (with its layers, and "via the server" through the relay), "downloading the
+  engine" or "downloading the model", from the phase the agent reports (#483).
+- The test FY-RL-006 failed when its seven requests crossed into a new minute of the limiter's clock (the per-minute
+  budget uses fixed one-minute windows). It now runs on the test clock (#483).
 
 ## [1.7.0] — 2026-12-21
 

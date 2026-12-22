@@ -37,6 +37,12 @@ face the internet on its own; put it behind a VPN or a reverse proxy you trust (
   controls that host. Process workloads never run as root (`--workload-user`), get an empty
   environment and only their GPUs; containers never run `--privileged`. See *Isolation* in
   [docs/design.md](docs/design.md).
+- **A machine is who holds its key.** Since 1.7.1 each machine's agent keeps an Ed25519 private key in its state
+  directory (`identity.key`, mode 0600) and the server keeps only the public key; the agent signs a one-time
+  challenge bound to the server's host at every connection, and its relay, upload and tunnel requests carry a
+  session token valid for 10 minutes. Agents older than 1.7.1 use a bearer credential (`credential.json`, stored by
+  the server as a SHA-256) until they are updated; `AGENT_KEY_REQUIRED=true` refuses those. See *Machine identity* in
+  [docs/design.md](docs/design.md).
 - **A machine can limit what the server may start on it** (1.7.1). With `allowed_images` in its agent's own
   settings, a server or admin account that someone else controls can still place work on the machine, but the agent
   refuses any image no entry allows (a replica, a download, a relayed image), any process workload unless
@@ -100,6 +106,11 @@ declares one, its licence.
   or made without its signatures verified when the project signs them, unless an admin chose to (audited).
 
 ## Known limits (not vulnerabilities)
+
+- A machine's private key is a file: a copy of the agent's whole state directory (a backup, a disk image) carries
+  the machine's identity, and a machine with a bearer credential (an agent older than 1.7.1) can be impersonated
+  with a copy of `credential.json`. Revoke a machine whose state directory was copied. Keeping the key in a TPM is
+  not supported.
 
 - Two-factor sign-in, required or not, protects signing in to the console. API keys are not affected: they keep
   working until they are revoked or their owner's account is disabled.

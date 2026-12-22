@@ -12,6 +12,7 @@ import pytest
 from forgeyard.agent import state, trust
 from forgeyard.agent.backoff import Backoff
 from forgeyard.agent.client import EXIT_JOIN_FAILED, Agent, JoinError, join
+from forgeyard.agent.identity import Identity
 from forgeyard.agent.inventory import SIMULATION_ENV, SimulatedInventory
 from forgeyard.cli import main as cli_main
 from forgeyard.config import get_settings
@@ -104,8 +105,11 @@ def test_fy_trust_002_join_with_the_fingerprint_then_wss_with_the_pinned_ca_only
             return https(port, "GET", "/api/machines", ca, cookie=cookie)[0]["machines"][0]["status"]
 
         async def scenario():
-            agent = Agent(srv.url, saved["credential"], SimulatedInventory("nvidia-a100x8"),
-                          backoff=Backoff(base=0.05, cap=0.2), ca_pem=trust.load_ca(state_dir))
+            # 1.7.1 (#466): the join gave a key pair, not a credential; the stream opens with a signed challenge.
+            assert "credential" not in saved and saved["identity"] == "key"
+            agent = Agent(srv.url, None, SimulatedInventory("nvidia-a100x8"),
+                          backoff=Backoff(base=0.05, cap=0.2), ca_pem=trust.load_ca(state_dir),
+                          identity=Identity.load(state_dir, saved))
             run = asyncio.create_task(agent.run())
             assert await _wait(lambda: status() == "online")
             agent.stop()

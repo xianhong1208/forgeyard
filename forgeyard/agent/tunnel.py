@@ -2,7 +2,7 @@
 
 When the server cannot connect to a replica's published port (a machine behind NAT, a server behind a proxy), it
 sends `tunnel_open {tunnel: <id>}` on the agent's stream. The agent then opens a WebSocket to TUNNEL_PATH/<id> with
-its machine credential and the same TLS trust as the stream, and serves HTTP exchanges on it, one at a time:
+its session token (1.7.1; else its machine credential) and the same TLS trust as the stream, and serves HTTP exchanges on it, one at a time:
 
     server -> agent   {"type": "request", "replica": <uid>, "method", "path", "headers": [[k, v], ...]}
                       the body as binary frames, then {"type": "end"}
@@ -58,11 +58,12 @@ class GuardError(Exception):
 
 
 class TunnelClient:
-    def __init__(self, server: str, ssl_context: Optional[ssl.SSLContext], credential: str, supervisor,
+    def __init__(self, server: str, ssl_context: Optional[ssl.SSLContext], credential, supervisor,
                  connector: Callable = connect):
         self.server = server
         self.ssl_context = ssl_context
-        self.credential = credential
+        # The bearer token, or (1.7.1) a function that returns the one to send now (agent/identity.py).
+        self._token = credential if callable(credential) else (lambda: credential)
         self.supervisor = supervisor
         self._connect = connector
         # The agent's own key guards: their certificates name the machine, not the address dialled here, and the
@@ -90,7 +91,7 @@ class TunnelClient:
         extra = {"ssl": self.ssl_context} if self.ssl_context is not None else {}
         try:
             async with self._connect(tunnel_url(self.server, tid),
-                                     additional_headers={"Authorization": f"Bearer {self.credential}"}, **extra,
+                                     additional_headers={"Authorization": f"Bearer {self._token()}"}, **extra,
                                      user_agent_header=f"forgeyard-agent/{__version__}", open_timeout=10,
                                      ping_interval=20, ping_timeout=20, close_timeout=5, max_size=MAX_FRAME) as ws:
                 while True:

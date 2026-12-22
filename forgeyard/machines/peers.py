@@ -147,7 +147,7 @@ def _candidates(db: DbSession, target: Node, copy: FileCopy, key: str, exact: st
                 url_sha: Optional[str]) -> list[Candidate]:
     out = []
     for n in db.scalars(select(Node).where(Node.id != target.id, Node.revoked_at.is_(None),
-                                           Node.credential_hash.is_not(None))).all():
+                                           (Node.credential_hash.is_not(None) | Node.public_key.is_not(None)))).all():
         conn = hub.get(n.id)
         if conn is None or FEATURE_RELAY_SOURCE not in conn.features:
             continue
@@ -404,7 +404,7 @@ def _node_of(credential: Optional[str]) -> Optional[int]:
     db = new_session()
     try:
         node = store.authenticate(db, credential)
-        return node.id if node is not None and node.credential_hash is not None else None
+        return node.id if node is not None else None
     finally:
         db.close()
 

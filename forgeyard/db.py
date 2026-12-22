@@ -302,6 +302,10 @@ class Node(Base):
     hostname: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     # sha256 of the machine's credential. NULL once revoked: nothing can match it again.
     credential_hash: Mapped[Optional[str]] = mapped_column(String(64), unique=True, nullable=True)
+    # 1.7.1 (#466): the machine's Ed25519 public key (base64url of its 32 bytes); the private key never leaves the
+    # machine. A machine holds a key or a bearer credential, never both: registering the key clears credential_hash.
+    # NULL once revoked, like credential_hash.
+    public_key: Mapped[Optional[str]] = mapped_column(String(64), unique=True, index=True, nullable=True)
     status: Mapped[str] = mapped_column(String(16), default="offline")    # online | offline | revoked
     labels: Mapped[dict] = mapped_column(JSON, default=dict)
     runtimes: Mapped[list] = mapped_column(JSON, default=list)

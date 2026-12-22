@@ -2,7 +2,7 @@
 
 A model or engine block from the server may carry `relay: {path, mode}`. The bytes then come from the
 agent's **own** server (the URL it joined, never a host the server names), over the same HTTPS and pinned
-CA as its WebSocket, with its machine credential: `GET <server><path>[/<file path>]`, sending only `Range`.
+CA as its WebSocket, with its session token (1.7.1; before, and with servers before 1.7.1, its machine credential): `GET <server><path>[/<file path>]`, sending only `Range`.
 No other token goes with it (a Hugging Face token is the server's business there). Nothing else about a
 download changes: resume from the `.partial` file, retries, cancel, progress and every checksum are the
 model cache's (forgeyard.agent.models), so bytes changed on the way are refused like any others.
@@ -95,14 +95,16 @@ def failure_is_network(e: BaseException) -> bool:
 class RelayClient:
     """GET <server><path> with the machine credential, verified with the agent's TLS context."""
 
-    def __init__(self, server: str, ssl_context: Optional[ssl.SSLContext], credential: str, *, timeout: float = 60.0):
+    def __init__(self, server: str, ssl_context: Optional[ssl.SSLContext], credential, *, timeout: float = 60.0):
+        """`credential`: the bearer token, or (1.7.1) a function that returns the one to send now (the session token
+        the stream got, agent/identity.py)."""
         parts = urlsplit(server)
         self.scheme = parts.scheme
         self.host = parts.hostname or ""
         self.port = parts.port or (443 if parts.scheme == "https" else 80)
         self.base = parts.path.rstrip("/")
         self.ssl_context = ssl_context
-        self._credential = credential
+        self._token = credential if callable(credential) else (lambda: credential)
         self.timeout = timeout
         self._lock = threading.Lock()
         self._unreachable: dict[str, float] = {}   # source host -> when a direct fetch could not reach it
@@ -148,7 +150,7 @@ class RelayClient:
             try:
                 conn.putrequest("POST", self.base + path, skip_accept_encoding=True)
                 size = ("Content-Length", str(length)) if length is not None else ("Transfer-Encoding", "chunked")
-                for k, v in (("User-Agent", f"forgeyard-agent/{__version__}"), ("Authorization", f"Bearer {self._credential}"),
+                for k, v in (("User-Agent", f"forgeyard-agent/{__version__}"), ("Authorization", f"Bearer {self._token()}"),
                              ("Content-Type", "application/octet-stream"), size):
                     conn.putheader(k, v)
                 conn.endheaders()
@@ -181,7 +183,7 @@ class RelayClient:
         a 2xx or 416 answer is returned for the caller to read."""
         h = {"User-Agent": f"forgeyard-agent/{__version__}", "Accept-Encoding": "identity",
              **{k: v for k, v in (headers or {}).items() if k.lower() == "range"},
-             "Authorization": f"Bearer {self._credential}"}
+             "Authorization": f"Bearer {self._token()}"}
         conn = self._connection()
         try:
             conn.request("GET", self.base + path, headers=h)

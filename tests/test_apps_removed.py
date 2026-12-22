@@ -41,7 +41,9 @@ LATER_COLUMNS = (("sessions", "mfa_at", "TIMESTAMP"), ("sessions", "auth_method"
                  # 1.7.0, 0029: the cards a deployment may use on its machine (#433).
                  ("deployments", "gpu_keys", "JSON NOT NULL DEFAULT '[]'"),
                  # 1.7.1, 0032: the operators of the shared pool (#465).
-                 ("users", "pool_operator", "BOOLEAN NOT NULL DEFAULT false"))
+                 ("users", "pool_operator", "BOOLEAN NOT NULL DEFAULT false"),
+                 # 1.7.1, 0033: the machine's public key (#466).
+                 ("nodes", "public_key", "VARCHAR(64)"))
 
 
 def down_to_1_5_2() -> None:

@@ -1,7 +1,8 @@
 """Endpoints the agent talks to: POST /agent/v1/join and the WebSocket /agent/v1/stream.
 
 They live outside /api on purpose. They never read the browser's session cookie (an agent
-authenticates with its join token, then with its machine credential as a Bearer token), so
+authenticates with its join token, then with a signed challenge (1.7.1, #466: machines/agentkey.py) or, before
+1.7.1, with its machine credential as a Bearer token), so
 the console's CSRF rules have nothing to protect here, while the host check (421) still
 applies to every request and to the WebSocket handshake (see security/middleware.py).
 """
@@ -19,6 +20,7 @@ from fastapi import APIRouter, Depends, Request, WebSocket
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 from sqlalchemy.orm.exc import StaleDataError
@@ -29,13 +31,14 @@ from forgeyard.api.deps import fail
 from forgeyard.config import get_settings
 from forgeyard.db import Node, get_db, new_session
 from forgeyard.gateway import waking
-from forgeyard.machines import store
+from forgeyard.machines import agentkey, store
 from forgeyard.machines.hub import Connection, hub
 from forgeyard.machines.messages import (CacheRemovedIn, CertRequestIn, GpuCheckIn, HeartbeatIn, HelloIn, ImageListedIn, ImageLoadedIn,
                                          ImageRemovedIn, ImageSavedIn, InventoryMsgIn, LogsIn, RelaySentIn, StatusIn,
                                          same_end)
 from forgeyard.machines.protocol import (
     AGENT_MESSAGES,
+    CHALLENGE_PATH,
     CLOSE_BAD_MESSAGE,
     CLOSE_PROTOCOL,
     CLOSE_REPLACED,
@@ -65,11 +68,14 @@ class JoinIn(BaseModel):
     name: Optional[str] = Field(default=None, max_length=255)
     hostname: Optional[str] = Field(default=None, max_length=255)
     agent_version: Optional[str] = Field(default=None, max_length=64)
+    # 1.7.1 (#466): the machine's Ed25519 public key; the machine then gets no bearer credential.
+    public_key: Optional[str] = Field(default=None, max_length=64)
 
 
 @router.post(JOIN_PATH)
 def join(body: JoinIn, request: Request, db: DbSession = Depends(get_db)):
-    """Trade a one-time join token for this machine's own credential (shown once, stored hashed)."""
+    """Trade a one-time join token for this machine's identity: its public key is stored (1.7.1), or, for an agent
+    that sends none, a bearer credential is made (shown once, stored hashed)."""
     settings = get_settings()
     ip = client_ip(request)
     attempt = limiter.begin_attempt("join", ip, settings.login_free_failures, settings.login_ip_failures)
@@ -81,6 +87,21 @@ def join(body: JoinIn, request: Request, db: DbSession = Depends(get_db)):
         raise fail(400, "protocol_unsupported",
                    f"This server speaks agent protocol {PROTOCOL_VERSION}; the agent speaks {body.protocol}. "
                    "Use the agent from the same Forgeyard version.", server_protocol=PROTOCOL_VERSION)
+    # 1.7.1 (#466): the key is checked before the token is spent too.
+    public_key = None
+    if body.public_key is not None:
+        public_key = agentkey.valid_public_key(body.public_key)
+        if public_key is None:
+            attempt.not_counted()
+            raise fail(400, "public_key_invalid", "The agent sent a public key that is not an Ed25519 key.")
+        if db.scalar(select(Node.id).where(Node.public_key == public_key)) is not None:
+            attempt.not_counted()
+            raise fail(409, "public_key_in_use", "Another machine holds this key. Join again with --rejoin.")
+    elif settings.agent_key_required:
+        attempt.not_counted()
+        raise fail(400, "agent_key_required",
+                   "This server accepts only agents that hold a key pair (AGENT_KEY_REQUIRED). Use the agent of the "
+                   "server's version.")
     token = store.redeem_join_token(db, body.join_token)
     if token is None:  # the try stays counted
         audit.record(db, "machine.join_refused", ip=ip, hostname=(body.hostname or "")[:64] or None)
@@ -89,20 +110,30 @@ def join(body: JoinIn, request: Request, db: DbSession = Depends(get_db)):
                    "That join token is unknown, used or expired. Create a new one on the Machines page.")
     attempt.not_counted()  # a right token does not clear this address's earlier wrong ones
     credential, node = store.create_node(db, name=body.name, hostname=body.hostname,
-                                         agent_version=body.agent_version, protocol=body.protocol, ip=ip)
+                                         agent_version=body.agent_version, protocol=body.protocol, ip=ip,
+                                         public_key=public_key)
     token.node_id = node.id
     audit.record(db, "machine.joined", actor_name=token.created_by, target=node.name, ip=ip,
-                 machine_id=node.id, hostname=node.hostname, token=token.public_id)
+                 machine_id=node.id, hostname=node.hostname, token=token.public_id,
+                 identity="key" if public_key else "bearer")
     db.commit()
     log.info("Machine %r joined from %s.", node.name, ip)
     return {
         "node_id": node.id,
         "name": node.name,
-        "credential": credential,
+        "credential": credential,   # None for a machine that sent its public key
         "protocol": PROTOCOL_VERSION,
         "heartbeat_interval": settings.heartbeat_seconds,
         "offline_after": settings.agent_offline_seconds,
     }
+
+
+@router.post(CHALLENGE_PATH)
+def challenge():
+    """1.7.1 (#466): a one-time nonce for an agent to sign (machines/agentkey.py). It names no machine and says
+    nothing about any: the signature is checked when the stream opens."""
+    nonce, issued_at = agentkey.challenges.issue()
+    return {"nonce": nonce, "issued_at": issued_at, "expires_in": int(agentkey.CHALLENGE_TTL)}
 
 
 # ---------------------------------------------------------------------------- stream
@@ -131,18 +162,36 @@ def _db_call(fn, *args):
 
 
 def _auth(db: DbSession, credential: Optional[str]) -> Optional[int]:
+    """The tunnel's bearer: a session token (1.7.1) or the machine's bearer credential."""
     node = store.authenticate(db, credential)
     return node.id if node else None
 
 
+def _stream_auth(db: DbSession, header: str, host: str) -> tuple[Optional[int], str, Optional[str]]:
+    """(machine id or None, how, why not): how is "key" for a signed challenge (1.7.1, #466), "bearer" for a machine
+    credential; why not, for a refused signed challenge (agentkey.check_proof). A session token never opens a
+    stream."""
+    fields = agentkey.parse_authorization(header)
+    if fields is not None:
+        node, reason = store.authenticate_key(db, fields, host)
+        if reason == agentkey.HOST_MISMATCH:
+            log.warning("Machine %s signed in with its key for another host. %s", fields["node"],
+                        agentkey.host_mismatch_text(host, fields.get("host")))
+        return (node.id if node else None), "key", (agentkey.host_mismatch_text(host, fields.get("host"))
+                                                     if reason == agentkey.HOST_MISMATCH else None)
+    scheme, _, value = header.partition(" ")
+    if scheme.lower() != "bearer":
+        return None, "bearer", None
+    node = store.authenticate_bearer(db, value.strip())
+    return (node.id if node else None), "bearer", None
+
+
 def _live_node(db: DbSession, node_id: int) -> Optional[Node]:
     node = db.get(Node, node_id)
-    if node is None or node.revoked_at is not None or node.credential_hash is None:
-        return None
-    return node
+    return node if store.is_live(node) else None
 
 
-def _hello(db: DbSession, node_id: int, hello: HelloIn, ip: str) -> Optional[dict]:
+def _hello(db: DbSession, node_id: int, hello: HelloIn, ip: str, how: str = "bearer", host: str = "") -> Optional[dict]:
     node = _live_node(db, node_id)
     if node is None:
         return None
@@ -151,6 +200,24 @@ def _hello(db: DbSession, node_id: int, hello: HelloIn, ip: str) -> Optional[dic
 
     prefetch.on_hello(db, node)
     out = {"node_id": node.id, "name": node.name}
+    if hello.agent_key is not None:
+        # 1.7.1 (#466): an agent that holds a key pair. On a connection its bearer credential opened, the key replaces
+        # the credential here, in the hello's transaction, before the welcome names the binding below; only when its
+        # signed challenge passes through this connection's path (store.register_key).
+        if how == "bearer":
+            reason = store.register_key(db, node, hello.agent_key, host, ip)
+            if reason is None:
+                out["agent_key"] = "registered"
+            else:
+                # Kept until the next hello (apply_hello replaces runtime_info): Setup health says why.
+                out["agent_key"] = reason
+                why = {"reason": reason}
+                if reason == agentkey.HOST_MISMATCH:
+                    why.update(received=agentkey.auth_host(host), dialled=agentkey.auth_host(hello.agent_key.host or ""))
+                    out["agent_key_detail"] = agentkey.host_mismatch_text(host, hello.agent_key.host)
+                node.runtime_info = {**(node.runtime_info or {}), "agent_key": why}
+        elif node.public_key == hello.agent_key.public_key:
+            out["agent_key"] = "registered"
     if FEATURE_GUARD_TLS in hello.features and FEATURE_WORKLOADS in hello.features:
         # 1.4.5 (#163): the name its guards' certificate must carry and the CA that signs it; the agent asks for a
         # certificate when it has none for both (security/replica_tls.py).
@@ -326,10 +393,18 @@ async def stream(ws: WebSocket):
     if ws.headers.get("origin"):
         await deny(ws, 403, "browser_refused", "This endpoint is for Forgeyard agents, not browsers.")
         return
-    node_id = await run_in_threadpool(_db_call, _auth, _bearer(ws))
+    host = ws.headers.get("host", "")
+    node_id, how, why = await run_in_threadpool(_db_call, _stream_auth, ws.headers.get("authorization", ""), host)
     if node_id is None:
-        await deny(ws, 401, "credential_refused",
-                   "This machine credential is unknown or was revoked. Join again with a new token.")
+        if why is not None:
+            await deny(ws, 401, agentkey.HOST_MISMATCH, why)
+        elif how == "bearer" and get_settings().agent_key_required:
+            await deny(ws, 401, "bearer_refused",
+                       "This server accepts only agents that hold a key pair (AGENT_KEY_REQUIRED). Update the agent "
+                       "and join again with a new token.")
+        else:
+            await deny(ws, 401, "credential_refused",
+                       "This machine credential is unknown or was revoked. Join again with a new token.")
         return
     ip = client_ip(ws)   # 1.6.5: through TRUSTED_PROXIES, as for join (the replica address check compares with it)
     await ws.accept()
@@ -358,10 +433,14 @@ async def stream(ws: WebSocket):
     if replaced is not None:
         replaced.close(CLOSE_REPLACED, "another agent connected with this credential")
     try:
-        welcome = await run_in_threadpool(_db_call, _hello, node_id, hello, ip)
+        welcome = await run_in_threadpool(_db_call, _hello, node_id, hello, ip, how, host)
         if welcome is None:
             await _error_close(ws, CLOSE_REVOKED, "revoked", "This machine was revoked.")
             return
+        if hello.agent_key is not None:
+            # 1.7.1 (#466): for its relay, upload and tunnel requests; renewed in _serve.
+            token, ttl = agentkey.sessions.issue(node_id)
+            welcome["session_token"] = {"token": token, "expires_in": ttl}
         settings = get_settings()
         await ws.send_json({"v": PROTOCOL_VERSION, "type": "welcome", **welcome, "server_version": __version__,
                             "heartbeat_interval": settings.heartbeat_seconds,
@@ -370,7 +449,7 @@ async def stream(ws: WebSocket):
         if FEATURE_WORKLOADS in features:
             conn.dirty.set()  # the desired state goes out right after the welcome
             await run_in_threadpool(_db_call, _place)  # this machine may take what is waiting
-        await _serve(ws, conn, node_id, ip)
+        await _serve(ws, conn, node_id, ip, sessions=hello.agent_key is not None)
     except WebSocketDisconnect:
         pass
     finally:
@@ -383,10 +462,10 @@ async def stream(ws: WebSocket):
                 await run_in_threadpool(_db_call, _went_away, node_id)
 
 
-async def _serve(ws: WebSocket, conn: Connection, node_id: int, ip: str) -> None:
+async def _serve(ws: WebSocket, conn: Connection, node_id: int, ip: str, *, sessions: bool = False) -> None:
     workloads = FEATURE_WORKLOADS in conn.features
     kick = asyncio.create_task(conn.kick.wait())
-    recv = dirty = out = None
+    recv = dirty = out = renew = None
     # Revisions order the desired lists on one connection. They start from the clock, not from 0, so
     # a new connection (after a network drop or a server restart) always counts above the old one:
     # agents up to 1.2.0 keep the highest revision they saw across connections and drop any lower
@@ -402,7 +481,9 @@ async def _serve(ws: WebSocket, conn: Connection, node_id: int, ip: str) -> None
                 dirty = asyncio.create_task(conn.dirty.wait())
             if workloads and out is None:
                 out = asyncio.create_task(conn.outbox.get())
-            done, _ = await asyncio.wait({t for t in (recv, kick, dirty, out) if t is not None},
+            if sessions and renew is None:
+                renew = asyncio.create_task(asyncio.sleep(agentkey.SESSION_RENEW))
+            done, _ = await asyncio.wait({t for t in (recv, kick, dirty, out, renew) if t is not None},
                                          return_when=asyncio.FIRST_COMPLETED)
             if kick in done:
                 try:
@@ -422,6 +503,14 @@ async def _serve(ws: WebSocket, conn: Connection, node_id: int, ip: str) -> None
             if out in done:
                 item, out = out.result(), None
                 await ws.send_json(item)
+            if renew in done:
+                renew = None
+                if await run_in_threadpool(_db_call, _live_node, node_id) is None:
+                    await _error_close(ws, CLOSE_REVOKED, "revoked", "This machine was revoked.")
+                    return
+                token, ttl = agentkey.sessions.issue(node_id)
+                await ws.send_json({"v": PROTOCOL_VERSION, "type": "session_token", "token": token,
+                                    "expires_in": ttl})
             if recv not in done:
                 continue
             message, recv = recv.result(), None
@@ -508,6 +597,6 @@ async def _serve(ws: WebSocket, conn: Connection, node_id: int, ip: str) -> None
                 await _error_close(ws, CLOSE_REVOKED, "revoked", "This machine was revoked.")
                 return
     finally:
-        for t in (kick, recv, dirty, out):
+        for t in (kick, recv, dirty, out, renew):
             if t is not None:
                 t.cancel()

@@ -421,7 +421,10 @@ def test_fy_inst_006_install_sh_end_to_end(live, tmp_path):
         assert box.calls()[:3] == ["daemon-reload", "enable forgeyard-agent.service", "restart forgeyard-agent.service"]
         assert _wait(lambda: any(m["name"] == "box-1" and m["status"] == "online" for m in _machines(live))), \
             (box.fake / "agent.log").read_text()
-        # run again, as an upgrade: no token; the machine and its credential stay
+        # 1.7.1 (#466): the join made a key pair; the server keeps its public key, no credential
+        assert "credential" not in saved and saved["identity"] == "key"
+        key = (box.root / "state" / "identity.key").read_bytes()
+        # run again, as an upgrade: no token; the machine and its key stay
         r = box.run(script, "--ca-fingerprint", tok["ca_fingerprint"])  # the settings name the account
         assert r.returncode == 0, r.stdout + r.stderr
         assert "Keeping the existing file" in r.stdout and "keeping its credential" in r.stdout + r.stderr
@@ -429,7 +432,7 @@ def test_fy_inst_006_install_sh_end_to_end(live, tmp_path):
         calls = (box.fake / "useradd.log").read_text().splitlines()
         assert len(calls) == 2 and all(c.split()[-1] == ABSENT_USER for c in calls)
         again = state.load(box.root / "state")
-        assert again["credential"] == saved["credential"] and again["node_id"] == saved["node_id"]
+        assert again == saved and (box.root / "state" / "identity.key").read_bytes() == key
         assert box.calls().count("restart forgeyard-agent.service") == 2
         assert _wait(lambda: [m["status"] for m in _machines(live)] == ["online"])
         assert len(_machines(live)) == 1

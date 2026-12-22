@@ -19,10 +19,11 @@ server 不需要能連到機器。
    ```
 
    agent 先下載 server 的 CA，指紋不符就拒絕；之後 `https://` 與 `wss://` 都**只信任這個 CA**（不用系統的清單），
-   所以中間人會被拒絕。接著 agent 用 token 換到**這台機器專屬的憑據**，存在 state 目錄（root 時是 `/var/lib/forgeyard-agent`，
-   否則 `~/.local/state/forgeyard-agent`；可用 `--state-dir` 指定），權限 0600；server 只存它的 SHA-256。
+   所以中間人會被拒絕。接著 agent 產生**這台機器的金鑰對**，用 token 換得 server 保存它的公鑰（1.7.1，見
+   [機器身分](#機器身分金鑰對171466)）。私鑰留在 state 目錄（root 時是 `/var/lib/forgeyard-agent`，
+   否則 `~/.local/state/forgeyard-agent`；可用 `--state-dir` 指定），權限 0600。
    之後啟動不需要 token：`python -m forgeyard agent`。
-3. agent 以 `Authorization: Bearer <credential>` 開 WebSocket 到 `/agent/v1/stream`，先送完整 inventory，之後每 10 秒
+3. agent 以簽署過的一次性挑戰值（1.7.1 之前是 `Authorization: Bearer <credential>`）開 WebSocket 到 `/agent/v1/stream`，先送完整 inventory，之後每 10 秒
    送一次 heartbeat，只帶會變的值（可用／已用記憶體、使用率、溫度；1.6.9 起另有無法修正的 ECC 錯誤、記憶體列重新對應與新的 NVIDIA Xid 錯誤）。硬體有變動時再送一次完整 inventory。
 
 - **Inventory：** NVIDIA 用 NVML（`nvidia-ml-py`）：型號、UUID、compute capability 當作 `arch`（`8.0`）、記憶體、
@@ -45,6 +46,55 @@ server 不需要能連到機器。
 - **模擬 inventory**（只供開發與測試）：`--simulate-inventory nvidia-a100x8 | nvidia-rtx4090x2 | amd-gfx1151-apu |
   <file.json>` 用 fixture 取代真實硬體。必須同時設 `FORGEYARD_AGENT_SIMULATION=1` 才能用，server 會把這種機器標成
   *simulated inventory*。
+
+### 機器身分：金鑰對（1.7.1，#466）
+
+1.7.1 之前，機器用 bearer 憑據證明身分：server 以 SHA-256 保存的隨機密碼，agent 每次連線都會送出。誰複製了
+`credential.json`（從備份、映像檔、支援用的打包檔），誰就是那台機器。現在身分是 **Ed25519 金鑰對**：秘密不會經過網路，
+錄下來的連線無法重用，server 也不保存任何秘密。
+
+成熟的 agent 怎麼做，我們採用了什麼：
+
+- **GitHub Actions 自架 runner。** `config.sh` 產生 RSA 金鑰對，把公鑰登記到服務端，私鑰留在 runner 旁邊
+  （`.credentials_rsaparams`）。之後 runner 用這把金鑰簽署的 JWT client assertion（RFC 7523）換取短效的 OAuth access
+  token。採用：加入時登記公鑰；其他連線用經金鑰驗證的工作階段發出的**短效 token**。
+- **Tailscale。** 每個節點自己產生 node key，私鑰不離開節點，控制伺服器只有公鑰。採用：server 只保存公鑰；每次加入都產生新金鑰。
+- **SSH 公鑰驗證。** 用戶端簽署的資料包含這條連線的 session identifier，所以簽章拿到別的連線或伺服器都沒有用。
+  採用：agent 簽署 **server 給的一次性 nonce**，連同**它連線的主機名稱**和 nonce 的時間。
+
+協定：
+
+- **金鑰：** state 目錄裡的 `identity.key`（PKCS #8 PEM，權限 0600）。公鑰以 32 個原始位元組的 base64url 傳送，存在
+  `nodes.public_key`（唯一）。一台機器只會有金鑰或 bearer 憑據其中之一。`cryptography` 套件本來就是 agent 的相依套件
+  （1.4.5 的副本 TLS 金鑰）。
+- **加入：** agent 產生新的金鑰對，連同加入 token 送出 `public_key`。1.7.1 的 server 保存它並回 `credential: null`；
+  較舊的 server 忽略這個欄位、照樣發憑據，agent 就保留憑據。
+- **連線：** `POST /agent/v1/challenge` 回傳 `{nonce, issued_at}`（32 個隨機位元組，60 秒內有效、只能用一次；存在 server
+  的記憶體裡，agent 的連線本來就在那裡）。agent 簽署 `forgeyard-agent-auth/1 \n 機器 id \n 主機 \n nonce \n issued_at`
+  （`protocol.auth_message`；主機名稱小寫、不含預設 port），以 `Authorization: Forgeyard-Key node=…, nonce=…, ts=…, sig=…`
+  開啟 stream。server 先把 nonce 用掉，再檢查時間、handshake 的 Host 標頭是否等於簽署的主機（轉送別台 server 挑戰值的
+  server，拿到的是簽給它自己名稱的簽章），最後用那台機器的公鑰驗證簽章。任何一項不符，都和未知憑據一樣回 401；只有一種例外：簽章對 agent 說它連的主機（`host=…`）
+  有效、對收到的 Host 標頭無效時，回 401 `host_mismatch` 並寫出兩個名稱，因為只有改寫 Host 標頭的 proxy 會造成這種情況。
+- **Relay、上傳與 tunnel 請求**（`/agent/v1/relay…`、`image-upload`、`relay-send`、`image-send`、`tunnel`）以
+  **工作階段 token**（`fys_…`，10 分鐘）作為 bearer。welcome 發第一個，之後 server 每 5 分鐘送一次 `session_token`
+  換新的；只在記憶體保存雜湊值，撤銷機器時一併作廢。工作階段 token 永遠不能開 stream，所以從這些請求偷到的 token
+  拿不到下一個。
+- **升級：** 持有 bearer 憑據的 1.7.1 agent 產生金鑰對，用憑據連線，並在 hello 帶
+  `agent_key: {public_key, nonce, issued_at, signature, host}`：一個和金鑰登入完全相同方式簽署的挑戰值。server 用和金鑰
+  登入相同的程式檢查它，比對的是帶著這個 hello 的 handshake 的 Host 標頭，所以只有在同一條路徑上金鑰登入確實可行時才會
+  登記金鑰。若前面有改寫 Host 標頭的 proxy，之後每次金鑰登入都會拿到 401，而憑據已經清掉，機器就會被鎖在外面，直到重新
+  加入。檢查通過時，server 在處理 hello 的同一個交易裡保存公鑰、清掉 `credential_hash`，並在 welcome 回
+  `agent_key: "registered"`；agent 接著把憑據從 `credential.json` 移除。檢查失敗時什麼都不改：welcome 寫出原因
+  （`agent_key: "host_mismatch"` 加 `agent_key_detail`、`bad_signature`、`challenge_refused`、`no_proof`、
+  `public_key_in_use`），agent 記進 log 並保留憑據，Setup health 的 `agent-bearer` 也寫出原因（Host 被改寫時列出兩個名稱）。如果那個 welcome 遺失，下一次 bearer 連線會拿到 401，agent 就改用金鑰試一次。較舊的 server
+  會丟掉 `agent_key`、不會回 registered，所以 agent 在那裡會繼續用憑據。1.7.1 之前的 agent 不送金鑰，繼續用憑據。
+  `AGENT_KEY_REQUIRED=true` 拒絕所有 bearer 憑據（stream、relay，以及沒帶金鑰的加入）；Setup health 的 `agent-bearer`
+  會列出每台還有憑據的機器。
+- **副本憑證：** 持有金鑰的機器，其 binding name（security/replica_tls.py）由公鑰推導，所以升級時會變一次。那次連線的
+  welcome 已經帶著新名稱，agent 會立刻申請憑證。
+- **不涵蓋：** 私鑰終究是檔案，複製整個 state 目錄仍會帶走身分（拒絕同一身分第二個 agent 的檢查，close code 4009，
+  仍然保留）。把金鑰放進 TPM 不在 1.7.1 的範圍。降回 1.7.1 之前的 server，或還原機器升級之前的備份時，資料裡只有它的
+  舊憑據：那台機器要重新加入。
 
 ## Workload
 
