@@ -111,6 +111,15 @@ them where they fit, and every program calls them at `/v1` with an API key.
   its requests count to the team, and it keeps working when the person who made it leaves. The team's managers add
   members, make its keys, see its usage and stop, start and change its deployments without being operators. Without
   a team, keys and deployments work as before ([how](docs/guide/how-to.md#share-models-with-a-team)).
+- **Machines belong to teams (1.7.1).** Admins put machines in teams. Operator is a team role: a team's operators see
+  its machines and the shared pool (the machines in no team) and deploy, stop, start, change and delete the team's
+  deployments, which place only on the team's machines once it has any. Only admins see machine addresses; people
+  who are not operators see no machine.
+- **Machines that run only the images they allow (1.7.1).** A machine's own agent settings can list the images it
+  runs (`allowed_images`: `docker.io/vllm/*`, `sha256:…`); the server cannot change the list, and the agent refuses
+  any other image, a process workload, or an uploaded image file whose digest is not listed. The machine page shows
+  the limits, and deployments skip a machine that would refuse them
+  ([how](docs/guide/how-to.md#limit-what-a-machine-runs)).
 - **GPU hours (1.6.1).** How much GPU time each deployment, team, machine and GPU model held, counted from the
   moment an engine starts until its cards are free again (not while it downloads or sleeps), with the busy share
   beside it. A shared card counts the reservation's share of it. On **Usage** → **GPU hours**, on a deployment's page
@@ -324,8 +333,8 @@ The server and an agent for the same Linux host, joined automatically (CPU, NVID
 
 ```bash
 mkdir forgeyard && cd forgeyard
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.0/compose/compose.yaml
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.0/compose/install.sh
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.1rc1/compose/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.1rc1/compose/install.sh
 sudo sh install.sh
 ```
 
@@ -526,7 +535,7 @@ and with stable-diffusion.cpp's CUDA build (Stable Diffusion 1.5 and Z-Image-Tur
 Bug reports, ideas and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md), and
 [docs/development.md](docs/development.md) to build and test it. Report a vulnerability privately,
 as [SECURITY.md](SECURITY.md) explains; it also says what Forgeyard assumes about the network and
-the people using it.
+the people using it, and how to verify an image's signature and read its SBOM.
 
 ## 📄 Licence
 

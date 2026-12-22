@@ -409,7 +409,7 @@ describe("admin pages in zh-TW", () => {
     const bob = { ...OWNER, id: 2, username: "bob", role: "user", is_owner: false, has_password: false };
     let users = [OWNER, bob, pending];
     server((url, init) => {
-      if (url === "/api/users/2" && init?.method === "PATCH") { users = [OWNER, { ...bob, role: "operator" }, pending]; return { status: 200, body: {} }; }
+      if (url === "/api/users/2" && init?.method === "PATCH") { users = [OWNER, { ...bob, role: "admin" }, pending]; return { status: 200, body: {} }; }
       if (url === "/api/users") return { status: 200, body: { users } };
     });
     mount("/users");
@@ -422,10 +422,10 @@ describe("admin pages in zh-TW", () => {
     expect(screen.getByText("待審核")).toBeTruthy();
     expect(screen.getByLabelText("owner 的角色").getAttribute("title")).toBe("擁有者一定是管理員");
     const role = screen.getByLabelText("bob 的角色") as HTMLSelectElement;
-    expect([...role.options].map((o) => o.textContent)).toEqual(["管理員", "操作員", "使用者"]);
+    expect([...role.options].map((o) => o.textContent)).toEqual(["管理員", "使用者"]);
     expect(screen.getByRole("button", { name: "核准" })).toBeTruthy();
-    fireEvent.change(role, { target: { value: "operator" } });
-    expect(await screen.findByText("bob 現在是操作員。")).toBeTruthy();
+    fireEvent.change(role, { target: { value: "admin" } });
+    expect(await screen.findByText("bob 現在是管理員。")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /新增使用者/ }));
     expect(screen.getByRole("heading", { name: "新使用者" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "建立並取得連結" })).toBeTruthy();

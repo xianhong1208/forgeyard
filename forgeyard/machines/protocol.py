@@ -1,8 +1,9 @@
 """The agent <-> server protocol, shared by both sides.
 
 Transport: the agent dials out over WebSocket to /agent/v1/stream and authenticates with
-`Authorization: Bearer <machine credential>`. Every message is one JSON object with the
-protocol version `v` and a `type`:
+`Authorization: Bearer <machine credential>`, or (1.7.1, #466) with a signed one-time challenge:
+`Authorization: Forgeyard-Key …` (see CHALLENGE_PATH; design.md "Machine identity"). Every message is one JSON
+object with the protocol version `v` and a `type`:
 
 agent -> server
   hello      first message on every connection: agent version, host, labels, whether the
@@ -13,7 +14,10 @@ agent -> server
              (1.4.5) `runtime_info.address`: the address replicas are published on (what the gateway dials), and
              `runtime_info.connection` ({address, port}): the agent's own end of this connection, which the
              server compares with the peer it sees (same: the agent runs on the server's host) and does not
-             keep. Older servers drop both
+             keep. Older servers drop both. (1.7.1, #468) `runtime_info.limits` ({workloads, images?,
+             processes?}): what the machine's own agent settings let it run (workloads/imagerules.py); older
+             servers drop it. A replica the agent refuses for it reports `code` image_not_allowed or
+             process_not_allowed in its status (older servers ignore the field)
   heartbeat  every 10 s: only the values that change (free/used memory, utilisation, temperature)
   inventory  the full inventory again, sent when the hardware changed
 
@@ -23,7 +27,9 @@ agent -> server
              image pull is reported as a `download` with phase "image" (see "pull_progress"). (1.4)
              `model_cache.engines` lists the engine archives unpacked there (first 16 hex digits of
              their SHA-256); older servers ignore it. (1.5.0, "start_times") a replica that became ready carries
-             `start` {seconds, phases}: how long that start took
+             `start` {seconds, phases}: how long that start took. (1.7.1) a replica whose container an agent before 1.7
+             started on the container engine's default network carries `default_network: true` until it starts
+             again (machines/default_network.py); older servers ignore it
   logs       (M2) answer to a logs_request: the last lines of a replica's output
   image_loaded (1.4) answer to image_load: ok or why not, and each image loaded (id, tags, content id)
   relay_sent (1.4.1) answer to relay_send: how the send of a cached model file ended (ok, or not_found |
@@ -63,6 +69,13 @@ server -> agent
              `image_removed`
   certificate (1.4.5, "guard_tls") answer to cert_request: the signed certificate chain, or why not
   error      a refused message; the server closes the connection after it
+  session_token (1.7.1, #466) {token, expires_in}: a new short-lived token for the relay, upload and tunnel
+             requests, sent before the last one expires; only to an agent whose hello carried `agent_key`
+
+(1.7.1, #466) hello's `agent_key: {public_key}` (Ed25519, raw, base64url): on a connection opened with a bearer
+credential the server stores the key and clears the credential in the same transaction, and the welcome says
+`agent_key: "registered"`; the agent then forgets its credential. The welcome to such an agent also carries
+`session_token`. Older servers drop both keys, and the agent keeps its bearer credential.
 
 HTTP (1.4, "relay"): GET /agent/v1/relay/{replica|download}/{id}/model[/{file path}] and …/engine, with
 the machine credential as a Bearer token and an optional `Range`: the bytes of a model file or engine
@@ -125,6 +138,14 @@ PROTOCOL_VERSION = 1
 
 STREAM_PATH = "/agent/v1/stream"
 JOIN_PATH = "/agent/v1/join"
+# 1.7.1 (#466): the machine's identity is an Ed25519 key pair (agent/identity.py, machines/agentkey.py). The agent
+# asks this path for a one-time challenge, signs it (auth_message) and opens the stream with
+# `Authorization: Forgeyard-Key node=<id>, nonce=<nonce>, ts=<issued_at>, sig=<signature>`.
+CHALLENGE_PATH = "/agent/v1/challenge"
+KEY_SCHEME = "forgeyard-key"
+# A short-lived token the server hands a key-holding agent over its stream (welcome, then `session_token`), sent as
+# `Authorization: Bearer` on the relay, upload and tunnel requests instead of a long-lived credential.
+SESSION_PREFIX = "fys_"
 
 CLOSE_REVOKED = 4001
 CLOSE_PROTOCOL = 4002
@@ -139,7 +160,8 @@ CLOSE_RESTART = 1012
 AGENT_MESSAGES = ("hello", "heartbeat", "inventory", "status", "logs", "cache_removed", "image_loaded", "relay_sent",
                   "image_listed", "image_saved", "image_removed", "cert_request", "gpu_check")
 SERVER_MESSAGES = ("welcome", "error", "desired", "logs_request", "cache_remove", "cache_prune", "image_load",
-                   "relay_send", "image_list", "image_save", "image_remove", "certificate", "tunnel_open")
+                   "relay_send", "image_list", "image_save", "image_remove", "certificate", "tunnel_open",
+                   "session_token")
 
 # The agent stops on these instead of reconnecting.
 FATAL_CLOSE_CODES = {CLOSE_REVOKED, CLOSE_PROTOCOL, CLOSE_REPLACED}
@@ -334,3 +356,19 @@ REPLICA_STATES = ("pending", "starting", "running", "healthy", "unhealthy", "bac
                   "stopped")
 # Largest log tail one answer carries (the message must stay under MAX_MESSAGE_BYTES).
 MAX_LOG_CHARS = 200_000
+
+
+def auth_host(host: str) -> str:
+    """The server's host as both sides name it in a signed challenge: lower case, without a default port (the agent
+    signs what it dials, the server checks the Host header of the request that carries the signature)."""
+    host = (host or "").strip().lower()
+    for default in (":443", ":80"):
+        if host.endswith(default):
+            return host[: -len(default)]
+    return host
+
+
+def auth_message(node_id: int, host: str, nonce: str, issued_at: int) -> bytes:
+    """1.7.1 (#466): what the agent signs to open its stream: the server's one-time nonce and when it was issued,
+    bound to this machine and to the server's host, so a signature is good for one connection to one server."""
+    return f"forgeyard-agent-auth/1\n{int(node_id)}\n{auth_host(host)}\n{nonce}\n{int(issued_at)}".encode()

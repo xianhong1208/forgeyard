@@ -2,7 +2,8 @@ name: Publish images
 
 # The server (forgeyard) and agent (forgeyard-agent) images, for linux/amd64 and linux/arm64, pushed
 # to Docker Hub when a release tag vX.Y.Z is pushed, tagged X.Y.Z, X.Y and latest (a pre-release only
-# X.Y.Z), with provenance and an SBOM. The amd64 images are then pulled back by digest and smoke-tested.
+# X.Y.Z), with provenance and an SBOM, and signed with cosign (keyless, 1.7.1). The amd64 images are then
+# pulled back by digest and smoke-tested.
 #
 # Pushing needs the repository secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN and the namespace in
 # forgeyard/install/images.py. Without them (or run by hand on a branch) both images are still built
@@ -30,6 +31,11 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    # 1.7.1 (#470): `id-token: write` lets cosign get a short-lived Sigstore certificate for this workflow run
+    # (keyless signing). Only the two publishing jobs have it.
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
@@ -56,6 +62,10 @@ jobs:
         with:
           platforms: arm64
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # 1.7.1 (#470): cosign, installed before the Docker Hub login, so only `cosign sign` runs while logged in.
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: steps.plan.outputs.push == 'true'
 
       - name: Log in to Docker Hub
         if: steps.plan.outputs.push == 'true'
@@ -110,11 +120,37 @@ jobs:
           cache-from: type=gha,scope=publish-server
           cache-to: type=gha,scope=publish-server,mode=max
 
+      # 1.7.1 (#470): sign each pushed multi-platform index, keyless: the signature names this workflow and the tag
+      # (Sigstore certificate, recorded in the public Rekor log) and is stored next to the image on Docker Hub, so it
+      # is signed while still logged in. SECURITY.md says how to verify it.
+      - name: Sign the pushed images
+        if: steps.plan.outputs.push == 'true'
+        env:
+          AGENT: ${{ steps.plan.outputs.agent_repository }}@${{ steps.agent.outputs.digest }}
+          SERVER: ${{ steps.plan.outputs.server_repository }}@${{ steps.server.outputs.digest }}
+        run: |
+          cosign sign --yes "$AGENT"
+          cosign sign --yes "$SERVER"
+
       # 1.6.5: the Docker Hub credential leaves the runner as soon as both images are pushed, before anything else
       # (uv, the smoke tests, the vision build) runs in this job. The images are public: pulling them back needs none.
       - name: Log out of Docker Hub
         if: steps.plan.outputs.push == 'true'
         run: docker logout
+
+      # The command SECURITY.md gives, run against what was just pushed (public: no Docker Hub credential).
+      - name: Verify the signatures
+        if: steps.plan.outputs.push == 'true'
+        env:
+          AGENT: ${{ steps.plan.outputs.agent_repository }}@${{ steps.agent.outputs.digest }}
+          SERVER: ${{ steps.plan.outputs.server_repository }}@${{ steps.server.outputs.digest }}
+          IDENTITY: ^https://github\.com/${{ github.repository }}/\.github/workflows/publish-images\.yml@refs/tags/v
+        run: |
+          for image in "$AGENT" "$SERVER"; do
+            cosign verify "$image" --certificate-identity-regexp "$IDENTITY" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+            echo "signature verified: $image"
+          done
 
       # ---------------------------------------------------------------- what to smoke-test
       - name: The pushed amd64 images, by digest
@@ -218,6 +254,11 @@ jobs:
   vision:
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    # 1.7.1 (#470): `id-token: write` lets cosign get a short-lived Sigstore certificate for this workflow run
+    # (keyless signing). Only the two publishing jobs have it.
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
@@ -237,6 +278,10 @@ jobs:
         with:
           platforms: arm64
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # 1.7.1 (#470): cosign, installed before the Docker Hub login, so only `cosign sign` runs while logged in.
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: steps.plan.outputs.push == 'true'
 
       - name: Log in to Docker Hub
         if: steps.plan.outputs.push == 'true'
@@ -273,9 +318,32 @@ jobs:
           provenance: mode=max
           sbom: true
 
+      # 1.7.1 (#470): signed like the server and agent images (see the publish job).
+      - name: Sign the pushed images
+        if: steps.plan.outputs.push == 'true'
+        env:
+          CPU: ${{ steps.plan.outputs.vision_repository }}@${{ steps.vision.outputs.digest }}
+          CUDA: ${{ steps.plan.outputs.vision_repository }}@${{ steps.vision_cuda.outputs.digest }}
+        run: |
+          cosign sign --yes "$CPU"
+          cosign sign --yes "$CUDA"
+
       - name: Log out of Docker Hub
         if: steps.plan.outputs.push == 'true'
         run: docker logout
+
+      - name: Verify the signatures
+        if: steps.plan.outputs.push == 'true'
+        env:
+          CPU: ${{ steps.plan.outputs.vision_repository }}@${{ steps.vision.outputs.digest }}
+          CUDA: ${{ steps.plan.outputs.vision_repository }}@${{ steps.vision_cuda.outputs.digest }}
+          IDENTITY: ^https://github\.com/${{ github.repository }}/\.github/workflows/publish-images\.yml@refs/tags/v
+        run: |
+          for image in "$CPU" "$CUDA"; do
+            cosign verify "$image" --certificate-identity-regexp "$IDENTITY" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+            echo "signature verified: $image"
+          done
 
       - name: Smoke test the CPU build (amd64)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0

@@ -4,7 +4,7 @@
 export default {
   "deploy.eyebrow": "02 · Serving",
   "deploy.title": "Deploy a model",
-  "deploy.notAllowed": "Only admins and operators deploy models: a deployment runs code on a machine.",
+  "deploy.notAllowed": "Only admins and team operators deploy models: a deployment runs code on a machine. An admin makes you an operator of a team.",
   "deploy.lead":
     "Pick a model and an engine; the estimate and where it would go update as you change the parameters. Nothing is downloaded until it is placed.",
   "deploy.emptyCatalog": "The catalog is empty, so there is nothing to deploy yet.",
@@ -80,7 +80,7 @@ export default {
   "deploy.shareFits.others": "To use it: turn on <strong>Share VRAM</strong> on {names} (Edit on its page).",
   "deploy.shareFits.here": "To use it: turn on <strong>Share VRAM</strong> here.",
   "deploy.edit.title": "Change a deployment",
-  "deploy.edit.notAllowed": "Only admins and operators change deployments: it restarts code on a machine.",
+  "deploy.edit.notAllowed": "Only admins and the operators of its team change deployments: it restarts code on a machine.",
   "deploy.edit.titleName": "Change {name}",
   "deploy.edit.lead": "{model} with {recipe}, served as “{served}”. The model and the names stay, and the engine can move to another version of itself; deploy a new one to change the rest.",
   "deploy.edit.formLabel": "Change the deployment",

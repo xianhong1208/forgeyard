@@ -114,11 +114,14 @@ def test_fy_cache_013_the_listing_with_catalog_models_and_users(owner):
         assert c["engines"] == [{"key": ENGINE, "id": "e" * 16, "name": "llama-cpp", "bytes": 512, "used_by": []}]
         m = owner.get("/api/machines").json()["machines"][0]["model_cache"]
         assert "models" not in m and "engines_detail" not in m and m["cached"] == [KEY, Q4, Q8, URL]
-        add_user(owner, "viewer", role="user")
+        add_user(owner, "viewer", role="operator")         # an operator of the shared pool sees the machine
         viewer = sign_in(owner, "viewer", "quiet-meadow-4821")
         seen = viewer.get(f"/api/machines/{j['node_id']}/cache").json()
-        assert len(seen["models"]) == 2 and "operators" in seen["remove_note"]
-        assert viewer.post(f"/api/machines/{j['node_id']}/cache/remove", json={"key": Q8}).status_code == 403
+        assert len(seen["models"]) == 2 and seen["remove_note"] is None          # operators remove
+        add_user(owner, "plain")                             # 1.7.1 (#465): a user who operates nothing does not
+        plain = sign_in(owner, "plain", "quiet-meadow-4821")
+        assert plain.get(f"/api/machines/{j['node_id']}/cache").status_code == 404
+        assert plain.post(f"/api/machines/{j['node_id']}/cache/remove", json={"key": Q8}).status_code == 403
 
 
 def test_fy_cache_014_refused_while_a_deployment_uses_it_then_removed_by_the_agent(owner):

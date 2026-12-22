@@ -22,10 +22,10 @@ import { exact } from "../lib/format";
 import { requestsLink } from "../lib/requests";
 import { censusLines, changeText, recentChanges } from "../lib/gpuChanges";
 import { memoryProblems, recentXids } from "../lib/gpuHealth";
-import { ageSeconds, ago, archLabel, bytes, replicaAddressNote } from "../lib/machines";
+import { ageSeconds, ago, archLabel, bytes, limitsView, replicaAddressNote } from "../lib/machines";
 import { tlsLine } from "../lib/replicaTls";
 import { useDocumentTitle } from "../lib/title";
-import type { Accelerator, Machine, MachinesResponse, ReachVia } from "../lib/types";
+import type { Accelerator, Machine, MachinesResponse, ReachVia, TeamsResponse } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { AsleepHereLine } from "../components/Sleep";
 import { allowlistSummary, canRunWorkloads, gpuCards, runtimeLine } from "../lib/workloads";
@@ -107,6 +107,7 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
   const here = p.onMachine(m.id);
   const models = here.filter((h) => h.kind !== "workload");
   const platform = [m.platform.distro || m.platform.os, m.platform.arch].filter(Boolean).join(" · ");
+  const limits = limitsView(m);
   const drivers = [...new Set(cards(m).map((a) => a.driver).filter(Boolean))];
   const failed = Object.entries(m.collectors).filter(([, s]) => !s.ok && s.reason);
   const canPlace = p.canRun && m.status === "online";
@@ -144,6 +145,11 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
         {m.agent_version && <span>{t("machines.agent", { version: m.agent_version })}{platform ? ` · ${platform}` : ""}</span>}
         <BehindChip m={m} />
         <TlsChip m={m} />
+        {limits && (
+          <span className="chip chip-limits" title={t("machine.limits.hint")}>
+            {limits.hardwareOnly ? t("machine.limits.hardwareOnly") : t("machine.limits.chip")}
+          </span>
+        )}
         {m.simulated && (
           <span className="chip chip-simulated" title={t("machine.simulatedTitle")}>{t("machine.simulated")}</span>
         )}
@@ -195,6 +201,9 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
 
       {m.status !== "revoked" && <EngineImagesSection m={m} machines={machines} canManage={canManage} onChanged={onChanged} onError={onError} />}
 
+      {/* 1.7.1 (#465): the teams it belongs to; admins change them. */}
+      <MachineTeams m={m} canManage={canManage} onChanged={onChanged} onError={onError} />
+
       {m.status !== "revoked" && <GpuAccess m={m} ramFree={ram?.free ?? null} canManage={canManage} onChanged={onChanged} onError={onError} />}
 
       <section className="panel mk-section" aria-labelledby="mk-agent">
@@ -212,6 +221,23 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
           )}
           {m.status !== "revoked" && tlsLine(m.replica_tls) && (
             <div className="fact"><dt>{t("machine.agent.replicaTraffic")}</dt><dd className={`tls-${m.replica_tls?.state}`}>{tlsLine(m.replica_tls)}</dd></div>
+          )}
+          {limits && (
+            <div className="fact">
+              <dt>{t("machine.limits.label")}</dt>
+              <dd className="limits-dd">
+                {limits.hardwareOnly ? t("machine.limits.hardwareOnly") : (
+                  <>
+                    <span>{limits.images.length ? t("machine.limits.runsOnly") : t("machine.limits.nothing")}</span>
+                    {limits.images.length > 0 && (
+                      <ul className="limits-list">{limits.images.map((e) => <li key={e} className="mono">{e}</li>)}</ul>
+                    )}
+                    <span className="muted">{limits.processes ? t("machine.limits.processes") : t("machine.limits.noProcesses")}</span>
+                  </>
+                )}
+                <span className="muted small limits-hint">{t("machine.limits.hint")}</span>
+              </dd>
+            </div>
           )}
           {m.status !== "revoked" && (m.features ?? []).includes("workloads") && !canManage && (
             <div className="fact"><dt>{t("machine.reachVia.label")}</dt><dd>{t(`machine.reachVia.${m.reach_via ?? "auto"}`)}</dd></div>
@@ -233,6 +259,7 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
       <AgentUpdateSection m={m} canManage={canManage} />
       <HelpLinks>
         <HelpLink page="how-to" anchor="restrict-gpus-on-a-shared-machine">{t("machine.help.restrict")}</HelpLink>
+        <HelpLink page="how-to" anchor="limit-what-a-machine-runs">{t("machine.help.limits")}</HelpLink>
         <HelpLink page="how-to" anchor="free-disk-space-on-a-machine">{t("machine.help.disk")}</HelpLink>
         <HelpLink page="how-to" anchor="upload-an-engine-image-to-a-machine">{t("machine.help.upload")}</HelpLink>
         <HelpLink page="troubleshooting" anchor="an-agent-shows-offline">{t("machines.help.offline")}</HelpLink>
@@ -314,6 +341,43 @@ function CpuModelsLine({ m, ramFree }: { m: Machine; ramFree: number | null }) {
 }
 
 // Which GPUs Forgeyard may hand to workloads on this machine, and (for admins) the editor.
+function MachineTeams({ m, canManage, onChanged, onError }: {
+  m: Machine; canManage: boolean; onChanged: (text: string) => void; onError: (text: string) => void;
+}) {
+  const t = useT();
+  const { data } = useApi<TeamsResponse>(canManage ? "/teams" : null);
+  const mine = (m.teams ?? []).map((x) => x.name);
+  const set = async (names: string[]) => {
+    try {
+      await api(`/machines/${m.id}/teams`, { method: "PUT", body: { teams: names } });
+      onChanged(names.length ? t("machine.teams.now", { name: m.name, teams: names.join(", ") }) : t("machine.teams.pool", { name: m.name }));
+    } catch (err) {
+      onError(errorText(err));
+    }
+  };
+  return (
+    <section className="panel mk-section" aria-labelledby="mk-teams">
+      <h2 id="mk-teams">{t("machine.teams.title")}</h2>
+      {canManage ? (
+        (data?.teams ?? []).length === 0 ? <p className="muted small">{t("machine.teams.noTeams")}</p> : (
+          <div className="row-gap" role="group" aria-label={t("machine.teams.title")}>
+            {(data?.teams ?? []).map((x) => (
+              <label key={x.id} className="check">
+                <input type="checkbox" checked={mine.includes(x.name)}
+                  onChange={(e) => void set(e.target.checked ? [...mine, x.name] : mine.filter((n) => n !== x.name))} />
+                {" "}{x.title}
+              </label>
+            ))}
+          </div>
+        )
+      ) : (
+        <p>{mine.length ? (m.teams ?? []).map((x) => x.title).join(", ") : t("machine.teams.shared")}</p>
+      )}
+      <p className="muted small">{t("machine.teams.lead")}</p>
+    </section>
+  );
+}
+
 function GpuAccess({ m, ramFree, canManage, onChanged, onError }: {
   m: Machine; ramFree: number | null; canManage: boolean; onChanged: (text: string) => void; onError: (text: string) => void;
 }) {

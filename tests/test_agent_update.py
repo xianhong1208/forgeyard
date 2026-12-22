@@ -446,7 +446,7 @@ def test_fy_upd_018_admins_get_the_command_everyone_sees_behind(owner):
     add_user(owner, "olga", role="operator")
     olga = sign_in(owner, "olga", "quiet-meadow-4821")
     assert olga.get(f"/api/machines/{j['node_id']}/agent-update").status_code == 403
-    assert "install" not in machine(olga, j["node_id"])["runtime_info"]
+    assert machine(olga, j["node_id"])["runtime_info"] is None      # 1.7.1 (#465): admins only
     old = joined(owner, "old-box")
     with connect(owner, old["credential"]) as ws:
         ws.send_json(hello())

@@ -22,7 +22,7 @@ from forgeyard.notify import events as notify_events, heartbeat as notify_heartb
 from forgeyard import webbuild
 from forgeyard.backup import state as backup_state
 from forgeyard.gateway.usage import recorder
-from forgeyard.machines import imagecopy, relay, upload
+from forgeyard.machines import agentkey, default_network, imagecopy, relay, upload
 from forgeyard.models import reach, signatures, trials
 from forgeyard.models.hub import hub
 from forgeyard.security import crypto, front, oidc, sso, tls
@@ -46,7 +46,7 @@ PG_URL = os.environ.get("TEST_DATABASE_URL", "")
 # reported (and SECRET_KEY_FILE could stop the start).
 CLEARED_ENV = ["ADMIN_USERNAME", "ADMIN_PASSWORD", "FORGEYARD_SETUP_TOKEN", "DATABASE_URL", "PUBLIC_URL",
                "ALLOWED_HOSTS", "TRUSTED_PROXIES", "REGISTRATION", "RATE_LIMIT_PER_MINUTE", "TLS", "TLS_CERT_FILE",
-               "TLS_KEY_FILE", "TLS_CA_FILE", "TLS_EXTRA_NAMES", "FORGEYARD_SECRET_KEY_FILE", "AGENT_OFFLINE_SECONDS",
+               "TLS_KEY_FILE", "TLS_CA_FILE", "TLS_EXTRA_NAMES", "FORGEYARD_SECRET_KEY_FILE", "AGENT_OFFLINE_SECONDS", "AGENT_KEY_REQUIRED",
                "FORGEYARD_NOTIFY", crypto.KEY_ENV, *REMOVED]
 
 
@@ -150,14 +150,18 @@ def isolated(tmp_path, monkeypatch):
     # 1.6.4 (#191): the server's alert evaluator waits a tick before its first run; tests run it with evaluate().
     monkeypatch.setattr(notify_events, "TICK_SECONDS", 3600.0)
     monkeypatch.setattr(notify_heartbeat, "EVERY_SECONDS", 3600.0)   # 1.6.4 PR 3: tests call heartbeat.ping()
-    for state in (limiter, balancer, key_limiter, recorder, ledger, hub, crypto, tls.live, front, reach, relay, upload, imagecopy, idle, waking, autoscaler, pins, signatures, trials.runner, sso.pending, oidc.cache, extension_registry, requestlog, batchfiles, notify_outbox, notify_events, notify_heartbeat, webbuild, backup_state):  # in-memory state of one server
+    for state in (limiter, balancer, key_limiter, recorder, ledger, hub, crypto, tls.live, front, reach, relay, upload, imagecopy, idle, waking, autoscaler, pins, signatures, trials.runner, sso.pending, oidc.cache, extension_registry, requestlog, batchfiles, notify_outbox, notify_events, notify_heartbeat, webbuild, backup_state, default_network, agentkey):  # in-memory state of one server
         state.reset()
+    # The console's limiter counts in fixed one-minute windows of its clock. On the real clock a test's requests
+    # cross into the next minute now and then, and a count that should reach the limit starts again (FY-HUB-007 on
+    # 2026-11-30, FY-RL-006 in #483). Its clock stands still in every test; a test that needs time to pass moves it.
+    monkeypatch.setattr(limiter, "_clock", lambda: 1000.0)
     forget_ceiling()
     yield
     _close_sessions()  # tests open sessions with next(get_db()); PostgreSQL would keep their locks
     reset_engine()
     get_settings.cache_clear()
-    for state in (limiter, balancer, key_limiter, recorder, ledger, hub, crypto, tls.live, front, reach, relay, upload, imagecopy, idle, waking, autoscaler, pins, signatures, trials.runner, sso.pending, oidc.cache, extension_registry, requestlog, batchfiles, notify_outbox, notify_events, notify_heartbeat, webbuild, backup_state):
+    for state in (limiter, balancer, key_limiter, recorder, ledger, hub, crypto, tls.live, front, reach, relay, upload, imagecopy, idle, waking, autoscaler, pins, signatures, trials.runner, sso.pending, oidc.cache, extension_registry, requestlog, batchfiles, notify_outbox, notify_events, notify_heartbeat, webbuild, backup_state, default_network, agentkey):
         state.reset()
 
 
@@ -204,9 +208,13 @@ def link_token(url: str) -> str:
 
 
 def add_user(admin_client, username, role="user", password="quiet-meadow-4821"):
-    """Create a user as admin and set their password through the one-time link."""
-    r = admin_client.post("/api/users", json={"username": username, "role": role})
+    """Create a user as admin and set their password through the one-time link. role="operator" (an install-wide
+    role before 1.7.1, #465): a user who is an operator of the shared pool, as the upgrade makes every operator."""
+    pool = role == "operator"
+    r = admin_client.post("/api/users", json={"username": username, "role": "user" if pool else role})
     assert r.status_code == 201, r.text
+    if pool:
+        assert admin_client.patch(f"/api/users/{r.json()['user']['id']}", json={"pool_operator": True}).status_code == 200
     token = link_token(r.json()["set_password_url"])
     r = admin_client.post("/api/auth/password-link", json={"token": token, "password": password})
     assert r.status_code == 200, r.text

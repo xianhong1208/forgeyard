@@ -9,8 +9,8 @@
 - `DELETE /api/teams/{name}` (admins): 409 `team_has_keys` while one of its keys still works (revoke them first) and
   409 `team_has_deployments` while a deployment belongs to it (move or delete them first). Its revoked and expired keys
   go with it; usage rows keep its id, so history stays.
-- `PUT /api/teams/{name}/members/{username}`: admins add anyone with either role, and change roles; a team's managers
-  add people as members.
+- `PUT /api/teams/{name}/members/{username}`: admins add anyone with any role (member, operator, manager; 1.7.1),
+  and change roles; a team's managers add people as members.
 - `DELETE /api/teams/{name}/members/{username}`: admins remove anyone; managers remove members (not managers).
 
 Everything that changes a team is in the audit log (`team.*`).
@@ -26,14 +26,14 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session as DbSession, selectinload
 
 from forgeyard import audit, teams as tm
-from forgeyard.api.deps import Caller, can_run_workloads, current, fail, require_admin
-from forgeyard.db import ApiKey, Deployment, Team, TeamMember, User, as_utc, get_db, utcnow
+from forgeyard.api.deps import Caller, current, fail, require_admin
+from forgeyard.db import ApiKey, Deployment, Node, Team, TeamMember, User, as_utc, get_db, utcnow
 from forgeyard.gateway import budgets as gbudgets, usage as gusage
 
 router = APIRouter(prefix="/api/teams", tags=["teams"])
 
 MAX_BUDGET = 10**15        # micro-USD, as for keys
-Role = Literal["member", "manager"]
+Role = Literal["member", "operator", "manager"]
 
 
 class TeamIn(BaseModel):
@@ -121,8 +121,8 @@ def list_teams(caller: Caller = Depends(current), db: DbSession = Depends(get_db
     admin = caller.user.role == "admin"
     mine = dict(db.execute(select(TeamMember.team_id, TeamMember.role).where(TeamMember.user_id == caller.user.id)).all())
     q = select(Team).order_by(Team.title, Team.name)
-    if not can_run_workloads(caller.user):
-        # Admins and operators see every team (operators choose one when they deploy); others the teams they are in.
+    if not admin:
+        # 1.7.1 (#465): admins see every team; everyone else the teams they are in (an operator deploys for those).
         q = q.where(Team.id.in_(set(mine)))
     rows = db.scalars(q).all()
     spend = gbudgets.ledger.snapshot()
@@ -165,6 +165,15 @@ def get_team(name: str, caller: Caller = Depends(current), db: DbSession = Depen
         out["key_list"] = [{"id": k.public_id, "name": k.name, "prefix": k.prefix, "status": key_status(k),
                             "created_by": k.created_by, "created_at": k.created_at, "last_used_at": k.last_used_at}
                            for k in keys]
+    # 1.7.1 (#465): the team's machines, for admins and the team's operators and managers (members see none).
+    if caller.user.role == "admin" or role in tm.OPERATES:
+        from forgeyard.machines import sight
+
+        ids = sight.team_nodes(db, team.id)
+        out["machine_list"] = [{"id": n.id, "name": n.name, "status": n.status}
+                               for n in db.scalars(select(Node).where(Node.id.in_(ids)).order_by(Node.name)).all()]
+    else:
+        out["machine_list"] = None
     out["deployment_list"] = [{"id": d.id, "name": d.name, "served_name": d.served_name}
                               for d in db.scalars(select(Deployment).where(Deployment.team_id == team.id)
                                                   .order_by(Deployment.name)).all()]

@@ -23,6 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
 from forgeyard.api.deps import Caller, can_run_workloads, current, fail, require_operator
+from forgeyard.machines import sight
 from forgeyard.db import CatalogModel, EngineTrial, Node, get_db
 from forgeyard.models import catalog, scheduler, trials
 from forgeyard.workloads import placement
@@ -60,7 +61,7 @@ def start_trial(name: str, body: TrialIn, response: Response, caller: Caller = D
         raise fail(404, "not_found", "No such recipe.")
     m = _model(db, body.model)   # (a model the engine does not serve: 422 incompatible, from build_context)
     node = db.get(Node, body.machine_id)
-    if node is None or node.revoked_at is not None:
+    if node is None or node.revoked_at is not None or not sight.for_caller(db, caller).sees(node.id):
         raise fail(404, "machine_not_found", "No such machine.")
     if body.dry_run:
         response.status_code = 200   # nothing was made
@@ -93,7 +94,9 @@ def list_trials(name: str, caller: Caller = Depends(current), db: DbSession = De
                       .limit(HISTORY)).all()
     if not rows and catalog.get_recipe(db, name) is None:
         raise fail(404, "not_found", "No such recipe.")
-    return {"trials": [trials.trial_out(t, detail=False) for t in rows], "can_run": can_run_workloads(caller.user),
+    view = sight.for_caller(db, caller)   # 1.7.1 (#465): trials on machines the caller does not see name none
+    return {"trials": [view.redact(trials.trial_out(t, detail=False)) for t in rows],
+            "can_run": can_run_workloads(caller.user),
             "limit": trials.MAX_RUNNING}
 
 
@@ -106,12 +109,15 @@ def _get(db: DbSession, trial_id: int) -> EngineTrial:
 
 @router.get("/engine-trials/{trial_id}")
 def get_trial(trial_id: int, caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
-    return {"trial": trials.trial_out(_get(db, trial_id)), "can_run": can_run_workloads(caller.user)}
+    return {"trial": sight.for_caller(db, caller).redact(trials.trial_out(_get(db, trial_id))),
+            "can_run": can_run_workloads(caller.user)}
 
 
 @router.post("/engine-trials/{trial_id}/cancel")
 def cancel_trial(trial_id: int, caller: Caller = Depends(require_operator), db: DbSession = Depends(get_db)):
     t = _get(db, trial_id)
+    if not sight.for_caller(db, caller).sees(t.node_id):   # 1.7.1 (#465): trials on machines the caller sees
+        raise fail(404, "not_found", "No such trial.")
     if t.state != trials.RUNNING:
         raise fail(409, "not_running", f"The trial is {t.state}: there is nothing to cancel.")
     trials.cancel(db, t, caller.user, caller.ip)

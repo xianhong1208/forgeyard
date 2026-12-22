@@ -236,12 +236,13 @@ def _history(db, owner_id: int) -> dict:
         db.add(BudgetAlert(scope=scope, scope_id=sid, month=month, threshold=80))
 
     def snooze(scope):
-        u = db.get(User, owner_id)
-        prefs = dict(u.preferences or {})
+        # Core, not the User model: the database is at an older revision than the model (users.pool_operator, 0032).
+        users = User.__table__
+        prefs = dict(db.scalar(select(users.c.preferences).where(users.c.id == owner_id)) or {})
         snoozed = dict(prefs.get("advisor_snoozed") or {})
         snoozed[f"some-finding@{scope}"] = (now + timedelta(days=30)).isoformat()
         prefs["advisor_snoozed"] = snoozed
-        u.preferences = prefs
+        db.execute(users.update().where(users.c.id == owner_id).values(preferences=prefs))
 
     def pinned(node_id):
         w = db.scalar(select(Workload))
@@ -372,7 +373,7 @@ def test_fy_sid_009_a_reference_broken_before_the_upgrade_does_not_stop_it(team)
     upgrade()
     with get_engine().connect() as conn:
         assert conn.exec_driver_sql("SELECT count(*) FROM team_members WHERE team_id = 777").scalar() == 1
-        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar() == "0031_backup_runs"
+        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar() == "0033_node_public_key"
 
 
 @sqlite_only

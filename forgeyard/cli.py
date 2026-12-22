@@ -163,7 +163,10 @@ def _make_supervisor(args, state_dir: Path):
     from forgeyard.agent.workloads.process import ProcessRuntime
     from forgeyard.agent.workloads.records import RecordStore
     from forgeyard.agent.workloads.supervisor import Supervisor
+    from forgeyard.workloads.imagerules import Rules
 
+    # 1.7.1 (#468): what this machine's own settings let it run (no list: everything).
+    rules = Rules.of(getattr(args, "allowed_image", None), bool(getattr(args, "allow_processes", False)))
     store = RecordStore(state_dir)
     work_root = Path(args.work_dir) if args.work_dir else state.default_work_root(state_dir)
     log_max = max(1, int(args.log_max_mb)) * 1024**2
@@ -171,7 +174,8 @@ def _make_supervisor(args, state_dir: Path):
         "process": ProcessRuntime(store, work_root, workload_user=args.workload_user, limits=args.limits),
         "container": ContainerRuntime(store, agent_id=state.agent_id(state_dir), engine=args.container_engine,
                                       log_max_bytes=log_max,
-                                      pull_stall=60.0 * int(getattr(args, "pull_stall_minutes", None) or 5)),
+                                      pull_stall=60.0 * int(getattr(args, "pull_stall_minutes", None) or 5),
+                                      rules=rules),
     }
     models = None
     if getattr(args, "model_cache", None):
@@ -180,7 +184,7 @@ def _make_supervisor(args, state_dir: Path):
         models = ModelCache(Path(args.model_cache), allow_private=bool(args.allow_private_model_hosts),
                             local_dirs=list(args.model_local_dir or []))
     return Supervisor(state_dir, runtimes, port_range=parse_range(args.port_range), log_max_bytes=log_max,
-                      bind_address=args.bind_address or None, models=models)
+                      bind_address=args.bind_address or None, models=models, rules=rules)
 
 
 def _describe_runtimes(info: dict) -> list[str]:
@@ -226,8 +230,9 @@ def _runtimes_cmd(args) -> int:
 
 
 def _join(args, server: Optional[str], state_dir: Path) -> Optional[dict]:
-    """Trade the join token for this machine's credential and save it (with the pinned CA)."""
-    from forgeyard.agent import state, trust
+    """Trade the join token for this machine's identity and save it (with the pinned CA). (1.7.1, #466) A new key
+    pair goes with the token; a server of 1.7.1 or later keeps its public key and sends no credential."""
+    from forgeyard.agent import identity, state, trust
     from forgeyard.agent.client import JoinError, join
 
     log = logging.getLogger("forgeyard.agent")
@@ -236,16 +241,23 @@ def _join(args, server: Optional[str], state_dir: Path) -> Optional[dict]:
         return None
     try:
         ca_pem = trust.resolve(server, fingerprint=args.ca_fingerprint, ca_file=args.ca_file)
+        key = identity.new_key(state_dir)   # a new machine, a new key: never one an earlier join left behind
         joined = join(server, args.join_token, name=args.name,
-                      ssl_context=trust.context(ca_pem) if server.startswith("https://") else None)
+                      ssl_context=trust.context(ca_pem) if server.startswith("https://") else None,
+                      public_key=identity.public_key_of(key) if key is not None else None)
     except (trust.TrustError, JoinError) as e:
         log.error("%s", e)
         return None
     saved = {"server": server, "node_id": joined["node_id"], "name": joined["name"],
-             "credential": joined["credential"], "ca_fingerprint": trust.fingerprint_of(ca_pem) if ca_pem else None}
+             "ca_fingerprint": trust.fingerprint_of(ca_pem) if ca_pem else None}
+    if joined.get("credential"):
+        saved["credential"] = joined["credential"]   # a server before 1.7.1 (or an agent without a key)
+    else:
+        saved["identity"] = "key"
     trust.save_ca(state_dir, ca_pem)
     path = state.save(state_dir, saved)
-    log.info("Joined %s as %r; credential saved to %s (mode 0600).%s", server, joined["name"], path,
+    log.info("Joined %s as %r; %s saved in %s (mode 0600).%s", server, joined["name"],
+             "credential" if saved.get("credential") else "key pair", path.parent,
              f" Trusting only the CA {saved['ca_fingerprint']}." if ca_pem else "")
     return saved
 
@@ -347,6 +359,9 @@ def _agent_cmd(args) -> int:
     if supervisor is not None:
         for line in _describe_runtimes(supervisor.runtime_info()):
             log.info("Runtime %s", line)
+        if supervisor.rules.limited:
+            log.info("Limits: runs only %s; process workloads %s.", ", ".join(supervisor.rules.entries),
+                     "allowed" if supervisor.rules.processes else "refused")
         cache = supervisor.model_cache_info()
         if cache is None:
             log.info("Models: not served here (set models.cache in the config file, or --model-cache DIR).")
@@ -357,11 +372,18 @@ def _agent_cmd(args) -> int:
             log.error("Models: %s", cache.get("reason"))
     from forgeyard.agent import how_it_runs
 
-    install = how_it_runs.for_agent(supervisor, credential=saved["credential"], server=server,
+    install = how_it_runs.for_agent(supervisor, credential=saved.get("credential"), server=server,
                                     config_path=str(settings.path) if settings.path else None, state_dir=str(state_dir))
     log.info("Runs as: %s%s.", install.get("method"), "" if install.get("known") else f" ({install.get('reason')})")
-    agent = Agent(server, saved["credential"], inventory, labels=_labels(args.label), supervisor=supervisor,
-                  ca_pem=ca_pem, install=install)
+    from forgeyard.agent.identity import Identity
+
+    try:
+        me = Identity.load(state_dir, saved)
+    except (ValueError, OSError) as e:
+        log.error("Cannot read this machine's key pair in %s: %s", state_dir, e)
+        return EXIT_USAGE
+    agent = Agent(server, saved.get("credential"), inventory, labels=_labels(args.label), supervisor=supervisor,
+                  ca_pem=ca_pem, install=install, identity=me)
 
     async def main() -> int:
         loop = asyncio.get_running_loop()
@@ -824,6 +846,11 @@ def _agent_args(p: argparse.ArgumentParser, *, sub: bool = False) -> None:
     p.add_argument("--model-local-dir", action="append", default=d(), metavar="DIR",
                    help="a directory local:// models may come from on this machine; repeatable")
     p.add_argument("--no-workloads", action="store_true", default=d(), help="only report hardware; run no workloads")
+    p.add_argument("--allowed-image", action="append", default=d(), metavar="PATTERN",
+                   help="run only images matching this full name pattern (docker.io/vllm/*) or digest (sha256:...); "
+                        "repeatable")
+    p.add_argument("--allow-processes", action="store_true", default=d(),
+                   help="with --allowed-image, also run process workloads")
     p.add_argument("-v", "--verbose", action="store_true", default=d())
 
 

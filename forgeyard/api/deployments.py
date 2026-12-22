@@ -34,11 +34,12 @@ from sqlalchemy.orm import Session as DbSession, selectinload
 
 from forgeyard import audit, extensions, teams as tm
 from forgeyard.api.deps import Caller, can_run_workloads, current, fail, require_operator
-from forgeyard.api.workloads import _events, _get as get_workload, workload_out
+from forgeyard.api.workloads import _get as get_workload, events_out, workload_out
 from forgeyard.db import (Accelerator, CatalogModel, Deployment, GatewayRoute, Node, Replica, RouteTarget, Workload, get_db,
                           utcnow)
 from forgeyard.gateway import imageedit, imagegen, proxy, waking
 from forgeyard.gateway.speech import wav_ms
+from forgeyard.machines import sight
 from forgeyard.machines.hub import hub
 from forgeyard.models import catalog, encoders, modalities, routes, scheduler, textcls, trials, vision
 from forgeyard.models.catalog import Context
@@ -86,9 +87,23 @@ def _team(db: DbSession, name: Optional[str]):
 
 
 def _may_manage(db: DbSession, caller: Caller, d: Deployment) -> None:
-    """Admins and operators manage every deployment; a team's managers its team's (1.6.1, #190)."""
+    """1.7.1 (#465): admins every deployment; a team's operators and managers the team's; every operator the ones
+    without a team (forgeyard/teams.py)."""
     if not tm.can_manage_deployment(db, caller.user, d):
-        raise fail(403, "forbidden", "Only admins, operators and the managers of its team can do this.")
+        raise fail(403, "forbidden", "Only admins and the operators of its team can do this.")
+
+
+def _may_deploy(db: DbSession, caller: Caller, team_name: Optional[str], machine_id: Optional[int]) -> None:
+    """1.7.1 (#465): a deploy (or its estimate) for this team (None: without one, on the shared pool), pinned to this
+    machine: the caller operates the team, and sees the machine (another answers as a missing one)."""
+    team = _team(db, team_name)
+    if team and caller.user.role != "admin" and tm.role_in(db, caller.user, team.id) is None:
+        raise fail(404, "team_not_found", f"No team named {team_name.strip()}.")  # outside it: as if it did not exist
+    if not tm.operates(db, caller.user, team.id if team else None):
+        raise fail(403, "not_team_operator", "Only admins and the team's operators deploy for it."
+                   if team else "Only admins and operators deploy without a team.")
+    if machine_id is not None and not sight.for_caller(db, caller).sees(machine_id):
+        raise fail(404, "machine_not_found", "No such machine.")
 
 
 def _model(db: DbSession, ref: str) -> CatalogModel:
@@ -329,10 +344,11 @@ def context_hint(db: DbSession, body: DeploymentIn, recipe: Recipe, m: CatalogMo
 
 
 @router.post("/deployments/estimate")
-def estimate(body: DeploymentIn, _: Caller = Depends(require_operator), db: DbSession = Depends(get_db)):
+def estimate(body: DeploymentIn, caller: Caller = Depends(require_operator), db: DbSession = Depends(get_db)):
     """The estimate and where the replicas would go right now, before anything is created; for a model
     with a context length, also the model's maximum and the largest context that fits now. Each placed replica also
     says whether its machine has the engine's image or program (1.5.6)."""
+    _may_deploy(db, caller, body.team, body.machine_id)
     ctx, recipe, m = build_context(db, body)
     if autoscale.setting(ctx.params).on:
         ctx.replicas = autoscale.setting(ctx.params).floor   # 1.5.0: it starts with its minimum
@@ -340,7 +356,7 @@ def estimate(body: DeploymentIn, _: Caller = Depends(require_operator), db: DbSe
     from forgeyard.models import pages  # pages imports this module's neighbours
 
     # 1.5.6 (#282): each placed replica says whether its machine has the engine image now, and how it comes.
-    plan = pages.placed_engines(db, recipe, scheduler.preview(db, ctx))
+    plan = scheduler.plan_for(sight.for_caller(db, caller), pages.placed_engines(db, recipe, scheduler.preview(db, ctx)))
     return {"estimate": ctx.estimate.as_dict(), "placement": plan, "params": ctx.params,
             "recipe": recipe.name, "model": m.name, "context_hint": context_hint(db, body, recipe, m)}
 
@@ -403,6 +419,40 @@ def _languages(meta: dict) -> Optional[list[str]]:
 
 
 def deployment_out(db: DbSession, d: Deployment, caller: Caller, *, detail: bool = False) -> dict:
+    out = _deployment_out(db, d, caller, detail=detail)
+    view = sight.for_caller(db, caller)
+    if view.all:
+        return out
+    # 1.7.1 (#465): the same shape, without machines the caller does not see, and no addresses.
+    by_ordinal = {r.ordinal: r.node_id for r in d.workload.replicas}
+    out["endpoints"] = endpoints_for(view, out["endpoints"], by_ordinal)
+    if out.get("routing"):
+        out["routing"] = {**out["routing"], "endpoints": endpoints_for(view, out["routing"].get("endpoints") or [],
+                                                                        by_ordinal)}
+    out["readiness"] = {**out["readiness"], "unused": [
+        {**u, "machine": u["machine"] if view.sees(by_ordinal.get(u["replica"])) else None}
+        for u in out["readiness"]["unused"]]}
+    pinned = out.get("pinned")
+    if pinned is not None and not view.sees(pinned["id"]):
+        out["pinned"] = {"id": None, "name": None}
+        out["gpu_keys"], out["gpu_choice"] = [], []
+    if "cards" in out:
+        out["cards"] = [c for c in out["cards"] if view.sees(by_ordinal.get(c["replica"]))]
+    # The rest (a trial's machine, start phases, texts): machine fields of hidden machines null, their names out.
+    return view.redact(out)
+
+
+def endpoints_for(view: sight.Sight, eps: list[dict], by_ordinal: dict) -> list[dict]:
+    """1.7.1 (#465): a deployment's replica endpoints without their addresses (admins only), and without the machine
+    when the caller does not see it."""
+    if view.all:
+        return eps
+    return [{k: v for k, v in e.items() if k not in ("url", "unreachable")}
+            | {"url": None, "machine": e.get("machine") if view.sees(by_ordinal.get(e.get("replica"))) else None}
+            for e in eps]
+
+
+def _deployment_out(db: DbSession, d: Deployment, caller: Caller, *, detail: bool = False) -> dict:
     w = d.workload
     route = routes.own_route(db, d.id)
     own = next((t for t in route.targets if t.kind == "local" and t.deployment_id == d.id), None) if route else None
@@ -499,6 +549,7 @@ def create_deployment(body: DeploymentIn, caller: Caller = Depends(require_opera
     if db.scalar(select(GatewayRoute.id).where(GatewayRoute.served_name == served)) is not None:
         raise fail(409, "served_name_taken", f"Another deployment or route already serves the model name {served}.")
     team = _team(db, body.team)
+    _may_deploy(db, caller, body.team, body.machine_id)
     ctx, recipe, m = build_context(db, body)
     if autoscale.setting(ctx.params).on:
         # 1.5.0 (#37): automatic replicas start with their minimum (at least 1); the autoscaler adds the rest.
@@ -509,7 +560,7 @@ def create_deployment(body: DeploymentIn, caller: Caller = Depends(require_opera
 
     ctx.deployment = _Dep()  # type: ignore[assignment]
     with placement._lock:
-        plan = scheduler.preview(db, ctx)
+        plan = scheduler.plan_for(sight.for_caller(db, caller), scheduler.preview(db, ctx))
     if not plan["fits"] and not body.wait:
         raise fail(409, scheduler.refusal_code(plan), plan["summary"], machines=plan["machines"], estimate=ctx.estimate.as_dict())
     spec = WorkloadSpec.model_validate({
@@ -570,7 +621,8 @@ def list_deployments(caller: Caller = Depends(current), db: DbSession = Depends(
 @router.get("/deployments/{dep_id}")
 def get_deployment(dep_id: int, caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
     d = _get(db, dep_id)
-    return {"deployment": deployment_out(db, d, caller, detail=True), "events": _events(db, d.workload),
+    events, withheld = events_out(db, caller, d.workload)
+    return {"deployment": deployment_out(db, d, caller, detail=True), "events": events, "events_hidden": withheld,
             "server_time": utcnow(), "can_manage": can_run_workloads(caller.user)}
 
 
@@ -626,11 +678,6 @@ class DeploymentEdit(BaseModel):
     dry_run: bool = False
     # 1.6.1 (#190): move it to this team (its name), or to none with null. Admins and operators only.
     team: Optional[str] = Field(default=None, max_length=64)
-
-
-# 1.6.1 (#190): what a team's manager who is not an admin or operator may not change: these decide what runs on a
-# machine (another engine image, or arguments passed to the engine), which stays with the roles trusted with that.
-OPERATOR_PARAMS = ("extra_args",)
 
 
 # ------------------------------------------------------------------ another version of the engine (1.5.2, #95)
@@ -782,16 +829,12 @@ def edit_deployment(dep_id: int, body: DeploymentEdit, caller: Caller = Depends(
     the team."""
     d = _get(db, dep_id)
     _may_manage(db, caller, d)
-    if not can_run_workloads(caller.user):
-        # Sent unchanged is fine (the edit form sends every setting back).
-        asked = [name for name in OPERATOR_PARAMS
-                 if name in body.params and (body.params[name] or None) != ((d.params or {}).get(name) or None)]
-        if body.recipe is not None and body.recipe != d.recipe:
-            asked.append("recipe")
-        if "team" in body.model_fields_set:
-            asked.append("team")
-        if asked:
-            raise fail(403, "operators_only", f"Only admins and operators change {', '.join(asked)}.", fields=asked)
+    if "team" in body.model_fields_set:
+        # 1.7.1 (#465): moved only to a team the caller operates (or to none, by an operator).
+        _may_deploy(db, caller, body.team, None)
+    if "machine_id" in body.model_fields_set and body.machine_id is not None and \
+            body.machine_id != (d.workload.spec or {}).get("machine_id"):
+        _may_deploy(db, caller, d.team.name if d.team else None, body.machine_id)
     team_changed = "team" in body.model_fields_set and (_team(db, body.team).id if body.team else None) != d.team_id
     new_team = _team(db, body.team) if team_changed else None
     w = d.workload
@@ -872,12 +915,17 @@ def edit_deployment(dep_id: int, body: DeploymentEdit, caller: Caller = Depends(
     if team_changed:
         changes["team"] = {"before": d.team.name if d.team else None, "after": new_team.name if new_team else None}
     with placement._lock:
-        plan = scheduler.preview(db, ctx, release={r.id for r in w.replicas},
-                                 prefer={r.ordinal: r.node_id for r in w.replicas if r.node_id is not None})
+        plan = scheduler.plan_for(sight.for_caller(db, caller), scheduler.preview(
+            db, ctx, release={r.id for r in w.replicas},
+            prefer={r.ordinal: r.node_id for r in w.replicas if r.node_id is not None}))
     out = {"estimate": ctx.estimate.as_dict(), "placement": plan, "params": ctx.params, "changes": changes,
            "restart": mode, "restart_text": RESTART_TEXT[mode], "recipe": recipe.name, "dropped": dropped,
            # 1.5.2 (#95): its only replica restarts: about how long the model does not answer, and how to avoid it.
            "outage": outage(db, d, w, recipe, switched=switched, auto_on=auto.on) if mode == "all" else None}
+    if out["outage"] is not None:   # 1.7.1 (#465): no machine the caller does not see
+        view = sight.for_caller(db, caller)
+        out["outage"] = {**out["outage"], "text": view.scrub(out["outage"]["text"]),
+                         "image_missing": [n for n in out["outage"]["image_missing"] if view.scrub(n) == n]}
     if body.dry_run:
         return out
     # A move to another team is placement for that team even when nothing restarts: an extension that refuses it (a
@@ -961,6 +1009,7 @@ def gpu_choice_text(choice: list[dict]) -> str:
 @router.delete("/deployments/{dep_id}")
 def delete_deployment(dep_id: int, caller: Caller = Depends(require_operator), db: DbSession = Depends(get_db)):
     d = _get(db, dep_id)
+    _may_manage(db, caller, d)
     w = get_workload(db, d.workload_id)
     nodes = {r.node_id for r in w.replicas if r.node_id is not None and not r.final}
     name = d.name
@@ -1199,8 +1248,10 @@ def try_it(dep_id: int, body: TryIn, caller: Caller = Depends(current), db: DbSe
         unused = routes.readiness(d.workload)["unused"]
         if unused:   # 1.7.0 (#442): healthy, but the gateway does not use it: say why, as the page does
             u = unused[0]
+            node_id = next((r.node_id for r in d.workload.replicas if r.ordinal == u["replica"]), None)
+            on = u["machine"] if sight.for_caller(db, caller).sees(node_id) else None
             raise fail(409, "not_ready", f"No replica of this deployment is ready: replica {u['replica']}"
-                                         f"{' on ' + u['machine'] if u['machine'] else ''} is healthy, but "
+                                         f"{' on ' + on if on else ''} is healthy, but "
                                          f"{UNUSED_TEXT[u['reason']]}.", reason=u["reason"])
         raise fail(409, "not_ready", "No replica of this deployment is ready yet.")
     recipe = catalog.get_recipe(db, d.recipe)
@@ -1236,7 +1287,9 @@ def try_it(dep_id: int, body: TryIn, caller: Caller = Depends(current), db: DbSe
             answer = {k: v for k, v in answer.items() if k != "depth_png"}
             if isinstance(answer.get("masks"), list):
                 answer["masks"] = [{k: v for k, v in m.items() if k != "png"} for m in answer["masks"] if isinstance(m, dict)]
-    return {"status": status, "ok": 200 <= status < 300, "api": route.api, "endpoint": target["url"] + path.lstrip("/"),
+    # 1.7.1 (#465): the replica's address only for admins; others see the path it was sent to.
+    endpoint = target["url"] + path.lstrip("/") if sight.for_caller(db, caller).details else "/" + path.lstrip("/")
+    return {"status": status, "ok": 200 <= status < 300, "api": route.api, "endpoint": endpoint,
             "request": request,
             "summary": summarise(route.api, answer) if 200 <= status < 300 else str(answer)[:500],
             "answer": answer if isinstance(answer, dict) else None, "ms": ms}

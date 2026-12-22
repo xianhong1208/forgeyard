@@ -18,6 +18,7 @@ import pytest
 from forgeyard.agent import state, trust
 from forgeyard.agent.backoff import Backoff
 from forgeyard.agent.client import Agent
+from forgeyard.agent.identity import Identity
 from forgeyard.agent.inventory import SIMULATION_ENV, SimulatedInventory
 from forgeyard.cli import main as cli_main
 from forgeyard.config import get_settings
@@ -204,8 +205,9 @@ def test_fy_front_001_join_commands_through_a_proxy_carry_no_fingerprint(live, t
         return https(srv.port, "GET", "/api/machines", ca, cookie=cookie)[0]["machines"][0]["status"]
 
     async def scenario():
-        agent = Agent(edge.url, saved["credential"], SimulatedInventory("nvidia-a100x8"),
-                      backoff=Backoff(base=0.05, cap=0.2), ca_pem=None)
+        # 1.7.1 (#466): a key pair; the signed challenge names the proxy's host, the one the agent dials
+        agent = Agent(edge.url, None, SimulatedInventory("nvidia-a100x8"),
+                      backoff=Backoff(base=0.05, cap=0.2), ca_pem=None, identity=Identity.load(state_dir, saved))
         run = asyncio.create_task(agent.run())
         deadline = time.monotonic() + 15   # timing: the first connection and heartbeat over the stand-in proxy
         while time.monotonic() < deadline and await asyncio.to_thread(status) != "online":

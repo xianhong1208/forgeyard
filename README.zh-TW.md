@@ -38,6 +38,8 @@
 - **雙重驗證（1.6.0）。** 每個人都可以在「我的帳號」加入驗證器 App（Google Authenticator、Microsoft Authenticator、1Password、Aegis 等），之後登入時還要輸入它顯示的 6 位數驗證碼；手機遺失時可以用 10 組只能用一次的備用碼。管理員可以要求管理員或所有人都必須開啟，並給一段寬限期，過了之後就只能先加入驗證器；API 金鑰照常運作。管理員看得到誰開啟了，設定健康檢查會列出還沒開啟的管理員，對方的手機和備用碼都不見時，管理員也可以替他重設；擁有者則可以在伺服器主機上用 `forgeyard users reset-mfa`（忘記密碼時用 `forgeyard users password-link`）找回登入的路。
 - **單一登入（1.6.0）。** 除了密碼之外，大家也可以透過你的 OpenID Connect 身分提供者（Keycloak、Authentik、Microsoft Entra ID、Google）登入。帳號是依身分提供者的簽發者和主體找到的，絕不依電子郵件；新的人會等管理員核准，或來自允許網域時直接拿到帳號；現有的帳號由本人連結；可以用一個宣告決定角色。雙重驗證由身分提供者負責。API 金鑰會一直有效，直到管理員停用該帳號。
 - **團隊（1.6.1）。** 團隊共用 API 金鑰、部署和每月的雲端預算。團隊金鑰屬於團隊：它的請求算在團隊上，建立它的人離開後仍然可以使用。團隊的管理者不必是操作員，也可以加入成員、建立團隊的金鑰、查看團隊的用量，並停止、啟動和變更團隊的部署。沒有團隊時，金鑰和部署都和以前一樣運作（[做法](docs/guide/zh-TW/how-to.md#share-models-with-a-team)）。
+- **機器屬於團隊（1.7.1）。** 管理員把機器分給團隊。操作員改成團隊角色：團隊的操作員看得到團隊的機器和共用機器（不屬於任何團隊的機器），可以部署、停止、啟動、變更和刪除團隊的部署；團隊有機器之後，它的部署只會放在自己的機器上。只有管理員看得到機器的位址；不是操作員的人看不到任何機器。
+- **機器只執行它允許的映像檔（1.7.1）。** 機器可以在自己的 agent 設定裡列出它執行的映像檔（`allowed_images`：`docker.io/vllm/*`、`sha256:…`）；伺服器改不了這份清單，agent 會拒絕其他映像檔、行程 workload，以及 digest 不在清單上的上傳映像檔。機器頁面會顯示這些限制，部署也會避開會拒絕它的機器（[做法](docs/guide/how-to.md#limit-what-a-machine-runs)）。
 - **GPU 時數（1.6.1）。** 每個部署、團隊、機器和 GPU 型號占用了多少 GPU 時間，從推論引擎啟動起算，到釋出顯示卡為止（下載和休眠期間不計算），旁邊附上忙碌比例。共用的顯示卡依保留量占該卡的比例計算。可以在 **用量** → **GPU 時數**、部署的頁面和 `/metrics` 查看（[做法](docs/guide/zh-TW/how-to.md#see-who-holds-the-gpus)）。
 - **請求紀錄（1.6.3）。** 每個閘道請求一列，保留 7 天：哪把金鑰、哪個團隊和哪個人、哪個模型、由哪台機器和副本或哪個供應商回答、哪一層以及為什麼溢出、狀態碼和 Forgeyard 自己的錯誤代碼、token 數和時間。`/v1` 的每個回應都帶有能找到那一列的 `X-Request-Id`。只記錄中繼資料：絕不記錄提示、輸出、標頭或錯誤的文字，用戶端的位址也只有在管理員開啟時才記錄。誰看得到哪些列和用量相同，請求也絕不會等它。**用量 → 請求紀錄** 可以用 ID 找出某一個請求，依金鑰、模型、部署、機器或錯誤篩選，並把紀錄下載成 CSV 或 JSON Lines（[會記錄什麼](docs/guide/zh-TW/concepts.md#the-request-log)、[找出某一個請求](docs/guide/zh-TW/how-to.md#find-a-request)）。
 - **通知（1.6.4）。** 管理員在帳號選單的 **通知** 新增通知管道：Discord、Slack、Microsoft Teams、Telegram、LINE、透過 SMTP 的電子郵件、有簽章的 Webhook、ntfy 和 PagerDuty，要幾個都可以，每個可以各自選英文或繁體中文。Webhook 網址、權杖和密碼都加密儲存，之後不再顯示，也不會寫進紀錄檔或稽核紀錄。**送出測試訊息** 可以立刻確認通知管道能不能用；送失敗的訊息會在 24 小時內逐步拉長間隔重試，每個通知管道都維持在該服務的頻率限制以下，**送出紀錄** 保留 30 天內送出的訊息（[各管道怎麼設定](docs/guide/zh-TW/notifications.md)）。警示會自動觸發與解除：機器離線、GPU 失效、過熱或硬體錯誤（ECC、Xid，1.6.9）、部署一直失敗或等不到空間、模型快取快滿、預算用到 80% 和 100%、錯誤率，以及設定健康檢查的錯誤。錯誤每天重送一次，30 秒內的訊息會合併成一則，每則警示都可以靜音，每個通知管道也可以設定勿擾時段（**事件** 分頁；[事件種類與預設值](docs/guide/zh-TW/notifications.md#alerts)）。心跳偵測會定期呼叫外部監控服務（healthchecks.io、Uptime Kuma），伺服器本身停擺時也能通知你（[設定方式](docs/guide/zh-TW/notifications.md#when-the-server-itself-is-down)）；Forgeyard 更新後，開著的主控台會提示你重新載入。伺服器資料的複本（從備份還原的伺服器、測試用的伺服器）用 `FORGEYARD_NOTIFY=off` 啟動，就不會送任何東西到真正的通知管道或監控服務（[伺服器的複本](docs/guide/zh-TW/notifications.md#copies-of-a-server)）。
@@ -115,8 +117,8 @@ API 已標為淘汰（1.5.3 移除）。1.4.1 讓這種機器可以從另一台�
 
 ```bash
 mkdir forgeyard && cd forgeyard
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.0/compose/compose.yaml
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.0/compose/install.sh
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.1rc1/compose/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.1rc1/compose/install.sh
 sudo sh install.sh
 ```
 
@@ -303,7 +305,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
 
 歡迎回報問題、提出想法或送 pull request：請看 [CONTRIBUTING.md](CONTRIBUTING.md)（英文），建置與測試則看
 [docs/development.zh-TW.md](docs/development.zh-TW.md)。安全漏洞請依 [SECURITY.md](SECURITY.md)（英文）私下回報；那份文件也說明了
-Forgeyard 對網路環境和使用者的假設。
+Forgeyard 對網路環境和使用者的假設，以及怎麼驗證映像檔的簽章、讀取 SBOM。
 
 ## 📄 授權
 

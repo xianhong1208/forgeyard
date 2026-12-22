@@ -92,7 +92,7 @@ provider on **Users → Sign-in** (`GET` / `PUT` / `DELETE /api/identity-provide
 removes it, and answers only say `has_client_secret`. Left out of a `PUT` that moves the issuer to another origin
 (scheme, host or port), it is removed instead (1.6.5): the answer's `dropped_secrets` is then `["client_secret"]`. `new_accounts` is `approve` (default) or `automatic`, which
 needs `allowed_domains`; `role_claim` with `role_mapping` (`{"<claim value>": "admin" | "operator" | "user"}`) sets
-roles at each sign-in. Since 1.6.8 every provider has an id: `GET /api/identity-provider` also lists `providers` and
+roles at each sign-in (since 1.7.1 `operator` means a user with the shared machine pool, `pool_operator`). Since 1.6.8 every provider has an id: `GET /api/identity-provider` also lists `providers` and
 `max_providers` (1 in the community edition, an extension may allow more), `POST /api/identity-provider` adds one
 (`409 provider_limit` past the limit), and `PUT` / `DELETE /api/identity-provider/<id>` change and remove one; the
 routes without an id work on the first provider, as before. The sign-in itself is `POST /api/auth/sso/start`
@@ -118,6 +118,7 @@ and `POST /api/auth/sso/finish` from the web UI's `/sso/callback` page; `GET /ap
 | `IMAGE_UPLOAD_MAX_GB` | `64` | The largest image file an admin may upload to a machine from its page (**Engine images** → **Upload an image**), in GiB. The file is streamed through the server to the agent, never stored |
 | `AGENT_IMAGE` | — | The agent image in **Add a machine** → **Docker**. Empty: the published `docker.io/tonyhuang1101/forgeyard-agent` at this server's version, or a local build while none is published. Set a mirror or a private registry (`registry.example.org/forgeyard/forgeyard-agent`; the tag is still the server's version), or add `:TAG` or `@sha256:DIGEST` to pin one. Only a plain image reference is accepted |
 | `BOOTSTRAP_JOIN_TOKEN` | — | The single-host install's join token ([quick start](quick-start.md#on-one-host-with-docker)): `compose/install.sh` writes it to `.env`, and the server and its agent read the same value. `fyj_` and at least 32 letters, digits, `-` or `_`. It admits one machine, once, and only on a server that has no machine yet; until it is used it is valid for 15 minutes after each start. Taken and listed like any join token (only its hash is stored, **created by** `BOOTSTRAP_JOIN_TOKEN`). The server does not start when the value is malformed, when it is set for the first time on a server that already has machines, or when it differs from the one a machine already used (or an admin cancelled); empty, it is off |
+| `AGENT_KEY_REQUIRED` | `false` | Refuse every machine's bearer credential: only agents that hold a key pair (1.7.1 and later) connect, and a join token works only for them. Agents of 1.7.1 replace their bearer credential with a key pair the first time they connect, so turn this on once **Setup health** names no machine that still uses a bearer credential ([how-to](how-to.md#refuse-bearer-credentials)). A machine that still has one cannot connect while it is on: update its agent and [join it again](how-to.md#refuse-bearer-credentials) |
 
 ### Models
 
@@ -259,6 +260,8 @@ wrong type; a bad value).
 | `[workloads]` `limits` | `FORGEYARD_LIMITS` | `--limits` | `auto` | How processes are limited: systemd (a scope with CPU and memory caps; root on a systemd host), rlimit (no systemd, e.g. in a container), or auto. |
 | `[workloads]` `log_max_mb` | `FORGEYARD_LOG_MAX_MB` | `--log-max-mb` | `10` | Output kept per replica, in MB. |
 | `[workloads]` `pull_stall_minutes` | `FORGEYARD_PULL_STALL_MINUTES` | `--pull-stall-minutes` | `5` | An image pull fails when no new bytes arrive for this many minutes (three times as long while it unpacks). A slow pull that keeps moving is never stopped. |
+| `[workloads]` `allowed_images` | `FORGEYARD_ALLOWED_IMAGES` | `--allowed-image` | — | Run only these images: full image-name patterns (`docker.io/vllm/*`; `*` stays within one path part, `**` crosses them) and digests (`sha256:…`). Uploaded image files are matched by digest only. Not set: every image. The server cannot change it. Environment: comma-separated. See [Limit what a machine runs](how-to.md#limit-what-a-machine-runs). |
+| `[workloads]` `allow_processes` | `FORGEYARD_ALLOW_PROCESSES` | `--allow-processes` | `false` | With `allowed_images` set, also run process workloads (programs on this machine, which no image list covers). Without `allowed_images` every workload runs and this is not used. |
 | `[models]` `cache` | `FORGEYARD_MODEL_CACHE` | `--model-cache` | `/srv/forgeyard-models` (as root) | Where models and engines are downloaded and kept. Default: /srv/forgeyard-models as root, else ~/.local/share/forgeyard-models. Empty (""): this machine serves no models. In the Docker image it must be the same path inside and outside the container. |
 | `[models]` `local_dirs` | `FORGEYARD_MODEL_LOCAL_DIRS` | `--model-local-dir` | — | Directories local:// models may come from on this machine. Environment: comma-separated. |
 | `[models]` `allow_private_hosts` | `FORGEYARD_ALLOW_PRIVATE_MODEL_HOSTS` | `--allow-private-model-hosts` | `false` | Allow model downloads from private addresses and plain http (a LAN mirror only). |
@@ -321,7 +324,7 @@ takes no cookies and sends no CORS headers, so a web page cannot use a signed-in
 | Endpoint | What it serves | Cloud providers |
 |---|---|---|
 | `GET /v1/models` | The models this key may use. Leaves out a model that does not exist for the key (cloud-only, and the key's cloud setting is not **Allowed**), a model outside the key's model list, and a model whose deployments are all stopped (unless a provider the key may use can still serve it) | — |
-| `GET /v1/models/{model}` | One model, in the same shape. 404 `model_not_found` for a model that is missing, hidden from this key or stopped; 403 `model_not_allowed` outside the key's model list | — |
+| `GET /v1/models/{model}` | One model, in the same shape. 404 `model_not_found` for a model that is missing, hidden from this key, outside the key's model list (1.7.1) or stopped | — |
 | `POST /v1/chat/completions` | Chat models (vLLM, llama.cpp, provider chat models). `stream: true` streams server-sent events | yes |
 | `POST /v1/completions` | The same models, with a plain `prompt` | yes |
 | `POST /v1/messages` | 1.6.7: Anthropic's Messages API for the same models, passed to a local replica or an Anthropic provider. See [Anthropic's Messages API](#anthropics-messages-api) | Anthropic only |
@@ -1257,8 +1260,7 @@ Errors have OpenAI's shape, so every OpenAI client library reads them (on `/v1/m
 | 401 | `account_disabled` | The key's owner is disabled or waiting for approval (never for a team key: it belongs to its team) | Ask an admin |
 | 402 | `budget_exhausted` | A monthly budget kept the request from every provider that could serve it, and nothing local could. The `budget` object says which and when it resets | Wait for the month to end, raise the budget, or use a local model. Do not retry |
 | 402 | `budget_unpriced` | A budget applies, and the provider's model has no price, so its cost cannot be reserved | An admin sets its prices |
-| 403 | `model_not_allowed` | The key is limited to other models | Use an allowed model, or change the key's models |
-| 404 | `model_not_found` | No such model for this key: it does not exist, or it is cloud-only and the key's cloud setting is not **Allowed**. From `GET /v1/models/{model}`, also a stopped model | Check `GET /v1/models` |
+| 404 | `model_not_found` | No such model for this key: it does not exist, the key is limited to other models (1.7.1: the same answer, so a key cannot learn which other models are deployed; the request log keeps `model_not_allowed`), or it is cloud-only and the key's cloud setting is not **Allowed**. From `GET /v1/models/{model}`, also a stopped model | Check `GET /v1/models` |
 | 404 | `unknown_endpoint` | The gateway has no such path | Use an endpoint above |
 | 404 | `response_not_stored` | 1.6.7: `GET`/`DELETE /v1/responses/{id}`, `…/cancel`, `…/input_items`: Forgeyard stores no response | Use the answer of `POST /v1/responses` as it comes |
 | 404 | `endpoint_not_supported` | `/v1/images/variations`, `/v1/videos/sync` or `/v1/videos/{id}/remix`: not offered | Use `/v1/images/edits` with `n` and a prompt, or a job at `/v1/videos` |
@@ -1836,12 +1838,12 @@ Teams (1.6.1; [Teams](concepts.md#teams)). A team's `name` follows the username 
 
 | Request | Who | What |
 |---|---|---|
-| `GET /api/teams` | everyone | Admins and operators: every team; others: the teams they are in. Each has `my_role` (`member`, `manager` or `null`), `can_manage`, counts of `members`, `managers`, working `keys` and `deployments`, and `budget` (this month's spend) |
+| `GET /api/teams` | everyone | Admins: every team; others: the teams they are in. Each has `my_role` (`member`, `operator`, `manager` or `null`), `can_manage`, counts of `members`, `managers`, working `keys` and `deployments`, and `budget` (this month's spend) |
 | `POST /api/teams` | admins | `{"name", "title", "budget_micros"}`; 201. `422 bad_team_name`, `409 team_name_taken` |
-| `GET /api/teams/{name}` | admins and members | The above with `member_list`, `deployment_list`, and for admins and managers `key_list`. Someone outside the team gets `404 not_found` |
+| `GET /api/teams/{name}` | admins and members | The above with `member_list`, `deployment_list`, for admins and managers `key_list`, and `machine_list` (`[{id, name, status}]`; `null` for a member who is not an operator or manager). Someone outside the team gets `404 not_found` |
 | `PATCH /api/teams/{name}` | admins | `name`, `title`, `budget_micros` (micro-USD a month; `null`: none). A field left out keeps its value |
 | `DELETE /api/teams/{name}` | admins | `409 team_has_keys` (with `keys`) while one of its keys works; `409 team_has_deployments` (with `deployments`) while a deployment belongs to it. Its revoked and expired keys go with it |
-| `PUT /api/teams/{name}/members/{username}` | admins; managers | `{"role": "member"}` or `{"role": "manager"}`. Managers add people as members only: anything else is `403 admins_only`. `404 no_such_user`; a member who is not a manager gets `403 not_team_manager` |
+| `PUT /api/teams/{name}/members/{username}` | admins; managers | `{"role": "member"}`, `{"role": "operator"}` or `{"role": "manager"}`. Managers add people as members only: anything else is `403 admins_only`. `404 no_such_user`; a member who is not a manager gets `403 not_team_manager` |
 | `DELETE /api/teams/{name}/members/{username}` | admins; managers | Managers remove members, not managers (`403 admins_only`). `404 not_a_member` |
 
 Elsewhere:
@@ -1850,10 +1852,20 @@ Elsewhere:
   for a member, `404 team_not_found` outside the team). Every key answer has the key's `team` (`{id, name, title}` or
   `null`) and `created_by`; a team key's `user` is `{"id": null, "username": null}`. `GET /api/keys` also lists the
   keys of the teams you manage, and `teams`: the teams you may make keys for.
-- `POST /api/deployments` and `PATCH /api/deployments/{id}` take `team` (a name; `null` on a change: none); only admins
-  and operators set it (`404 team_not_found`). A deployment answers `team` and `can_manage`. A team's managers who are
-  not operators may stop, start and change it, but not `recipe`, `params.extra_args` or `team` (`403 operators_only`,
-  with `fields`); others get `403 forbidden`.
+- `POST /api/deployments` and `PATCH /api/deployments/{id}` take `team` (a name; `null` on a change: none). Since
+  1.7.1 the caller must be an operator or manager of that team (`403 not_team_operator`; `404 team_not_found`
+  outside it); a deployment in no team needs an operator of any team or a shared-pool operator. A machine the caller
+  cannot see is `404 machine_not_found`. A deployment answers `team` and `can_manage`; its team's operators and
+  managers stop, start, change (engine version and extra args included) and delete it; others get `403 forbidden`.
+- `PUT /api/machines/{id}/teams` with `{"teams": ["<name>", …]}` (admins, 1.7.1): the teams the machine belongs to
+  (`[]`: none, the shared pool). `404 team_not_found`. Audit action `machine.teams_changed` with `before` and `after`.
+  A team with machines places its deployments only on them; a team without machines and a deployment without a
+  team place anywhere.
+- Who sees a machine (1.7.1): admins see all. A team's operators and managers see that team's machines, and every
+  operator (of any team, or with `pool_operator`) also sees the machines in no team. Others see none: a hidden
+  machine answers `404 not_found`, and where an answer names one (a replica, an event, a download, a request) its
+  machine fields are `null` and its name, host name and address are replaced. Non-admins never get a machine's
+  `hostname`, `ip`, `runtime_info`, network settings or endpoint addresses.
 - `GET /api/usage` and `GET /api/usage/series` take `team=<name>` (admins and the team's managers; else `403
   not_team_manager` or `404 team_not_found`), and `group=team` / `split=team`. `GET /api/usage` answers `team` and
   `teams` (the teams whose usage you may see).
@@ -1866,7 +1878,7 @@ GPU hours (1.6.1, [GPU hours](concepts.md#gpu-hours)):
   `team=<name>`): `{from, to, days, group_by, total, rows, team, teams, everything, counting_since}`. Each row and the
   total have `gpu_ms` (GPU-milliseconds, weighted by share), `busy_ms` (the busy part of it), `busy_share` (`busy_ms` ÷
   `gpu_ms`, `null` without GPU time), `ram_mib_ms` and `cpu_busy_ms` (CPU replicas); rows by GPU model also `vendor`.
-  Admins and operators see every deployment's, or one team's with `team=`; a team's managers only their team's, with
+  Admins and shared-pool operators see every deployment's, or one team's with `team=`; a team's managers only their team's, with
   `team=` (`403 not_team_manager` for a member, `404 team_not_found` outside the team, `403 forbidden` without
   `team=`). `422 bad_group`. `counting_since`: when this server started counting (time before it is not counted).
 - `GET /api/deployments/{id}` has `usage.gpu`: this UTC month's `gpu_ms`, `busy_ms`, `busy_share`, `ram_mib_ms`,
@@ -2307,6 +2319,7 @@ to use it: [Check the setup health](how-to.md#check-the-setup-health).
 | `admin-password-left` | warning | `ADMIN_PASSWORD` is still set after the owner exists |
 | `env-seed-ignored` | note | A first-value setting (`MODEL_URL_HOSTS`, `MODEL_LOCAL_DIRS`, `GATEWAY_DEFAULT_*`, `GATEWAY_MAX_*`, `GATEWAY_CLOUD_*`) differs from what an admin saved, which wins |
 | `secret-key-backup` | warning | No admin has confirmed a backup of the current secret key. **Download a backup…** (a passphrase-encrypted file, see [The key backup file](#the-key-backup-file)) or **I have a backup of key id …** ticks it off; it comes back when the key changes |
+| `machines-in-no-team` | info | Teams exist and some machines are in no team. Those machines are the shared pool: every operator sees them and deploys on them. An admin puts a machine in a team on its page; then only that team's operators (and admins) see and use it |
 | `host-loopback` | error | `HOST` is a loopback address, but a machine joined from another address (and no proxy is in front) |
 | `public-url-unset` | note | `PUBLIC_URL` is empty on a server other machines can reach. A warning when you opened the page as `127.0.0.1` or `localhost` |
 | `proxy-certificate` | info | `PUBLIC_URL` (or an address a join dialog was opened at) answers with a certificate the server's CA did not sign: a proxy in front ends TLS (Cloudflare, ngrok). Join commands for it carry no CA fingerprint. A warning when no system trust store accepts that certificate either, since agents would refuse it (1.7.0, [how it works](how-to.md#use-your-own-certificate-or-a-reverse-proxy)) |
@@ -2316,6 +2329,7 @@ to use it: [Check the setup health](how-to.md#check-the-setup-health).
 | `admins-without-mfa` | note | Admins sign in with a password alone (no two-factor sign-in). A warning while two-factor sign-in is required of admins |
 | `mfa-setup-pending` | note | Two-factor sign-in is required, and some people it covers have not added it: how many are still in the grace period (and when the first one ends) and how many are past it ([Require two-factor for everyone](how-to.md#require-two-factor-for-everyone)) |
 | `agent-outdated` | warning | A machine's agent is older than the server. An error when its protocol is older |
+| `agent-bearer` | warning | A machine still proves who it is with a bearer credential (its agent is older than 1.7.1): anyone with a copy of its `credential.json` can act as it. An error when `AGENT_KEY_REQUIRED` is on, since it cannot connect then |
 | `replica-traffic-plain` | warning | Traffic to a machine is not encrypted: its agent is older than 1.4.5 and is reached over plain HTTP; the fix opens its update command ([more](troubleshooting.md#traffic-to-a-machine-is-not-encrypted)) |
 | `replica-certificate` | error | A machine whose agent serves its replicas over TLS has no certificate from this server, or it expired or is not being renewed (fewer than 3 days left): its replicas cannot be reached ([what to do](troubleshooting.md#a-machine-has-no-certificate-for-its-replicas)) |
 | `gpus-shared-no-allowlist` | warning | Cards of a machine hold at least 1 GiB more than Forgeyard reserved there, and nobody chose its GPU access |
@@ -2328,6 +2342,7 @@ to use it: [Check the setup health](how-to.md#check-the-setup-health).
 | `machine-loopback-address` | warning | A machine that is not the server's host publishes its replicas on a loopback address (through a tunnel or a proxy), and its port range is not forwarded to the server's host ([what to do](troubleshooting.md#a-machine-publishes-its-replicas-on-a-loopback-address)) |
 | `replica-address-refused` | error | A machine's agent reported a replica address the server does not dial: not an IP address, neither the address the machine connects from nor in `REPLICA_NETWORKS`, or a port outside its range (1.6.5). Its replicas get no requests ([what to do](troubleshooting.md#the-server-refuses-the-address-a-machine-reported)) |
 | `replica-via-tunnel` | info | The gateway reaches a machine's replicas through connections its agent opens to the server, because the server does not accept or cannot connect to their ports, or the machine is set to the tunnel (1.7.0). Nothing needs doing ([how it works](how-to.md#run-the-server-and-the-gpus-on-different-networks)) |
+| `replicas-default-network` | warning | A machine runs replicas in containers an agent before 1.7 started on the container engine's default network, where other containers on that machine can reach the engine without its key; it names their deployments (1.7.1). Stop, then Start each to move it to Forgeyard's own network ([what to do](troubleshooting.md#a-machine-runs-replicas-on-the-default-network)) |
 | `replica-unreachable` | error | A machine reports a healthy replica, but the server's TCP connections to its port fail twice in a row (checked every 15 s; 1.6.10). Requests to it answer 502: a firewall or NAT between the server and the machine ([what to do](troubleshooting.md#a-healthy-replica-answers-502)) |
 | `machine-gpu-access-lost` | error | New processes on an online machine cannot open its GPUs (the agent checks every 5 minutes as its workload account; an agent container started with `--gpus` alone loses that access when the host runs `systemctl daemon-reload`). Process workloads are not placed on those GPUs meanwhile; the fix opens the machine's update command ([what to do](troubleshooting.md#new-processes-on-a-machine-cannot-open-its-gpus)) |
 | `machine-gpus-hidden` | warning | An online machine's host has more GPUs of a vendor on its PCI bus than its agent sees (agents from 1.5.4 count them), the agent sees some of them, and nothing limits it to those, with the PCI address of each one it does not see: usually a GPU installed after the agent container was created. An agent that sees none of them (a CPU-only agent on a GPU host) or was limited to some on purpose is not warned; the machine's page says so. The fix opens the machine's update command ([what to do](how-to.md#add-or-remove-a-gpu-on-a-machine)) |

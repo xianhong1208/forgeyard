@@ -23,6 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
 from forgeyard.db import CatalogModel, Deployment, Node
+from forgeyard.machines import sight
 from forgeyard.machines import cache, engineimages, relay
 from forgeyard.machines.hub import hub
 from forgeyard.machines.protocol import FEATURE_IMAGE_SAVE
@@ -176,7 +177,7 @@ def node_out(node: Node) -> dict:
 
 
 # ------------------------------------------------------------------ where a model fits
-def fits(db: DbSession, m: CatalogModel, recipe: Recipe) -> dict:
+def fits(db: DbSession, m: CatalogModel, recipe: Recipe, view: sight.Sight = sight.EVERYTHING) -> dict:
     """For each device the engine runs on: the estimate with its defaults and each machine's verdict now."""
     from forgeyard.api.deployments import fit_default_context, normalise_params  # deployments imports this module's neighbours
     from fastapi import HTTPException
@@ -201,20 +202,21 @@ def fits(db: DbSession, m: CatalogModel, recipe: Recipe) -> dict:
             served_name = m.name
 
         ctx = Context(_Dep(), m, recipe, params, est, dev, params["share"], params["gpus"], None, 1)  # type: ignore[arg-type]
-        pv = scheduler.preview(db, ctx)
+        pv = scheduler.plan_for(view, scheduler.preview(db, ctx))
         out[dev] = {"estimate": est.as_dict(), "fits": pv["fits"], "machines": pv.get("machines") or []}
     return out
 
 
 # ------------------------------------------------------------------ the pages
-def model_page(db: DbSession, m: CatalogModel, all_recipes: dict) -> dict:
+def model_page(db: DbSession, m: CatalogModel, all_recipes: dict, view: sight.Sight = sight.EVERYTHING) -> dict:
+    """1.7.1 (#465): the machines the caller sees only (`view`)."""
     from forgeyard.api.models import compatible
 
     names = compatible(m, all_recipes)
     key = _key(m)
     active = {r.node_id: r for r in prefetch.active_rows(db, model_id=m.id)}
     rows = []
-    nodes = machines(db)
+    nodes = [n for n in machines(db) if view.sees(n.id)]
     sizes = ImageSizes(nodes)
     for node in nodes:
         rows.append({**node_out(node), "cache": cache_entry(db, node, m, key),
@@ -222,20 +224,21 @@ def model_page(db: DbSession, m: CatalogModel, all_recipes: dict) -> dict:
                      "engines": {n: engine_on(node, all_recipes[n][0], sizes) for n in names}})
     deps = db.scalars(select(Deployment).where(Deployment.model_id == m.id, trials.not_trial())
                       .order_by(Deployment.name)).all()
-    return {"files": files_of(m), "machines": rows,
-            "fits": {n: fits(db, m, all_recipes[n][0]) for n in names},
-            "deployments": [{"id": d.id, "name": d.name, "recipe": d.recipe} for d in deps]}
+    return view.redact({"files": files_of(m), "machines": rows,
+                        "fits": {n: fits(db, m, all_recipes[n][0], view) for n in names},
+                        "deployments": [{"id": d.id, "name": d.name, "recipe": d.recipe} for d in deps]})
 
 
 ENGINE_DOWNLOADS = 20   # the engine page's list: those under way and the latest finished ones
 
 
-def engine_page(db: DbSession, recipe: Recipe) -> dict:
+def engine_page(db: DbSession, recipe: Recipe, view: sight.Sight = sight.EVERYTHING) -> dict:
+    """1.7.1 (#465): the machines the caller sees only (`view`)."""
     from forgeyard.db import ModelDownload
 
     active = {r.node_id: r for r in prefetch.active_rows(db, engine_only=recipe.name)}
     rows = []
-    nodes = machines(db)
+    nodes = [n for n in machines(db) if view.sees(n.id)]
     sizes = ImageSizes(nodes)
     for node in nodes:
         conn = hub.get(node.id)
@@ -245,17 +248,17 @@ def engine_page(db: DbSession, recipe: Recipe) -> dict:
                      "download": prefetch.row_out(active[node.id]) if node.id in active else None})
     recent = db.scalars(select(ModelDownload).where(ModelDownload.model_id.is_(None), ModelDownload.recipe == recipe.name)
                         .order_by(ModelDownload.id.desc()).limit(ENGINE_DOWNLOADS)).all()
-    downloads = sorted(recent, key=lambda r: (r.state not in prefetch.ACTIVE, -r.id))
+    downloads = sorted((r for r in recent if view.sees(r.node_id)), key=lambda r: (r.state not in prefetch.ACTIVE, -r.id))
     deps = db.scalars(select(Deployment).where(Deployment.recipe == recipe.name, trials.not_trial())
                       .order_by(Deployment.name)).all()
     models = [m for m in db.scalars(select(CatalogModel).order_by(CatalogModel.name)).all()
               if m.format in recipe.formats and m.task in recipe.tasks]
-    return {"machines": rows, "deployments": [{"id": d.id, "name": d.name, "model_id": d.model_id} for d in deps],
+    return view.redact({"machines": rows, "deployments": [{"id": d.id, "name": d.name, "model_id": d.model_id} for d in deps],
             "models": [{"id": m.id, "name": m.name, "title": m.title} for m in models],
             "downloads": [prefetch.row_out(r) for r in downloads], "caught_up": caught_up(recipe),
             # 1.5.2 (#95, PR 4): its trial running now, and its latest finished one (the history: /trials).
             "trial_running": next((trials.brief_out(t) for t in trials.running(db) if t.recipe == recipe.name), None),
-            "last_trial": trials.last_for(db, recipe.name)}
+            "last_trial": trials.last_for(db, recipe.name)})
 
 
 def caught_up(recipe: Recipe) -> Optional[dict]:

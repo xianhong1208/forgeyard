@@ -19,10 +19,11 @@ server 不需要能連到機器。
    ```
 
    agent 先下載 server 的 CA，指紋不符就拒絕；之後 `https://` 與 `wss://` 都**只信任這個 CA**（不用系統的清單），
-   所以中間人會被拒絕。接著 agent 用 token 換到**這台機器專屬的憑據**，存在 state 目錄（root 時是 `/var/lib/forgeyard-agent`，
-   否則 `~/.local/state/forgeyard-agent`；可用 `--state-dir` 指定），權限 0600；server 只存它的 SHA-256。
+   所以中間人會被拒絕。接著 agent 產生**這台機器的金鑰對**，用 token 換得 server 保存它的公鑰（1.7.1，見
+   [機器身分](#機器身分金鑰對171466)）。私鑰留在 state 目錄（root 時是 `/var/lib/forgeyard-agent`，
+   否則 `~/.local/state/forgeyard-agent`；可用 `--state-dir` 指定），權限 0600。
    之後啟動不需要 token：`python -m forgeyard agent`。
-3. agent 以 `Authorization: Bearer <credential>` 開 WebSocket 到 `/agent/v1/stream`，先送完整 inventory，之後每 10 秒
+3. agent 以簽署過的一次性挑戰值（1.7.1 之前是 `Authorization: Bearer <credential>`）開 WebSocket 到 `/agent/v1/stream`，先送完整 inventory，之後每 10 秒
    送一次 heartbeat，只帶會變的值（可用／已用記憶體、使用率、溫度；1.6.9 起另有無法修正的 ECC 錯誤、記憶體列重新對應與新的 NVIDIA Xid 錯誤）。硬體有變動時再送一次完整 inventory。
 
 - **Inventory：** NVIDIA 用 NVML（`nvidia-ml-py`）：型號、UUID、compute capability 當作 `arch`（`8.0`）、記憶體、
@@ -45,6 +46,55 @@ server 不需要能連到機器。
 - **模擬 inventory**（只供開發與測試）：`--simulate-inventory nvidia-a100x8 | nvidia-rtx4090x2 | amd-gfx1151-apu |
   <file.json>` 用 fixture 取代真實硬體。必須同時設 `FORGEYARD_AGENT_SIMULATION=1` 才能用，server 會把這種機器標成
   *simulated inventory*。
+
+### 機器身分：金鑰對（1.7.1，#466）
+
+1.7.1 之前，機器用 bearer 憑據證明身分：server 以 SHA-256 保存的隨機密碼，agent 每次連線都會送出。誰複製了
+`credential.json`（從備份、映像檔、支援用的打包檔），誰就是那台機器。現在身分是 **Ed25519 金鑰對**：秘密不會經過網路，
+錄下來的連線無法重用，server 也不保存任何秘密。
+
+成熟的 agent 怎麼做，我們採用了什麼：
+
+- **GitHub Actions 自架 runner。** `config.sh` 產生 RSA 金鑰對，把公鑰登記到服務端，私鑰留在 runner 旁邊
+  （`.credentials_rsaparams`）。之後 runner 用這把金鑰簽署的 JWT client assertion（RFC 7523）換取短效的 OAuth access
+  token。採用：加入時登記公鑰；其他連線用經金鑰驗證的工作階段發出的**短效 token**。
+- **Tailscale。** 每個節點自己產生 node key，私鑰不離開節點，控制伺服器只有公鑰。採用：server 只保存公鑰；每次加入都產生新金鑰。
+- **SSH 公鑰驗證。** 用戶端簽署的資料包含這條連線的 session identifier，所以簽章拿到別的連線或伺服器都沒有用。
+  採用：agent 簽署 **server 給的一次性 nonce**，連同**它連線的主機名稱**和 nonce 的時間。
+
+協定：
+
+- **金鑰：** state 目錄裡的 `identity.key`（PKCS #8 PEM，權限 0600）。公鑰以 32 個原始位元組的 base64url 傳送，存在
+  `nodes.public_key`（唯一）。一台機器只會有金鑰或 bearer 憑據其中之一。`cryptography` 套件本來就是 agent 的相依套件
+  （1.4.5 的副本 TLS 金鑰）。
+- **加入：** agent 產生新的金鑰對，連同加入 token 送出 `public_key`。1.7.1 的 server 保存它並回 `credential: null`；
+  較舊的 server 忽略這個欄位、照樣發憑據，agent 就保留憑據。
+- **連線：** `POST /agent/v1/challenge` 回傳 `{nonce, issued_at}`（32 個隨機位元組，60 秒內有效、只能用一次；存在 server
+  的記憶體裡，agent 的連線本來就在那裡）。agent 簽署 `forgeyard-agent-auth/1 \n 機器 id \n 主機 \n nonce \n issued_at`
+  （`protocol.auth_message`；主機名稱小寫、不含預設 port），以 `Authorization: Forgeyard-Key node=…, nonce=…, ts=…, sig=…`
+  開啟 stream。server 先把 nonce 用掉，再檢查時間、handshake 的 Host 標頭是否等於簽署的主機（轉送別台 server 挑戰值的
+  server，拿到的是簽給它自己名稱的簽章），最後用那台機器的公鑰驗證簽章。任何一項不符，都和未知憑據一樣回 401；只有一種例外：簽章對 agent 說它連的主機（`host=…`）
+  有效、對收到的 Host 標頭無效時，回 401 `host_mismatch` 並寫出兩個名稱，因為只有改寫 Host 標頭的 proxy 會造成這種情況。
+- **Relay、上傳與 tunnel 請求**（`/agent/v1/relay…`、`image-upload`、`relay-send`、`image-send`、`tunnel`）以
+  **工作階段 token**（`fys_…`，10 分鐘）作為 bearer。welcome 發第一個，之後 server 每 5 分鐘送一次 `session_token`
+  換新的；只在記憶體保存雜湊值，撤銷機器時一併作廢。工作階段 token 永遠不能開 stream，所以從這些請求偷到的 token
+  拿不到下一個。
+- **升級：** 持有 bearer 憑據的 1.7.1 agent 產生金鑰對，用憑據連線，並在 hello 帶
+  `agent_key: {public_key, nonce, issued_at, signature, host}`：一個和金鑰登入完全相同方式簽署的挑戰值。server 用和金鑰
+  登入相同的程式檢查它，比對的是帶著這個 hello 的 handshake 的 Host 標頭，所以只有在同一條路徑上金鑰登入確實可行時才會
+  登記金鑰。若前面有改寫 Host 標頭的 proxy，之後每次金鑰登入都會拿到 401，而憑據已經清掉，機器就會被鎖在外面，直到重新
+  加入。檢查通過時，server 在處理 hello 的同一個交易裡保存公鑰、清掉 `credential_hash`，並在 welcome 回
+  `agent_key: "registered"`；agent 接著把憑據從 `credential.json` 移除。檢查失敗時什麼都不改：welcome 寫出原因
+  （`agent_key: "host_mismatch"` 加 `agent_key_detail`、`bad_signature`、`challenge_refused`、`no_proof`、
+  `public_key_in_use`），agent 記進 log 並保留憑據，Setup health 的 `agent-bearer` 也寫出原因（Host 被改寫時列出兩個名稱）。如果那個 welcome 遺失，下一次 bearer 連線會拿到 401，agent 就改用金鑰試一次。較舊的 server
+  會丟掉 `agent_key`、不會回 registered，所以 agent 在那裡會繼續用憑據。1.7.1 之前的 agent 不送金鑰，繼續用憑據。
+  `AGENT_KEY_REQUIRED=true` 拒絕所有 bearer 憑據（stream、relay，以及沒帶金鑰的加入）；Setup health 的 `agent-bearer`
+  會列出每台還有憑據的機器。
+- **副本憑證：** 持有金鑰的機器，其 binding name（security/replica_tls.py）由公鑰推導，所以升級時會變一次。那次連線的
+  welcome 已經帶著新名稱，agent 會立刻申請憑證。
+- **不涵蓋：** 私鑰終究是檔案，複製整個 state 目錄仍會帶走身分（拒絕同一身分第二個 agent 的檢查，close code 4009，
+  仍然保留）。把金鑰放進 TPM 不在 1.7.1 的範圍。降回 1.7.1 之前的 server，或還原機器升級之前的備份時，資料裡只有它的
+  舊憑據：那台機器要重新加入。
 
 ## Workload
 
@@ -128,7 +178,39 @@ replica 會停在 *pending* 並寫明原因，一有空間就自動放上去。w
   Docker 上每個 replica 一個網路（預設位址池大約只夠 30 個網路，主機上有 Compose 專案時更少，超過後 replica 會
   啟動失敗），以及 `--network none`（無法發布 port）。沒有 recipe 需要兩個容器互連：gateway 都經過守門員連到各
   replica。HIP 探測容器（#427）維持 `--network none`。舊版 agent 啟動的容器會留在預設網路，直到下次啟動；agent
-  會接管它們，並對每一個寫一則警告 log（`owned()` 回報 `isolated`）。
+  會接管它們，並對每一個寫一則警告 log（`owned()` 回報 `isolated`）。從 1.7.1（#469）起，這種 replica 的 status
+  會帶 `default_network: true`，直到容器重新啟動；設定健康檢查和機器頁面會列出它的部署
+  （`replicas-default-network`）。伺服器只把這件事記在記憶體裡：每個 agent 連線時都會送一次完整的 status。舊版 agent
+  不送這個欄位，就什麼都不顯示；舊版伺服器會忽略這個欄位。
+- **機器端的限制**（1.7.1，#468，`forgeyard/workloads/imagerules.py`）。機器可以在自己的 agent 設定裡列出它願意
+  執行的映像檔（`[workloads] allowed_images`、`FORGEYARD_ALLOWED_IMAGES`、`--allowed-image`）：完整的映像檔名稱
+  樣式與 digest。伺服器改不了，因為它只存在 agent 的設定裡。沒有清單時一律允許，和以前一樣。有清單時，不管伺服器
+  送來什麼，agent 都會拒絕：映像檔不在清單裡的 replica（直接以 `failed` 結束、不再重試，附上原因與 status 的
+  `code` `image_not_allowed`）、沒設 `allow_processes` 時的行程 workload（`process_not_allowed`）、這類映像檔的
+  下載或轉送（「下載到…」、映像檔轉送、試用新版本），以及沒有證明清單內 digest 的上傳或複製映像檔（見下）。
+  agent 在 hello 的 `runtime_info.limits` 回報限制（`{workloads, images, processes}`；1.7.1 以前的伺服器只保留
+  它認得的 `runtime_info` 欄位，所以會丟掉）；伺服器按機器保存，機器頁面顯示，兩個排程器
+  （`scheduler._runtime_problem`、`placement.runtime_problem`）會把會被拒絕的 variant 或 workload 排除在這台機器
+  之外並寫出原因。伺服器讀不懂的項目會被丟掉，但清單本身保留，所以回報永遠不會比 agent 實際的限制寬鬆。
+  `--no-workloads` 回報 `{"workloads": false}`：頁面顯示這台機器只回報硬體。
+  - *比對方式。* 參照會依 Docker 的讀法正規化（`ubuntu` 即 `docker.io/library/ubuntu:latest`，`index.docker.io`
+    即 `docker.io`，registry 主機名轉小寫）；樣式不正規化，必須寫出 registry（`vllm/*` 會在啟動時被拒絕）。
+    glob 沿用 GitLab Runner 的 `allowed_images`（doublestar：`*` 與 `?` 只在一段路徑內，`**` 可跨段，整個參照
+    都要符合）。GitLab 直接比對寫下的名稱，所以 `ruby:*` 對不到 `docker.io/library/ruby:3`；這裡先正規化參照、
+    並要求完整樣式，避免這種歧義。Buildkite agent 用 `--allowed-repositories` 限制可 checkout 的 repository，
+    是比對 repository URL 的正規表示式；這裡沒採用，因為漏了錨點或沒跳脫的點（`docker.io/vllm/.*` 也會符合
+    `dockerXio/vllm/…`）會不聲不響地放行更多。digest 項目符合以該 digest 釘選的參照，不論名稱。空清單會在
+    啟動時被拒絕（否則會被讀成「全部允許」）；最多 64 項。
+  - *上傳的檔案*（`forgeyard/agent/workloads/archive.py`）。封存檔裡的名稱什麼也證明不了，所以上傳只比對
+    digest，而且只用 agent 自己從轉給 `docker load` 的位元組算出來的 digest：每個成員串流經過時都算雜湊；
+    `manifest.json` 指出每個映像檔的 config，它的雜湊就是映像檔 Id；`index.json` 與 `blobs/sha256/` 底下的
+    blob 補上 manifest 與 index 的 digest，但只有 blob 的雜湊等於檔名時才算。檔案裡每個映像檔都要有清單內的
+    digest。在那之前，tar 的結尾區塊會先扣住：Docker（classic 與 containerd 儲存）和 Podman 都會讀完整個 tar
+    才載入，所以被拒絕的檔案永遠拿不到結尾，引擎在等待時就被停掉（`load()`），什麼都沒載入。gzip 檔透過解壓後
+    的 tar 檢查，包含所有 gzip member（引擎會全部讀取），而且含有 tar 結尾的那個壓縮區塊與其後的一切都要等檢查完才轉出；有清單的機器
+    會拒絕 bzip2、xz 與 zstd 檔（無法檢查）。
+  - *不涵蓋的部分。* 機器上已經有的映像檔與正在執行的容器不受影響；行程 workload 的程式不是映像檔（所以有
+    `allow_processes`）。清單限制的是能執行哪些映像檔，不是執行中的映像檔怎麼使用它拿到的模型、port 與 GPU。
 - 能建立 workload 的人就能在機器上執行程式，所以只開放給 admin 與 operator。
 
 ### 期望狀態與 agent
@@ -285,8 +367,8 @@ client.chat.completions.create(model="qwen3-4b", messages=[{"role": "user", "con
   一樣）。所以停止的模型會從清單消失；`GET /v1/models/{id}` 回 404「…is stopped」，
   硬要呼叫則回 503 `no_ready_replica`「The deployment is stopped.」
 - **錯誤**用 OpenAI 的格式 `{"error": {"message", "type", "param", "code"}}`，`type` 依狀態碼而定：400 請求內容不對或這個模型不走
-  這個端點；401 沒有／錯誤／過期／已撤銷的 key，或帳號不是啟用狀態；402 預算（見下方）；403 這把 key 不能用這個模型；404 沒有這個
-  模型或路徑；413 請求內容超過 `GATEWAY_MAX_BODY_MB`；421 不認得的主機名稱；429 超過限制，附 `Retry-After`；502 連不上 replica 或
+  這個端點；401 沒有／錯誤／過期／已撤銷的 key，或帳號不是啟用狀態；402 預算（見下方）；404 沒有這個
+  模型、這把 key 不能用的模型（1.7.1：回應相同，key 無法得知還有哪些模型）或路徑；413 請求內容超過 `GATEWAY_MAX_BODY_MB`；421 不認得的主機名稱；429 超過限制，附 `Retry-After`；502 連不上 replica 或
   供應商、對方拒絕金鑰、重新導向或失敗；503 沒有 ready 的 replica（附每個 replica 的狀態）、沒有可用的目標，或讀不到本月花費；504
   逾時。每個 `code` 都列在 docs/guide/zh-TW/reference.md，並有測試確保清單完整。引擎自己的錯誤回應以原本的狀態碼與內容轉回（不含它的
   header）。串流開始後才中斷時，最後會送出一個 `upstream_stream_broken` 錯誤事件。
@@ -515,7 +597,7 @@ Kong 與 GPUStack 之後決定。
 ## 帳號與登入
 
 - **角色：** `admin` 管理使用者、機器與其 GPU allowlist、模型目錄、配方與模型來源、雲端供應商、路由與價格、key 的雲端設定，以及
-  個人與供應商的預算，並看稽核紀錄；`operator` 執行 workload 與部署模型；`user` 可以瀏覽，並透過 playground 與自己的 API key
+  個人與供應商的預算，並看稽核紀錄；`operator` 執行 workload 與部署模型（1.7.1，#465：改成團隊角色，member < operator < manager；全站角色只剩 `admin` 和 `user`，`users.pool_operator` 讓人成為共用機器（不屬於任何團隊的機器）的操作員；機器透過 `node_teams` 屬於團隊，只有管理員、該團隊的操作員看得到，不屬於團隊的機器每位操作員都看得到；forgeyard/machines/sight.py）；`user` 可以瀏覽，並透過 playground 與自己的 API key
   使用已部署的模型、看自己的用量。
   **owner**（第一個帳號）永遠是 admin，不能被降級、停用或刪除，所以不會有人把管理權整個鎖死。
 - **密碼：** argon2id；至少 12 字元；常見密碼（含尾巴加數字或符號的變形）與包含使用者名稱的密碼會被拒絕。
@@ -558,7 +640,7 @@ Kong 與 GPUStack 之後決定。
   （`forgeyard/install/healthcheck.py`）透過容器的 loopback 詢問 `/api/health`，不驗證憑證：請求不會離開容器，
   也不帶任何憑據；驗證反而會因為和健康無關的原因失敗（自己的憑證上寫的是對外的主機名稱）。
 - **tag：**`X.Y.Z`、`X.Y` 與 `latest`；預發布版本只有 `X.Y.Z`。tag 和 `forgeyard/__init__.py` 的版本不符時，
-  workflow 會停止。每個映像檔都有 OCI 標籤、provenance（`mode=max`）與 SBOM。推送後會用 digest 拉回 amd64
+  workflow 會停止。每個映像檔都有 OCI 標籤、provenance（`mode=max`）與 SBOM；從 1.7.1 起另有 cosign keyless 簽章（該 job 取得 `id-token: write`；cosign 在登入 Docker Hub 前安裝，最後一次推送到登出之間只跑 `cosign sign`；簽完再用 SECURITY.md 的指令驗證）。推送後會用 digest 拉回 amd64
   映像檔，跑和 CI 相同的冒煙測試（`scripts/agent_image_smoke.sh`、`scripts/server_image_smoke.sh`）；
   digest 會寫進該次執行的摘要。
 - **沒有 Docker Hub 的 secrets**（`DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN`）或 namespace，或在分支上手動執行時，

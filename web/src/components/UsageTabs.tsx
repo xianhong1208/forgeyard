@@ -21,7 +21,7 @@ export function useExtUsageTabs(): ExtUsageTab[] {
  * (`teams`: the teams whose usage they may see, as /api/usage, /api/requests and /api/batches list them). */
 export function useGpuTab(teams: number): boolean {
   const { user } = useAuth();
-  return user?.role === "admin" || user?.role === "operator" || teams > 0;
+  return user?.role === "admin" || !!user?.pool_operator || teams > 0;
 }
 
 /** The tab row. `current`: the selected tab's id ("overview", "cost", "gpu", an extension's id, "requests" or

@@ -70,7 +70,7 @@
 
 要求開啟雙重驗證（1.6.0）不是環境變數：由管理員在 **使用者 → 登入方式** 分頁設定（`GET` / `PUT /api/users/mfa-policy`，`mfa_required` 為 `off`、`admins` 或 `everyone`，`mfa_grace_days` 為 0 到 90，預設 7）。某人加入驗證器的期限過了之後，主控台的 API 除了 `GET /api/auth/state`、`GET /api/auth/me`、`POST /api/auth/logout`、`GET /api/auth/mfa/factors`、`POST /api/auth/mfa/totp/start` 和 `POST /api/auth/mfa/totp` 之外，一律回應 `403 mfa_enrolment_required`。每個使用者都帶有 `mfa_enrolment`：`null`，或在必須開啟但還沒有驗證器時為 `{"by": …, "due": …}`。API 金鑰（`/v1`）不受影響。
 
-單一登入（1.6.0）除了 `SSO_CA_FILE` 之外也不是環境變數：由管理員在 **使用者 → 登入方式** 分頁設定身分提供者（`GET` / `PUT` / `DELETE /api/identity-provider`；`POST /api/identity-provider/check` 帶 `{"issuer"}` 可讀取它的探索文件）。`client_secret` 只能寫入：`PUT` 沒帶它就保留原值，`""` 會移除它，回應只會告訴你 `has_client_secret`。`new_accounts` 是 `approve`（預設）或 `automatic`，後者需要 `allowed_domains`；`role_claim` 加上 `role_mapping`（`{"<宣告的值>": "admin" | "operator" | "user"}`）會在每次登入時設定角色。1.6.8 起每個身分提供者都有 id：`GET /api/identity-provider` 另外列出 `providers` 和 `max_providers`（社群版是 1，擴充功能可以放寬），`POST /api/identity-provider` 新增一個（超過上限回應 `409 provider_limit`），`PUT` / `DELETE /api/identity-provider/<id>` 修改或刪除指定的一個；不帶 id 的路徑和以前一樣，作用在第一個身分提供者。登入本身是 `POST /api/auth/sso/start`（`purpose`：`login`、`link` 或 `reauth`；`provider_id` 在只有一個身分提供者啟用時可以省略，否則回應 `422 provider_required`），以及網頁介面的 `/sso/callback` 頁面送出的 `POST /api/auth/sso/finish`；`GET /api/auth/sso/identities` 和 `POST /api/auth/sso/unlink` 給「我的帳號」使用。`GET /api/auth/state` 帶有 `sso`（第一個啟用的身分提供者的 `{"name"}`，或 `null`）、`sso_providers`（1.6.8：`[{"id", "name"}]`，每個啟用的身分提供者）和 `session`（`auth_method`：`password` 或 `sso`，以及 `fresh_until`）。錯誤代碼：`sso_not_configured`、`sso_unavailable`、`sso_provider_unreachable`、`sso_state_invalid`、`sso_denied`、`sso_token_failed`、`sso_token_invalid`（附 `reason`：`alg`、`signature`、`iss`、`aud`、`exp`、`iat`、`nonce` 或 `sub`）、`sso_not_fresh`、`sso_domain_not_allowed`、`sso_email_unverified`、`sso_wrong_account`、`pending_approval`、`account_disabled`、`identity_in_use`、`identity_already_linked`、`no_linked_identity`、`last_way_in`、`fresh_sign_in_required`。稽核動作：`auth.sso_login`、`auth.sso_login_failed`、`user.registered`（`via: sso`）、`user.identity_linked`、`user.identity_unlinked`、`idp.created`、`idp.changed`、`idp.deleted`。
+單一登入（1.6.0）除了 `SSO_CA_FILE` 之外也不是環境變數：由管理員在 **使用者 → 登入方式** 分頁設定身分提供者（`GET` / `PUT` / `DELETE /api/identity-provider`；`POST /api/identity-provider/check` 帶 `{"issuer"}` 可讀取它的探索文件）。`client_secret` 只能寫入：`PUT` 沒帶它就保留原值，`""` 會移除它，回應只會告訴你 `has_client_secret`。`new_accounts` 是 `approve`（預設）或 `automatic`，後者需要 `allowed_domains`；`role_claim` 加上 `role_mapping`（`{"<宣告的值>": "admin" | "operator" | "user"}`）會在每次登入時設定角色（1.7.1 起 `operator` 表示可以使用共用機器池的使用者，即 `pool_operator`）。1.6.8 起每個身分提供者都有 id：`GET /api/identity-provider` 另外列出 `providers` 和 `max_providers`（社群版是 1，擴充功能可以放寬），`POST /api/identity-provider` 新增一個（超過上限回應 `409 provider_limit`），`PUT` / `DELETE /api/identity-provider/<id>` 修改或刪除指定的一個；不帶 id 的路徑和以前一樣，作用在第一個身分提供者。登入本身是 `POST /api/auth/sso/start`（`purpose`：`login`、`link` 或 `reauth`；`provider_id` 在只有一個身分提供者啟用時可以省略，否則回應 `422 provider_required`），以及網頁介面的 `/sso/callback` 頁面送出的 `POST /api/auth/sso/finish`；`GET /api/auth/sso/identities` 和 `POST /api/auth/sso/unlink` 給「我的帳號」使用。`GET /api/auth/state` 帶有 `sso`（第一個啟用的身分提供者的 `{"name"}`，或 `null`）、`sso_providers`（1.6.8：`[{"id", "name"}]`，每個啟用的身分提供者）和 `session`（`auth_method`：`password` 或 `sso`，以及 `fresh_until`）。錯誤代碼：`sso_not_configured`、`sso_unavailable`、`sso_provider_unreachable`、`sso_state_invalid`、`sso_denied`、`sso_token_failed`、`sso_token_invalid`（附 `reason`：`alg`、`signature`、`iss`、`aud`、`exp`、`iat`、`nonce` 或 `sub`）、`sso_not_fresh`、`sso_domain_not_allowed`、`sso_email_unverified`、`sso_wrong_account`、`pending_approval`、`account_disabled`、`identity_in_use`、`identity_already_linked`、`no_linked_identity`、`last_way_in`、`fresh_sign_in_required`。稽核動作：`auth.sso_login`、`auth.sso_login_failed`、`user.registered`（`via: sso`）、`user.identity_linked`、`user.identity_unlinked`、`idp.created`、`idp.changed`、`idp.deleted`。
 
 ### 機器
 
@@ -81,6 +81,7 @@
 | `IMAGE_UPLOAD_MAX_GB` | `64` | 管理員從機器頁面（**推論引擎的映像檔** → **上傳映像檔**）上傳到機器的映像檔最大大小，單位 GiB。檔案經由伺服器串流給 agent，不會被儲存 |
 | `AGENT_IMAGE` | — | **加入機器** → **Docker** 指令裡的 agent 映像檔。留空：使用已發布的 `docker.io/tonyhuang1101/forgeyard-agent`，tag 是這台伺服器的版本；還沒有發布時則用本機建置的映像檔。可以設成鏡像站或私有 registry（`registry.example.org/forgeyard/forgeyard-agent`；tag 仍是伺服器的版本），或加上 `:TAG` 或 `@sha256:DIGEST` 指定特定版本。只接受單純的映像檔名稱 |
 | `BOOTSTRAP_JOIN_TOKEN` | — | 單機安裝用的加入權杖（[快速入門](quick-start.md#on-one-host-with-docker)）：`compose/install.sh` 把它寫進 `.env`，伺服器和它的 agent 讀同一個值。格式是 `fyj_` 加上至少 32 個英文字母、數字、`-` 或 `_`。它只讓一台機器加入一次，而且只在伺服器還沒有任何機器時有效；用掉之前，伺服器每次啟動後 15 分鐘內有效。處理和列出的方式和一般加入權杖相同（只存雜湊值，**建立者**是 `BOOTSTRAP_JOIN_TOKEN`）。格式不對、第一次設定時伺服器已經有機器，或和某台機器已經用掉（或管理員已取消）的值不同時，伺服器不會啟動；留空就是關閉 |
+| `AGENT_KEY_REQUIRED` | `false` | 拒絕所有機器的 bearer 憑據：只有持有金鑰對的 agent（1.7.1 起）能連線，加入權杖也只給這種 agent 用。1.7.1 的 agent 第一次連線時就會把 bearer 憑據換成金鑰對，所以等 **設定健康檢查** 不再列出任何還在用 bearer 憑據的機器後再開啟（[操作說明](how-to.md#refuse-bearer-credentials)）。開啟後，還持有 bearer 憑據的機器無法連線：請更新它的 agent 並[重新加入](how-to.md#refuse-bearer-credentials) |
 
 ### 模型
 
@@ -199,6 +200,8 @@
 | `[workloads]` `limits` | `FORGEYARD_LIMITS` | `--limits` | `auto` | 行程的資源限制方式：systemd（有 CPU 和記憶體上限的 scope；需要在有 systemd 的主機上以 root 執行）、rlimit（沒有 systemd，例如在容器裡），或 auto。 |
 | `[workloads]` `log_max_mb` | `FORGEYARD_LOG_MAX_MB` | `--log-max-mb` | `10` | 每個副本保留的輸出量，單位 MB。 |
 | `[workloads]` `pull_stall_minutes` | `FORGEYARD_PULL_STALL_MINUTES` | `--pull-stall-minutes` | `5` | 連續這麼多分鐘沒有收到新的位元組時，拉取映像檔就算失敗（解開各層時是三倍）。持續有進度的慢速拉取絕不會被中止。 |
+| `[workloads]` `allowed_images` | `FORGEYARD_ALLOWED_IMAGES` | `--allowed-image` | — | 只執行這些映像檔：完整的映像檔名稱樣式（`docker.io/vllm/*`；`*` 只在一段路徑內，`**` 可跨段）與 digest（`sha256:…`）。上傳的映像檔只比對 digest。沒設定：所有映像檔。伺服器改不了。環境變數用逗號分隔。請看[限制機器能執行什麼](how-to.md#limit-what-a-machine-runs)。 |
+| `[workloads]` `allow_processes` | `FORGEYARD_ALLOW_PROCESSES` | `--allow-processes` | `false` | 設了 `allowed_images` 時，也執行行程 workload（這台機器上的程式，映像檔清單管不到）。沒設 `allowed_images` 時所有 workload 都會執行，這項不起作用。 |
 | `[models]` `cache` | `FORGEYARD_MODEL_CACHE` | `--model-cache` | `/srv/forgeyard-models`（以 root 執行時） | 下載並保存模型和推論引擎的位置。預設：以 root 執行時是 /srv/forgeyard-models，否則是 ~/.local/share/forgeyard-models。設成空白（""）：這台機器不提供任何模型。在 Docker 映像檔中，容器內外必須是相同路徑。 |
 | `[models]` `local_dirs` | `FORGEYARD_MODEL_LOCAL_DIRS` | `--model-local-dir` | — | 這台機器上 local:// 模型可以使用的目錄。環境變數格式：以逗號分隔。 |
 | `[models]` `allow_private_hosts` | `FORGEYARD_ALLOW_PRIVATE_MODEL_HOSTS` | `--allow-private-model-hosts` | `false` | 允許從私有位址和純 http 下載模型（僅限區域網路內的鏡像站）。 |
@@ -250,7 +253,7 @@ local_dirs = ["/data/models"]
 | 端點 | 提供什麼 | 雲端供應商 |
 |---|---|---|
 | `GET /v1/models` | 這把金鑰可以使用的模型。以下模型不會列出：對這把金鑰不存在的模型（只有雲端，而金鑰的雲端設定不是 **允許**）、不在金鑰模型清單內的模型，以及部署全部停止的模型（除非還有這把金鑰可用的供應商能提供它） | — |
-| `GET /v1/models/{model}` | 單一模型，格式相同。模型不存在、對這把金鑰隱藏或已停止時回 404 `model_not_found`；不在金鑰模型清單內時回 403 `model_not_allowed` | — |
+| `GET /v1/models/{model}` | 單一模型，格式相同。模型不存在、對這把金鑰隱藏、不在金鑰模型清單內（1.7.1）或已停止時回 404 `model_not_found` | — |
 | `POST /v1/chat/completions` | 對話模型（vLLM、llama.cpp、供應商的對話模型）。`stream: true` 會以 server-sent events 串流 | 是 |
 | `POST /v1/completions` | 同樣的模型，使用單純的 `prompt` | 是 |
 | `POST /v1/embeddings` | 嵌入模型；1.5.4 起也接受圖片，以帶型別的項目送給 CLIP 類模型和 DINOv2。見[嵌入](#embeddings) | 是（只有文字） |
@@ -871,8 +874,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | 401 | `account_disabled` | 金鑰的擁有者已停用或正在等待核准（團隊金鑰不會：它屬於團隊） | 詢問管理員 |
 | 402 | `budget_exhausted` | 每月預算讓請求無法送往任何能提供服務的供應商，本機也無法接手。`budget` 物件會說明是哪個預算、何時重置 | 等到月底、提高預算，或改用本機模型。不要重試 |
 | 402 | `budget_unpriced` | 有預算適用，但供應商的模型沒有價格，所以無法預留它的費用 | 由管理員設定它的價格 |
-| 403 | `model_not_allowed` | 金鑰只能使用其他模型 | 改用允許的模型，或修改金鑰的模型清單 |
-| 404 | `model_not_found` | 對這把金鑰沒有這個模型：它不存在，或它只在雲端而金鑰的雲端設定不是 **允許**。在 `GET /v1/models/{model}` 也包括已停止的模型 | 查看 `GET /v1/models` |
+| 404 | `model_not_found` | 對這把金鑰沒有這個模型：它不存在、金鑰只能使用其他模型（1.7.1：回應完全相同，金鑰無法得知還部署了哪些模型；請求紀錄仍記為 `model_not_allowed`），或它只在雲端而金鑰的雲端設定不是 **允許**。在 `GET /v1/models/{model}` 也包括已停止的模型 | 查看 `GET /v1/models` |
 | 404 | `unknown_endpoint` | 閘道沒有這個路徑 | 使用上面列出的端點 |
 | 404 | `response_not_stored` | 1.6.7：`GET`/`DELETE /v1/responses/{id}`、`…/cancel`、`…/input_items`：Forgeyard 不儲存回應 | 直接使用 `POST /v1/responses` 的回應 |
 | 404 | `endpoint_not_supported` | `/v1/images/variations`、`/v1/videos/sync` 或 `/v1/videos/{id}/remix`：不提供 | 改用 `/v1/images/edits`（附上 `n` 和提示），或 `/v1/videos` 的工作 |
@@ -1299,24 +1301,26 @@ docker run --rm -v forgeyard-data:/data tonyhuang1101/forgeyard:1.5.3 python -m 
 
 | 請求 | 誰可以 | 做什麼 |
 |---|---|---|
-| `GET /api/teams` | 所有人 | 管理員和操作員：所有團隊；其他人：自己所在的團隊。每個團隊有 `my_role`（`member`、`manager` 或 `null`）、`can_manage`、`members`、`managers`、可用的 `keys` 和 `deployments` 的數量，以及 `budget`（本月花費） |
+| `GET /api/teams` | 所有人 | 管理員：所有團隊；其他人：自己所在的團隊。每個團隊有 `my_role`（`member`、`operator`、`manager` 或 `null`）、`can_manage`、`members`、`managers`、可用的 `keys` 和 `deployments` 的數量，以及 `budget`（本月花費） |
 | `POST /api/teams` | 管理員 | `{"name", "title", "budget_micros"}`；201。`422 bad_team_name`、`409 team_name_taken` |
-| `GET /api/teams/{name}` | 管理員和成員 | 上面的內容加上 `member_list`、`deployment_list`，管理員和管理者另外有 `key_list`。不在團隊裡的人會得到 `404 not_found` |
+| `GET /api/teams/{name}` | 管理員和成員 | 上面的內容加上 `member_list`、`deployment_list`，管理員和管理者另外有 `key_list`，以及 `machine_list`（`[{id, name, status}]`；不是操作員或管理者的成員是 `null`）。不在團隊裡的人會得到 `404 not_found` |
 | `PATCH /api/teams/{name}` | 管理員 | `name`、`title`、`budget_micros`（每月的微美元；`null`：沒有預算）。沒送的欄位保留原值 |
 | `DELETE /api/teams/{name}` | 管理員 | 團隊還有可用的金鑰時回應 `409 team_has_keys`（帶 `keys`）；還有部署屬於它時回應 `409 team_has_deployments`（帶 `deployments`）。已撤銷和已過期的金鑰會一起刪除 |
-| `PUT /api/teams/{name}/members/{username}` | 管理員；管理者 | `{"role": "member"}` 或 `{"role": "manager"}`。管理者只能把人加入為成員，其他都會得到 `403 admins_only`。`404 no_such_user`；不是管理者的成員會得到 `403 not_team_manager` |
+| `PUT /api/teams/{name}/members/{username}` | 管理員；管理者 | `{"role": "member"}`、`{"role": "operator"}` 或 `{"role": "manager"}`。管理者只能把人加入為成員，其他都會得到 `403 admins_only`。`404 no_such_user`；不是管理者的成員會得到 `403 not_team_manager` |
 | `DELETE /api/teams/{name}/members/{username}` | 管理員；管理者 | 管理者可以移除成員，不能移除管理者（`403 admins_only`）。`404 not_a_member` |
 
 其他地方：
 
 - `POST /api/keys` 加上 `"team": "<name>"` 會建立團隊金鑰（團隊的管理者和管理員；成員會得到 `403 not_team_manager`，團隊外的人會得到 `404 team_not_found`）。每個金鑰的回應都有 `team`（`{id, name, title}` 或 `null`）和 `created_by`；團隊金鑰的 `user` 是 `{"id": null, "username": null}`。`GET /api/keys` 也會列出你管理的團隊的金鑰，以及 `teams`：你可以為哪些團隊建立金鑰。
-- `POST /api/deployments` 和 `PATCH /api/deployments/{id}` 接受 `team`（名稱；變更時 `null` 表示不屬於任何團隊）；只有管理員和操作員能設定（`404 team_not_found`）。部署會回應 `team` 和 `can_manage`。不是操作員的團隊管理者可以停止、啟動和變更它，但不能改 `recipe`、`params.extra_args` 或 `team`（`403 operators_only`，帶 `fields`）；其他人會得到 `403 forbidden`。
+- `POST /api/deployments` 和 `PATCH /api/deployments/{id}` 接受 `team`（名稱；變更時 `null` 表示不屬於任何團隊）。1.7.1 起呼叫者必須是該團隊的操作員或管理者（`403 not_team_operator`；團隊外的人 `404 team_not_found`）；不屬於任何團隊的部署需要任一團隊的操作員或共用機器池操作員。看不到的機器回應 `404 machine_not_found`。部署會回應 `team` 和 `can_manage`；團隊的操作員和管理者可以停止、啟動、變更（包括引擎版本和額外參數）和刪除它；其他人會得到 `403 forbidden`。
+- `PUT /api/machines/{id}/teams` 帶 `{"teams": ["<名稱>", …]}`（管理員，1.7.1）：設定機器屬於哪些團隊（`[]`：不屬於任何團隊，也就是共用機器池）。`404 team_not_found`。稽核動作 `machine.teams_changed`，帶 `before` 和 `after`。有機器的團隊只把部署放在自己的機器上；沒有機器的團隊和不屬於團隊的部署可以放在任何機器上。
+- 誰看得到機器（1.7.1）：管理員看得到全部。團隊的操作員和管理者看得到該團隊的機器，所有操作員（任一團隊的操作員，或有 `pool_operator` 的使用者）也看得到不屬於任何團隊的機器。其他人看不到：看不到的機器回應 `404 not_found`，回應中提到它的地方（副本、事件、下載、請求）機器欄位是 `null`，名稱、主機名稱和位址會被取代。非管理員永遠拿不到機器的 `hostname`、`ip`、`runtime_info`、網路設定和端點位址。
 - `GET /api/usage` 和 `GET /api/usage/series` 接受 `team=<name>`（管理員和團隊的管理者；否則是 `403 not_team_manager` 或 `404 team_not_found`），以及 `group=team` / `split=team`。`GET /api/usage` 會回應 `team` 和 `teams`（你可以查看哪些團隊的用量）。
 - `GET /api/budgets` 會列出 `teams` 和它們的預算：你管理的團隊；管理員加上 `?everyone=true` 時是所有團隊。
 
 GPU 時數（1.6.1，[GPU 時數](concepts.md#gpu-hours)）：
 
-- `GET /api/usage/gpu?days=7&group=deployment`（`days` 1 到 366；`group` 是 `deployment`、`team`、`machine` 或 `gpu_model`；`team=<name>`）：回應 `{from, to, days, group_by, total, rows, team, teams, everything, counting_since}`。每一列和總計都有 `gpu_ms`（依比例加權的 GPU 毫秒數）、`busy_ms`（其中忙碌的部分）、`busy_share`（`busy_ms` ÷ `gpu_ms`，沒有 GPU 時間時是 `null`）、`ram_mib_ms` 和 `cpu_busy_ms`（CPU 副本）；依 GPU 型號分組時另有 `vendor`。管理員和操作員可以查看所有部署的，或加上 `team=` 查看某個團隊的；團隊的管理者只能加上 `team=` 查看自己團隊的（成員會得到 `403 not_team_manager`，團隊外的人 `404 team_not_found`，沒有 `team=` 時 `403 forbidden`）。`422 bad_group`。`counting_since`：這台伺服器從什麼時候開始計算（之前的時間不計算）。
+- `GET /api/usage/gpu?days=7&group=deployment`（`days` 1 到 366；`group` 是 `deployment`、`team`、`machine` 或 `gpu_model`；`team=<name>`）：回應 `{from, to, days, group_by, total, rows, team, teams, everything, counting_since}`。每一列和總計都有 `gpu_ms`（依比例加權的 GPU 毫秒數）、`busy_ms`（其中忙碌的部分）、`busy_share`（`busy_ms` ÷ `gpu_ms`，沒有 GPU 時間時是 `null`）、`ram_mib_ms` 和 `cpu_busy_ms`（CPU 副本）；依 GPU 型號分組時另有 `vendor`。管理員和共用機器池操作員可以查看所有部署的，或加上 `team=` 查看某個團隊的；團隊的管理者只能加上 `team=` 查看自己團隊的（成員會得到 `403 not_team_manager`，團隊外的人 `404 team_not_found`，沒有 `team=` 時 `403 forbidden`）。`422 bad_group`。`counting_since`：這台伺服器從什麼時候開始計算（之前的時間不計算）。
 - `GET /api/deployments/{id}` 有 `usage.gpu`：本 UTC 月的 `gpu_ms`、`busy_ms`、`busy_share`、`ram_mib_ms`、`month` 和 `counting_since`。
 
 稽核動作：`team.created`、`team.changed`（帶 `changes`）、`team.deleted`、`team.member_added`、`team.member_changed`、`team.member_removed`。`api_key.created`、`api_key.changed`、`api_key.revoked`、`deployment.created` 和 `deployment.changed` 會寫出 `team`。團隊的預算警示 `scope` 是 `team`。
@@ -1597,6 +1601,7 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 | `admin-password-left` | 警告 | 擁有者已經存在，`ADMIN_PASSWORD` 卻還設定著 |
 | `env-seed-ignored` | 提示 | 某個初始值設定（`MODEL_URL_HOSTS`、`MODEL_LOCAL_DIRS`、`GATEWAY_DEFAULT_*`、`GATEWAY_MAX_*`、`GATEWAY_CLOUD_*`）和管理員儲存的值不同，而儲存的值優先 |
 | `secret-key-backup` | 警告 | 還沒有管理員確認已備份目前的機密金鑰。按 **下載備份…**（用通關密語加密的檔案，見[金鑰備份檔](#the-key-backup-file)）或勾選 **我已經備份了識別碼 … 的金鑰** 就會消失；金鑰更換後會再出現 |
+| `machines-in-no-team` | 資訊 | 已經有團隊，但有機器不屬於任何團隊。這些機器是共用機器池：每位操作員都看得到、都能部署。管理員在機器頁把機器加進團隊後，只有該團隊的操作員（與管理員）看得到、用得到 |
 | `host-loopback` | 錯誤 | `HOST` 是 loopback 位址，卻有機器從其他位址加入（而且前面沒有代理） |
 | `public-url-unset` | 提示 | 其他機器連得到這台伺服器，`PUBLIC_URL` 卻是空白。如果你是以 `127.0.0.1` 或 `localhost` 開啟頁面，則是警告 |
 | `proxy-certificate` | 資訊 | `PUBLIC_URL`（或開啟加入機器對話框時用的位址）回應的憑證不是伺服器的 CA 簽發的：前面有 proxy 處理 TLS（Cloudflare、ngrok）。這個位址的 join 指令不帶 CA 指紋。如果系統內建的信任憑證也不接受那張憑證，則是警告，因為 agent 會拒絕連線（1.7.0，[運作方式](how-to.md#use-your-own-certificate-or-a-reverse-proxy)） |
@@ -1606,6 +1611,7 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 | `admins-without-mfa` | 提示 | 有管理員只用密碼登入（沒有開啟雙重驗證）。要求管理員開啟雙重驗證時，則是警告 |
 | `mfa-setup-pending` | 提示 | 要求開啟雙重驗證，但它涵蓋的人當中有人還沒加入：還在寬限期內的人數（以及最早的期限）和已經逾期的人數（[要求所有人開啟雙重驗證](how-to.md#require-two-factor-for-everyone)） |
 | `agent-outdated` | 警告 | 某台機器的 agent 比伺服器舊。如果它的協定比較舊，則是錯誤 |
+| `agent-bearer` | 警告 | 某台機器還在用 bearer 憑據證明身分（它的 agent 早於 1.7.1）：任何人拿到它的 `credential.json` 複本就能冒充它。開啟 `AGENT_KEY_REQUIRED` 時是錯誤，因為它無法連線 |
 | `replica-traffic-plain` | 警告 | 送往某台機器的流量沒有加密：它的 agent 比 1.4.5 舊，閘道以純 HTTP 連它；修正連結會開啟它的更新指令（[更多](troubleshooting.md#traffic-to-a-machine-is-not-encrypted)） |
 | `replica-certificate` | 錯誤 | 某台機器的 agent 以 TLS 提供副本，卻沒有這台伺服器簽發的憑證，或憑證已過期、沒有在更新（剩不到 3 天）：連不到它的副本（[做法](troubleshooting.md#a-machine-has-no-certificate-for-its-replicas)） |
 | `gpus-shared-no-allowlist` | 警告 | 某台機器的顯示卡佔用的記憶體比 Forgeyard 在那裡保留的多出至少 1 GiB，而且沒有人選擇它的 GPU 存取 |
@@ -1618,6 +1624,7 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 | `machine-loopback-address` | 警告 | 不是伺服器主機的機器把副本公開在 loopback 位址上（透過 tunnel 或 proxy），而且它的連接埠範圍沒有轉送到伺服器的主機（[做法](troubleshooting.md#a-machine-publishes-its-replicas-on-a-loopback-address)） |
 | `replica-address-refused` | 錯誤 | 機器的 agent 回報了伺服器不會連過去的副本位址：不是 IP 位址、既不是機器連線時所用的位址也不在 `REPLICA_NETWORKS` 裡，或連接埠超出它的範圍（1.6.5）。它的副本收不到任何請求（[做法](troubleshooting.md#the-server-refuses-the-address-a-machine-reported)） |
 | `replica-via-tunnel` | 資訊 | 閘道經由 agent 主動連到伺服器的連線，連到某台機器的副本：伺服器不接受或連不到它們的連接埠，或那台機器設成一律走通道（1.7.0）。不需要處理（[運作方式](how-to.md#run-the-server-and-the-gpus-on-different-networks)） |
+| `replicas-default-network` | 警告 | 某台機器上有副本跑在 1.7 以前的 agent 啟動、位於容器引擎預設網路的容器裡；在那裡，同一台機器上的其他容器不需要金鑰就能連到引擎。會列出這些副本的部署（1.7.1）。把每個部署先停止再啟動，就會移到 Forgeyard 自己的網路（[做法](troubleshooting.md#a-machine-runs-replicas-on-the-default-network)） |
 | `replica-unreachable` | 錯誤 | 機器回報副本健康，但伺服器連到它連接埠的 TCP 連線連續兩次失敗（每 15 秒檢查一次；1.6.10）。送給它的請求會回 502：伺服器和那台機器之間有防火牆或 NAT（[做法](troubleshooting.md#a-healthy-replica-answers-502)） |
 | `machine-gpu-access-lost` | 錯誤 | 線上機器的新行程打不開它的 GPU（agent 每 5 分鐘以workload 帳號檢查一次；只用 `--gpus` 啟動的 agent 容器，在主機執行 `systemctl daemon-reload` 後會失去這份存取權）。這段期間不會把行程類 workload放到那些 GPU 上；修正連結會開啟機器的更新指令（[做法](troubleshooting.md#new-processes-on-a-machine-cannot-open-its-gpus)） |
 | `machine-gpus-hidden` | 警告 | 線上機器的主機 PCI 匯流排上某個廠商的 GPU 比它的 agent 看到的多（1.5.4 起的 agent 會清點），agent 看得到其中幾張，而且沒有任何設定把它限制在這幾張，並列出每張看不到的卡的 PCI 位址：通常是 agent 容器建立之後才裝上的 GPU。一張都看不到的 agent（例如 GPU 主機上只用 CPU 的 agent），或刻意只給部分 GPU 的 agent，不會收到警告；機器頁面會說明這種情況。修正連結會開啟機器的更新指令（[做法](how-to.md#add-or-remove-a-gpu-on-a-machine)） |

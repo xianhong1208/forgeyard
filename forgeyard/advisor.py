@@ -34,7 +34,7 @@ from functools import cached_property
 from typing import Callable, Iterable, Iterator, Optional
 from urllib.parse import urlsplit
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession, selectinload
 
 from forgeyard import __version__, extensions, settings_check
@@ -329,6 +329,23 @@ def secret_key_backup(ctx: Context) -> Iterator[Finding]:
                   "Download a backup here (encrypted with a passphrase you choose, with the CA), or confirm here "
                   f"once you have your own backup of key id {kid}.",
                   "/guide/en/how-to#back-up-and-restore", "How to back up", scope=f"secret-key:{kid}")
+
+
+@check
+def machines_in_no_team(ctx: Context) -> Iterator[Finding]:
+    """1.7.1 (#465): while teams exist, machines in no team are the shared pool: every operator sees them and deploys
+    on them, and a team's operators see only those and their team's."""
+    from forgeyard.db import Team
+    from forgeyard.machines import sight
+
+    teams = ctx.db.scalar(select(func.count()).select_from(Team)) or 0
+    loose = sight.in_no_team(ctx.db)
+    if teams and loose:
+        yield Finding("machines-in-no-team", "info", f"{_plural(len(loose), 'machine')} in no team",
+                      f"{_names(n.name for n in loose)} {'is' if len(loose) == 1 else 'are'} in no team: the shared "
+                      f"pool, which every operator sees and deploys on. Put a machine in a team (its page, Teams) to "
+                      f"keep it to that team's operators; members who are not operators see no machine.",
+                      "/machines", "Open Machines")
 
 
 @check
@@ -631,6 +648,52 @@ def agent_outdated(ctx: Context) -> Iterator[Finding]:
                       f"{', '.join(why['missing'])}: it was built from older code. Update it.")
         yield Finding("agent-outdated", "error" if old_protocol else "warning", title, detail,
                       f"/machines/{n.id}#update", "Update command", scope=f"machine:{n.id}", pages=("machines",))
+
+
+@check
+def agent_bearer(ctx: Context) -> Iterator[Finding]:
+    """1.7.1 (#466): a machine that still proves who it is with a bearer credential (its agent is older than 1.7.1, or
+    has not connected since it was updated). Anyone with a copy of its credential.json can act as it. With
+    AGENT_KEY_REQUIRED it cannot connect at all: an error."""
+    required = bool(ctx.s.agent_key_required)
+    for n in ctx.nodes:
+        if n.credential_hash is None or n.revoked_at is not None:
+            continue
+        refused = (n.runtime_info or {}).get("agent_key")
+        if isinstance(refused, dict) and not required:
+            # The agent holds a key, but the server could not register it at its last connection.
+            if refused.get("reason") == "host_mismatch":
+                yield Finding("agent-bearer", "warning", f"{n.name} cannot switch to its key pair: the Host header "
+                              "is rewritten",
+                              f"{n.name}'s agent signed its key for the host it dialled, "
+                              f"{refused.get('dialled')!r}, but the server received the Host header "
+                              f"{refused.get('received')!r}: a proxy between them rewrites it, and every key sign-in "
+                              "would be refused. The machine keeps its bearer credential. Set the proxy to keep the "
+                              "Host header (nginx: proxy_set_header Host $http_host; Traefik: passHostHeader).",
+                              "/guide/en/how-to#refuse-bearer-credentials", "What to do", scope=f"machine:{n.id}",
+                              pages=("machines",))
+            else:
+                yield Finding("agent-bearer", "warning", f"{n.name} cannot switch to its key pair",
+                              f"{n.name}'s agent offered its key pair at its last connection, but the server did not "
+                              f"register it ({refused.get('reason')}); the machine keeps its bearer credential. "
+                              "See the server's log.",
+                              "/guide/en/how-to#refuse-bearer-credentials", "What to do", scope=f"machine:{n.id}",
+                              pages=("machines",))
+            continue
+        if required:
+            yield Finding("agent-bearer", "error", f"{n.name} cannot connect: it has a bearer credential",
+                          f"This server refuses bearer credentials (AGENT_KEY_REQUIRED), and {n.name}'s agent "
+                          f"({n.agent_version or 'of an unknown version'}) never registered a key pair. Update the "
+                          "agent and join the machine again with a new token, or turn AGENT_KEY_REQUIRED off.",
+                          "/guide/en/how-to#refuse-bearer-credentials", "What to do", scope=f"machine:{n.id}",
+                          pages=("machines",))
+        else:
+            yield Finding("agent-bearer", "warning", f"{n.name} still uses a bearer credential",
+                          f"{n.name}'s agent ({n.agent_version or 'of an unknown version'}) proves who it is with a "
+                          "bearer credential: anyone with a copy of its credential.json can act as this machine. "
+                          "Update the agent: an agent of 1.7.1 or later replaces it with a key pair the next time "
+                          "it connects.",
+                          f"/machines/{n.id}#update", "Update command", scope=f"machine:{n.id}", pages=("machines",))
 
 
 @check
@@ -1048,6 +1111,33 @@ def replica_via_tunnel(ctx: Context) -> Iterator[Finding]:
                       f"the server, because {why}. Nothing needs doing.",
                       "/guide/en/how-to#run-the-server-and-the-gpus-on-different-networks",
                       "How it works", scope=f"machine:{n.id}", pages=("machines",))
+
+
+@check
+def replicas_default_network(ctx: Context) -> Iterator[Finding]:
+    """1.7.1 (#469): containers an agent before 1.7 started stay on the container engine's default network (#461)
+    until their next start (machines/default_network.py), where other containers on the machine reach their engine's
+    port without the key."""
+    from forgeyard.machines import default_network
+    from forgeyard.workloads.state import LIVE_STATES
+
+    found: dict[int, set[str]] = {}
+    for r in ctx.db.scalars(select(Replica).where(Replica.node_id.is_not(None))).all():
+        if r.state in LIVE_STATES and default_network.on_default(r.uid):
+            found.setdefault(r.node_id, set()).add(r.workload.name)
+    for n in ctx.nodes:
+        names = sorted(found.get(n.id, ()))
+        if not names:
+            continue
+        yield Finding("replicas-default-network", "warning",
+                      f"{n.name} runs replicas on the container engine's default network",
+                      f"{_names(names, most=10)} {'runs' if len(names) == 1 else 'run'} on {n.name} in containers an "
+                      "older agent started on the container engine's default network, where other containers on that "
+                      "machine can reach the engine without its key. Stop, then Start "
+                      f"{'it' if len(names) == 1 else 'each of them'}: its containers then start on Forgeyard's own "
+                      "network.",
+                      "/guide/en/troubleshooting#a-machine-runs-replicas-on-the-default-network", "What to do",
+                      scope=f"machine:{n.id}", pages=("machines", "serving"))
 
 
 @check

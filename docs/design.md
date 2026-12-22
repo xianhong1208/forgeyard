@@ -23,12 +23,12 @@ agent dials out to the server, so the server never needs to reach the machine.
 
    The agent first fetches the server's CA and refuses it unless it matches the fingerprint; from
    then on it trusts **that CA only** (not the system's list), over `https://` and `wss://`, so a
-   machine in the middle is refused. It then trades the token for **this machine's own credential**, which it keeps in its
-   state directory (`/var/lib/forgeyard-agent` as root, else `~/.local/state/forgeyard-agent`;
-   `--state-dir`) with mode 0600. The server keeps only its SHA-256. Later starts need no token:
-   `python -m forgeyard agent`.
-3. The agent opens a WebSocket to `/agent/v1/stream` with `Authorization: Bearer <credential>`,
-   sends its full inventory, then a heartbeat every 10 s with the values that change (free and
+   machine in the middle is refused. It then makes **this machine's key pair** and trades the token for the server
+   keeping its public key (1.7.1; see [Machine identity](#machine-identity-a-key-pair-171-466)). The private key stays
+   in its state directory (`/var/lib/forgeyard-agent` as root, else `~/.local/state/forgeyard-agent`;
+   `--state-dir`) with mode 0600. Later starts need no token: `python -m forgeyard agent`.
+3. The agent opens a WebSocket to `/agent/v1/stream` with a signed one-time challenge (before 1.7.1:
+   `Authorization: Bearer <credential>`), sends its full inventory, then a heartbeat every 10 s with the values that change (free and
    used memory, utilisation, temperature; since 1.6.9 also uncorrectable ECC errors, row remapping and new
    NVIDIA Xid errors). It sends the full inventory again when the hardware
    changes.
@@ -63,6 +63,66 @@ agent dials out to the server, so the server never needs to reach the machine.
   nvidia-rtx4090x2 | amd-gfx1151-apu | <file.json>` reports a fixture instead of real hardware.
   It works only with `FORGEYARD_AGENT_SIMULATION=1`, and the server marks such machines
   *simulated inventory*.
+
+### Machine identity: a key pair (1.7.1, #466)
+
+Before 1.7.1 a machine proved who it was with a bearer credential: a random secret the server stored as a SHA-256 and
+the agent sent on every connection. Anyone who copied `credential.json` (from a backup, an image, a support bundle)
+was that machine. Now the identity is an **Ed25519 key pair**: the secret never crosses the network, a recorded
+connection cannot be used again, and the server stores nothing secret.
+
+How established agents do it, and what we took:
+
+- **GitHub Actions self-hosted runner.** `config.sh` makes an RSA key pair, registers the public key with the
+  service and keeps the private key next to the runner (`.credentials_rsaparams`). The runner then gets short-lived
+  OAuth access tokens with a JWT client assertion signed by that key (RFC 7523). Taken: the public key is registered
+  at join, and the other connections use **short-lived tokens** the key-authenticated session hands out.
+- **Tailscale.** Each node makes its own node key; the private half never leaves the node and the control server
+  holds only public keys. Taken: the server keeps public keys only, and a new join makes a new key.
+- **SSH public-key authentication.** The client signs data that includes the session identifier of this
+  connection, so a signature is worthless on any other connection or server. Taken: the agent signs a **one-time
+  nonce from the server**, together with the **host it dials** and the nonce's time.
+
+The protocol:
+
+- **Key:** `identity.key` in the state directory (PKCS #8 PEM, mode 0600). The public key travels as base64url of its
+  32 raw bytes and is stored in `nodes.public_key` (unique). A machine holds a key or a bearer credential, never both.
+  The `cryptography` package is already one of the agent's requirements (the replica TLS key, 1.4.5).
+- **Join:** the agent makes a new key pair and sends `public_key` with the join token. A 1.7.1 server stores it and
+  answers `credential: null`; an older server ignores the field and sends a credential, which the agent keeps.
+- **Connect:** `POST /agent/v1/challenge` returns `{nonce, issued_at}` (32 random bytes, valid 60 s, one use; kept in
+  the server's memory, which already holds the agents' connections). The agent signs
+  `forgeyard-agent-auth/1 \n machine id \n host \n nonce \n issued_at` (`protocol.auth_message`; the host lower case,
+  without a default port) and opens the stream with `Authorization: Forgeyard-Key node=…, nonce=…, ts=…, sig=…`. The
+  server uses the nonce up first, then checks its time, the Host header of the handshake against the signed host
+  (a server that forwards another server's challenge gets a signature for its own name), and the signature against
+  that machine's public key. Any failure is the same 401 as an unknown credential, except a signature that is valid
+  for the host the agent says it dialled (`host=…`) but not for the Host header received: 401 `host_mismatch`,
+  naming both, since only a proxy that rewrites the Host header causes it.
+- **Relay, upload and tunnel requests** (`/agent/v1/relay…`, `image-upload`, `relay-send`, `image-send`, `tunnel`)
+  carry a **session token** (`fys_…`, 10 minutes) as their bearer. The welcome hands out the first one and the
+  server sends `session_token` with a new one every 5 minutes; only the hash is kept, in memory, and a revoke drops
+  the machine's tokens. A session token never opens a stream, so one taken from such a request cannot get the next.
+- **Upgrade:** a 1.7.1 agent with a bearer credential makes a key pair, connects with the credential and sends
+  `agent_key: {public_key, nonce, issued_at, signature, host}` in its hello: a challenge signed exactly as for a key
+  sign-in. The server checks it with the same code as a key sign-in, against the Host header of the handshake that
+  carries this hello, so a key is registered only when a key sign-in works over the same path. Behind a proxy that
+  rewrites the Host header every key sign-in would get 401, and with the credential gone the machine would be locked
+  out until it joins again. When the check passes, the server stores the key and clears `credential_hash` in the
+  hello's transaction and says `agent_key: "registered"` in the welcome; the agent then removes the credential from
+  `credential.json`. When it fails, nothing changes: the welcome says why (`agent_key: "host_mismatch"` with
+  `agent_key_detail`, `bad_signature`, `challenge_refused`, `no_proof`, `public_key_in_use`), the agent logs it and
+  keeps its credential, and Setup health's `agent-bearer` gives the reason (for a rewritten Host, both host names). If that welcome is lost, the next bearer connection gets 401 and the agent tries its key once.
+  An older server drops `agent_key` and never says registered, so the agent keeps its credential there. Agents older
+  than 1.7.1 send no key and keep their credential. `AGENT_KEY_REQUIRED=true` refuses every bearer credential (stream,
+  relay, and a join without a key); Setup health's `agent-bearer` names each machine that still has one.
+- **Replica certificates:** a key machine's binding name (security/replica_tls.py) is derived from its public key, so
+  it changes once at the upgrade. The welcome of that connection already carries the new name, and the agent asks
+  for a certificate at once.
+- **Not covered:** the private key is a file, so a copy of the whole state directory still carries the identity (the
+  check that refuses a second agent with the same identity, close code 4009, stays). Keeping the key in a TPM was left
+  out of 1.7.1. A server downgraded below 1.7.1, or a backup restored from before a machine's upgrade, has only the
+  old credential for it: that machine joins again.
 
 ## Workloads
 
@@ -179,7 +239,10 @@ be taken off the list (stop its workload first), and every change is audited wit
   a replica would fail to start past that) and `--network none` (nothing could be published). No recipe needs two
   containers to talk: the gateway reaches each replica through its guard. The HIP probe (#427) keeps `--network none`.
   Containers an older agent started stay on the default network until their next start; the agent adopts them and
-  logs a warning for each (`owned()` reports `isolated`).
+  logs a warning for each (`owned()` reports `isolated`). From 1.7.1 (#469) the status of such a replica carries
+  `default_network: true` until its container starts again, and Setup health and the machine's page name its
+  deployment (`replicas-default-network`). The server keeps this in memory only: each agent sends a full status when
+  it connects. An older agent sends nothing and nothing is shown; an older server ignores the field.
 - **The reverse tunnel** (1.7.0, #194, `forgeyard/machines/tunnel.py`, `forgeyard/agent/tunnel.py`). When the server
   does not dial a replica (its address refused) or cannot connect to it (`machines/reachability.py`), and the agent
   declares `tunnel` (in hello's `runtime_info`: its `features` stay at the 16 servers up to 1.4.0 accept), the gateway's requests to it go back over WebSockets the agent opens: the server sends
@@ -189,6 +252,42 @@ be taken off the list (stop its workload first), and every change is audited wit
   guard, by replica id. A machine's `reach_via` (auto, tunnel, direct) overrides the choice. Rejected: multiplexing
   over the control stream (a large answer would hold up heartbeats and orders) and a raw TCP tunnel (a second
   protocol through proxies that pass only HTTP and WebSocket).
+- **Machine-side limits** (1.7.1, #468, `forgeyard/workloads/imagerules.py`). A machine's own agent settings may
+  list the images it runs (`[workloads] allowed_images`, `FORGEYARD_ALLOWED_IMAGES`, `--allowed-image`): full
+  image-name patterns and digests. The server cannot change them: they live only in the agent's config. No list: every
+  image, as before. With a list the agent refuses, whatever the server sends: a replica whose image no entry allows
+  (it ends `failed` for good, with a reason and the status `code` `image_not_allowed`, so it is never retried), a
+  process workload unless `allow_processes` is set (`process_not_allowed`), a download or relay of such an image
+  ("Download to…", the image relay, a version tried), and an uploaded or copied image file unless the file proves a
+  listed digest (below). The agent reports the limits in hello's `runtime_info.limits` (`{workloads, images,
+  processes}`; servers before 1.7.1 keep only the `runtime_info` keys they know, so they drop it); the server keeps
+  them per machine, the machine page shows them, and both schedulers (`scheduler._runtime_problem`,
+  `placement.runtime_problem`) leave the machine out for a variant or workload it would refuse, with the reason. An
+  entry the server cannot read is dropped but the list stays, so a report never reads as fewer limits than the agent
+  has. `--no-workloads` reports `{"workloads": false}`: the page says the machine reports hardware only.
+  - *Matching.* References are normalised as Docker reads them (`ubuntu` is `docker.io/library/ubuntu:latest`,
+    `index.docker.io` is `docker.io`, the registry host in lower case); patterns are not, and must name their
+    registry (`vllm/*` is refused at start). The glob is GitLab Runner's `allowed_images` (doublestar: `*` and `?`
+    stay within one path part, `**` crosses them, the whole reference must match). GitLab matches the name as
+    written, so `ruby:*` there misses `docker.io/library/ruby:3`; normalising the reference and requiring full
+    patterns removes that ambiguity. Buildkite's agent limits what it checks out with `--allowed-repositories`,
+    regular expressions over the repository URL; rejected here because a missing anchor or an unescaped dot
+    (`docker.io/vllm/.*` also matches `dockerXio/vllm/…`) allows more without a word. A digest entry matches a
+    reference pinned by that digest, whatever its name. An empty list is refused at start (it would read as "every
+    image"); at most 64 entries.
+  - *Uploaded files* (`forgeyard/agent/workloads/archive.py`). The names inside an archive prove nothing, so an
+    upload is matched by digest only, and only by digests the agent computes from the bytes it passes on to
+    `docker load`: every member is hashed as it streams; `manifest.json` names each image's config, whose hash is the
+    image Id; `index.json` and the blobs under `blobs/sha256/` add manifest and index digests, each only when the
+    blob hashes to its name. Every image in the file must have a listed digest. The tar's end-of-archive blocks are
+    held back until then: Docker (classic and containerd stores) and Podman read the whole tar before they load
+    anything, so a refused file never gets its end and the engine is stopped while it waits (`load()`), loading
+    nothing. A gzip file is checked through its decompressed tar, all gzip members (engines read them all), and the
+    compressed chunk that holds the tar's end waits for the check with everything after it; bzip2, xz and zstd files
+    are refused on a machine with a list (they cannot be checked).
+  - *What it does not cover.* Images already on the machine and containers already running are not touched; a
+    process workload's program is not an image (hence `allow_processes`). The list limits which images run, not what
+    a running image does with the model, ports and GPUs it is given.
 - Anyone who can create a workload can run code on the machines. That is why only admins and
   operators can.
 
@@ -495,9 +594,9 @@ page contain these lines whenever the server uses its own CA.
   to it anyway answers 503 `no_ready_replica` "The deployment is stopped."
 - **Errors** in OpenAI's shape `{"error": {"message", "type", "param", "code"}}`, `type` following the
   status: 400 bad body or wrong endpoint for the model; 401 key missing, wrong, expired or revoked, or
-  its account not active; 402 a budget (below); 403 model not allowed for the key; 404 unknown model or
-  path; 413 body over `GATEWAY_MAX_BODY_MB`; 421 foreign host name; 429 over a limit, with
-  `Retry-After`; 502 replica or provider unreachable, refusing a key, redirecting or failing; 503 no
+  its account not active; 402 a budget (below); 404 unknown model, a model the key may not use (1.7.1: the
+  same answer, so a key cannot learn which other models exist) or path; 413 body over `GATEWAY_MAX_BODY_MB`; 421
+  foreign host name; 429 over a limit, with `Retry-After`; 502 replica or provider unreachable, refusing a key, redirecting or failing; 503 no
   ready replica (with each replica's state), no usable target, or this month's spend unreadable; 504
   no answer in time. Every `code` is listed in docs/guide/reference.md, and a test keeps that list
   complete. An engine's own error answers are passed on with their status and body (not its headers).
@@ -970,7 +1069,10 @@ The gateway can also send requests to model APIs outside Forgeyard, local first.
 
 - **Roles:** `admin` manages users, machines and their GPU allowlists, the model catalog, recipes
   and sources, cloud providers, routes and prices, the cloud setting for keys, and people's and
-  providers' budgets, and sees the audit log; `operator` runs workloads and deploys models; `user` can
+  providers' budgets, and sees the audit log; `operator` runs workloads and deploys models (1.7.1, #465: a team role, member < operator < manager; install-wide
+  roles are `admin` and `user`, and `users.pool_operator` makes someone an operator of the shared pool, the machines
+  in no team; machines belong to teams through `node_teams` and are seen only by admins, their teams' operators and,
+  in no team, every operator; forgeyard/machines/sight.py); `user` can
   look, use deployed models through the playground and their own API keys, and see their own usage. The **owner** (the first account) is always an
   admin and cannot be demoted, disabled or deleted, and only the owner can get a set-password link for the owner or
   change the owner's two-factor sign-in (1.6.5), so nobody can lock administration out. On the server host,
@@ -1033,7 +1135,9 @@ Two images, both built from this repository and published on Docker Hub by
   host).
 - **Tags:** `X.Y.Z`, `X.Y` and `latest`; a pre-release only `X.Y.Z`. A tag that does not match
   `forgeyard/__init__.py` stops the workflow. Every image has OCI labels, provenance (`mode=max`)
-  and an SBOM. After the push the amd64 images are pulled back by digest and run through the same
+  and an SBOM, and from 1.7.1 a cosign keyless signature (the job gets `id-token: write`; cosign is installed before
+  the Docker Hub login and only `cosign sign` runs between the last push and the logout; each signature is then
+  verified with the command in SECURITY.md). After the push the amd64 images are pulled back by digest and run through the same
   smoke tests as CI (`scripts/agent_image_smoke.sh`, `scripts/server_image_smoke.sh`); the digests
   go to the run's summary.
 - **Without the Docker Hub secrets** (`DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`) or the namespace, or

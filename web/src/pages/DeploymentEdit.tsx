@@ -36,15 +36,17 @@ export function DeploymentEditPage() {
   const { data: machines } = useApi<MachinesResponse>("/machines");
   const d = data?.deployment;
   const recipe = cat?.recipes.find((r) => r.name === d?.recipe);
-  // 1.6.1 (#190): admins, operators and the managers of its team change it (the API says which).
-  const operator = !!user && user.role !== "user";
+  // 1.7.1 (#465): whoever may manage it (admins, the operators and managers of its team; can_manage) changes all of
+  // it, the engine and its arguments too, and moves it to a team they operate.
+  const operator = !!user && (user.role === "admin" || !!user.is_operator);
   const { data: teamList } = useApi<TeamsResponse>(operator ? "/teams" : null);
+  const mine = (teamList?.teams ?? []).filter((x) => user?.role === "admin" || x.my_role === "operator" || x.my_role === "manager");
   if (d && d.can_manage === false) {
     return (<><PageHeader index={t("deploy.eyebrow")} title={t("deploy.edit.title")} /><Notice>{t("deploy.edit.notAllowed")}</Notice></>);
   }
   if (!d || !recipe || !cat) return <><PageHeader index={t("deploy.eyebrow")} title={t("deploy.edit.title")} /><p className="muted">{t("common.loading")}</p></>;
   return <EditView key={d.id} d={d} recipe={recipe} recipes={cat.recipes} model={cat.models.find((m) => m.id === d.model.id)}
-    machines={(machines?.machines ?? []).filter((m) => m.status !== "revoked")} operator={operator} teams={teamList?.teams ?? []} />;
+    machines={(machines?.machines ?? []).filter((m) => m.status !== "revoked")} operator={operator} teams={mine} />;
 }
 
 // The form starts from what the deployment runs with now, once (a reload does not undo edits).
@@ -126,7 +128,6 @@ function EditView({ d, recipe: current, recipes, model, machines: usable, operat
         lead={t("deploy.edit.lead", { model: d.model.name, recipe: d.recipe, served: d.served_name })} />
       <form className="wl-form deploy-layout" onSubmit={submit} aria-label={t("deploy.edit.formLabel")}>
         <div>
-          {!operator && d.team && <Notice>{t("teams.managerNote", { name: d.team.title })}</Notice>}
           {operator && <EngineChoice d={d} engine={engine} onChange={chooseEngine} />}
           {operator && teams.length > 0 && (
             <section className="panel">

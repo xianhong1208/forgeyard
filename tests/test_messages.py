@@ -188,8 +188,9 @@ def test_fy_msg_005_errors_have_anthropics_shape(gw, owner):  # noqa: F811
     r = c.post("/v1/messages", content=b"{not json", headers={"content-type": "application/json"})
     assert r.status_code == 400 and anthropic_error(r)["code"] == "invalid_json"
     narrow = keyed(owner, new_key(owner, "narrow", models=["embed"])["key"])
-    r = msg(narrow)
-    assert r.status_code == 403 and anthropic_error(r)["type"] == "permission_error"
+    r = msg(narrow)   # 1.7.1 (#467): as a model that does not exist
+    e = anthropic_error(r)
+    assert (r.status_code, e["type"], e["code"]) == (404, "not_found_error", "model_not_found")
     for engine in (gw.e1, gw.e2):
         engine.status = 400
     r = msg(c)

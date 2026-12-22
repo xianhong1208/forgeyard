@@ -307,7 +307,9 @@ def test_fy_gpuc_012_the_migration_gives_existing_deployments_automatic(box):
     with get_engine().connect() as conn:
         assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0029_gpu_choice"
         assert "gpu_keys" in {col["name"] for col in inspect(conn).get_columns("deployments")}
-    assert stored_keys("old") == [] and get(c, d["id"])["gpu_keys"] == []
+    assert stored_keys("old") == []
+    migrate(command.upgrade, "head")             # the API reads the later columns too (users.pool_operator, 0032)
+    assert get(c, d["id"])["gpu_keys"] == []
     stop(c, d)
     assert c.post(f"/api/deployments/{d['id']}/start").status_code == 200
     sweep()

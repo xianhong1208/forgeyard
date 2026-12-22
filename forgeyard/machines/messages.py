@@ -10,12 +10,13 @@ import re
 from datetime import datetime
 from typing import Annotated, Any, Literal, Optional
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
 from forgeyard.machines.protocol import (
     DOWNLOAD_STATES, FEATURE_TUNNEL, MAX_LOG_CHARS, REPLICA_STATES, RUNTIMES, VENDORS,
 )
 from forgeyard.models.cache_keys import parse
+from forgeyard.workloads import imagerules
 
 log = logging.getLogger("forgeyard.machines")
 
@@ -344,6 +345,9 @@ def _runtime_info(value: Any) -> dict:
         out["gpu_census"] = census
     if value.get("tunnel") is True:
         out["tunnel"] = True   # 1.7.0 (#194): HelloIn makes it the "tunnel" feature
+    limits = imagerules.parse_report(value.get("limits"))
+    if limits is not None:
+        out["limits"] = limits  # 1.7.1 (#468): what the machine's own settings let it run
     return out
 
 
@@ -460,6 +464,28 @@ def _install(value: Any) -> Optional[dict]:
     return value
 
 
+class AgentKeyIn(_Msg):
+    """1.7.1 (#466): the agent's Ed25519 public key, base64url of its 32 bytes. On a connection its bearer credential
+    opened, with a challenge it signed for this connection (agentkey.check_proof): the nonce, when it was issued, the
+    signature, and the host the agent dialled (only to explain a refusal)."""
+
+    public_key: str
+    nonce: Optional[str] = Field(default=None, max_length=200)
+    issued_at: Optional[int] = None
+    signature: Optional[str] = Field(default=None, max_length=200)
+    host: Optional[str] = Field(default=None, max_length=200)
+
+    @field_validator("public_key")
+    @classmethod
+    def _key(cls, value: str) -> str:
+        from forgeyard.machines.agentkey import valid_public_key
+
+        key = valid_public_key(value)
+        if key is None:
+            raise ValueError("not an Ed25519 public key")
+        return key
+
+
 class HelloIn(_Msg):
     v: int
     type: Literal["hello"]
@@ -478,6 +504,8 @@ class HelloIn(_Msg):
     model_cache: Annotated[Optional[dict], BeforeValidator(_model_cache)] = None
     # Added in 1.4.2: how the agent runs, for its update command (older agents do not send it).
     install: Annotated[Optional[dict], BeforeValidator(_install)] = None
+    # Added in 1.7.1 (#466): an agent that holds a key pair (servers before 1.7.1 drop it).
+    agent_key: Optional[AgentKeyIn] = None
 
     @model_validator(mode="after")
     def _tunnel(self):
@@ -559,6 +587,8 @@ class ReplicaStatusIn(_Msg):
     download: Annotated[Optional[dict], BeforeValidator(_download)] = None
     # 1.5.0 ("start_times"): how long the start that made it ready took, once it is.
     start: Annotated[Optional[dict], BeforeValidator(_start)] = None
+    # 1.7.1 (#469): its container runs on the container engine's default network (started by an agent before 1.7).
+    default_network: bool = False
 
 
 class DownloadStatusIn(_Msg):

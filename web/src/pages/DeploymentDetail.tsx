@@ -185,6 +185,8 @@ export function DeploymentDetailPage() {
           {operator && <Output w={w} />}
           <section className="panel" aria-labelledby="events-title">
             <h2 id="events-title">{t("deployment.events")}</h2>
+            {/* 1.7.1 (#465): it runs on a machine this person does not see: its events are not shown. */}
+            {data.events_hidden && <p className="muted small">{t("deployment.eventsHidden")}</p>}
             <ol className="events">
               {data.events.map((e, i) => (
                 <li key={i} className={`event event-${e.kind}`}><time title={exact(e.at)}>{when(e.at)}</time>

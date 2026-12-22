@@ -201,11 +201,14 @@ def mapped_role(p: IdentityProvider, claims: dict) -> Optional[str]:
 
 
 def apply_role(user: User, role: Optional[str]) -> Optional[list[str]]:
-    """Set the role from the provider; the owner's is never changed. Returns [before, after] when it changed."""
-    if role is None or user.is_owner or user.role == role:
+    """Set the role from the provider; the owner's is never changed. Returns [before, after] when it changed.
+    1.7.1 (#465): `operator` is a team role now: a provider's `operator` makes the person an operator of the shared
+    pool (a user with pool_operator), as an install-wide operator became on the upgrade."""
+    current = "admin" if user.role == "admin" else "operator" if user.pool_operator else "user"
+    if role is None or user.is_owner or current == role:
         return None
-    before, user.role = user.role, role
-    return [before, role]
+    user.role, user.pool_operator = ("admin" if role == "admin" else "user"), role == "operator"
+    return [current, role]
 
 
 _NAME_BAD = re.compile(r"[^a-z0-9._-]+")

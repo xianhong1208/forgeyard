@@ -1751,6 +1751,46 @@ To keep a model on one card next to other programs, deploy it with **GPU sharing
 **Share VRAM**: it then reserves only its estimate, and vLLM is told to use just that much (see
 [vLLM does not start on a shared card](troubleshooting.md#vllm-does-not-start-on-a-shared-card)).
 
+## Limit what a machine runs
+
+A machine can refuse images its owner has not chosen, whatever the server asks: a server or admin
+account that someone else took over still cannot start an arbitrary image there. The list lives in
+the agent's own settings on the machine, so only someone who can change the machine's files can
+change it.
+
+1. In `/etc/forgeyard/agent.toml` on the machine (or the environment, or flags):
+
+   ```toml
+   [workloads]
+   allowed_images = ["docker.io/vllm/*", "ghcr.io/ggml-org/*"]
+   ```
+
+   Each entry is a full image name with its registry, where `*` stands for any part of one path
+   segment and `**` for several, or a digest (`sha256:` and 64 hex characters). Names the server
+   sends are read the way Docker reads them (`vllm/vllm-openai:v0.9.1` is
+   `docker.io/vllm/vllm-openai:v0.9.1`), so write the patterns in full. `docker.io/vllm/*` covers
+   every image of `docker.io/vllm` with any tag or digest; `docker.io/vllm/vllm-openai:*` only that
+   one image.
+2. Restart the agent. `forgeyard agent config` shows the list and where it came from; the agent
+   refuses to start with a short name (`vllm/*`) or an empty list.
+
+From then on:
+
+- the machine page shows **Limits** with the list, and the machine is left out of every deployment
+  and workload whose image it would refuse, with the reason where placement reasons are shown;
+- the agent itself refuses such a replica, a download, and a relay, even when a server sends one
+  anyway: the replica ends as failed, with the reason, and is not retried;
+- an uploaded or copied image file loads only when the image in it has a digest on the list (names
+  inside a file prove nothing). List the image's Id (`docker images --no-trunc`) or a repo digest the
+  file carries. The file must be a plain or gzip-compressed `docker save` or `podman save`;
+- process workloads (programs on the machine, not images) are refused. To allow them as well, add
+  `allow_processes = true`.
+
+Without a list everything runs, as before. To have a machine only report its hardware and run
+nothing, start its agent with `--no-workloads` (`enabled = false` under `[workloads]`): its page
+says **Reports hardware only**. The list does not touch images already on the machine or containers
+already running.
+
 ## Run a deployment on chosen GPUs
 
 1.7.0. GPU access says which cards Forgeyard may use on a machine; within them the scheduler chooses (binpack: the
@@ -1832,21 +1872,27 @@ when the person who made it leaves. See [Teams](concepts.md#teams).
 1. **Make the team** (admins): **Teams** → **New team**, a **Name** (like a username, used in links and the API) and
    a **Display name**.
 2. **Add its people**: on the team's page, **Add**. Admins pick the **Person** from the accounts (type part of a
-   username or e-mail address, then click one; people already in the team are not offered) and choose **Manager** or
-   **Member**; a team's managers type the **Username** and add people as members.
+   username or e-mail address, then click one; people already in the team are not offered) and choose **Manager**,
+   **Operator** or **Member**; a team's managers type the **Username** and add people as members. Operators (1.7.1)
+   deploy for the team; managers can do what operators can and also manage members and keys.
 3. **Make a key for the team** (its managers, or an admin): **Make a team key** on the team's page, or **API keys** →
    **New key** with **Belongs to** set to the team. The key's requests count to the team, and it keeps working when
    its maker is disabled or deleted. Revoke it on **API keys**.
-4. **Give it deployments** (admins and operators): choose the **Team** when deploying, or on a deployment's
-   **Change** page. The team's managers can then stop, start and change those deployments (not the engine, its extra
-   arguments or the team) without being operators.
-5. **Set a cloud budget** (admins): **Change team** → **Monthly cloud budget**. Requests with the team's keys are
+4. **Give it machines** (admins, 1.7.1): on the team's page, **Machines** → **Add machine**, or on a machine's page,
+   **Teams**. The team's operators and managers see those machines and deploy on them, and the team's deployments
+   place only there. A machine may be in several teams; one in no team is in the shared pool, which every operator
+   sees and uses. People who are not operators see no machine.
+5. **Give it deployments** (admins and the team's operators): choose the **Team** when deploying, or on a
+   deployment's **Change** page. The team's operators and managers deploy, stop, start, change (the engine version
+   and extra arguments too) and delete them.
+6. **Set a cloud budget** (admins): **Change team** → **Monthly cloud budget**. Requests with the team's keys are
    reserved against it like a key's budget.
-6. **Watch its usage**: **Usage** → **Team** (the team's managers and admins). Admins with **Everyone** can split by
+7. **Watch its usage**: **Usage** → **Team** (the team's managers and admins). Admins with **Everyone** can split by
    **Team**.
 
-Through the API: `POST /api/teams`, `PUT /api/teams/{name}/members/{username}` with `{"role": "member"}`, and
-`POST /api/keys` with `"team": "<name>"` ([Teams through the API](reference.md#teams-through-the-api)).
+Through the API: `POST /api/teams`, `PUT /api/teams/{name}/members/{username}` with `{"role": "member"}` (or
+`"operator"`, `"manager"`), `PUT /api/machines/{id}/teams` with `{"teams": ["<name>"]}`, and `POST /api/keys` with
+`"team": "<name>"` ([Teams through the API](reference.md#teams-through-the-api)).
 
 To delete a team, revoke its working keys and move or delete its deployments first: until then **Delete team**
 answers `team_has_keys` or `team_has_deployments`.
@@ -2316,7 +2362,8 @@ sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.7.0
 It prints, among other lines, `Digest: sha256:…`: run `docker.io/tonyhuang1101/forgeyard@sha256:…` instead of the tag. For
 the agents, set `AGENT_IMAGE=docker.io/tonyhuang1101/forgeyard-agent@sha256:…` on the server: **Machines** then puts that
 digest in every agent's command. Each image also carries its build provenance and an SBOM
-(`docker buildx imagetools inspect --format '{{ json .SBOM }}' …`).
+(`docker buildx imagetools inspect --format '{{ json .SBOM }}' …`). From 1.7.1 on, each image is signed: check it
+with `cosign verify` before you run it ([SECURITY.md](https://github.com/xianhong1208/forgeyard/blob/main/SECURITY.md#verifying-the-images) gives the command).
 
 **Build it yourself**, from a checkout: `sudo docker build -f Dockerfile.server -t forgeyard:1.7.0 .`
 
@@ -3438,6 +3485,30 @@ and `FORGEYARD_MODEL_CACHE`, then recreate the container.
 Models still running on a revoked machine are not stopped by the server, which can no longer
 reach the agent. Stop them on the machine: `docker ps --filter label=forgeyard.agent` lists the
 containers.
+
+## Refuse bearer credentials
+
+Since 1.7.1 a machine proves who it is with a key pair: the agent keeps the private key in its state directory
+(`identity.key`, mode 0600) and the server keeps only the public key. At every connection the agent signs a one-time
+challenge from the server, so nothing it sends can be used again or at another server. Agents older than 1.7.1 use a
+**bearer credential** instead (`credential.json`): anyone who copies that file can act as the machine.
+
+1. Update every agent to 1.7.1 or later (**Machines** → the machine → **Update the agent**). The first time an updated agent
+   connects, it registers its public key and the server forgets its bearer credential: a copy of the old
+   `credential.json` no longer works. A machine that joins with a join token gets a key pair and never a credential.
+   The agent signs for the host name in its `--server`, and the server checks it against the `Host` header it
+   receives. A reverse proxy in front of the server must keep that header (nginx: `proxy_set_header Host
+   $http_host;`, Traefik: `passHostHeader`, the default). If it does not, the server does not register the key: the
+   machine keeps its credential and stays online, and Setup health names both host names.
+2. Open **Get started** → **Setup health**. Each machine that still uses a bearer credential is listed there (and on
+   the **Machines** page). Agents that are not updated keep working with their credential meanwhile.
+3. When none is left, set `AGENT_KEY_REQUIRED=true` in the server's `.env` and restart it. From then on the server
+   refuses every bearer credential, and a join token works only for an agent that sends a public key. A machine that
+   still had a credential cannot connect: update its agent and join it again
+   (`forgeyard agent join --rejoin --join-token fyj_…`).
+
+The private key is a file: a copy of the whole state directory (a backup, a disk image) still carries the machine's
+identity. Keep the state directory out of shared images, and revoke a machine whose state directory was copied.
 
 ## Uninstall the agent
 

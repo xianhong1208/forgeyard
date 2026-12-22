@@ -10,7 +10,7 @@ from forgeyard.security.sessions import token_hash
 from tests.conftest import OWNER, add_user, link_token, make_client, sign_in
 
 
-def _create(owner, name="carol", role="operator"):
+def _create(owner, name="carol", role="user"):
     r = owner.post("/api/users", json={"username": name, "role": role, "email": f"{name}@example.com"})
     assert r.status_code == 201
     return r.json()
@@ -19,7 +19,7 @@ def _create(owner, name="carol", role="operator"):
 def test_fy_usr_001_created_user_gets_a_link_not_a_password(owner):
     """FY-USR-001"""
     body = _create(owner)
-    assert body["user"]["has_password"] is False and body["user"]["role"] == "operator"
+    assert body["user"]["has_password"] is False and body["user"]["role"] == "user"
     assert body["set_password_url"].startswith("http://localhost/set-password#token=")
     r = make_client().post("/api/auth/login", json={"username": "carol", "password": "anything-at-all-1"})
     assert r.status_code == 401

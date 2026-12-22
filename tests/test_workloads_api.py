@@ -33,7 +33,8 @@ def test_fy_wl_002_anonymous_gets_401(owner, path):
 
 
 def test_fy_wl_003_operators_run_workloads_and_users_can_look(owner):
-    """FY-WL-003: everyone signed in sees workloads; env values only for admins and operators."""
+    """FY-WL-003: everyone signed in sees workloads; env values only for admins and operators (of its team; without a
+    deployment, any operator)."""
     make_node()
     add_user(owner, "olga", role="operator")
     add_user(owner, "ursula", role="user")

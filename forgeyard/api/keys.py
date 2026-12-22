@@ -37,9 +37,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession, selectinload
 
 from forgeyard import audit, removed, teams as tm
-from forgeyard.api.deps import Caller, can_run_workloads, current, fail, public_base, require_admin
+from forgeyard.api.deps import Caller, current, fail, public_base, require_admin
 from forgeyard.api.tls import trust_page
 from forgeyard.config import get_settings
+from forgeyard.machines import sight
 from forgeyard.db import ApiKey, Deployment, GatewayRoute, Team, as_utc, get_db, utcnow
 from forgeyard.models import routes as mroutes
 from forgeyard.gateway import budgets as gbudgets, keys as gkeys, usage as gusage
@@ -452,11 +453,12 @@ def get_gpu_usage(days: int = Query(default=7, ge=1, le=366), group: str = Query
                   team: Optional[str] = Query(default=None, max_length=64),
                   caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
     """GPU hours (1.6.1, #190): the GPU time model replicas held over the last `days` UTC days, in total and per
-    deployment, team, machine or GPU model. Admins and operators see every deployment's (or one team's with
-    ?team=<name>); a team's managers see their team's with ?team=<name>."""
+    deployment, team, machine or GPU model. Admins and operators of the shared pool see every deployment's (or one
+    team's with ?team=<name>); a team's managers see their team's with ?team=<name>. 1.7.1 (#465): grouped by machine,
+    a machine the caller does not see is a row without id or name."""
     if group not in gpu_hours.GROUPS:
         raise fail(422, "bad_group", f"group: one of {', '.join(gpu_hours.GROUPS)}")
-    everything = can_run_workloads(caller.user)
+    everything = caller.user.role == "admin" or bool(caller.user.pool_operator)
     the_team = None
     if team is not None:
         the_team = tm.by_name(db, team)
@@ -469,6 +471,10 @@ def get_gpu_usage(days: int = Query(default=7, ge=1, le=366), group: str = Query
                                      "their team's.")
     gusage.recorder.flush()
     out = gpu_hours.summary(db, days=days, group_by=group, team_id=the_team.id if the_team is not None else None)
+    if group == "machine":
+        view = sight.for_caller(db, caller)
+        out["rows"] = [r if str(r.get("id")).isdigit() and view.sees(int(r["id"])) else {**r, "id": None, "name": None}
+                       for r in out["rows"]]
     out["team"] = tm.brief(the_team)
     q = select(Team) if everything else select(Team).where(Team.id.in_(tm.managed_ids(db, caller.user)))
     out["teams"] = [tm.brief(t) for t in db.scalars(q.order_by(Team.title, Team.name)).all()]

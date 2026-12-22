@@ -539,6 +539,21 @@ machine's agent to 1.7.0 or later, and the gateway goes through connections the 
 or connect the two with a VPN
 ([Run the server and the GPUs on different networks](how-to.md#run-the-server-and-the-gpus-on-different-networks)).
 
+## A machine runs replicas on the default network
+
+**You see:** Setup health and the machine's page show *gpu-02 runs replicas on the container engine's default
+network*, with the deployments' names.
+
+**Why:** from 1.7 the agent starts each replica container on a network of Forgeyard's own (`forgeyard-replicas` on
+Docker, one per replica on Podman), apart from other containers. Containers an older agent started keep running on
+the container engine's default network after the agent is updated: the agent adopts them instead of restarting them,
+so their models stay up. On that network any other container on the machine can connect to the engine's own port
+without its key.
+
+**Do:** on each deployment named, **Stop**, then **Start**. Its containers start again on Forgeyard's network and the
+warning goes away. A crash or an edit of the deployment also restarts them. The agent's log names the same containers
+when it starts.
+
 ## New processes on a machine cannot open its GPUs
 
 **You see:** an error under **Get started → Setup health** and on the machine's page: *New processes on gpu-01 cannot
@@ -664,8 +679,10 @@ More in [Budgets](cloud-providers.md#budgets).
 
 ### 403
 
-`model_not_allowed`: the key is limited to some models, and this is not one of them. The key's
-owner (or an admin) can change the list on **API keys**.
+Not for a model since 1.7.1: a model the key may not use answers `404 model_not_found`, the same
+answer as a model that does not exist, so a key limited to some models cannot learn which others
+are deployed. The **Requests** page still shows such a call as `model_not_allowed`. The key's
+owner (or an admin) can change the key's models on **API keys**.
 
 ### 429
 
@@ -776,7 +793,8 @@ when:
 
 - **its deployment is stopped**, and no provider the key may use serves it. A starting deployment
   stays in the list; a stopped one leaves it until it is started again;
-- the key is limited to **other models** (then a call answers `403 model_not_allowed`);
+- the key is limited to **other models** (a call answers `404 model_not_found` too; the **Requests** page shows
+  it as `model_not_allowed`);
 - only a **cloud provider** serves it, and the key's cloud setting is not **Allowed**: for that key the
   model does not exist;
 - the deployment or the route was **deleted**, or its name is not what you think: the name programs

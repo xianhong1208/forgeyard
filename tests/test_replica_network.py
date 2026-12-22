@@ -165,3 +165,57 @@ def test_fy_art_044_podman_networks_left_by_an_agent_that_stopped_half_way_are_r
 
     assert set(owned) == {R1} and owned[R1]["isolated"] is True
     assert set(fake.networks()) == {running, "fy-box-elsewhere0000", "someones-own"}
+
+
+def _entry(report, rid):
+    return next(e for e in report["replicas"] if e["id"] == rid)
+
+
+def test_fy_art_045_a_replica_on_the_default_network_is_reported_until_its_container_starts_again(tmp_path):
+    """FY-ART-045 (1.7.1, #469): the status of a replica whose container an older agent started on the default network
+    says `default_network: true`, adopted when the desired list arrives, and again by an agent restarted after that
+    from records an agent before 1.7.1 wrote. What the agent finds decides, not what its records say. Once its container starts again, now on the replica network, the status no longer says so.
+    A replica this agent started never says so."""
+    fake = FakeDocker(tmp_path / "bin")
+    old = _old_agent_container(fake, R1)
+    state = tmp_path / "state"
+
+    async def adopted_on_arrival():
+        sup = Supervisor(state, {"container": _runtime(tmp_path, fake)}, tick=0.05, bind_address="127.0.0.1",
+                         port_range=(32000, 32010))
+        await sup.adopt()
+        sup.set_desired(desired(replica(R1, container()), replica(R2, container(name="other"))))
+        await converge(sup, lambda s: all(r in s.records and s.records[r].state == "running" for r in (R1, R2)))
+        report = sup.take_report()
+        await sup.close()
+        return _entry(report, R1), _entry(report, R2)
+
+    first, other = asyncio.run(adopted_on_arrival())
+    assert first["container"] == old and first.get("default_network") is True
+    assert "default_network" not in other
+    record = state / "replicas" / f"{R1}.json"  # as an agent before 1.7.1 wrote it: no such field
+    record.write_text(json.dumps({k: v for k, v in json.loads(record.read_text()).items() if k != "default_network"}))
+    stale = state / "replicas" / f"{R2}.json"  # says so, but its container is on the replica network
+    stale.write_text(json.dumps({**json.loads(stale.read_text()), "default_network": True}))
+
+    async def agent_restarted():
+        sup = Supervisor(state, {"container": _runtime(tmp_path, fake)}, tick=0.05, bind_address="127.0.0.1",
+                         port_range=(32000, 32010))
+        await sup.adopt()
+        sup.set_desired(desired(replica(R1, container()), replica(R2, container(name="other"))))
+        await converge(sup, lambda s: s.records[R1].state == "running")
+        report = sup.take_report()
+        adopted, isolated = _entry(report, R1), _entry(report, R2)
+        fake.set(old, status="exited", exit_code=1)  # it crashes: the agent starts it again
+        await converge(sup, lambda s: s.records[R1].state in ("backoff", "exited"))
+        sup.records[R1].next_start_at = 0
+        await converge(sup, lambda s: s.records[R1].state == "running")
+        restarted = _entry(sup.take_report(), R1)
+        await sup.close()
+        return adopted, isolated, restarted
+
+    adopted, isolated, restarted = asyncio.run(agent_restarted())
+    assert adopted["container"] == old and adopted.get("default_network") is True
+    assert "default_network" not in isolated
+    assert "default_network" not in restarted
+    assert _network_of(fake.runs()[-1]) == [plan.REPLICA_NETWORK]

@@ -466,7 +466,7 @@ def _start(credential: Optional[str], kind: str, uid: str, what: str, path: Opti
     db = new_session()
     try:
         node = store.authenticate(db, credential)
-        if node is None or node.credential_hash is None:
+        if node is None:
             raise Refused(401, "credential_refused", "This machine credential is unknown or was revoked.")
         return node.id, node.name, resolve(db, node, kind, uid, what, path)
     finally:
@@ -478,7 +478,7 @@ def _still_wanted(node_id: int, kind: str, uid: str, what: str, path: Optional[s
     db = new_session()
     try:
         node = db.get(Node, node_id)
-        if node is None or node.revoked_at is not None or node.credential_hash is None:
+        if not store.is_live(node):
             return "the machine was revoked"
         try:
             resolve(db, node, kind, uid, what, path, check_only=True)
@@ -739,7 +739,7 @@ def _start_manifest(credential: Optional[str], kind: str, uid: str):
     db = new_session()
     try:
         node = store.authenticate(db, credential)
-        if node is None or node.credential_hash is None:
+        if node is None:
             raise Refused(401, "credential_refused", "This machine credential is unknown or was revoked.")
         if kind not in KINDS or not _ID.match(uid or ""):
             raise Refused(404, "relay_not_wanted", "Unknown relay path.")

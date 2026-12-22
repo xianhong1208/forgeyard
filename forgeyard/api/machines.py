@@ -1,4 +1,5 @@
-"""Machines: everyone signed in can look; admins add (join tokens), revoke and remove, and choose
+"""Machines: admins see every machine; operators the shared pool and their teams' machines, without addresses or
+network settings (1.7.1, #465, forgeyard/machines/sight.py); admins put machines in teams. Admins admins add (join tokens), revoke and remove, and choose
 which GPUs Forgeyard may assign on each machine and how it reaches the internet (`fetch_via`, 1.4).
 Operators and admins remove models from a machine's model cache (1.4). Admins upload an image file to a
 machine (1.4, forgeyard/machines/upload.py), copy an image from one machine to another (1.4.1,
@@ -17,13 +18,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession, selectinload
 
-from forgeyard import __version__, audit
+from forgeyard import __version__, audit, teams as tm
 from forgeyard.api.deps import Caller, current, fail, public_base, require_admin, require_operator
 from forgeyard.api.tls import agent_commands
 from forgeyard.config import get_settings
-from forgeyard.db import Accelerator, JoinToken, Node, get_db, new_session, utcnow
+from forgeyard.db import Accelerator, JoinToken, Node, TeamMember, get_db, new_session, utcnow
 from forgeyard.install import commands as install_commands, update as agent_update
-from forgeyard.machines import cache, engineimages, imagecopy, store, upload
+from forgeyard.machines import cache, engineimages, imagecopy, sight, store, upload
 from forgeyard.machines.hub import hub
 from forgeyard.machines.protocol import CLOSE_REVOKED, FEATURE_IMAGE_REMOVE, FEATURE_TUNNEL, FETCH_VIA, REACH_VIA
 from forgeyard.models import prefetch
@@ -51,7 +52,24 @@ def _public_changes(n: Node) -> list[dict]:
                               if isinstance(g, dict)]} for c in gpu_changes.changes(n)]
 
 
-def machine_out(n: Node, db: Optional[DbSession] = None) -> dict:
+# 1.7.1 (#465): what only admins see of a machine: its addresses, host name, network settings and agent plumbing.
+ADMIN_FIELDS = ("hostname", "ip", "runtime_info", "features", "replica_tls", "fetch_via", "reach_via", "tunnel")
+
+
+def machine_out(n: Node, db: Optional[DbSession] = None, view: sight.Sight = sight.EVERYTHING,
+                teams: Optional[list[dict]] = None) -> dict:
+    out = _machine_out(n, db)
+    if teams is not None:
+        out["teams"] = teams
+    if not view.details:
+        out.update({k: None for k in ADMIN_FIELDS})
+        # Deployment names stay (every signed-in person sees deployments); the cards' detail is the collector's.
+        for a in out["accelerators"]:
+            a["detail"] = {}
+    return out
+
+
+def _machine_out(n: Node, db: Optional[DbSession] = None) -> dict:
     assigned = placement.usage(db, n.id).gpu_keys if db is not None else {}
     return {
         "id": n.id, "name": n.name, "hostname": n.hostname, "status": n.status,
@@ -86,24 +104,68 @@ def token_out(t: JoinToken) -> dict:
     return {"id": t.public_id, "created_at": t.created_at, "expires_at": t.expires_at, "created_by": t.created_by}
 
 
-def _get(db: DbSession, machine_id: int) -> Node:
+def _get(db: DbSession, machine_id: int, caller: Optional[Caller] = None) -> Node:
+    """The machine; with `caller`, only one they see (1.7.1, #465): another answers as a missing one."""
     node = db.get(Node, machine_id)
-    if node is None:
+    if node is None or (caller is not None and not sight.of(db, caller.user).sees(node.id)):
         raise fail(404, "not_found", "No such machine.")
     return node
+
+
+def _teams_shown(db: DbSession, caller: Caller, ids: list[int]) -> dict[int, list[dict]]:
+    """The teams of each machine: every one for admins, the caller's own for others (a team is not named to someone
+    outside it)."""
+    found = sight.teams_of(db, ids)
+    if caller.user.role == "admin":
+        return found
+    mine = set(db.scalars(select(TeamMember.team_id).where(TeamMember.user_id == caller.user.id)).all())
+    return {i: [t for t in ts if t["id"] in mine] for i, ts in found.items()}
 
 
 @router.get("")
 def list_machines(caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
     settings = get_settings()
-    nodes = db.scalars(select(Node).options(selectinload(Node.accelerators)).order_by(Node.name)).all()
+    view = sight.of(db, caller.user)
+    nodes = [n for n in db.scalars(select(Node).options(selectinload(Node.accelerators)).order_by(Node.name)).all()
+             if view.sees(n.id)]
+    teams = _teams_shown(db, caller, [n.id for n in nodes])
     return {
-        "machines": [machine_out(n, db) for n in nodes],
+        "machines": [machine_out(n, db, view, teams[n.id]) for n in nodes],
         "server_time": utcnow(),
         "heartbeat_interval": settings.heartbeat_seconds,
         "offline_after": settings.agent_offline_seconds,
         "can_manage": caller.user.role == "admin",
     }
+
+
+class TeamsIn(BaseModel):
+    teams: list[str] = Field(max_length=256)
+
+
+@router.put("/{machine_id}/teams")
+def set_machine_teams(machine_id: int, body: TeamsIn, caller: Caller = Depends(require_admin),
+                      db: DbSession = Depends(get_db)):
+    """1.7.1 (#465, admins only): the teams this machine belongs to, by name ([]: none, the shared pool). Its teams'
+    operators see it and deploy on it, and their deployments place only on their team's machines. Nothing that runs
+    moves now; a restart or a move places by the new rule. Audited as `machine.teams_changed`."""
+    node = _get(db, machine_id)
+    found = {}
+    for name in dict.fromkeys(n.strip().lower() for n in body.teams):
+        team = tm.by_name(db, name)
+        if team is None:
+            raise fail(404, "team_not_found", f"No team named {name}.")
+        found[team.id] = team.name
+    before = [t["name"] for t in sight.teams_of(db, [node.id])[node.id]]
+    added, removed = sight.set_teams(db, node, set(found), caller.user.username)
+    if added or removed:
+        db.flush()
+        after = [t["name"] for t in sight.teams_of(db, [node.id])[node.id]]
+        audit.record(db, "machine.teams_changed", actor=caller.user, target=node.name, ip=caller.ip,
+                     machine_id=node.id, before=before, after=after)
+        db.commit()
+    db.expire_all()
+    node = db.scalar(select(Node).where(Node.id == machine_id).options(selectinload(Node.accelerators)))
+    return {"machine": machine_out(node, db, teams=sight.teams_of(db, [node.id])[node.id])}
 
 
 @router.post("/join-tokens", status_code=201)
@@ -288,7 +350,7 @@ def set_reach_via(machine_id: int, body: ReachViaIn, caller: Caller = Depends(re
 def machine_cache(machine_id: int, caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
     """The models in this machine's model cache, with their sizes, the catalog models they are, and
     the deployments there that use them (as its agent last reported)."""
-    return cache.view(db, _get(db, machine_id), caller.user)
+    return cache.view(db, _get(db, machine_id, caller), caller.user)
 
 
 class CacheRemoveIn(BaseModel):
@@ -300,7 +362,7 @@ def remove_from_cache(machine_id: int, body: CacheRemoveIn, caller: Caller = Dep
                       db: DbSession = Depends(get_db)):
     """Delete one model (or engine) from this machine's cache. Refused while a deployment there uses
     it: stop that first. Its agent checks again before it deletes anything."""
-    node = _get(db, machine_id)
+    node = _get(db, machine_id, caller)
     found = cache.find(node.model_cache or {}, body.key)
     if found is None:
         raise fail(404, "not_in_cache", f"{node.name} does not report that model in its cache (any more).")
@@ -322,7 +384,7 @@ def remove_partial_downloads(machine_id: int, caller: Caller = Depends(require_o
                              db: DbSession = Depends(get_db)):
     """Delete what unfinished downloads left in this machine's cache (refused by the agent while a
     download runs there)."""
-    node = _get(db, machine_id)
+    node = _get(db, machine_id, caller)
     answer = cache.ask(node, {"type": "cache_prune"})
     audit.record(db, "model.cache_removed", actor=caller.user, target=node.name, ip=caller.ip, machine_id=node.id,
                  key=None, model="partial downloads", freed_bytes=answer.get("freed_bytes") or 0)
@@ -474,7 +536,7 @@ def _signed_in(request: Request, machine_id: int) -> tuple[Caller, Node]:
     db = new_session()
     try:
         caller = current(request, db)
-        node = _get(db, machine_id)
+        node = _get(db, machine_id, caller)
         _ = (caller.user.id, caller.user.username, caller.user.role, node.id, node.name, node.features)
         return caller, node
     finally:

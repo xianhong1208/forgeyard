@@ -106,8 +106,7 @@ def test_fy_team_002_who_sees_which_team(team):
     mine = team.max.get("/api/teams").json()["teams"]
     assert [(t["name"], t["my_role"], t["can_manage"]) for t in mine] == [("ml", "member", False)]
     assert {t["name"] for t in team.owner.get("/api/teams").json()["teams"]} == {"ml", "ops"}
-    ops = team.ola.get("/api/teams").json()["teams"]      # an operator chooses a team when deploying
-    assert {(t["name"], t["my_role"], t["can_manage"]) for t in ops} == {("ml", None, False), ("ops", None, False)}
+    assert team.ola.get("/api/teams").json()["teams"] == []     # 1.7.1 (#465): a shared-pool operator outside teams
     assert team.ola.get("/api/teams/ml").status_code == 404
     assert code(team.uwe.get("/api/teams/ml")) == "not_found" and team.max.get("/api/teams/ops").status_code == 404
     page = team.max.get("/api/teams/ml").json()["team"]
@@ -284,14 +283,15 @@ def test_fy_team_010_team_budget_alerts_and_the_budgets_page(team):
 
 # ------------------------------------------------------------------ deployments
 def test_fy_team_011_a_teams_managers_stop_start_and_change_its_deployments(team):
-    """FY-TEAM-011: a deployment made for a team names it; the team's managers stop, start and change it (not its
-    engine, its extra arguments or its team: 403 operators_only); its members and people outside get 403; admins and
-    operators keep their rights on every deployment, and move it between teams."""
+    """FY-TEAM-011: a deployment made for a team names it; the team's managers (operator rights since 1.7.1, #465)
+    stop, start and change it, its engine arguments and its team too, and delete it; its members, people outside
+    and operators of other teams or of the shared pool get 403; a team the caller is not in answers 404."""
     assert code(team.ola.patch(f"/api/deployments/{team.dep}", json={"team": "nope"})) == "team_not_found"
-    r = team.ola.patch(f"/api/deployments/{team.dep}", json={"team": "ml"})
+    assert code(team.ola.patch(f"/api/deployments/{team.dep}", json={"team": "ml"})) == "team_not_found"
+    r = team.owner.patch(f"/api/deployments/{team.dep}", json={"team": "ml"})
     assert r.status_code == 200 and r.json()["deployment"]["team"]["name"] == "ml"
     assert r.json()["changes"]["team"] == {"before": None, "after": "ml"} and r.json()["restart"] == "none"
-    for who in (team.max, team.uwe):
+    for who in (team.max, team.uwe, team.ola):
         assert code(who.post(f"/api/deployments/{team.dep}/stop")) == "forbidden"
         assert code(who.patch(f"/api/deployments/{team.dep}", json={"params": {"threads": 3}})) == "forbidden"
         assert who.get(f"/api/deployments/{team.dep}").json()["deployment"]["can_manage"] is False
@@ -301,14 +301,15 @@ def test_fy_team_011_a_teams_managers_stop_start_and_change_its_deployments(team
     assert team.mia.post(f"/api/deployments/{team.dep}/start").status_code == 200
     r = team.mia.patch(f"/api/deployments/{team.dep}", json={"params": {"threads": 3, "extra_args": None}, "wait": True})
     assert r.status_code == 200 and r.json()["deployment"]["params"]["threads"] == 3
-    for body in ({"params": {"extra_args": ["--foo"]}}, {"recipe": "vllm"}, {"team": None}):
-        assert code(team.mia.patch(f"/api/deployments/{team.dep}", json=body)) == "operators_only"
-    assert team.mia.delete(f"/api/deployments/{team.dep}").status_code == 403
-    assert team.ola.post(f"/api/deployments/{team.dep}/stop").status_code == 200
-    created = deploy(team.ola, "emb", "qwen3-embedding-0.6b", "vllm-pooling", wait=True, team="ml")["deployment"]
+    for body in ({"params": {"extra_args": ["--foo"]}}, {"team": None}):
+        assert team.mia.patch(f"/api/deployments/{team.dep}", json={**body, "dry_run": True}).status_code == 200
+    assert code(team.ola.delete(f"/api/deployments/{team.dep}")) == "forbidden"
+    created = deploy(team.mia, "emb", "qwen3-embedding-0.6b", "vllm-pooling", wait=True, team="ml")["deployment"]
     assert created["team"]["name"] == "ml"
-    deploy(team.ola, "emb2", "qwen3-embedding-0.6b", "vllm-pooling", status=404, wait=True, team="nope")
+    deploy(team.ola, "emb2", "qwen3-embedding-0.6b", "vllm-pooling", status=404, wait=True, team="ml")
+    deploy(team.max, "emb3", "qwen3-embedding-0.6b", "vllm-pooling", status=403, wait=True, team="ml")
     assert [e["detail"].get("team") for e in audit(team.owner, "deployment.created")][0] == "ml"
+    assert team.mia.delete(f"/api/deployments/{team.dep}").status_code == 200
 
 
 # ------------------------------------------------------------------ without teams: as before

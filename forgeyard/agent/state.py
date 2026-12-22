@@ -1,4 +1,6 @@
-"""The agent's state directory: the machine credential, readable by its owner only (0600)."""
+"""The agent's state directory: the machine's identity, readable by its owner only (0600): credential.json (the
+server, the machine id and name, and before 1.7.1 a bearer credential) and identity.key (1.7.1: the private key,
+agent/identity.py)."""
 
 from __future__ import annotations
 
@@ -34,7 +36,7 @@ def load(state_dir: Path) -> Optional[dict]:
     if mode & 0o077:
         log.warning("%s was readable by others (mode %o); setting it to 0600.", path, mode)
         os.chmod(path, 0o600)
-    if not isinstance(data, dict) or not data.get("credential"):
+    if not isinstance(data, dict) or not (data.get("credential") or data.get("identity") == "key"):
         raise ValueError(f"{path} is not a Forgeyard agent credential file")
     return data
 

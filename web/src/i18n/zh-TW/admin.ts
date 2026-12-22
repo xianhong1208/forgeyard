@@ -8,7 +8,7 @@ export default {
   "admin.users.tab.users": "使用者",
   "admin.users.tab.signIn": "登入方式",
   "admin.users.lead":
-    "誰可以登入，以及各自的角色。管理員管理使用者、機器和模型目錄；操作員部署模型；使用者用自己的 API 金鑰呼叫模型，並查看自己的用量。",
+    "誰可以登入，以及各自的角色。管理員管理使用者、機器和模型目錄；團隊的操作員在團隊的機器上部署模型（由管理員在團隊頁設定）；使用者用自己的 API 金鑰呼叫模型，並查看自己的用量。",
   "admin.users.add": "新增使用者",
   "admin.users.linkFor": "{name} 的一次性連結",
   "admin.users.linkBody": "把這個連結傳給 {name}。它用來設定密碼，只能用一次，{hours} 小時後失效。它只會在這裡顯示這一次。",
@@ -33,6 +33,9 @@ export default {
   "admin.users.roleOf": "{name} 的角色",
   "admin.users.ownerAdmin": "擁有者一定是管理員",
   "admin.users.nowRole": "{name} 現在是{role}。",
+  "admin.users.pool": "共用機器的操作員",
+  "admin.users.poolOn": "{name} 現在可以在共用機器（不屬於任何團隊的機器）上部署。",
+  "admin.users.poolOff": "{name} 不再能在共用機器上部署。",
   "admin.users.approve": "核准",
   "admin.users.reject": "拒絕",
   "admin.users.passwordLink": "密碼連結",

@@ -66,6 +66,15 @@ EXIT_JOIN_FAILED = 4
 EXIT_INCOMPATIBLE = 5  # protocol mismatch, host not allowed, or a second agent with the same credential
 
 
+def _detail(body: bytes) -> str:
+    """The message of a refusal's JSON body (agent_api.deny), else the body."""
+    try:
+        detail = json.loads(body).get("detail")
+        return str(detail.get("message") if isinstance(detail, dict) else detail)
+    except (ValueError, AttributeError):
+        return body.decode(errors="replace")
+
+
 class AgentStop(Exception):
     """The agent must stop instead of reconnecting."""
 
@@ -107,11 +116,15 @@ def platform_info() -> dict:
 
 
 def join(server: str, token: str, *, name: Optional[str] = None, timeout: float = 15.0,
-         ssl_context: Optional[ssl.SSLContext] = None) -> dict:
-    """Trade a join token for this machine's credential. Over https the server is verified with
-    `ssl_context` (the pinned CA, see agent/trust.py), else with the system trust store."""
-    body = json.dumps({"join_token": token, "protocol": PROTOCOL_VERSION, "name": name,
-                       "hostname": socket.gethostname(), "agent_version": __version__}).encode()
+         ssl_context: Optional[ssl.SSLContext] = None, public_key: Optional[str] = None) -> dict:
+    """Trade a join token for this machine's identity. Over https the server is verified with
+    `ssl_context` (the pinned CA, see agent/trust.py), else with the system trust store. With `public_key` (1.7.1)
+    a server of 1.7.1 or later stores the key and answers `credential: null`; an older one sends a credential."""
+    fields = {"join_token": token, "protocol": PROTOCOL_VERSION, "name": name,
+              "hostname": socket.gethostname(), "agent_version": __version__}
+    if public_key:
+        fields["public_key"] = public_key
+    body = json.dumps(fields).encode()
     req = urllib.request.Request(server + JOIN_PATH, data=body, method="POST",
                                  headers={"Content-Type": "application/json", "Accept": "application/json",
                                           "User-Agent": f"forgeyard-agent/{__version__}"})
@@ -131,12 +144,28 @@ def join(server: str, token: str, *, name: Optional[str] = None, timeout: float 
         raise JoinError(trust.explain(e, server)) from None
 
 
+def _detail(body: bytes) -> str:
+    """The message of a refusal's JSON body (agent_api.deny), else the body."""
+    try:
+        detail = json.loads(body).get("detail")
+        return str(detail.get("message") if isinstance(detail, dict) else detail)
+    except (ValueError, AttributeError):
+        return body.decode(errors="replace")
+
+
 class Agent:
-    def __init__(self, server: str, credential: str, inventory: Inventory, *, labels: Optional[dict] = None,
+    def __init__(self, server: str, credential: Optional[str], inventory: Inventory, *, labels: Optional[dict] = None,
                  backoff: Optional[Backoff] = None, heartbeat: float = 10.0,
                  connector: Callable = connect, supervisor=None, ca_pem: Optional[str] = None,
-                 install: Optional[dict] = None):
+                 install: Optional[dict] = None, identity=None):
         self.server = server
+        # 1.7.1 (#466): the key pair (agent/identity.py). None: only the bearer `credential` (tests, and the behaviour
+        # of agents before 1.7.1).
+        self.identity = identity
+        self._try_key = identity is not None and not identity.credential  # sign challenges instead of the bearer
+        self._key_offer: Optional[dict] = None   # this bearer connection's signed offer of the key (hello agent_key)
+        self._no_challenge = False   # the server hands out no challenge (before 1.7.1): offer only the public key
+        self._bearer_refused = False   # AGENT_KEY_REQUIRED refused the credential: the key is the last try
         # 1.4.2 (#121): how this agent runs (agent/how_it_runs.py), for its update command; sent in hello.
         self.install = install
         # wss:// is verified against the pinned CA only (agent/trust.py); None: the system store.
@@ -156,14 +185,15 @@ class Agent:
         self.supervisor = supervisor
         # 1.4 ("relay"): model files, engine archives and images through this server, and image files an admin
         # uploads ("image_load"), with this credential and the same TLS trust as the connection.
-        self.relay_client = RelayClient(server, self.ssl_context, credential)
+        token = identity.request_token if identity is not None else credential
+        self.relay_client = RelayClient(server, self.ssl_context, token)
         models = getattr(supervisor, "models", None) if supervisor is not None else None
         if models is not None:
             models.relay_client = self.relay_client
         self.server_features: set[str] = set()
         self._answers: set[asyncio.Task] = set()
         # 1.7.0 (#194): requests from the server to this agent's replicas over connections the agent opens.
-        self.tunnels = TunnelClient(server, self.ssl_context, credential, supervisor) if supervisor is not None else None
+        self.tunnels = TunnelClient(server, self.ssl_context, token, supervisor) if supervisor is not None else None
         # 1.4.5 (#163): the binding name and CA the server gave in its welcome, and a wake-up for the certificate loop.
         self._tls_want: Optional[dict] = None
         self._tls_wake = asyncio.Event()
@@ -193,6 +223,9 @@ class Agent:
                "inventory": {"accelerators": inventory["accelerators"], "collectors": inventory["collectors"]}}
         if self.install:
             msg["install"] = self.install
+        if self.identity is not None and self.identity.public_key:
+            # 1.7.1 (#466): servers before 1.7.1 drop it. On a bearer connection, with a signed challenge.
+            msg["agent_key"] = self._key_offer or {"public_key": self.identity.public_key}
         if self.supervisor is not None:
             msg["features"] = [FEATURE_WORKLOADS, FEATURE_REPLICA_KEYS, FEATURE_REPLICA_GUARD, FEATURE_IMAGE_IDS,
                                FEATURE_ENGINE_ZIP, FEATURE_WORKLOAD_GUARD]
@@ -232,6 +265,10 @@ class Agent:
                 msg["features"].append(FEATURE_IMAGE_SAVE)
             if getattr(self.supervisor, "can_remove_images", lambda: False)():
                 msg["features"].append(FEATURE_IMAGE_REMOVE)
+        # 1.7.1 (#468): what this machine's own settings let it run; servers before 1.7.1 drop it.
+        rules = getattr(self.supervisor, "rules", None)
+        msg.setdefault("runtime_info", {})["limits"] = (rules.report() if rules is not None
+                                                        else {"workloads": self.supervisor is not None})
         # 1.5.4: the host's GPUs (sysfs) next to the ones this agent sees; servers before 1.5.4 drop it.
         census = gpu_census.for_agent(inventory["accelerators"], simulated=self.inventory.simulated)
         if census is not None:
@@ -264,9 +301,23 @@ class Agent:
                 return e.exit_code
             except InvalidStatus as e:
                 status = e.response.status_code
+                body = e.response.body or b""
+                if status == 401 and not self._try_key and self.identity is not None and self.identity.can_sign():
+                    # 1.7.1 (#466): the server registered this machine's key but the welcome that said so was lost
+                    # (or the server refuses bearer credentials): the key pair it holds, once.
+                    log.warning("The server refused this machine's bearer credential; trying its key pair.")
+                    self._try_key = True
+                    self._bearer_refused = b"bearer_refused" in body
+                    continue
                 if status == 401:
-                    log.error("The server refused this machine's credential (revoked or removed). "
-                              "Join again with a new token.")
+                    if b"host_mismatch" in body:
+                        log.error("The server refused this machine's key: %s", _detail(body))
+                    elif b"bearer_refused" in body or self._bearer_refused:
+                        log.error("The server accepts only agents that hold a key pair (AGENT_KEY_REQUIRED), and it "
+                                  "never registered this machine's key. Join again with a new token.")
+                    else:
+                        log.error("The server refused this machine's credential (revoked or removed). "
+                                  "Join again with a new token.")
                     return EXIT_REFUSED
                 if status == 421:
                     log.error("The server does not answer to the host name in --server. Add it to the server's "
@@ -299,9 +350,45 @@ class Agent:
                 pass
         return EXIT_OK
 
+    async def _authorization(self) -> str:
+        """The stream's Authorization header: a signed challenge (1.7.1) or the bearer credential."""
+        if not self._try_key:
+            return f"Bearer {self.credential}"
+        if not self.identity.can_sign():
+            raise AgentStop("This machine has no key pair and no credential in its state directory. Join again with "
+                            "a new token.", EXIT_REFUSED)
+        from forgeyard.agent.identity import KeyAuthUnavailable
+
+        try:
+            return await asyncio.to_thread(self.identity.signed_authorization, self.server, self.ssl_context)
+        except KeyAuthUnavailable as e:
+            raise AgentStop(f"This machine is identified by its key pair, but {e}. Update the server, or join this "
+                            "machine again.", EXIT_INCOMPATIBLE) from None
+        except urllib.error.URLError as e:
+            # The connection's own failure, so _run explains it as it does for the stream (a CA that changed: #441).
+            raise (e.reason if isinstance(e.reason, OSError) else OSError(str(e.reason))) from None
+
+    async def _offer_key(self) -> Optional[dict]:
+        """1.7.1 (#466): on a connection the bearer credential opened, the key with a challenge signed for it, so the
+        server registers it only when a key sign-in works over this path. None: offer only the public key (a server
+        before 1.7.1, which ignores it; or no challenge now, and the next connection tries again)."""
+        if self._try_key or self._no_challenge or self.identity is None or not self.identity.can_sign():
+            return None
+        from forgeyard.agent.identity import KeyAuthUnavailable
+
+        try:
+            return await asyncio.to_thread(self.identity.key_offer, self.server, self.ssl_context)
+        except KeyAuthUnavailable:
+            self._no_challenge = True
+        except (OSError, ConnectionError, urllib.error.URLError) as e:
+            log.warning("No challenge from the server to register this machine's key pair (%s); it keeps its bearer "
+                        "credential for now.", e)
+        return None
+
     async def _session(self, url: str) -> None:
         extra = {"ssl": self.ssl_context} if self.ssl_context is not None else {}
-        async with self._connect(url, additional_headers={"Authorization": f"Bearer {self.credential}"}, **extra,
+        authorization = await self._authorization()
+        async with self._connect(url, additional_headers={"Authorization": authorization}, **extra,
                                  user_agent_header=f"forgeyard-agent/{__version__}", open_timeout=10,
                                  ping_interval=10, ping_timeout=20, close_timeout=5, max_size=2**20) as ws:
             inventory = await asyncio.to_thread(self.inventory.full)
@@ -313,6 +400,7 @@ class Agent:
             if self.supervisor is not None:
                 # Before the hello, which says where replicas are published (1.4.5, #171).
                 self.supervisor.set_address(local[0] if local else None)
+            self._key_offer = await self._offer_key()
             await ws.send(json.dumps(self.hello(inventory, local)))
             welcome = json.loads(await asyncio.wait_for(ws.recv(), WELCOME_TIMEOUT))
             if welcome.get("type") != "welcome":
@@ -321,6 +409,18 @@ class Agent:
             self.sessions += 1
             self.name = welcome.get("name")
             self.server_features = set(welcome.get("features") or [])
+            if self.identity is not None:
+                session = welcome.get("session_token")
+                if isinstance(session, dict):
+                    self.identity.set_session(session.get("token"))
+                answer = welcome.get("agent_key")
+                if answer == "registered" and self.identity.credential:
+                    await asyncio.to_thread(self.identity.registered)
+                    self.credential = None
+                    self._try_key = True
+                elif isinstance(answer, str) and answer != "registered":
+                    log.warning("The server did not register this machine's key pair (%s); it keeps using its bearer "
+                                "credential. %s", answer, welcome.get("agent_key_detail") or "See the server's log.")
             interval = float(welcome.get("heartbeat_interval") or self.heartbeat)
             log.info("Connected to %s as %r (%d accelerators; heartbeat every %.0f s).", self.server, self.name,
                      len(inventory["accelerators"]), interval)
@@ -386,6 +486,8 @@ class Agent:
                 continue
             if kind == "error":
                 log.warning("Server: %s (%s)", data.get("message"), data.get("code"))
+            elif kind == "session_token" and self.identity is not None:
+                self.identity.set_session(data.get("token"))
             elif kind == "desired" and self.workloads:
                 self.supervisor.set_desired(data)
             elif kind == "logs_request" and self.workloads:

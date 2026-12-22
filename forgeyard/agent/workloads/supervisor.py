@@ -61,7 +61,7 @@ from forgeyard.agent.workloads.prefetch import Prefetcher
 from forgeyard.agent.workloads.runtime import Runtime
 from forgeyard.agent.workloads.state import Alias, Fetches, Guarding, Operations, Outbox, Secrets
 from forgeyard.machines.protocol import FEATURE_GUARD_TLS, FEATURE_PREFETCH, FEATURE_START_TIMES, PROTOCOL_VERSION
-from forgeyard.workloads import images
+from forgeyard.workloads import imagerules, images
 
 __all__ = ["LIVE", "SERVICE_BACKOFF_CAP", "TAIL_CHARS", "TAIL_LINES", "TASK_BACKOFF_CAP", "Supervisor"]
 
@@ -92,8 +92,11 @@ class Supervisor(Lifecycle, Fetching, HealthChecks, KeyGuards, Admin):
     def __init__(self, state_dir: Path, runtimes: dict[str, Runtime], *, port_range: tuple[int, int] = (30000, 32767),
                  log_max_bytes: int = 10 * 1024**2, stop_grace: float = 10.0, tick: float = 1.0,
                  clock: Callable[[], float] = time.time, port_probe=portlib.bindable, prober=health.probe,
-                 bind_address: Optional[str] = None, models=None, gate_poll: float = 1.0):
+                 bind_address: Optional[str] = None, models=None, gate_poll: float = 1.0,
+                 rules: Optional[imagerules.Rules] = None):
         self.store = RecordStore(state_dir)
+        # 1.7.1 (#468): the images and process workloads this machine's own settings allow (no list: all).
+        self.rules = rules or imagerules.Rules()
         self.records: dict[str, Record] = self.store.load_all()
         self.runtimes = runtimes
         self.port_range = port_range
@@ -373,6 +376,10 @@ class Supervisor(Lifecycle, Fetching, HealthChecks, KeyGuards, Admin):
                 owned = self._owned.get(rec.id)
                 if owned and owned["generation"] == rec.generation:
                     rec.container = owned["name"]
+            if rec.runtime == "container":
+                # 1.7.1 (#469): the server shows the admin which replicas still run on the default network.
+                owned = self._owned.get(rec.id)
+                rec.default_network = bool(owned and owned["name"] == rec.container and owned.get("isolated") is False)
             if (rec.runtime == "process" and rec.pid is None) or (rec.runtime == "container" and rec.container is None):
                 rec.state, rec.reason = "pending", None  # never got going: start it again
                 if rec.kind == "task":
@@ -469,6 +476,7 @@ class Supervisor(Lifecycle, Fetching, HealthChecks, KeyGuards, Admin):
             if owned and owned["generation"] == rec.generation and rec.runtime == "container":
                 rec.container, rec.ports, rec.state = owned["name"], owned["ports"], "running"
                 rec.started_at = now
+                rec.default_network = owned.get("isolated") is False   # 1.7.1 (#469)
                 log.info("Adopted container %s for replica %s.", owned["name"], rid[:12])
             elif owned:
                 await asyncio.to_thread(self.runtimes["container"].remove_name, owned["name"])

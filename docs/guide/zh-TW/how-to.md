@@ -1124,6 +1124,29 @@ vLLM 每次啟動都會編譯模型（torch.compile，以及 Inductor 和 Triton
 
 如果要讓模型和其他程式共用同一張卡，部署時選擇 **GPU 共用** → **共用 VRAM**：這樣它只會保留估算的記憶體量，vLLM 也會被設定成只使用這麼多（請看 [vLLM 在共用的卡上無法啟動](troubleshooting.md#vllm-does-not-start-on-a-shared-card)）。
 
+## 限制機器能執行什麼
+
+機器可以拒絕擁有者沒選過的映像檔，不管伺服器要求什麼：就算伺服器或 admin 帳號被別人拿走，也沒辦法在這台機器上啟動任意映像檔。清單放在這台機器的 agent 設定裡，所以只有能改這台機器檔案的人才能改。
+
+1. 在機器上的 `/etc/forgeyard/agent.toml`（或環境變數、命令列選項）設定：
+
+   ```toml
+   [workloads]
+   allowed_images = ["docker.io/vllm/*", "ghcr.io/ggml-org/*"]
+   ```
+
+   每一項是寫出 registry 的完整映像檔名稱，`*` 代表一段路徑裡的任意字元，`**` 可跨多段；或是一個 digest（`sha256:` 加 64 個十六進位字元）。伺服器送來的名稱會依 Docker 的讀法解讀（`vllm/vllm-openai:v0.9.1` 就是 `docker.io/vllm/vllm-openai:v0.9.1`），所以樣式要寫完整。`docker.io/vllm/*` 涵蓋 `docker.io/vllm` 底下每個映像檔、任何 tag 或 digest；`docker.io/vllm/vllm-openai:*` 只涵蓋那一個映像檔。
+2. 重新啟動 agent。`forgeyard agent config` 會顯示清單與它的來源；名稱寫得不完整（`vllm/*`）或清單是空的，agent 會拒絕啟動。
+
+從此之後：
+
+- 機器頁面會顯示 **限制** 與清單，凡是映像檔會被拒絕的部署和 workload 都不會放到這台機器上，原因寫在顯示放置原因的地方；
+- 就算伺服器還是送來，agent 自己也會拒絕這樣的副本、下載與轉送：副本以失敗結束並附上原因，不會重試；
+- 上傳或複製來的映像檔，只有檔案裡的映像檔 digest 在清單上才會載入（檔案裡的名稱證明不了什麼）。請列出映像檔的 Id（`docker images --no-trunc`）或檔案裡帶有的 repo digest。檔案必須是未壓縮或 gzip 壓縮的 `docker save` 或 `podman save`；
+- 行程 workload（機器上的程式，不是映像檔）會被拒絕。要一起允許，加上 `allow_processes = true`。
+
+沒有清單時一切照常執行。如果要讓機器只回報硬體、什麼都不執行，用 `--no-workloads`（`[workloads]` 底下 `enabled = false`）啟動 agent：它的頁面會顯示 **只回報硬體**。清單不會動到機器上已有的映像檔或已在執行的容器。
+
 ## 讓部署跑在指定的 GPU 上
 
 1.7.0。GPU 存取決定 Forgeyard 在一台機器上可以用哪些卡；在這些卡裡由排程器選擇（binpack：還放得下的卡中最滿的那張）。如果要把某個部署放在你指定的卡上，例如為它空出來的一張卡，或是避開一張溫度偏高的卡：
@@ -1170,13 +1193,14 @@ Forgeyard 會這樣告訴你（管理員可以在 **設定健康檢查** 看到�
 團隊（1.6.1）讓一群人共用 API 金鑰、部署和雲端預算，而且建立共用金鑰的人離開後，金鑰仍然可以使用。請見[團隊](concepts.md#teams)。
 
 1. **建立團隊**（管理員）：**團隊** → **新增團隊**，填**名稱**（和使用者名稱一樣的規則，用在連結和 API 裡）和**顯示名稱**。
-2. **加入成員**：在團隊的頁面按**加入**。管理員從帳號中挑選**成員**（輸入使用者名稱或電子郵件的一部分，再點選；已經在團隊裡的人不會列出），並選**管理者**或**成員**；團隊的管理者輸入**使用者名稱**，加入的人都是成員。
+2. **加入成員**：在團隊的頁面按**加入**。管理員從帳號中挑選**成員**（輸入使用者名稱或電子郵件的一部分，再點選；已經在團隊裡的人不會列出），並選**管理者**、**操作員**或**成員**；團隊的管理者輸入**使用者名稱**，加入的人都是成員。操作員（1.7.1）可以替團隊部署；管理者能做操作員能做的事，還能管理成員和金鑰。
 3. **為團隊建立金鑰**（團隊的管理者或管理員）：在團隊的頁面按**建立團隊金鑰**，或在 **API 金鑰** → **新增金鑰** 把**屬於**設成這個團隊。這把金鑰的請求算在團隊上，建立它的人被停用或刪除後仍然可以使用。要撤銷請到 **API 金鑰**頁。
-4. **讓團隊擁有部署**（管理員和操作員）：部署時選**團隊**，或在部署的**變更**頁選。之後團隊的管理者不必是操作員，也可以停止、啟動和變更這些部署（推論引擎、它的額外參數和所屬團隊除外）。
-5. **設定雲端預算**（管理員）：**變更團隊** → **每月雲端預算**。用團隊金鑰送出的請求會像金鑰的預算一樣先預留。
-6. **查看用量**：**用量** → **團隊**（團隊的管理者和管理員）。管理員選**所有人**時可以依**團隊**分組。
+4. **把機器分給團隊**（管理員，1.7.1）：在團隊的頁面按 **機器** → **加入機器**，或在機器的頁面用 **團隊**。團隊的操作員和管理者看得到這些機器、可以在上面部署，團隊的部署也只會放在這些機器上。一台機器可以屬於好幾個團隊；不屬於任何團隊的機器是共用機器，每位操作員都看得到、用得到。不是操作員的人看不到任何機器。
+5. **讓團隊擁有部署**（管理員和團隊的操作員）：部署時選**團隊**，或在部署的**變更**頁選。團隊的操作員和管理者可以部署、停止、啟動、變更（包括推論引擎的版本和額外參數）和刪除這些部署。
+6. **設定雲端預算**（管理員）：**變更團隊** → **每月雲端預算**。用團隊金鑰送出的請求會像金鑰的預算一樣先預留。
+7. **查看用量**：**用量** → **團隊**（團隊的管理者和管理員）。管理員選**所有人**時可以依**團隊**分組。
 
-透過 API：`POST /api/teams`、`PUT /api/teams/{name}/members/{username}` 加上 `{"role": "member"}`，以及 `POST /api/keys` 加上 `"team": "<name>"`（[透過 API 管理團隊](reference.md#teams-through-the-api)）。
+透過 API：`POST /api/teams`、`PUT /api/teams/{name}/members/{username}` 加上 `{"role": "member"}`（或 `"operator"`、`"manager"`）、`PUT /api/machines/{id}/teams` 加上 `{"teams": ["<name>"]}`，以及 `POST /api/keys` 加上 `"team": "<name>"`（[透過 API 管理團隊](reference.md#teams-through-the-api)）。
 
 要刪除團隊，請先撤銷它還能用的金鑰，並移走或刪除它的部署：在那之前，**刪除團隊**會回應 `team_has_keys` 或 `team_has_deployments`。
 
@@ -1477,7 +1501,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
 sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.7.0
 ```
 
-輸出裡有一行 `Digest: sha256:…`：改用 `docker.io/tonyhuang1101/forgeyard@sha256:…` 取代 tag。agent 的部分，在伺服器上設定 `AGENT_IMAGE=docker.io/tonyhuang1101/forgeyard-agent@sha256:…`：**機器** 就會在每台 agent 的指令裡使用這個 digest。每個映像檔也附有建置來源證明（provenance）和 SBOM（`docker buildx imagetools inspect --format '{{ json .SBOM }}' …`）。
+輸出裡有一行 `Digest: sha256:…`：改用 `docker.io/tonyhuang1101/forgeyard@sha256:…` 取代 tag。agent 的部分，在伺服器上設定 `AGENT_IMAGE=docker.io/tonyhuang1101/forgeyard-agent@sha256:…`：**機器** 就會在每台 agent 的指令裡使用這個 digest。每個映像檔也附有建置來源證明（provenance）和 SBOM（`docker buildx imagetools inspect --format '{{ json .SBOM }}' …`）。從 1.7.1 起每個映像檔都有簽章，執行前可以用 `cosign verify` 檢查（指令見 [SECURITY.md](https://github.com/xianhong1208/forgeyard/blob/main/SECURITY.md#verifying-the-images)，英文）。
 
 **自己建置**，從原始碼：`sudo docker build -f Dockerfile.server -t forgeyard:1.7.0 .`
 
@@ -2112,6 +2136,26 @@ Forgeyard 把每個內建推論引擎釘選在一個版本（vLLM 0.35.0、llama
 3. **移除** 會把它從清單中移除。如果要把這台機器加回來，請用新的權杖重新加入（`forgeyard agent join --rejoin --join-token fyj_…`）。
 
 伺服器已經連不到被撤銷機器上的 agent，所以不會停止那台機器上仍在執行的模型。請在機器上自行停止它們：`docker ps --filter label=forgeyard.agent` 會列出這些容器。
+
+## 拒絕 bearer 憑據
+
+從 1.7.1 起，機器用金鑰對證明自己的身分：agent 把私鑰放在它的狀態目錄（`identity.key`，權限 0600），伺服器只保存公鑰。
+每次連線時，agent 會簽署伺服器給的一次性挑戰值，所以它送出的內容無法重複使用，也無法拿到別台伺服器使用。1.7.1 之前的
+agent 用的是 **bearer 憑據**（`credential.json`）：任何人複製了這個檔案，就能冒充這台機器。
+
+1. 把每個 agent 更新到 1.7.1 或更新的版本（**機器** → 該機器 → **更新 agent**）。更新後的 agent 第一次連線時會登記它的公鑰，
+   伺服器隨即忘掉它的 bearer 憑據：舊的 `credential.json` 複本從此無效。用加入權杖加入的機器會拿到金鑰對，不會拿到憑據。
+   agent 簽署的是它 `--server` 裡的主機名稱，伺服器拿它和收到的 `Host` 標頭比對。伺服器前面的反向代理必須保留這個標頭
+   （nginx：`proxy_set_header Host $http_host;`，Traefik：`passHostHeader`，預設即開啟）。沒有保留的話，伺服器不會登記
+   金鑰：機器保留憑據、照常上線，設定健康檢查會列出兩個主機名稱。
+2. 打開 **開始使用** → **設定健康檢查**。還在用 bearer 憑據的機器都會列在這裡（**機器** 頁面也會顯示）。還沒更新的 agent
+   在這段期間仍可用它的憑據繼續運作。
+3. 一台都不剩之後，在伺服器的 `.env` 設定 `AGENT_KEY_REQUIRED=true` 並重新啟動。之後伺服器會拒絕所有 bearer 憑據，
+   加入權杖也只給會送出公鑰的 agent 使用。還持有憑據的機器將無法連線：請更新它的 agent 並重新加入
+   （`forgeyard agent join --rejoin --join-token fyj_…`）。
+
+私鑰終究是一個檔案：整個狀態目錄的複本（備份、磁碟映像）仍然帶著這台機器的身分。請不要把狀態目錄放進共用的映像檔；
+狀態目錄被複製過的機器，請撤銷它。
 
 ## 解除安裝 agent
 
