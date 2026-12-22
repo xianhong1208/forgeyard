@@ -530,7 +530,7 @@ and with stable-diffusion.cpp's CUDA build (Stable Diffusion 1.5 and Z-Image-Tur
 Bug reports, ideas and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md), and
 [docs/development.md](docs/development.md) to build and test it. Report a vulnerability privately,
 as [SECURITY.md](SECURITY.md) explains; it also says what Forgeyard assumes about the network and
-the people using it.
+the people using it, and how to verify an image's signature and read its SBOM.
 
 ## 📄 Licence
 
