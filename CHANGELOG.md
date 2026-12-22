@@ -18,7 +18,7 @@ version until 1.0.
 
 ### Security
 
-- A machine's identity is an Ed25519 key pair (#466). The agent keeps the private key in its state directory
+- **A machine's identity is an Ed25519 key pair** (#466). The agent keeps the private key in its state directory
   (`identity.key`, mode 0600); the server keeps only the public key (`nodes.public_key`). To open its connection the
   agent signs a one-time challenge from the server (`POST /agent/v1/challenge`) together with its machine id and the
   server's host name, so a recorded connection cannot be replayed or passed on to another server. Relay, upload and
@@ -27,6 +27,23 @@ version until 1.0.
   credential. `AGENT_KEY_REQUIRED=true` refuses every bearer credential (default off; turn it on once Setup health
   names no machine with one). A copy of the whole state directory still carries the identity; keeping the key in a
   TPM is not part of 1.7.1.
+- **A model a key may not use answers as one that does not exist** (#467). A key limited to some models got
+  `403 model_not_allowed` for a deployed model outside its list and `404 model_not_found` for a model that does not
+  exist, so it could tell which other models are deployed. Every `/v1` route that takes a model (chat, completions,
+  embeddings, rerank, score, audio, images, vision, classify, messages, responses, videos, batches,
+  `GET /v1/models/{model}` and `GET /v1/audio/voices`) now answers both with the same `404 model_not_found`: same
+  status, headers and body. The request log still records such a call as `model_not_allowed`. A client that
+  checked for `403 model_not_allowed` sees `404 model_not_found` instead.
+- **Signed images** (#470): the release workflow signs `forgeyard`, `forgeyard-agent` and `forgeyard-vision` with
+  cosign keyless signing (a Sigstore certificate naming the workflow and the release tag, recorded in the public
+  Rekor log), then verifies each signature with the command SECURITY.md gives. SECURITY.md now says how to verify an
+  image and how to read the SBOM and build provenance every image already carries. Images before 1.7.1 are not signed.
+  SECURITY.md's supported-versions table now names 1.7.x.
+
+### Added
+
+- **A test checks that test IDs are unique** (#482). `tests/test_test_ids.py` reads every test's ID (`FY-<AREA>-NNN`)
+  from its name and from the start of its docstring and fails on an ID two tests carry, naming both places.
 
 ## [1.7.0] — 2026-12-21
 

@@ -306,7 +306,7 @@ def test_fy_iedt_005_json_edits_and_urls_fetched_by_the_gateway(ed, monkeypatch)
     the media rules and sends as a file (the engine never gets the URL); with private hosts off the URL is refused
     before it is fetched (400 media_url_refused); a file_id is 400 file_id_not_supported; a mask (JSON or a multipart
     file) is 400 mask_not_supported; a file under another name is refused; another scheme is 400 media_url_refused; a
-    key that may not use the model makes the gateway fetch nothing (403). None of these reaches the engine."""
+    key that may not use the model makes the gateway fetch nothing (404). None of these reaches the engine."""
     a = png(512, 512, 30)
     url = f"{ed.media.url}/img.png"
     r = ed.api.post("/v1/images/edits", json={"model": "klein", "prompt": "Add a hat.",
@@ -334,7 +334,7 @@ def test_fy_iedt_005_json_edits_and_urls_fetched_by_the_gateway(ed, monkeypatch)
     narrow = api_client(ed.owner, new_key(ed.owner, "narrow", models=["sd"])["key"])
     hits = len(ed.media.hits)
     r = narrow.post("/v1/images/edits", json={"model": "klein", "prompt": "x", "images": [{"image_url": url}]})
-    assert r.status_code == 403 and err(r)["code"] == "model_not_allowed" and len(ed.media.hits) == hits
+    assert r.status_code == 404 and err(r)["code"] == "model_not_found" and len(ed.media.hits) == hits
     monkeypatch.setenv("MEDIA_ALLOW_PRIVATE_HOSTS", "false")
     get_settings.cache_clear()
     hits = len(ed.media.hits)

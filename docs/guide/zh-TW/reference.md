@@ -251,7 +251,7 @@ local_dirs = ["/data/models"]
 | 端點 | 提供什麼 | 雲端供應商 |
 |---|---|---|
 | `GET /v1/models` | 這把金鑰可以使用的模型。以下模型不會列出：對這把金鑰不存在的模型（只有雲端，而金鑰的雲端設定不是 **允許**）、不在金鑰模型清單內的模型，以及部署全部停止的模型（除非還有這把金鑰可用的供應商能提供它） | — |
-| `GET /v1/models/{model}` | 單一模型，格式相同。模型不存在、對這把金鑰隱藏或已停止時回 404 `model_not_found`；不在金鑰模型清單內時回 403 `model_not_allowed` | — |
+| `GET /v1/models/{model}` | 單一模型，格式相同。模型不存在、對這把金鑰隱藏、不在金鑰模型清單內（1.7.1）或已停止時回 404 `model_not_found` | — |
 | `POST /v1/chat/completions` | 對話模型（vLLM、llama.cpp、供應商的對話模型）。`stream: true` 會以 server-sent events 串流 | 是 |
 | `POST /v1/completions` | 同樣的模型，使用單純的 `prompt` | 是 |
 | `POST /v1/embeddings` | 嵌入模型；1.5.4 起也接受圖片，以帶型別的項目送給 CLIP 類模型和 DINOv2。見[嵌入](#embeddings) | 是（只有文字） |
@@ -872,8 +872,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | 401 | `account_disabled` | 金鑰的擁有者已停用或正在等待核准（團隊金鑰不會：它屬於團隊） | 詢問管理員 |
 | 402 | `budget_exhausted` | 每月預算讓請求無法送往任何能提供服務的供應商，本機也無法接手。`budget` 物件會說明是哪個預算、何時重置 | 等到月底、提高預算，或改用本機模型。不要重試 |
 | 402 | `budget_unpriced` | 有預算適用，但供應商的模型沒有價格，所以無法預留它的費用 | 由管理員設定它的價格 |
-| 403 | `model_not_allowed` | 金鑰只能使用其他模型 | 改用允許的模型，或修改金鑰的模型清單 |
-| 404 | `model_not_found` | 對這把金鑰沒有這個模型：它不存在，或它只在雲端而金鑰的雲端設定不是 **允許**。在 `GET /v1/models/{model}` 也包括已停止的模型 | 查看 `GET /v1/models` |
+| 404 | `model_not_found` | 對這把金鑰沒有這個模型：它不存在、金鑰只能使用其他模型（1.7.1：回應完全相同，金鑰無法得知還部署了哪些模型；請求紀錄仍記為 `model_not_allowed`），或它只在雲端而金鑰的雲端設定不是 **允許**。在 `GET /v1/models/{model}` 也包括已停止的模型 | 查看 `GET /v1/models` |
 | 404 | `unknown_endpoint` | 閘道沒有這個路徑 | 使用上面列出的端點 |
 | 404 | `response_not_stored` | 1.6.7：`GET`/`DELETE /v1/responses/{id}`、`…/cancel`、`…/input_items`：Forgeyard 不儲存回應 | 直接使用 `POST /v1/responses` 的回應 |
 | 404 | `endpoint_not_supported` | `/v1/images/variations`、`/v1/videos/sync` 或 `/v1/videos/{id}/remix`：不提供 | 改用 `/v1/images/edits`（附上 `n` 和提示），或 `/v1/videos` 的工作 |

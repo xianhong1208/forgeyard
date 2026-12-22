@@ -1478,7 +1478,7 @@ sudo docker run -d --name forgeyard --restart always --hostname forgeyard \
 sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.7.0
 ```
 
-輸出裡有一行 `Digest: sha256:…`：改用 `docker.io/tonyhuang1101/forgeyard@sha256:…` 取代 tag。agent 的部分，在伺服器上設定 `AGENT_IMAGE=docker.io/tonyhuang1101/forgeyard-agent@sha256:…`：**機器** 就會在每台 agent 的指令裡使用這個 digest。每個映像檔也附有建置來源證明（provenance）和 SBOM（`docker buildx imagetools inspect --format '{{ json .SBOM }}' …`）。
+輸出裡有一行 `Digest: sha256:…`：改用 `docker.io/tonyhuang1101/forgeyard@sha256:…` 取代 tag。agent 的部分，在伺服器上設定 `AGENT_IMAGE=docker.io/tonyhuang1101/forgeyard-agent@sha256:…`：**機器** 就會在每台 agent 的指令裡使用這個 digest。每個映像檔也附有建置來源證明（provenance）和 SBOM（`docker buildx imagetools inspect --format '{{ json .SBOM }}' …`）。從 1.7.1 起每個映像檔都有簽章，執行前可以用 `cosign verify` 檢查（指令見 [SECURITY.md](https://github.com/xianhong1208/forgeyard/blob/main/SECURITY.md#verifying-the-images)，英文）。
 
 **自己建置**，從原始碼：`sudo docker build -f Dockerfile.server -t forgeyard:1.7.0 .`
 

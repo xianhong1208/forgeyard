@@ -143,7 +143,8 @@ async def handle(request: Request, endpoint: str, caller: KeyCaller) -> JSONResp
     except GatewayError as e:
         if parsed is not None:  # a body without a model is not counted under any model
             proxy.record(caller, parsed.model, route.deployment_id if route else None, e.status, started,
-                         endpoint=endpoint, known=route is not None, error_code=e.code, stream=proxy.streams(parsed))
+                         endpoint=endpoint, known=route is not None, error_code=e.logged or e.code,
+                         stream=proxy.streams(parsed))
         return e.response()
     try:
         return await proxy.forward(request, caller=caller, route=route, endpoint=endpoint, parsed=parsed, started=started)
@@ -520,10 +521,9 @@ async def get_model(model: str, request: Request):
         return e.response()
     rows = {r.served_name: (r, c) for r, c in await run_in_threadpool(_models) if proxy.visible(caller.cloud, r.has_local)}
     if model not in rows:
-        return GatewayError(404, "model_not_found", f"The model {model!r} does not exist.", param="model").response()
+        return proxy.unknown_model(model).response()
     if caller.models is not None and model not in caller.models:
-        return GatewayError(403, "model_not_allowed", f"This API key may not use the model {model!r}.",
-                            param="model").response()
+        return proxy.unknown_model(model, logged="model_not_allowed").response()   # 1.7.1 (#467)
     route, created = rows[model]
     if not proxy.serving(route, caller.cloud):
         return GatewayError(404, "model_not_found", f"The model {model!r} is stopped. Start its deployment to use it.",

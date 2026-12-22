@@ -383,7 +383,7 @@ async def submit(request: Request, caller: KeyCaller) -> Response:
     except GatewayError as e:
         if model is not None:
             proxy.record(caller, model, deployment_id, e.status, started, limited=limited, endpoint=videogen.ENDPOINT,
-                         known=deployment_id is not None, error_code=e.code)
+                         known=deployment_id is not None, error_code=e.logged or e.code)
         return e.response()
     except proxy.ClientGone:   # it went away while the model woke (the wake carries on)
         proxy.record(caller, model or "", deployment_id, proxy.CLIENT_CLOSED, started, endpoint=videogen.ENDPOINT)
