@@ -22,7 +22,7 @@ import { exact } from "../lib/format";
 import { requestsLink } from "../lib/requests";
 import { censusLines, changeText, recentChanges } from "../lib/gpuChanges";
 import { memoryProblems, recentXids } from "../lib/gpuHealth";
-import { ageSeconds, ago, archLabel, bytes, replicaAddressNote } from "../lib/machines";
+import { ageSeconds, ago, archLabel, bytes, limitsView, replicaAddressNote } from "../lib/machines";
 import { tlsLine } from "../lib/replicaTls";
 import { useDocumentTitle } from "../lib/title";
 import type { Accelerator, Machine, MachinesResponse, ReachVia, TeamsResponse } from "../lib/types";
@@ -107,6 +107,7 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
   const here = p.onMachine(m.id);
   const models = here.filter((h) => h.kind !== "workload");
   const platform = [m.platform.distro || m.platform.os, m.platform.arch].filter(Boolean).join(" · ");
+  const limits = limitsView(m);
   const drivers = [...new Set(cards(m).map((a) => a.driver).filter(Boolean))];
   const failed = Object.entries(m.collectors).filter(([, s]) => !s.ok && s.reason);
   const canPlace = p.canRun && m.status === "online";
@@ -144,6 +145,11 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
         {m.agent_version && <span>{t("machines.agent", { version: m.agent_version })}{platform ? ` · ${platform}` : ""}</span>}
         <BehindChip m={m} />
         <TlsChip m={m} />
+        {limits && (
+          <span className="chip chip-limits" title={t("machine.limits.hint")}>
+            {limits.hardwareOnly ? t("machine.limits.hardwareOnly") : t("machine.limits.chip")}
+          </span>
+        )}
         {m.simulated && (
           <span className="chip chip-simulated" title={t("machine.simulatedTitle")}>{t("machine.simulated")}</span>
         )}
@@ -216,6 +222,23 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
           {m.status !== "revoked" && tlsLine(m.replica_tls) && (
             <div className="fact"><dt>{t("machine.agent.replicaTraffic")}</dt><dd className={`tls-${m.replica_tls?.state}`}>{tlsLine(m.replica_tls)}</dd></div>
           )}
+          {limits && (
+            <div className="fact">
+              <dt>{t("machine.limits.label")}</dt>
+              <dd className="limits-dd">
+                {limits.hardwareOnly ? t("machine.limits.hardwareOnly") : (
+                  <>
+                    <span>{limits.images.length ? t("machine.limits.runsOnly") : t("machine.limits.nothing")}</span>
+                    {limits.images.length > 0 && (
+                      <ul className="limits-list">{limits.images.map((e) => <li key={e} className="mono">{e}</li>)}</ul>
+                    )}
+                    <span className="muted">{limits.processes ? t("machine.limits.processes") : t("machine.limits.noProcesses")}</span>
+                  </>
+                )}
+                <span className="muted small limits-hint">{t("machine.limits.hint")}</span>
+              </dd>
+            </div>
+          )}
           {m.status !== "revoked" && (m.features ?? []).includes("workloads") && !canManage && (
             <div className="fact"><dt>{t("machine.reachVia.label")}</dt><dd>{t(`machine.reachVia.${m.reach_via ?? "auto"}`)}</dd></div>
           )}
@@ -236,6 +259,7 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
       <AgentUpdateSection m={m} canManage={canManage} />
       <HelpLinks>
         <HelpLink page="how-to" anchor="restrict-gpus-on-a-shared-machine">{t("machine.help.restrict")}</HelpLink>
+        <HelpLink page="how-to" anchor="limit-what-a-machine-runs">{t("machine.help.limits")}</HelpLink>
         <HelpLink page="how-to" anchor="free-disk-space-on-a-machine">{t("machine.help.disk")}</HelpLink>
         <HelpLink page="how-to" anchor="upload-an-engine-image-to-a-machine">{t("machine.help.upload")}</HelpLink>
         <HelpLink page="troubleshooting" anchor="an-agent-shows-offline">{t("machines.help.offline")}</HelpLink>

@@ -13,7 +13,10 @@ agent -> server
              (1.4.5) `runtime_info.address`: the address replicas are published on (what the gateway dials), and
              `runtime_info.connection` ({address, port}): the agent's own end of this connection, which the
              server compares with the peer it sees (same: the agent runs on the server's host) and does not
-             keep. Older servers drop both
+             keep. Older servers drop both. (1.7.1, #468) `runtime_info.limits` ({workloads, images?,
+             processes?}): what the machine's own agent settings let it run (workloads/imagerules.py); older
+             servers drop it. A replica the agent refuses for it reports `code` image_not_allowed or
+             process_not_allowed in its status (older servers ignore the field)
   heartbeat  every 10 s: only the values that change (free/used memory, utilisation, temperature)
   inventory  the full inventory again, sent when the hardware changed
 

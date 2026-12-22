@@ -13,6 +13,7 @@ from forgeyard.cli import build_parser, main as cli_main
 
 FP = "sha256:" + "ab" * 32
 FP2 = "sha256:" + "cd" * 32
+DIGEST = "sha256:" + "ef" * 32
 
 FULL = f'''
 server = "https://192.168.1.20:7860"
@@ -32,6 +33,8 @@ container_engine = "podman"
 limits = "rlimit"
 log_max_mb = 25
 pull_stall_minutes = 12
+allowed_images = ["docker.io/vllm/*", "{DIGEST}"]
+allow_processes = true
 
 [models]
 cache = "/srv/forgeyard-models"
@@ -65,6 +68,7 @@ def test_fy_acfg_001_every_setting_comes_from_the_file(tmp_path):
     assert args.pull_stall_minutes == 12
     assert args.model_cache == "/srv/forgeyard-models" and args.model_local_dir == ["/data/models", "/mnt/models"]
     assert args.allow_private_model_hosts is True
+    assert args.allowed_image == ["docker.io/vllm/*", DIGEST] and args.allow_processes is True
     assert res.path == path and {k for k, v in res.sources.items() if v != "file"} == {"ca_file"}
     text = config.describe(res)
     assert f"Config file: {path}" in text and "workloads.limits" in text and "(file)" in text

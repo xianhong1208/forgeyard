@@ -40,6 +40,20 @@ version until 1.0.
 - **A test checks that test IDs are unique** (#482). `tests/test_test_ids.py` reads every test's ID (`FY-<AREA>-NNN`)
   from its name and from the start of its docstring and fails on an ID two tests carry, naming both places.
 
+### Security
+
+- **A machine can limit the images it runs, in its agent's own settings** (#468). `[workloads] allowed_images`
+  (`FORGEYARD_ALLOWED_IMAGES`, `--allowed-image`) lists full image-name patterns (`docker.io/vllm/*`) and digests
+  (`sha256:…`); the server cannot change it. With a list, the agent refuses a replica, a download or a relay of any
+  other image, a process workload unless `allow_processes` is set, and an uploaded or copied image file whose digest
+  is not listed (checked from the file's own bytes before the engine loads it; plain and gzip files only). A refused
+  replica ends as failed with the reason and the status code `image_not_allowed` or `process_not_allowed`, and is
+  not retried. The agent reports the limits when it connects; the machine page shows them (**Limits**, and **Reports
+  hardware only** for an agent started with `--no-workloads`), and deployments and workloads skip a machine that
+  would refuse them, with the reason. No list: everything runs, as before. A 1.7.1 agent works with a 1.7.0 server
+  (which drops the report, so it may still place work there; the agent refuses it) and a 1.7.0 agent with a 1.7.1
+  server (no limits shown).
+
 ## [1.7.0] — 2026-12-21
 
 Machines behind NAT, backups and isolated replicas. When the server cannot connect to a replica (a server in the
