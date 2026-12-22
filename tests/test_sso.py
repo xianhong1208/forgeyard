@@ -488,6 +488,27 @@ def test_fy_sso_013_the_role_claim_sets_the_role_on_each_sign_in_but_never_the_o
     assert r.status_code == 200 and r.json()["user"]["role"] == "admin" and r.json()["user"]["is_owner"] is True
 
 
+
+def test_fy_sso_037_a_new_account_mapped_to_operator_is_an_operator_of_the_shared_pool_from_its_first_sign_in(
+        owner, idp):
+    """FY-SSO-037 (1.7.1, #498): an account the provider makes, whose first token maps to operator, is a user with
+    pool_operator from the start: its first session (new accounts automatic) deploys on the shared pool, and a pending
+    account (approve) is listed and stored the same way, never with the retired install-wide role operator."""
+    configure(owner, new_accounts="automatic", allowed_domains=["example.com"], role_claim="groups",
+              role_mapping={"fy-ops": "operator"})
+    _, r = sso_sign_in(owner, idp, "sub-op1", groups=["fy-ops"])
+    me = r.json()["user"]
+    assert r.status_code == 200 and (me["role"], me["pool_operator"], me["is_operator"]) == ("user", True, True)
+    stored = one(User, username="sub-op1")
+    assert (stored.role, stored.pool_operator) == ("user", True)
+    configure(owner, new_accounts="approve", role_claim="groups", role_mapping={"fy-ops": "operator"})
+    _, r = sso_sign_in(owner, idp, "sub-op2", groups=["fy-ops"])
+    assert r.status_code == 403 and code_of(r) == "pending_approval"
+    listed = {u["username"]: u for u in owner.get("/api/users").json()["users"]}["sub-op2"]
+    assert (listed["role"], listed["pool_operator"], listed["status"]) == ("user", True, "pending")
+    assert audit("user.registered")[-1][2]["role"] == "operator"
+
+
 # ------------------------------------------------------------------ linking, fresh sign-in
 def test_fy_sso_014_linking_needs_the_password_and_a_fresh_sign_in_at_the_provider(owner, idp):
     """FY-SSO-014: Link starts only with the password (or a code), sends max_age=0 and prompt=login, and needs an

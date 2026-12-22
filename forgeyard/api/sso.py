@@ -214,14 +214,16 @@ def _login(db: DbSession, request: Request, response: Response, p: IdentityProvi
                            "Ask an admin." if problem == "domain_not_allowed" else
                            "The identity provider has not verified your e-mail address.", problem)
         automatic = p.new_accounts == "automatic"
-        user = User(username=sso.username_for(db, claims), email=sso.email_of(claims), role=role or "user",
+        user = User(username=sso.username_for(db, claims), email=sso.email_of(claims), role="user",
                     status="active" if automatic else "pending")
+        # 1.7.1 (#498): the claim's role as a later sign-in sets it (`operator`: an operator of the shared pool).
+        sso.apply_role(user, role)
         db.add(user)
         db.flush()
         db.add(UserIdentity(user_id=user.id, provider_id=p.id, issuer=p.issuer, subject=claims["sub"],
                             email=sso.email_of(claims), created_at=utcnow(), last_login_at=utcnow()))
         audit.record(db, "user.registered", actor_name=user.username, target=user.username, ip=ip, via="sso",
-                     provider=p.name, role=user.role, status=user.status)
+                     provider=p.name, role=role or "user", status=user.status)
         if not automatic:
             db.commit()
             raise fail(403, "pending_approval", "Your account is waiting for an admin to approve it.",

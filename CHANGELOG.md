@@ -15,6 +15,9 @@ version until 1.0.
 - The teams group of `scripts/accept_all.py` checked the 1.6.1 limits on a team's manager that 1.7.1 replaced: it
   now checks that the manager may change the engine's extra arguments (with `dry_run`) and gets 404 `team_not_found`
   for a team it is not in (#497).
+- A new single sign-on account whose first token maps to `operator` was stored with the install-wide role
+  `operator`, which 1.7.1 replaced with `pool_operator`: it had no operator rights until its next sign-in. It is now
+  a user with `pool_operator` from the start; `scripts/accept_sso.py` reads the role the same way (#498).
 
 ## [1.7.1rc1] — 2026-12-22
 
