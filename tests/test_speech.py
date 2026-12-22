@@ -541,7 +541,7 @@ def test_fy_tts_012_voices_are_listed_in_one_shape(tts):
     assert err(tts.api.get("/v1/audio/voices", params={"model": "nope"}))["code"] == "model_not_found"
     narrow = new_key(tts.owner, "narrow", models=["box"])["key"]
     r = api_client(tts.owner, narrow).get("/v1/audio/voices", params={"model": "qwen"})
-    assert r.status_code == 403 and err(r)["code"] == "model_not_allowed"
+    assert r.status_code == 404 and err(r)["code"] == "model_not_found"
     assert api_client(tts.owner).get("/v1/audio/voices", params={"model": "qwen"}).status_code == 401
     r = tts.owner.get("/api/playground/audio/voices", params={"model": "kokoro"})
     assert r.status_code == 200 and r.json()["default"] == "af_heart"
@@ -554,11 +554,11 @@ def test_fy_tts_012_voices_are_listed_in_one_shape(tts):
 
 
 def test_fy_tts_013_keys_allowlists_and_limits_apply(tts):
-    """FY-TTS-013: no key is 401; a key without the model is 403; rpm refuses the next request; tpm counts
+    """FY-TTS-013: no key is 401; a key without the model is 404 model_not_found, as an unknown model (#467); rpm refuses the next request; tpm counts
     one token per character, held before sending (15 + 15 > 20 is refused)."""
     assert api_client(tts.owner).post("/v1/audio/speech", json={"model": "qwen", "input": "hi"}).status_code == 401
     narrow = new_key(tts.owner, "narrow", models=["box"])["key"]
-    assert err(say(api_client(tts.owner, narrow), "qwen"))["code"] == "model_not_allowed"
+    assert err(say(api_client(tts.owner, narrow), "qwen"))["code"] == "model_not_found"
     rpm = new_key(tts.owner, "rpm", rpm=1)["key"]
     assert say(api_client(tts.owner, rpm), "kokoro").status_code == 200
     r = say(api_client(tts.owner, rpm), "kokoro")

@@ -463,13 +463,13 @@ def test_fy_vis_008_usage_counts_one_image_and_its_kilopixels(vis):
 
 
 def test_fy_vis_009_keys_allowlists_rpm_and_no_cloud(vis, monkeypatch):
-    """FY-VIS-009: no key is 401; a key whose allowlist lacks the model is 403 (the allowlist applies as for
-    every model); rpm refuses the next request; a vision route takes no provider target (422), and a key
+    """FY-VIS-009: no key is 401; a key whose allowlist lacks the model is 404 model_not_found (the allowlist applies as for
+    every model, #467); rpm refuses the next request; a vision route takes no provider target (422), and a key
     whose cloud setting is on gets 503 when no replica is ready, never a provider."""
     assert detect(api_client(vis.owner)).status_code == 401
     narrow = new_key(vis.owner, "narrow", models=["seg"])["key"]
     r = detect(api_client(vis.owner, narrow))
-    assert r.status_code == 403 and err(r)["code"] == "model_not_allowed"
+    assert r.status_code == 404 and err(r)["code"] == "model_not_found"
     rpm = new_key(vis.owner, "rpm", rpm=1)["key"]
     assert detect(api_client(vis.owner, rpm)).status_code == 200
     r = detect(api_client(vis.owner, rpm))

@@ -90,15 +90,20 @@ def test_fy_rl_005_ip_limit_across_accounts(owner, clock, monkeypatch):
     assert _bad(c, "u9").status_code == 401
 
 
-def test_fy_rl_006_global_budget_is_429_not_401(owner, monkeypatch):
-    """FY-RL-006"""
+def test_fy_rl_006_global_budget_is_429_not_401(owner, monkeypatch, clock):
+    """FY-RL-006: past the budget of a one-minute window, 429 with Retry-After (never 401), until the next window.
+    The windows are fixed minutes of the limiter's clock: on the real clock the seven requests crossed into a new
+    minute in 5 of 4,000 runs (four at a time), and the sixth then counted as the first of the next window (#483)."""
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "5")
     get_settings.cache_clear()
     limiter.reset()
+    clock.t = 60 * 1000 + 59.5  # half a second before the window ends; no time passes on this clock
     codes = [owner.get("/api/auth/me").status_code for _ in range(7)]
     assert codes[:5] == [200] * 5 and codes[5:] == [429, 429]
     r = owner.get("/api/auth/me")
-    assert r.json()["detail"]["code"] == "rate_limited" and "retry-after" in r.headers
+    assert r.json()["detail"]["code"] == "rate_limited" and r.headers["retry-after"] == "1"
+    clock.t += 0.5  # the next window
+    assert owner.get("/api/auth/me").status_code == 200
 
 
 def _req(peer, xff=None):

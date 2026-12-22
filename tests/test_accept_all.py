@@ -1142,3 +1142,37 @@ def test_fy_acc_038_the_cleanup_signs_a_user_in_again_when_its_session_ended(acc
     assert ("login", "accept-ab12-member", "pw") in member.calls
     assert ("DELETE", "/api/keys/k1", None) in member.calls and ("DELETE", "/api/keys/k2", None) not in member.calls
     assert ("DELETE", "/api/users/5", None) in run.admin.calls
+
+
+def test_fy_acc_040_the_state_says_image_pull_engine_or_model(acc):
+    """FY-ACC-040 (#483): while a replica waits for a deployment, the run's log line names what is being fetched:
+    the engine image while the agent pulls it (phase "image", with its layers, and "via the server" through the
+    relay), the engine archive, or the model. A slow image pull is never reported as a model download."""
+    gib = 1024**3
+    replicas = [
+        {"phase": "image", "done": gib // 2, "total": 2 * gib, "layers": 7, "layers_done": 3},
+        {"phase": "image", "done": 2 * gib, "total": 2 * gib, "layers": 7, "layers_done": 7, "unpacking": True,
+         "via": "server"},
+        {"phase": "engine", "done": gib // 4, "total": 0},
+        {"phase": "model", "done": gib, "total": 4 * gib},
+        {"done": gib, "total": 0},  # an agent that sends no phase is downloading the model
+    ]
+    dep = {"name": "acc-x", "workload": {"replica_list": [
+        {"ordinal": i, "machine": {"name": "gpu-01"}, "state": "starting", "download": dl}
+        for i, dl in enumerate(replicas)]}}
+
+    class Admin:
+        def ok(self, method, path):
+            assert (method, path) == ("GET", "/api/deployments/9")
+            return {"deployment": dep}
+
+    run = type("R", (), {"admin": Admin()})()
+    ready, text, _ = acc.deployment_state(run, 9)
+    assert not ready
+    assert text.split("; ") == [
+        "#0 gpu-01 starting pulling the engine image 0.50/2.00 GiB, 3 of 7 layers",
+        "#1 gpu-01 starting pulling the engine image via the server: unpacking, 7 of 7 layers",
+        "#2 gpu-01 starting downloading the engine 0.25 GiB",
+        "#3 gpu-01 starting downloading the model 1.00/4.00 GiB",
+        "#4 gpu-01 starting downloading the model 1.00 GiB",
+    ]

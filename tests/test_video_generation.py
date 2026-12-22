@@ -545,7 +545,7 @@ def test_fy_vid_015_the_engine_s_own_answers(vid):
 
 def test_fy_vid_016_keys_limits_and_endpoints(vid):
     """FY-VID-016: the key's rpm counts the jobs asked for (polls are not requests); a key whose allowlist
-    leaves the model out gets 403; a video model at another endpoint, or another model at /v1/videos, is
+    leaves the model out gets 404 model_not_found, as for an unknown model (#467); a video model at another endpoint, or another model at /v1/videos, is
     400 wrong_endpoint; /v1/models lists the video model; remix and vLLM-Omni's sync route are not
     offered; thumbnails are not made; a video not made yet, or failed, has no content (409)."""
     limited = api_client(vid.owner, new_key(vid.owner, "slow", rpm=1)["key"])
@@ -567,7 +567,8 @@ def test_fy_vid_016_keys_limits_and_endpoints(vid):
         db.commit()
     finally:
         db.close()
-    assert make(api_client(vid.owner, allow["key"])).status_code == 403
+    r = make(api_client(vid.owner, allow["key"]))
+    assert r.status_code == 404 and err(r)["code"] == "model_not_found"
     r = vid.api.post("/v1/chat/completions", json={"model": "wan", "messages": [{"role": "user", "content": "hi"}]})
     assert r.status_code == 400 and err(r)["code"] == "wrong_endpoint" and "/v1/videos" in err(r)["message"]
     assert make(vid.api, model="nope").status_code == 404

@@ -30,7 +30,8 @@ docker build -f Dockerfile.server -t forgeyard:dev . && scripts/server_image_smo
 
 Schema changes go through Alembic (`forgeyard/migrations`); startup runs `upgrade head`, and a
 test fails when the models and migrations drift apart. Test IDs (`FY-…`) are unique across the
-project.
+project: `tests/test_test_ids.py` fails on an ID that two tests carry (in their names or at the start of
+their docstrings) and names both places.
 
 After `uv lock` (or a Dependabot update of `uv.lock`), run `uv run --no-sync python -m
 forgeyard.install.requirements`: it rewrites the lists of the agent's dependencies, with their hashes, that

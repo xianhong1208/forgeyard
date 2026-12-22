@@ -529,10 +529,10 @@ def exercise_common(x: Ctx, d: dict, name: str, narrow: Optional[str]) -> None:
     s, out, _, _ = post_v1(x.server, path, body, None, x.tls)
     x.check(f"{dn}: no key: 401", s == 401, f"{s} {code(out)}")
     if narrow is None:
-        x.skip(f"{dn}: a key without the model: 403", "no other model on this server to allow")
+        x.skip(f"{dn}: a key without the model: 404 model_not_found", "no other model on this server to allow")
     else:
         s, out, _, _ = post_v1(x.server, path, body, narrow, x.tls)
-        x.check(f"{dn}: a key without the model: 403", s == 403 and code(out) == "model_not_allowed", f"{s} {code(out)}")
+        x.check(f"{dn}: a key without the model: 404 model_not_found", s == 404 and code(out) == "model_not_found", f"{s} {code(out)}")
     rp = replica_port.Replicas.of(x.c, x.server, x.tls)
     for e in d.get("endpoints") or []:
         p = rp.endpoint(e)

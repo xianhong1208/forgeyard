@@ -382,7 +382,6 @@ def test_fy_kbk_013_contents_that_do_not_belong_together_are_refused(tmp_path, o
 def test_fy_kbk_014_parallel_wrong_passwords_get_only_the_free_tries(owner, monkeypatch):
     """FY-KBK-014 (1.6.5): 20 downloads at the same moment with a wrong password: 5 are checked (401 wrong_password),
     15 wait (429); nothing is downloaded."""
-    monkeypatch.setattr(limiter, "_clock", lambda: 1000.0)  # the back-off's 2 s do not run out during the burst
     make_ca()
     c = TestClient(owner.app, base_url="http://localhost", raise_server_exceptions=False, cookies=dict(owner.cookies))
     c.headers["X-Forgeyard"] = "1"
