@@ -179,7 +179,10 @@ be taken off the list (stop its workload first), and every change is audited wit
   a replica would fail to start past that) and `--network none` (nothing could be published). No recipe needs two
   containers to talk: the gateway reaches each replica through its guard. The HIP probe (#427) keeps `--network none`.
   Containers an older agent started stay on the default network until their next start; the agent adopts them and
-  logs a warning for each (`owned()` reports `isolated`).
+  logs a warning for each (`owned()` reports `isolated`). From 1.7.1 (#469) the status of such a replica carries
+  `default_network: true` until its container starts again, and Setup health and the machine's page name its
+  deployment (`replicas-default-network`). The server keeps this in memory only: each agent sends a full status when
+  it connects. An older agent sends nothing and nothing is shown; an older server ignores the field.
 - **The reverse tunnel** (1.7.0, #194, `forgeyard/machines/tunnel.py`, `forgeyard/agent/tunnel.py`). When the server
   does not dial a replica (its address refused) or cannot connect to it (`machines/reachability.py`), and the agent
   declares `tunnel` (in hello's `runtime_info`: its `features` stay at the 16 servers up to 1.4.0 accept), the gateway's requests to it go back over WebSockets the agent opens: the server sends
