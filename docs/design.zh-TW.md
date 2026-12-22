@@ -129,6 +129,35 @@ replica 會停在 *pending* 並寫明原因，一有空間就自動放上去。w
   啟動失敗），以及 `--network none`（無法發布 port）。沒有 recipe 需要兩個容器互連：gateway 都經過守門員連到各
   replica。HIP 探測容器（#427）維持 `--network none`。舊版 agent 啟動的容器會留在預設網路，直到下次啟動；agent
   會接管它們，並對每一個寫一則警告 log（`owned()` 回報 `isolated`）。
+- **機器端的限制**（1.7.1，#468，`forgeyard/workloads/imagerules.py`）。機器可以在自己的 agent 設定裡列出它願意
+  執行的映像檔（`[workloads] allowed_images`、`FORGEYARD_ALLOWED_IMAGES`、`--allowed-image`）：完整的映像檔名稱
+  樣式與 digest。伺服器改不了，因為它只存在 agent 的設定裡。沒有清單時一律允許，和以前一樣。有清單時，不管伺服器
+  送來什麼，agent 都會拒絕：映像檔不在清單裡的 replica（直接以 `failed` 結束、不再重試，附上原因與 status 的
+  `code` `image_not_allowed`）、沒設 `allow_processes` 時的行程 workload（`process_not_allowed`）、這類映像檔的
+  下載或轉送（「下載到…」、映像檔轉送、試用新版本），以及沒有證明清單內 digest 的上傳或複製映像檔（見下）。
+  agent 在 hello 的 `runtime_info.limits` 回報限制（`{workloads, images, processes}`；1.7.1 以前的伺服器只保留
+  它認得的 `runtime_info` 欄位，所以會丟掉）；伺服器按機器保存，機器頁面顯示，兩個排程器
+  （`scheduler._runtime_problem`、`placement.runtime_problem`）會把會被拒絕的 variant 或 workload 排除在這台機器
+  之外並寫出原因。伺服器讀不懂的項目會被丟掉，但清單本身保留，所以回報永遠不會比 agent 實際的限制寬鬆。
+  `--no-workloads` 回報 `{"workloads": false}`：頁面顯示這台機器只回報硬體。
+  - *比對方式。* 參照會依 Docker 的讀法正規化（`ubuntu` 即 `docker.io/library/ubuntu:latest`，`index.docker.io`
+    即 `docker.io`，registry 主機名轉小寫）；樣式不正規化，必須寫出 registry（`vllm/*` 會在啟動時被拒絕）。
+    glob 沿用 GitLab Runner 的 `allowed_images`（doublestar：`*` 與 `?` 只在一段路徑內，`**` 可跨段，整個參照
+    都要符合）。GitLab 直接比對寫下的名稱，所以 `ruby:*` 對不到 `docker.io/library/ruby:3`；這裡先正規化參照、
+    並要求完整樣式，避免這種歧義。Buildkite agent 用 `--allowed-repositories` 限制可 checkout 的 repository，
+    是比對 repository URL 的正規表示式；這裡沒採用，因為漏了錨點或沒跳脫的點（`docker.io/vllm/.*` 也會符合
+    `dockerXio/vllm/…`）會不聲不響地放行更多。digest 項目符合以該 digest 釘選的參照，不論名稱。空清單會在
+    啟動時被拒絕（否則會被讀成「全部允許」）；最多 64 項。
+  - *上傳的檔案*（`forgeyard/agent/workloads/archive.py`）。封存檔裡的名稱什麼也證明不了，所以上傳只比對
+    digest，而且只用 agent 自己從轉給 `docker load` 的位元組算出來的 digest：每個成員串流經過時都算雜湊；
+    `manifest.json` 指出每個映像檔的 config，它的雜湊就是映像檔 Id；`index.json` 與 `blobs/sha256/` 底下的
+    blob 補上 manifest 與 index 的 digest，但只有 blob 的雜湊等於檔名時才算。檔案裡每個映像檔都要有清單內的
+    digest。在那之前，tar 的結尾區塊會先扣住：Docker（classic 與 containerd 儲存）和 Podman 都會讀完整個 tar
+    才載入，所以被拒絕的檔案永遠拿不到結尾，引擎在等待時就被停掉（`load()`），什麼都沒載入。gzip 檔透過解壓後
+    的 tar 檢查，包含所有 gzip member（引擎會全部讀取），而且含有 tar 結尾的那個壓縮區塊與其後的一切都要等檢查完才轉出；有清單的機器
+    會拒絕 bzip2、xz 與 zstd 檔（無法檢查）。
+  - *不涵蓋的部分。* 機器上已經有的映像檔與正在執行的容器不受影響；行程 workload 的程式不是映像檔（所以有
+    `allow_processes`）。清單限制的是能執行哪些映像檔，不是執行中的映像檔怎麼使用它拿到的模型、port 與 GPU。
 - 能建立 workload 的人就能在機器上執行程式，所以只開放給 admin 與 operator。
 
 ### 期望狀態與 agent

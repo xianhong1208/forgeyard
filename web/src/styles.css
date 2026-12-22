@@ -271,6 +271,11 @@ select:disabled { color: var(--muted); background-color: var(--surface-2); }
 .chip-machine-revoked { background: var(--bad-soft); border-color: #f2c4c0; color: var(--bad); }
 .chip-simulated { background: var(--heat-soft); border: 1px dashed var(--heat); color: var(--heat-ink); }
 .chip-unified { background: var(--info-soft); border-color: #c7d9eb; color: var(--info); }
+/* 1.7.1 (#468): limits set in the machine's own agent settings */
+.chip-limits { background: var(--info-soft); border-color: #c7d9eb; color: var(--info); }
+.limits-dd { display: flex; flex-direction: column; gap: 4px; }
+.limits-list { margin: 0; padding: 0 0 0 18px; font-size: 13px; }
+.limits-list li { overflow-wrap: anywhere; }
 .machine-meta { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 6px 0 0 17px; font-size: 13px; color: var(--muted); }
 .meta-offline { color: var(--ink-2); font-weight: 550; }
 .machine-summary { margin: 10px 0 8px; font-size: 14px; overflow-wrap: anywhere; }

@@ -152,6 +152,9 @@ export type Machine = {
   // 1.5.4: `gpu_census`, the host's GPUs next to the ones its agent sees; `gpu_changes`, GPUs added or removed.
   runtime_info?: Partial<Record<"process" | "container", RuntimeInfo>> & {
     address?: string; same_host?: boolean; gpu_census?: GpuCensus; gpu_changes?: GpuChange[];
+    // 1.7.1 (#468): what the machine's own agent settings let it run. `workloads` false: --no-workloads (hardware
+    // only); `images` present: only those patterns and digests, and process workloads only when `processes`.
+    limits?: MachineLimits;
   };
   // 1.4.2 (#122): why its agent should be updated (null: it need not be), and the server's version.
   agent_behind?: AgentBehind | null;
@@ -1071,3 +1074,6 @@ export type BatchSettings = {
   run_window: { start: string; end: string; tz: string } | null;
 };
 export type BatchSettingsResponse = { settings: BatchSettings; used_bytes: number; max_retention_days: number };
+
+// 1.7.1 (#468): a machine's limits, as its agent reported them (runtime_info.limits).
+export type MachineLimits = { workloads: boolean; images?: string[]; processes?: boolean };

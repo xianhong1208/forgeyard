@@ -115,6 +115,11 @@ them where they fit, and every program calls them at `/v1` with an API key.
   its machines and the shared pool (the machines in no team) and deploy, stop, start, change and delete the team's
   deployments, which place only on the team's machines once it has any. Only admins see machine addresses; people
   who are not operators see no machine.
+- **Machines that run only the images they allow (1.7.1).** A machine's own agent settings can list the images it
+  runs (`allowed_images`: `docker.io/vllm/*`, `sha256:…`); the server cannot change the list, and the agent refuses
+  any other image, a process workload, or an uploaded image file whose digest is not listed. The machine page shows
+  the limits, and deployments skip a machine that would refuse them
+  ([how](docs/guide/how-to.md#limit-what-a-machine-runs)).
 - **GPU hours (1.6.1).** How much GPU time each deployment, team, machine and GPU model held, counted from the
   moment an engine starts until its cards are free again (not while it downloads or sleeps), with the busy share
   beside it. A shared card counts the reservation's share of it. On **Usage** → **GPU hours**, on a deployment's page

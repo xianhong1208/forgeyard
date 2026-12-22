@@ -70,3 +70,15 @@ export function replicaAddressNote(m: Machine): string | null {
   if (!info?.address || !isLoopback(info.address)) return null;
   return info.same_host ? t("machine.loopbackSameHost") : t("machine.loopbackElsewhere");
 }
+
+// 1.7.1 (#468): what a machine's own agent settings let it run, as its agent reported it. null: no limits (or an
+// agent before 1.7.1, which reports none).
+export type LimitsView = { hardwareOnly: true } | { hardwareOnly: false; images: string[]; processes: boolean };
+
+export function limitsView(m: Machine): LimitsView | null {
+  const l = m.runtime_info?.limits;
+  if (!l) return null;
+  if (!l.workloads) return { hardwareOnly: true };
+  if (!Array.isArray(l.images)) return null;
+  return { hardwareOnly: false, images: l.images, processes: l.processes === true };
+}

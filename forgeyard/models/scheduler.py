@@ -67,7 +67,7 @@ from forgeyard.models import reach, render, sources
 from forgeyard.models.catalog import Context, context_for, deployment_of, model_block
 from forgeyard.models.estimate import EstimateError, gib
 from forgeyard.models.recipes import Variant, variant_matches, variant_params_problem
-from forgeyard.workloads import placement
+from forgeyard.workloads import imagerules, placement
 from forgeyard.workloads.placement import Hold
 
 GIB = 1024**3
@@ -177,7 +177,8 @@ def _runtime_problem(node: Node, variant: Variant) -> Optional[str]:
         return f"no {variant.runtime} runtime ({info.get('reason') or 'not available'})"
     if variant.runtime == "container" and variant.when.vendor == "nvidia" and not info.get("nvidia"):
         return "its container engine cannot pass NVIDIA GPUs (no NVIDIA runtime or CDI)"
-    return None
+    # 1.7.1 (#468): the images (and process workloads) the machine's own settings let it run.
+    return imagerules.of_report((node.runtime_info or {}).get("limits")).problem(variant.runtime, variant.image)
 
 
 def _gpu_access_problem(node: Node, variant: Variant) -> Optional[str]:
@@ -269,7 +270,8 @@ def evaluate_node(db: DbSession, node: Node, ctx: Context, *, exclude: Optional[
         return v
     feats = node.features or []
     if FEATURE_WORKLOADS not in feats or FEATURE_MODELS not in feats:
-        v.reason = "its agent does not serve models (update it and start it with --model-cache)"
+        v.reason = (imagerules.hardware_only((node.runtime_info or {}).get("limits"))
+                    or "its agent does not serve models (update it and start it with --model-cache)")
         return v
     if ctx.recipe.builtin and not ctx.recipe.api_key_env and FEATURE_REPLICA_GUARD not in feats:
         # 1.3: an engine with no API key of its own (stable-diffusion.cpp) is closed only by the agent's

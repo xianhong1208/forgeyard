@@ -189,6 +189,42 @@ be taken off the list (stop its workload first), and every change is audited wit
   guard, by replica id. A machine's `reach_via` (auto, tunnel, direct) overrides the choice. Rejected: multiplexing
   over the control stream (a large answer would hold up heartbeats and orders) and a raw TCP tunnel (a second
   protocol through proxies that pass only HTTP and WebSocket).
+- **Machine-side limits** (1.7.1, #468, `forgeyard/workloads/imagerules.py`). A machine's own agent settings may
+  list the images it runs (`[workloads] allowed_images`, `FORGEYARD_ALLOWED_IMAGES`, `--allowed-image`): full
+  image-name patterns and digests. The server cannot change them: they live only in the agent's config. No list: every
+  image, as before. With a list the agent refuses, whatever the server sends: a replica whose image no entry allows
+  (it ends `failed` for good, with a reason and the status `code` `image_not_allowed`, so it is never retried), a
+  process workload unless `allow_processes` is set (`process_not_allowed`), a download or relay of such an image
+  ("Download to…", the image relay, a version tried), and an uploaded or copied image file unless the file proves a
+  listed digest (below). The agent reports the limits in hello's `runtime_info.limits` (`{workloads, images,
+  processes}`; servers before 1.7.1 keep only the `runtime_info` keys they know, so they drop it); the server keeps
+  them per machine, the machine page shows them, and both schedulers (`scheduler._runtime_problem`,
+  `placement.runtime_problem`) leave the machine out for a variant or workload it would refuse, with the reason. An
+  entry the server cannot read is dropped but the list stays, so a report never reads as fewer limits than the agent
+  has. `--no-workloads` reports `{"workloads": false}`: the page says the machine reports hardware only.
+  - *Matching.* References are normalised as Docker reads them (`ubuntu` is `docker.io/library/ubuntu:latest`,
+    `index.docker.io` is `docker.io`, the registry host in lower case); patterns are not, and must name their
+    registry (`vllm/*` is refused at start). The glob is GitLab Runner's `allowed_images` (doublestar: `*` and `?`
+    stay within one path part, `**` crosses them, the whole reference must match). GitLab matches the name as
+    written, so `ruby:*` there misses `docker.io/library/ruby:3`; normalising the reference and requiring full
+    patterns removes that ambiguity. Buildkite's agent limits what it checks out with `--allowed-repositories`,
+    regular expressions over the repository URL; rejected here because a missing anchor or an unescaped dot
+    (`docker.io/vllm/.*` also matches `dockerXio/vllm/…`) allows more without a word. A digest entry matches a
+    reference pinned by that digest, whatever its name. An empty list is refused at start (it would read as "every
+    image"); at most 64 entries.
+  - *Uploaded files* (`forgeyard/agent/workloads/archive.py`). The names inside an archive prove nothing, so an
+    upload is matched by digest only, and only by digests the agent computes from the bytes it passes on to
+    `docker load`: every member is hashed as it streams; `manifest.json` names each image's config, whose hash is the
+    image Id; `index.json` and the blobs under `blobs/sha256/` add manifest and index digests, each only when the
+    blob hashes to its name. Every image in the file must have a listed digest. The tar's end-of-archive blocks are
+    held back until then: Docker (classic and containerd stores) and Podman read the whole tar before they load
+    anything, so a refused file never gets its end and the engine is stopped while it waits (`load()`), loading
+    nothing. A gzip file is checked through its decompressed tar, all gzip members (engines read them all), and the
+    compressed chunk that holds the tar's end waits for the check with everything after it; bzip2, xz and zstd files
+    are refused on a machine with a list (they cannot be checked).
+  - *What it does not cover.* Images already on the machine and containers already running are not touched; a
+    process workload's program is not an image (hence `allow_processes`). The list limits which images run, not what
+    a running image does with the model, ports and GPUs it is given.
 - Anyone who can create a workload can run code on the machines. That is why only admins and
   operators can.
 

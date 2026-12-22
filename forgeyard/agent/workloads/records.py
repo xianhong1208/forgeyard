@@ -74,6 +74,8 @@ class Record:
     # 1.5.0 ("engine_cache", agent/workloads/enginecache.py): the engine's compile cache for this replica ({key, env}),
     # from `desired`.
     engine_cache: Optional[dict] = None
+    # 1.7.1 (#468): why the agent refused to start it, as a code (imagerules.CODE_*), besides the reason.
+    code: Optional[str] = None
 
     def public(self, *, with_tail: Optional[str] = None, start: bool = False) -> dict:
         out = {"id": self.id, "generation": self.generation, "state": self.state, "reason": self.reason,
@@ -81,6 +83,8 @@ class Record:
                "pid": self.pid, "container": self.container,
                "ports": [{k: p.get(k) for k in ("name", "port", "host_port", "address")} for p in self.ports],
                "started_at": self.started_at, "finished_at": self.finished_at}
+        if self.code is not None:
+            out["code"] = self.code  # 1.7.1: servers before it ignore it
         if self.download is not None:
             out["download"] = self.download
         if start and self.start_report is not None:

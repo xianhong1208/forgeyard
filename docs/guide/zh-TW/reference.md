@@ -199,6 +199,8 @@
 | `[workloads]` `limits` | `FORGEYARD_LIMITS` | `--limits` | `auto` | 行程的資源限制方式：systemd（有 CPU 和記憶體上限的 scope；需要在有 systemd 的主機上以 root 執行）、rlimit（沒有 systemd，例如在容器裡），或 auto。 |
 | `[workloads]` `log_max_mb` | `FORGEYARD_LOG_MAX_MB` | `--log-max-mb` | `10` | 每個副本保留的輸出量，單位 MB。 |
 | `[workloads]` `pull_stall_minutes` | `FORGEYARD_PULL_STALL_MINUTES` | `--pull-stall-minutes` | `5` | 連續這麼多分鐘沒有收到新的位元組時，拉取映像檔就算失敗（解開各層時是三倍）。持續有進度的慢速拉取絕不會被中止。 |
+| `[workloads]` `allowed_images` | `FORGEYARD_ALLOWED_IMAGES` | `--allowed-image` | — | 只執行這些映像檔：完整的映像檔名稱樣式（`docker.io/vllm/*`；`*` 只在一段路徑內，`**` 可跨段）與 digest（`sha256:…`）。上傳的映像檔只比對 digest。沒設定：所有映像檔。伺服器改不了。環境變數用逗號分隔。請看[限制機器能執行什麼](how-to.md#limit-what-a-machine-runs)。 |
+| `[workloads]` `allow_processes` | `FORGEYARD_ALLOW_PROCESSES` | `--allow-processes` | `false` | 設了 `allowed_images` 時，也執行行程 workload（這台機器上的程式，映像檔清單管不到）。沒設 `allowed_images` 時所有 workload 都會執行，這項不起作用。 |
 | `[models]` `cache` | `FORGEYARD_MODEL_CACHE` | `--model-cache` | `/srv/forgeyard-models`（以 root 執行時） | 下載並保存模型和推論引擎的位置。預設：以 root 執行時是 /srv/forgeyard-models，否則是 ~/.local/share/forgeyard-models。設成空白（""）：這台機器不提供任何模型。在 Docker 映像檔中，容器內外必須是相同路徑。 |
 | `[models]` `local_dirs` | `FORGEYARD_MODEL_LOCAL_DIRS` | `--model-local-dir` | — | 這台機器上 local:// 模型可以使用的目錄。環境變數格式：以逗號分隔。 |
 | `[models]` `allow_private_hosts` | `FORGEYARD_ALLOW_PRIVATE_MODEL_HOSTS` | `--allow-private-model-hosts` | `false` | 允許從私有位址和純 http 下載模型（僅限區域網路內的鏡像站）。 |
