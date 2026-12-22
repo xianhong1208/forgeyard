@@ -214,6 +214,12 @@ def values_of(raw: str) -> list[str]:
     return [v.strip() for v in raw.split(",") if v.strip()]
 
 
+def role_of(user: dict) -> str:
+    """The role an account has, as the provider's mapping names it. 1.7.1 (#465, #498): the install-wide role is admin
+    or user; an operator is a user with pool_operator."""
+    return "operator" if user.get("role") == "user" and user.get("pool_operator") else str(user.get("role"))
+
+
 def role_mapping(admin_values: str, operator_values: str) -> dict[str, str]:
     """{claim value: role}; a value given for both roles is admin."""
     out = {v: "operator" for v in values_of(operator_values)}
@@ -533,12 +539,12 @@ class Sso:
             return None
         user = self.adopt(part, self.user_named(username))
         self.check(f"{n} {part}: the account is made pending, role {want_role} (from the role claim)",
-                   user["status"] == "pending" and user["role"] == want_role,
-                   f"{user['username']}: status {user['status']}, role {user['role']}, has_password {user['has_password']}")
+                   user["status"] == "pending" and role_of(user) == want_role,
+                   f"{user['username']}: status {user['status']}, role {role_of(user)}, has_password {user['has_password']}")
         self.approve(user["id"])
         second = self.sign_in(ctx, acct)
         st, me = self.me(ctx)
-        role = (me.get("user") or {}).get("role")
+        role = role_of(me.get("user") or {})
         method = (me.get("session") or {}).get("auth_method")
         landed = urlsplit(second.page.url).path
         self.shot(second.page, f"{part}-signed-in")

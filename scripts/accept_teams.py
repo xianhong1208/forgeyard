@@ -13,9 +13,10 @@ checks, in this order:
 4. GPU hours (only with --gpu-machine): the team's GPU time grows like the elapsed time of a measured window, weighted
    by the replica's share of the card; the manager sees the team's GPU hours, a member (403 not_team_manager),
    another team's manager (404 team_not_found) and the manager without team= (403 forbidden) do not;
-5. the deployment: a member and another team's manager may not stop or change it (403 forbidden); the manager may not
-   change its engine arguments (403 operators_only) but changes a gateway setting, stops it (its GPU hours stop
-   growing) and starts it again (the team key is answered again);
+5. the deployment: a member and another team's manager may not stop or change it (403 forbidden); the manager may
+   change its engine arguments (1.7.1, #465: a manager can do what the team's operators can; checked with dry_run, so
+   nothing restarts) but may not move it to a team it is not in (404 team_not_found); it changes a gateway setting,
+   stops it (its GPU hours stop growing) and starts it again (the team key is answered again);
 6. with --cloud-provider (an outside, priced one): a team key allowed to use the cloud makes one request to the
    provider (TEAM_CLOUD_PROMPT) through a cloud-only route; it counts to the team's budget and to no person's; the
    team gets a budget just above that spend, the next request is refused (402 budget_exhausted,
@@ -280,14 +281,18 @@ class Teams:
                       (r1.status, r1.code(), r2.status, r2.code()) == (403, "forbidden", 403, "forbidden"),
                       f"stop {r1.status} {r1.code()}, change {r2.status} {r2.code()}")
         m = self.mgr["client"]
-        r = m.request("PATCH", path, {"params": {"extra_args": ["--seed", "7"]}})
-        fields = ((r.data or {}).get("detail") or {}).get("fields") if isinstance(r.data, dict) else None
-        run.check("the manager may not change the engine's extra arguments: 403 operators_only",
-                  r.status == 403 and r.code() == "operators_only" and fields == ["extra_args"],
-                  f"{r.status} {r.code()}, fields {fields}")
+        # 1.7.1 (#465, decided 2026-12-18): a team's managers and operators edit its deployments, the engine's extra
+        # arguments included. dry_run: the answer says what would change, nothing is saved or restarted.
+        before = (self.c.ok("GET", path)["deployment"].get("params") or {}).get("extra_args")
+        r = m.request("PATCH", path, {"params": {"extra_args": ["--seed", "7"]}, "dry_run": True})
+        after = (self.c.ok("GET", path)["deployment"].get("params") or {}).get("extra_args")
+        changes = (r.data or {}).get("changes") if isinstance(r.data, dict) else None
+        run.check("the manager may change the engine's extra arguments (dry_run: 200, nothing saved)",
+                  r.status == 200 and "extra_args" in (changes or {}) and after == before,
+                  f"{r.status} {r.code()}, changes {sorted(changes or {})}, extra_args {before} -> {after}")
         r = m.request("PATCH", path, {"team": self.team2})
-        run.check("…nor move it to another team: 403 operators_only", r.status == 403 and r.code() == "operators_only",
-                  f"{r.status} {r.code()}")
+        run.check("…but not move it to a team it is not in: 404 team_not_found",
+                  r.status == 404 and r.code() == "team_not_found", f"{r.status} {r.code()}")
         r = m.request("PATCH", path, {"params": {"first_answer_timeout": 90}})
         now = self.c.ok("GET", path)["deployment"]
         restart = (r.data or {}).get("restart") if isinstance(r.data, dict) else None

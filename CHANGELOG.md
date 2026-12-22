@@ -6,6 +6,28 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.7.1rc2] — 2026-12-22
+
+The second release candidate of 1.7.1: fixes found by the 1.7.1rc1 regression. A new single sign-on account mapped
+to operator gets its rights from its first sign-in, and the release workflow waits for a signature Docker Hub has not
+listed yet.
+
+**Upgrade notes.** From 1.7.1rc1: no migration, and the agent does not change (a 1.7.1rc1 agent keeps working; the
+agent image is published as 1.7.1rc2 with the same code). From 1.7.0: the upgrade notes of 1.7.1rc1 apply.
+
+### Fixed
+
+- The release workflow waits up to 2 minutes for Docker Hub to list a signature it just pushed before verifying it.
+  On the 1.7.1rc1 tag the CUDA vision image's signature, checked 4 s after its push, was not found yet and the publish
+  run failed, although every image was signed (each verifies with the command in SECURITY.md). A signature that is
+  really missing still fails the run.
+- The teams group of `scripts/accept_all.py` checked the 1.6.1 limits on a team's manager that 1.7.1 replaced: it
+  now checks that the manager may change the engine's extra arguments (with `dry_run`) and gets 404 `team_not_found`
+  for a team it is not in (#497).
+- A new single sign-on account whose first token maps to `operator` was stored with the install-wide role
+  `operator`, which 1.7.1 replaced with `pool_operator`: it had no operator rights until its next sign-in. It is now
+  a user with `pool_operator` from the start; `scripts/accept_sso.py` reads the role the same way (#498).
+
 ## [1.7.1rc1] — 2026-12-22
 
 Separation between teams, and a machine's own identity and limits. Machines belong to teams, and operator becomes a
