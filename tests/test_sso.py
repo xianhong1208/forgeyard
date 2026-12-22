@@ -803,11 +803,10 @@ A, B = "203.0.113.10", "198.51.100.20"
 
 @pytest.fixture()
 def two_addresses(monkeypatch):
-    """Browsers that reach the server from different addresses (through a trusted proxy), and a stopped clock for
-    the back-off: a wait it asks for never runs out during the test."""
+    """Browsers that reach the server from different addresses (through a trusted proxy). The limiter's clock stands
+    still in tests (conftest): a wait the back-off asks for never runs out during the test."""
     monkeypatch.setenv("TRUSTED_PROXIES", "testclient")
     get_settings.cache_clear()
-    monkeypatch.setattr(limiter, "_clock", lambda: 1000.0)
 
 
 def browser_at(app_client, ip) -> TestClient:

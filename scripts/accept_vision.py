@@ -19,7 +19,7 @@ cpu, default: gpu when the machine has an allowed GPU):
      red square of a generated image (the mask covers the square); depth on the photo (a 16-bit PNG of the
      photo's size, far and near differ). Each call is timed;
   3. the refusals: no key (401), the wrong task's endpoint (400 wrong_endpoint), no image (400), a key whose
-     allowlist lacks the model (403), and the replica's own port without its key (401 from the key guard; on a TLS
+     allowlist lacks the model (404 model_not_found, 1.7.1), and the replica's own port without its key (401 from the key guard; on a TLS
      machine, 1.4.5, over TLS with its binding name, plus plain HTTP refused and the certificate checked);
   4. reads the usage of the run's own key: one image per answered request, its kilopixels, busy time;
 
@@ -309,10 +309,10 @@ def exercise(server: str, d: dict, name: str, spec: dict, check, key: str, narro
     s, data, _ = post(base + PATH[task], json.dumps({"model": name}).encode(), "application/json", key)
     check(f"{name}: no image: 400 missing_image", s == 400 and code(data) == "missing_image", f"{s} {code(data)}")
     if narrow is None:
-        check(f"{name}: a key without the model: 403", True, "no other model to allow on this server", info=True)
+        check(f"{name}: a key without the model: 404 model_not_found", True, "no other model to allow on this server", info=True)
     else:
         s, data, _ = post(base + PATH[task], tiny, "application/json", narrow)
-        check(f"{name}: a key without the model: 403", s == 403 and code(data) == "model_not_allowed", f"{s} {code(data)}")
+        check(f"{name}: a key without the model: 404 model_not_found", s == 404 and code(data) == "model_not_found", f"{s} {code(data)}")
     # The replica's own port without its key, reached as the gateway reaches it (1.4.5, #163: TLS with the machine's
     # binding name when its agent serves TLS, plain HTTP for an older one; scripts/replica_port.py). Only the key
     # guard's 401 counts: a port that does not answer is not a refusal.

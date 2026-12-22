@@ -59,15 +59,57 @@ def test_fy_supply_003_actions_are_pinned_by_commit_and_ci_reads_only():
     assert re.search(r"(?m)^permissions:\n  contents: read\n", ci)
 
 
+PUBLISH = ROOT / ".github" / "workflows" / "publish-images.yml"
+
+
+def _publish_jobs() -> list[list[str]]:
+    """The steps of each job in publish-images.yml that logs in to Docker Hub."""
+    text = PUBLISH.read_text()
+    jobs = re.split(r"(?m)^  (?=[a-z]+:\n)", text.split("\njobs:\n", 1)[1])[1:]
+    return [re.split(r"(?m)^      - ", job) for job in jobs if "docker/login-action" in job]
+
+
 def test_fy_supply_004_the_publish_jobs_log_out_after_pushing():
     """FY-SUPPLY-004: each publish job that logs in to Docker Hub logs out right after its last push, before uv and
-    the smoke tests run."""
-    text = (ROOT / ".github" / "workflows" / "publish-images.yml").read_text()
-    for job in re.split(r"(?m)^  (?=[a-z]+:\n)", text.split("\njobs:\n", 1)[1])[1:]:
-        if "docker/login-action" not in job:
-            continue
-        steps = re.split(r"(?m)^      - ", job)
+    the smoke tests run. Since 1.7.1 (#470) one step may come between: signing, which stores the signature on Docker
+    Hub and so needs the login."""
+    jobs = _publish_jobs()
+    assert len(jobs) == 2
+    for steps in jobs:
         last_push = max(i for i, s in enumerate(steps) if "push: ${{ steps.plan.outputs.push" in s)
         logout = [i for i, s in enumerate(steps) if "run: docker logout" in s]
-        assert logout and logout[0] == last_push + 1, job.splitlines()[0]
+        assert logout, steps[0]
+        between = steps[last_push + 1:logout[0]]
+        assert all(re.fullmatch(r"(?s)name: Sign the pushed images\n.*", s) for s in between), between
+        assert all("uses:" not in s for s in between)          # no third-party action while logged in
         assert all("uv-requirements" not in s and "smoke.sh" not in s for s in steps[:logout[0]])
+
+
+def test_fy_supply_005_every_pushed_image_is_signed_and_verified_as_documented():
+    """FY-SUPPLY-005 (1.7.1, #470): each publish job signs every digest it pushes with cosign (keyless) and, logged
+    out, verifies it with the identity SECURITY.md gives; cosign is installed before the login; only the publishing
+    jobs may ask for an OIDC token."""
+    pushed_by_job = [["agent", "server"], ["vision", "vision_cuda"]]
+    for steps, pushed in zip(_publish_jobs(), pushed_by_job):
+        login = next(i for i, s in enumerate(steps) if "docker/login-action" in s)
+        install = [i for i, s in enumerate(steps) if "sigstore/cosign-installer@" in s]
+        assert install and install[0] < login
+        sign = next(s for s in steps if s.startswith("name: Sign the pushed images"))
+        verify = next(s for s in steps if s.startswith("name: Verify the signatures"))
+        logout = next(i for i, s in enumerate(steps) if "run: docker logout" in s)
+        assert steps.index(verify) > logout
+        for step_id in pushed:
+            digest = f"${{{{ steps.{step_id}.outputs.digest }}}}"
+            assert digest in sign and digest in verify, step_id
+        assert sign.count("cosign sign --yes") == len(pushed)
+        assert "cosign verify" in verify and "--certificate-oidc-issuer https://token.actions.githubusercontent.com" in verify
+    text = PUBLISH.read_text()
+    assert len(re.findall(r"(?m)^      id-token: write$", text)) == 2 and not re.search(r"(?m)^permissions:\n(  .*\n)*  id-token", text)
+    for path in WORKFLOWS:
+        if path != PUBLISH:
+            assert "id-token" not in path.read_text(), path.name
+    # The identity in SECURITY.md is the one the workflow verifies with (github.repository filled in).
+    identity = re.search(r"IDENTITY: (.+)", text).group(1).replace("${{ github.repository }}", "xianhong1208/forgeyard")
+    security = (ROOT / "SECURITY.md").read_text()
+    assert f"--certificate-identity-regexp '{identity}'" in security
+    assert "--certificate-oidc-issuer https://token.actions.githubusercontent.com" in security

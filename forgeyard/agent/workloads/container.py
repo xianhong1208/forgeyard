@@ -499,6 +499,7 @@ class ContainerRuntime:
             raise StartError(detail)
         rec.container = name
         rec.pid = None
+        rec.default_network = False  # 1.7.1 (#469): a container this agent starts is on its replica network
 
     def _fits_as_hip_counts(self, rec: Record, name: str, image: str, devices: list[str], gids: list[int],
                             vram: int) -> None:

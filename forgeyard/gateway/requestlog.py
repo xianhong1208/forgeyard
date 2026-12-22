@@ -330,7 +330,7 @@ class Pending:
     row of an error answer no row was noted for: when it started, its status, the start of its body and the caller
     once its key (or Playground session) was accepted."""
 
-    __slots__ = ("request_id", "rows", "bytes_in", "bytes_out", "closed", "started", "status", "head", "caller")
+    __slots__ = ("request_id", "rows", "bytes_in", "bytes_out", "closed", "started", "status", "head", "caller", "code")
 
     def __init__(self, request_id: str):
         self.request_id = request_id
@@ -342,6 +342,7 @@ class Pending:
         self.status = 0
         self.head = b""
         self.caller = None
+        self.code: Optional[str] = None   # 1.7.1 (#467): the code to keep when the answer's hides it
 
 
 _pending: contextvars.ContextVar[Optional[Pending]] = contextvars.ContextVar("forgeyard_request_log", default=None)
@@ -358,6 +359,13 @@ def caller_known(caller) -> None:
     p = _pending.get()
     if p is not None:
         p.caller = caller
+
+
+def logged_code(code: str) -> None:
+    """The request being answered failed with `code`, though its answer says something else (#467)."""
+    p = _pending.get()
+    if p is not None:
+        p.code = code
 
 
 def _row(fields: dict, request_id: str, bytes_in: int, bytes_out: int, ip: Optional[str]) -> tuple:
@@ -426,7 +434,7 @@ def _unnoted(p: Pending, path: str) -> Optional[dict]:
                    user_id=c.user_id if c is not None else 0,
                    team_id=(c.team_id or None) if c is not None and c.source == "api" else None,
                    endpoint=_endpoint(path), model="", deployment_id=None, status=p.status,
-                   latency_ms=(time.monotonic() - p.started) * 1000, error_code=_error_code(p.head))
+                   latency_ms=(time.monotonic() - p.started) * 1000, error_code=p.code or _error_code(p.head))
 
 
 def _finish(p: Pending, scope) -> None:

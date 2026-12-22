@@ -179,7 +179,10 @@ be taken off the list (stop its workload first), and every change is audited wit
   a replica would fail to start past that) and `--network none` (nothing could be published). No recipe needs two
   containers to talk: the gateway reaches each replica through its guard. The HIP probe (#427) keeps `--network none`.
   Containers an older agent started stay on the default network until their next start; the agent adopts them and
-  logs a warning for each (`owned()` reports `isolated`).
+  logs a warning for each (`owned()` reports `isolated`). From 1.7.1 (#469) the status of such a replica carries
+  `default_network: true` until its container starts again, and Setup health and the machine's page name its
+  deployment (`replicas-default-network`). The server keeps this in memory only: each agent sends a full status when
+  it connects. An older agent sends nothing and nothing is shown; an older server ignores the field.
 - **The reverse tunnel** (1.7.0, #194, `forgeyard/machines/tunnel.py`, `forgeyard/agent/tunnel.py`). When the server
   does not dial a replica (its address refused) or cannot connect to it (`machines/reachability.py`), and the agent
   declares `tunnel` (in hello's `runtime_info`: its `features` stay at the 16 servers up to 1.4.0 accept), the gateway's requests to it go back over WebSockets the agent opens: the server sends
@@ -531,9 +534,9 @@ page contain these lines whenever the server uses its own CA.
   to it anyway answers 503 `no_ready_replica` "The deployment is stopped."
 - **Errors** in OpenAI's shape `{"error": {"message", "type", "param", "code"}}`, `type` following the
   status: 400 bad body or wrong endpoint for the model; 401 key missing, wrong, expired or revoked, or
-  its account not active; 402 a budget (below); 403 model not allowed for the key; 404 unknown model or
-  path; 413 body over `GATEWAY_MAX_BODY_MB`; 421 foreign host name; 429 over a limit, with
-  `Retry-After`; 502 replica or provider unreachable, refusing a key, redirecting or failing; 503 no
+  its account not active; 402 a budget (below); 404 unknown model, a model the key may not use (1.7.1: the
+  same answer, so a key cannot learn which other models exist) or path; 413 body over `GATEWAY_MAX_BODY_MB`; 421
+  foreign host name; 429 over a limit, with `Retry-After`; 502 replica or provider unreachable, refusing a key, redirecting or failing; 503 no
   ready replica (with each replica's state), no usable target, or this month's spend unreadable; 504
   no answer in time. Every `code` is listed in docs/guide/reference.md, and a test keeps that list
   complete. An engine's own error answers are passed on with their status and body (not its headers).
@@ -1072,7 +1075,9 @@ Two images, both built from this repository and published on Docker Hub by
   host).
 - **Tags:** `X.Y.Z`, `X.Y` and `latest`; a pre-release only `X.Y.Z`. A tag that does not match
   `forgeyard/__init__.py` stops the workflow. Every image has OCI labels, provenance (`mode=max`)
-  and an SBOM. After the push the amd64 images are pulled back by digest and run through the same
+  and an SBOM, and from 1.7.1 a cosign keyless signature (the job gets `id-token: write`; cosign is installed before
+  the Docker Hub login and only `cosign sign` runs between the last push and the logout; each signature is then
+  verified with the command in SECURITY.md). After the push the amd64 images are pulled back by digest and run through the same
   smoke tests as CI (`scripts/agent_image_smoke.sh`, `scripts/server_image_smoke.sh`); the digests
   go to the run's summary.
 - **Without the Docker Hub secrets** (`DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`) or the namespace, or

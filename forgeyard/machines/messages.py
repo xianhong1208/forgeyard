@@ -563,6 +563,8 @@ class ReplicaStatusIn(_Msg):
     download: Annotated[Optional[dict], BeforeValidator(_download)] = None
     # 1.5.0 ("start_times"): how long the start that made it ready took, once it is.
     start: Annotated[Optional[dict], BeforeValidator(_start)] = None
+    # 1.7.1 (#469): its container runs on the container engine's default network (started by an agent before 1.7).
+    default_network: bool = False
 
 
 class DownloadStatusIn(_Msg):

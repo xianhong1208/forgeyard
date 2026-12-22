@@ -313,6 +313,14 @@ curl -sk -m 5 -o /dev/null -w '%{http_code}\n' https://192.168.1.21:30000/
 
 逾時（`000`，結束代碼 28）或 *connection refused* 表示伺服器沒有路可以連到那台機器。把機器的 agent 更新到 1.7.0 以上，閘道就會改用 agent 主動連到伺服器的連線（[經由 agent 的通道](how-to.md#through-the-agents-tunnel)）。或對伺服器開放機器的連接埠範圍，或用 VPN 把兩者連起來（[伺服器和 GPU 在不同網路](how-to.md#run-the-server-and-the-gpus-on-different-networks)）。
 
+## 機器的副本還在預設網路上
+
+**你會看到：** **設定健康檢查**和機器的頁面出現 *gpu-02 runs replicas on the container engine's default network*，並列出部署的名稱。
+
+**原因：** 從 1.7 起，agent 會把每個副本容器放在 Forgeyard 自己的網路上（Docker 是 `forgeyard-replicas`，Podman 是每個副本一個網路），和其他容器隔開。agent 更新之前由舊版 agent 啟動的容器，更新後仍留在容器引擎的預設網路：agent 會接手這些容器，不會重新啟動它們，模型才不會中斷。在預設網路上，機器上的任何其他容器都不需要金鑰就能連到引擎本身的連接埠。
+
+**做法：** 把列出的每個部署先**停止**，再**啟動**。它的容器會在 Forgeyard 的網路上重新啟動，警告也會消失。部署當掉重啟或被編輯時，容器也會重新啟動。agent 啟動時，它的 log 也會列出同樣的容器。
+
 ## 機器上的新行程打不開它的 GPU
 
 **你會看到：** **開始使用 → 設定健康檢查** 和機器的頁面出現錯誤 *New processes on gpu-01 cannot open its GPUs
@@ -389,7 +397,7 @@ curl -sk -m 5 -o /dev/null -w '%{http_code}\n' https://192.168.1.21:30000/
 
 ### 403
 
-`model_not_allowed`：這把金鑰被限制只能用某些模型，而這個模型不在其中。金鑰的擁有者（或管理員）可以在 **API 金鑰** 修改清單。
+自 1.7.1 起，模型不再回 403：金鑰不能使用的模型會回 `404 model_not_found`，和不存在的模型完全相同，所以被限制只能用某些模型的金鑰無法得知還部署了哪些模型。**請求紀錄** 頁面上這類呼叫仍顯示為 `model_not_allowed`。金鑰的擁有者（或管理員）可以在 **API 金鑰** 修改金鑰的模型清單。
 
 ### 429
 
@@ -458,7 +466,7 @@ export REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
 **原因：** `/v1/models` 只列出**這把金鑰**現在能使用的模型。以下情況模型不會列出：
 
 - **它的部署已停止**，而且沒有這把金鑰能使用的供應商提供它。啟動中的部署仍會列出；停止的部署會從清單消失，直到再次啟動；
-- 金鑰被限制只能用**其他模型**（這時呼叫會回 `403 model_not_allowed`）；
+- 金鑰被限制只能用**其他模型**（呼叫同樣回 `404 model_not_found`；**請求紀錄** 頁面上顯示為 `model_not_allowed`）；
 - 只有**雲端供應商**提供它，而金鑰的雲端設定不是 **允許**：對這把金鑰來說，這個模型不存在；
 - 部署或路由已被**刪除**，或名稱不是你以為的那個：程式使用的名稱是部署（或路由）的名稱，在它的頁面上標示為 *模型名稱*。
 

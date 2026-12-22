@@ -252,7 +252,7 @@ local_dirs = ["/data/models"]
 | 端點 | 提供什麼 | 雲端供應商 |
 |---|---|---|
 | `GET /v1/models` | 這把金鑰可以使用的模型。以下模型不會列出：對這把金鑰不存在的模型（只有雲端，而金鑰的雲端設定不是 **允許**）、不在金鑰模型清單內的模型，以及部署全部停止的模型（除非還有這把金鑰可用的供應商能提供它） | — |
-| `GET /v1/models/{model}` | 單一模型，格式相同。模型不存在、對這把金鑰隱藏或已停止時回 404 `model_not_found`；不在金鑰模型清單內時回 403 `model_not_allowed` | — |
+| `GET /v1/models/{model}` | 單一模型，格式相同。模型不存在、對這把金鑰隱藏、不在金鑰模型清單內（1.7.1）或已停止時回 404 `model_not_found` | — |
 | `POST /v1/chat/completions` | 對話模型（vLLM、llama.cpp、供應商的對話模型）。`stream: true` 會以 server-sent events 串流 | 是 |
 | `POST /v1/completions` | 同樣的模型，使用單純的 `prompt` | 是 |
 | `POST /v1/embeddings` | 嵌入模型；1.5.4 起也接受圖片，以帶型別的項目送給 CLIP 類模型和 DINOv2。見[嵌入](#embeddings) | 是（只有文字） |
@@ -873,8 +873,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | 401 | `account_disabled` | 金鑰的擁有者已停用或正在等待核准（團隊金鑰不會：它屬於團隊） | 詢問管理員 |
 | 402 | `budget_exhausted` | 每月預算讓請求無法送往任何能提供服務的供應商，本機也無法接手。`budget` 物件會說明是哪個預算、何時重置 | 等到月底、提高預算，或改用本機模型。不要重試 |
 | 402 | `budget_unpriced` | 有預算適用，但供應商的模型沒有價格，所以無法預留它的費用 | 由管理員設定它的價格 |
-| 403 | `model_not_allowed` | 金鑰只能使用其他模型 | 改用允許的模型，或修改金鑰的模型清單 |
-| 404 | `model_not_found` | 對這把金鑰沒有這個模型：它不存在，或它只在雲端而金鑰的雲端設定不是 **允許**。在 `GET /v1/models/{model}` 也包括已停止的模型 | 查看 `GET /v1/models` |
+| 404 | `model_not_found` | 對這把金鑰沒有這個模型：它不存在、金鑰只能使用其他模型（1.7.1：回應完全相同，金鑰無法得知還部署了哪些模型；請求紀錄仍記為 `model_not_allowed`），或它只在雲端而金鑰的雲端設定不是 **允許**。在 `GET /v1/models/{model}` 也包括已停止的模型 | 查看 `GET /v1/models` |
 | 404 | `unknown_endpoint` | 閘道沒有這個路徑 | 使用上面列出的端點 |
 | 404 | `response_not_stored` | 1.6.7：`GET`/`DELETE /v1/responses/{id}`、`…/cancel`、`…/input_items`：Forgeyard 不儲存回應 | 直接使用 `POST /v1/responses` 的回應 |
 | 404 | `endpoint_not_supported` | `/v1/images/variations`、`/v1/videos/sync` 或 `/v1/videos/{id}/remix`：不提供 | 改用 `/v1/images/edits`（附上 `n` 和提示），或 `/v1/videos` 的工作 |
@@ -1623,6 +1622,7 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 | `machine-loopback-address` | 警告 | 不是伺服器主機的機器把副本公開在 loopback 位址上（透過 tunnel 或 proxy），而且它的連接埠範圍沒有轉送到伺服器的主機（[做法](troubleshooting.md#a-machine-publishes-its-replicas-on-a-loopback-address)） |
 | `replica-address-refused` | 錯誤 | 機器的 agent 回報了伺服器不會連過去的副本位址：不是 IP 位址、既不是機器連線時所用的位址也不在 `REPLICA_NETWORKS` 裡，或連接埠超出它的範圍（1.6.5）。它的副本收不到任何請求（[做法](troubleshooting.md#the-server-refuses-the-address-a-machine-reported)） |
 | `replica-via-tunnel` | 資訊 | 閘道經由 agent 主動連到伺服器的連線，連到某台機器的副本：伺服器不接受或連不到它們的連接埠，或那台機器設成一律走通道（1.7.0）。不需要處理（[運作方式](how-to.md#run-the-server-and-the-gpus-on-different-networks)） |
+| `replicas-default-network` | 警告 | 某台機器上有副本跑在 1.7 以前的 agent 啟動、位於容器引擎預設網路的容器裡；在那裡，同一台機器上的其他容器不需要金鑰就能連到引擎。會列出這些副本的部署（1.7.1）。把每個部署先停止再啟動，就會移到 Forgeyard 自己的網路（[做法](troubleshooting.md#a-machine-runs-replicas-on-the-default-network)） |
 | `replica-unreachable` | 錯誤 | 機器回報副本健康，但伺服器連到它連接埠的 TCP 連線連續兩次失敗（每 15 秒檢查一次；1.6.10）。送給它的請求會回 502：伺服器和那台機器之間有防火牆或 NAT（[做法](troubleshooting.md#a-healthy-replica-answers-502)） |
 | `machine-gpu-access-lost` | 錯誤 | 線上機器的新行程打不開它的 GPU（agent 每 5 分鐘以workload 帳號檢查一次；只用 `--gpus` 啟動的 agent 容器，在主機執行 `systemctl daemon-reload` 後會失去這份存取權）。這段期間不會把行程類 workload放到那些 GPU 上；修正連結會開啟機器的更新指令（[做法](troubleshooting.md#new-processes-on-a-machine-cannot-open-its-gpus)） |
 | `machine-gpus-hidden` | 警告 | 線上機器的主機 PCI 匯流排上某個廠商的 GPU 比它的 agent 看到的多（1.5.4 起的 agent 會清點），agent 看得到其中幾張，而且沒有任何設定把它限制在這幾張，並列出每張看不到的卡的 PCI 位址：通常是 agent 容器建立之後才裝上的 GPU。一張都看不到的 agent（例如 GPU 主機上只用 CPU 的 agent），或刻意只給部分 GPU 的 agent，不會收到警告；機器頁面會說明這種情況。修正連結會開啟機器的更新指令（[做法](how-to.md#add-or-remove-a-gpu-on-a-machine)） |

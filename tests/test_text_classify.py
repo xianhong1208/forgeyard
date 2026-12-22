@@ -281,7 +281,7 @@ def test_fy_tcls_008_classify_goes_to_the_engines_own_path(gw):
 
 
 def test_fy_tcls_009_refusals_never_reach_the_engine(gw, monkeypatch):
-    """FY-TCLS-009: unknown model 404; a key without the model 403; a chat model at /v1/classify 400 wrong_endpoint
+    """FY-TCLS-009: unknown model 404; a key without the model 404 too; a chat model at /v1/classify 400 wrong_endpoint
     (with how a chat model classifies), the classifier at /v1/embeddings 400 naming /v1/classify; chat messages,
     token ids, an empty list or text, too many texts, a bad truncate_prompt_tokens or use_activation: 400 naming the
     field; a body over GATEWAY_MAX_BODY_MB: 413. None of them reaches an engine."""
@@ -292,7 +292,7 @@ def test_fy_tcls_009_refusals_never_reach_the_engine(gw, monkeypatch):
     assert r.status_code == 404 and err(r)["code"] == "model_not_found"
     only = api_client(gw.owner, new_key(gw.owner, "chat-only", models=["chat"])["key"])
     r = classify(only, input="x")
-    assert r.status_code == 403 and err(r)["code"] == "model_not_allowed"
+    assert r.status_code == 404 and err(r)["code"] == "model_not_found"
     r = gw.api.post("/v1/classify", json={"model": "chat", "input": "x"})
     assert r.status_code == 400 and err(r)["code"] == "wrong_endpoint"
     assert "structured_outputs.choice" in err(r)["message"] and "/v1/chat/completions" in err(r)["message"]

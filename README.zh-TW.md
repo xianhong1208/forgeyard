@@ -305,7 +305,7 @@ sudo docker run -d --name forgeyard-agent --restart always --network host \
 
 歡迎回報問題、提出想法或送 pull request：請看 [CONTRIBUTING.md](CONTRIBUTING.md)（英文），建置與測試則看
 [docs/development.zh-TW.md](docs/development.zh-TW.md)。安全漏洞請依 [SECURITY.md](SECURITY.md)（英文）私下回報；那份文件也說明了
-Forgeyard 對網路環境和使用者的假設。
+Forgeyard 對網路環境和使用者的假設，以及怎麼驗證映像檔的簽章、讀取 SBOM。
 
 ## 📄 授權
 

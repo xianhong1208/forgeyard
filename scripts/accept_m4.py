@@ -17,8 +17,8 @@ Through Forgeyard's API only (an admin session), it:
      there too. A machine whose agent serves TLS (1.4.5) is reached over TLS with its binding name, as the
      gateway does, and must refuse plain HTTP and show a certificate from Forgeyard's CA for that machine
      only (scripts/replica_port.py); an older agent's plain port gets an information line;
-  5. checks model allowlists: a key limited to one deployment lists and reaches only that one (403
-     model_not_allowed for the others); a key made before any of the deployments, with no list,
+  5. checks model allowlists: a key limited to one deployment lists and reaches only that one (404
+     model_not_found for the others, as for a model that does not exist: 1.7.1); a key made before any of the deployments, with no list,
      sees and reaches every one of them;
   6. with --kill-local, kills the engine of the CPU replica that runs on THIS computer (the second
      machine's agent) and shows that every request is still answered (failover);
@@ -371,8 +371,8 @@ def main() -> int:
         check(f"a key limited to {allowed}: calling it works", s1 == 200, str(s1))
         if others:
             refused = {n: _call(one, n, no_think) for n in others}
-            check(f"a key limited to {allowed}: every other deployment is 403 model_not_allowed",
-                  all(v == "403 model_not_allowed" for v in refused.values()), json.dumps(refused))
+            check(f"a key limited to {allowed}: every other deployment is 404 model_not_found",
+                  all(v == "404 model_not_found" for v in refused.values()), json.dumps(refused))
 
         # ---- limits and revoking
         k3 = c.ok("POST", "/api/keys", {"name": "accept-m4-rpm3", "rpm": 3})

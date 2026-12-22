@@ -128,7 +128,10 @@ replica 會停在 *pending* 並寫明原因，一有空間就自動放上去。w
   Docker 上每個 replica 一個網路（預設位址池大約只夠 30 個網路，主機上有 Compose 專案時更少，超過後 replica 會
   啟動失敗），以及 `--network none`（無法發布 port）。沒有 recipe 需要兩個容器互連：gateway 都經過守門員連到各
   replica。HIP 探測容器（#427）維持 `--network none`。舊版 agent 啟動的容器會留在預設網路，直到下次啟動；agent
-  會接管它們，並對每一個寫一則警告 log（`owned()` 回報 `isolated`）。
+  會接管它們，並對每一個寫一則警告 log（`owned()` 回報 `isolated`）。從 1.7.1（#469）起，這種 replica 的 status
+  會帶 `default_network: true`，直到容器重新啟動；設定健康檢查和機器頁面會列出它的部署
+  （`replicas-default-network`）。伺服器只把這件事記在記憶體裡：每個 agent 連線時都會送一次完整的 status。舊版 agent
+  不送這個欄位，就什麼都不顯示；舊版伺服器會忽略這個欄位。
 - **機器端的限制**（1.7.1，#468，`forgeyard/workloads/imagerules.py`）。機器可以在自己的 agent 設定裡列出它願意
   執行的映像檔（`[workloads] allowed_images`、`FORGEYARD_ALLOWED_IMAGES`、`--allowed-image`）：完整的映像檔名稱
   樣式與 digest。伺服器改不了，因為它只存在 agent 的設定裡。沒有清單時一律允許，和以前一樣。有清單時，不管伺服器
@@ -314,8 +317,8 @@ client.chat.completions.create(model="qwen3-4b", messages=[{"role": "user", "con
   一樣）。所以停止的模型會從清單消失；`GET /v1/models/{id}` 回 404「…is stopped」，
   硬要呼叫則回 503 `no_ready_replica`「The deployment is stopped.」
 - **錯誤**用 OpenAI 的格式 `{"error": {"message", "type", "param", "code"}}`，`type` 依狀態碼而定：400 請求內容不對或這個模型不走
-  這個端點；401 沒有／錯誤／過期／已撤銷的 key，或帳號不是啟用狀態；402 預算（見下方）；403 這把 key 不能用這個模型；404 沒有這個
-  模型或路徑；413 請求內容超過 `GATEWAY_MAX_BODY_MB`；421 不認得的主機名稱；429 超過限制，附 `Retry-After`；502 連不上 replica 或
+  這個端點；401 沒有／錯誤／過期／已撤銷的 key，或帳號不是啟用狀態；402 預算（見下方）；404 沒有這個
+  模型、這把 key 不能用的模型（1.7.1：回應相同，key 無法得知還有哪些模型）或路徑；413 請求內容超過 `GATEWAY_MAX_BODY_MB`；421 不認得的主機名稱；429 超過限制，附 `Retry-After`；502 連不上 replica 或
   供應商、對方拒絕金鑰、重新導向或失敗；503 沒有 ready 的 replica（附每個 replica 的狀態）、沒有可用的目標，或讀不到本月花費；504
   逾時。每個 `code` 都列在 docs/guide/zh-TW/reference.md，並有測試確保清單完整。引擎自己的錯誤回應以原本的狀態碼與內容轉回（不含它的
   header）。串流開始後才中斷時，最後會送出一個 `upstream_stream_broken` 錯誤事件。
@@ -587,7 +590,7 @@ Kong 與 GPUStack 之後決定。
   （`forgeyard/install/healthcheck.py`）透過容器的 loopback 詢問 `/api/health`，不驗證憑證：請求不會離開容器，
   也不帶任何憑據；驗證反而會因為和健康無關的原因失敗（自己的憑證上寫的是對外的主機名稱）。
 - **tag：**`X.Y.Z`、`X.Y` 與 `latest`；預發布版本只有 `X.Y.Z`。tag 和 `forgeyard/__init__.py` 的版本不符時，
-  workflow 會停止。每個映像檔都有 OCI 標籤、provenance（`mode=max`）與 SBOM。推送後會用 digest 拉回 amd64
+  workflow 會停止。每個映像檔都有 OCI 標籤、provenance（`mode=max`）與 SBOM；從 1.7.1 起另有 cosign keyless 簽章（該 job 取得 `id-token: write`；cosign 在登入 Docker Hub 前安裝，最後一次推送到登出之間只跑 `cosign sign`；簽完再用 SECURITY.md 的指令驗證）。推送後會用 digest 拉回 amd64
   映像檔，跑和 CI 相同的冒煙測試（`scripts/agent_image_smoke.sh`、`scripts/server_image_smoke.sh`）；
   digest 會寫進該次執行的摘要。
 - **沒有 Docker Hub 的 secrets**（`DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN`）或 namespace，或在分支上手動執行時，
