@@ -451,3 +451,50 @@ def test_fy_mkp_015_a_joined_state_directory_holds_a_key_and_no_credential(tmp_p
         assert cli_main(["agent", "join", "--rejoin", "--server", live.url, "--join-token", live.token(),
                          "--state-dir", str(state_dir)]) == 0
         assert identity.public_key_of(identity.load_key(state_dir)) != first
+
+
+
+def _another_ca() -> str:
+    """A throwaway CA certificate: another server's."""
+    import datetime as dt
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    k = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "another CA")])
+    now = dt.datetime.now(dt.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(k.public_key())
+            .serial_number(1).not_valid_before(now).not_valid_after(now + dt.timedelta(days=1))
+            .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True).sign(k, hashes.SHA256()))
+    return cert.public_bytes(serialization.Encoding.PEM).decode()
+
+
+def test_fy_mkp_017_a_key_agent_says_plainly_that_the_server_is_not_the_one_it_trusts(tmp_path, monkeypatch, caplog):
+    """FY-MKP-017: the challenge is a key agent's first request, so a server whose CA is not the pinned one (its data
+    lost, or a machine in the middle) is refused there, with the same plain message as on the stream."""
+    import logging
+
+    from tests.tls_helpers import LiveTLS, free_port
+    from tests.waits import until
+
+    monkeypatch.setenv(SIMULATION_ENV, "1")
+    port = free_port()
+    monkeypatch.setenv("HOST", "127.0.0.1")
+    monkeypatch.setenv("PORT", str(port))
+    get_settings.cache_clear()
+    me = Identity(tmp_path, {"node_id": 1, "identity": "key"}, Ed25519PrivateKey.generate())
+    caplog.set_level(logging.ERROR, logger="forgeyard.agent")
+    with LiveTLS(port) as srv:
+        async def connect_once():
+            agent = Agent(srv.url, None, SimulatedInventory("nvidia-a100x8"), backoff=Backoff(base=0.05, cap=0.1),
+                          ca_pem=_another_ca(), identity=me)
+            run = asyncio.create_task(agent.run())
+            await until(lambda: "is not the server this agent trusts" in caplog.text, "the refusal in the log")
+            agent.stop()
+            await asyncio.wait_for(run, 5)
+            return agent.sessions
+
+        assert asyncio.run(connect_once()) == 0

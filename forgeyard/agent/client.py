@@ -336,7 +336,8 @@ class Agent:
             raise AgentStop(f"This machine is identified by its key pair, but {e}. Update the server, or join this "
                             "machine again.", EXIT_INCOMPATIBLE) from None
         except urllib.error.URLError as e:
-            raise OSError(str(e.reason)) from None
+            # The connection's own failure, so _run explains it as it does for the stream (a CA that changed: #441).
+            raise (e.reason if isinstance(e.reason, OSError) else OSError(str(e.reason))) from None
 
     async def _session(self, url: str) -> None:
         extra = {"ssl": self.ssl_context} if self.ssl_context is not None else {}
