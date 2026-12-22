@@ -313,6 +313,14 @@ curl -sk -m 5 -o /dev/null -w '%{http_code}\n' https://192.168.1.21:30000/
 
 逾時（`000`，結束代碼 28）或 *connection refused* 表示伺服器沒有路可以連到那台機器。把機器的 agent 更新到 1.7.0 以上，閘道就會改用 agent 主動連到伺服器的連線（[經由 agent 的通道](how-to.md#through-the-agents-tunnel)）。或對伺服器開放機器的連接埠範圍，或用 VPN 把兩者連起來（[伺服器和 GPU 在不同網路](how-to.md#run-the-server-and-the-gpus-on-different-networks)）。
 
+## 機器的副本還在預設網路上
+
+**你會看到：** **設定健康檢查**和機器的頁面出現 *gpu-02 runs replicas on the container engine's default network*，並列出部署的名稱。
+
+**原因：** 從 1.7 起，agent 會把每個副本容器放在 Forgeyard 自己的網路上（Docker 是 `forgeyard-replicas`，Podman 是每個副本一個網路），和其他容器隔開。agent 更新之前由舊版 agent 啟動的容器，更新後仍留在容器引擎的預設網路：agent 會接手這些容器，不會重新啟動它們，模型才不會中斷。在預設網路上，機器上的任何其他容器都不需要金鑰就能連到引擎本身的連接埠。
+
+**做法：** 把列出的每個部署先**停止**，再**啟動**。它的容器會在 Forgeyard 的網路上重新啟動，警告也會消失。部署當掉重啟或被編輯時，容器也會重新啟動。agent 啟動時，它的 log 也會列出同樣的容器。
+
 ## 機器上的新行程打不開它的 GPU
 
 **你會看到：** **開始使用 → 設定健康檢查** 和機器的頁面出現錯誤 *New processes on gpu-01 cannot open its GPUs

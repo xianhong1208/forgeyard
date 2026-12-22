@@ -24,7 +24,9 @@ agent -> server
              image pull is reported as a `download` with phase "image" (see "pull_progress"). (1.4)
              `model_cache.engines` lists the engine archives unpacked there (first 16 hex digits of
              their SHA-256); older servers ignore it. (1.5.0, "start_times") a replica that became ready carries
-             `start` {seconds, phases}: how long that start took
+             `start` {seconds, phases}: how long that start took. (1.7.1) a replica whose container an agent before 1.7
+             started on the container engine's default network carries `default_network: true` until it starts
+             again (machines/default_network.py); older servers ignore it
   logs       (M2) answer to a logs_request: the last lines of a replica's output
   image_loaded (1.4) answer to image_load: ok or why not, and each image loaded (id, tags, content id)
   relay_sent (1.4.1) answer to relay_send: how the send of a cached model file ended (ok, or not_found |

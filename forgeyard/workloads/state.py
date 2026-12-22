@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session as DbSession, contains_eager
 
 from forgeyard import __version__
 from forgeyard.db import Deployment, Node, Replica, Workload, WorkloadEvent, as_utc, utcnow
-from forgeyard.machines import replica_address
+from forgeyard.machines import default_network, replica_address
 from forgeyard.machines.messages import StatusIn
 from forgeyard.machines.protocol import (FEATURE_IMAGE_IDS, FEATURE_MODELS, FEATURE_PREFETCH, FEATURE_REPLICA_GUARD,
                                          FEATURE_REPLICA_KEYS, PROTOCOL_VERSION)
@@ -196,6 +196,7 @@ def apply_status(db: DbSession, node: Node, msg: StatusIn) -> bool:
         if st.log_tail is not None:
             r.log_tail = st.log_tail
         r.download = st.download if state in ("starting", "pending") else None
+        default_network.note(r.uid, st.default_network)   # 1.7.1 (#469)
         if r.download is not None:  # 1.4.1: the machine a file comes from, through the server
             from forgeyard.machines.peers import label
 

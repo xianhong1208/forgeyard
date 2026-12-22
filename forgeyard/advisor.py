@@ -1093,6 +1093,33 @@ def replica_via_tunnel(ctx: Context) -> Iterator[Finding]:
 
 
 @check
+def replicas_default_network(ctx: Context) -> Iterator[Finding]:
+    """1.7.1 (#469): containers an agent before 1.7 started stay on the container engine's default network (#461)
+    until their next start (machines/default_network.py), where other containers on the machine reach their engine's
+    port without the key."""
+    from forgeyard.machines import default_network
+    from forgeyard.workloads.state import LIVE_STATES
+
+    found: dict[int, set[str]] = {}
+    for r in ctx.db.scalars(select(Replica).where(Replica.node_id.is_not(None))).all():
+        if r.state in LIVE_STATES and default_network.on_default(r.uid):
+            found.setdefault(r.node_id, set()).add(r.workload.name)
+    for n in ctx.nodes:
+        names = sorted(found.get(n.id, ()))
+        if not names:
+            continue
+        yield Finding("replicas-default-network", "warning",
+                      f"{n.name} runs replicas on the container engine's default network",
+                      f"{_names(names, most=10)} {'runs' if len(names) == 1 else 'run'} on {n.name} in containers an "
+                      "older agent started on the container engine's default network, where other containers on that "
+                      "machine can reach the engine without its key. Stop, then Start "
+                      f"{'it' if len(names) == 1 else 'each of them'}: its containers then start on Forgeyard's own "
+                      "network.",
+                      "/guide/en/troubleshooting#a-machine-runs-replicas-on-the-default-network", "What to do",
+                      scope=f"machine:{n.id}", pages=("machines", "serving"))
+
+
+@check
 def offline_with_replicas(ctx: Context) -> Iterator[Finding]:
     """V25: a machine that has been offline for a while still holds replicas."""
     from forgeyard.workloads import placement

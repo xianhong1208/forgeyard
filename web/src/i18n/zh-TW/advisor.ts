@@ -90,6 +90,7 @@ export default {
   "advisor.finding.replica-address-refused": "閘道不會連到某台機器的副本",
   "advisor.finding.replica-unreachable": "伺服器連不到某台機器的副本",
   "advisor.finding.replica-via-tunnel": "閘道經由 agent 連到某台機器的副本",
+  "advisor.finding.replicas-default-network": "某台機器的副本還在容器引擎的預設網路上",
   "advisor.finding.machine-no-models": "有機器沒有提供任何模型",
   "advisor.finding.machine-offline-with-replicas": "有機器離線，但上面還有副本",
   "advisor.finding.machine-simulated": "有機器回報的是模擬的硬體",

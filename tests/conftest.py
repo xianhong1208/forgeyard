@@ -22,7 +22,7 @@ from forgeyard.notify import events as notify_events, heartbeat as notify_heartb
 from forgeyard import webbuild
 from forgeyard.backup import state as backup_state
 from forgeyard.gateway.usage import recorder
-from forgeyard.machines import agentkey, imagecopy, relay, upload
+from forgeyard.machines import agentkey, default_network, imagecopy, relay, upload
 from forgeyard.models import reach, signatures, trials
 from forgeyard.models.hub import hub
 from forgeyard.security import crypto, front, oidc, sso, tls
@@ -150,7 +150,7 @@ def isolated(tmp_path, monkeypatch):
     # 1.6.4 (#191): the server's alert evaluator waits a tick before its first run; tests run it with evaluate().
     monkeypatch.setattr(notify_events, "TICK_SECONDS", 3600.0)
     monkeypatch.setattr(notify_heartbeat, "EVERY_SECONDS", 3600.0)   # 1.6.4 PR 3: tests call heartbeat.ping()
-    for state in (limiter, balancer, key_limiter, recorder, ledger, hub, crypto, tls.live, front, reach, relay, upload, imagecopy, idle, waking, autoscaler, pins, signatures, trials.runner, sso.pending, oidc.cache, extension_registry, requestlog, batchfiles, notify_outbox, notify_events, notify_heartbeat, webbuild, backup_state, agentkey):  # in-memory state of one server
+    for state in (limiter, balancer, key_limiter, recorder, ledger, hub, crypto, tls.live, front, reach, relay, upload, imagecopy, idle, waking, autoscaler, pins, signatures, trials.runner, sso.pending, oidc.cache, extension_registry, requestlog, batchfiles, notify_outbox, notify_events, notify_heartbeat, webbuild, backup_state, default_network, agentkey):  # in-memory state of one server
         state.reset()
     # The console's limiter counts in fixed one-minute windows of its clock. On the real clock a test's requests
     # cross into the next minute now and then, and a count that should reach the limit starts again (FY-HUB-007 on
@@ -161,7 +161,7 @@ def isolated(tmp_path, monkeypatch):
     _close_sessions()  # tests open sessions with next(get_db()); PostgreSQL would keep their locks
     reset_engine()
     get_settings.cache_clear()
-    for state in (limiter, balancer, key_limiter, recorder, ledger, hub, crypto, tls.live, front, reach, relay, upload, imagecopy, idle, waking, autoscaler, pins, signatures, trials.runner, sso.pending, oidc.cache, extension_registry, requestlog, batchfiles, notify_outbox, notify_events, notify_heartbeat, webbuild, backup_state, agentkey):
+    for state in (limiter, balancer, key_limiter, recorder, ledger, hub, crypto, tls.live, front, reach, relay, upload, imagecopy, idle, waking, autoscaler, pins, signatures, trials.runner, sso.pending, oidc.cache, extension_registry, requestlog, batchfiles, notify_outbox, notify_events, notify_heartbeat, webbuild, backup_state, default_network, agentkey):
         state.reset()
 
 
