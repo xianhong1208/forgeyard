@@ -6,6 +6,14 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Security
+
+- **Signed images** (#470): the release workflow signs `forgeyard`, `forgeyard-agent` and `forgeyard-vision` with
+  cosign keyless signing (a Sigstore certificate naming the workflow and the release tag, recorded in the public
+  Rekor log), then verifies each signature with the command SECURITY.md gives. SECURITY.md now says how to verify an
+  image and how to read the SBOM and build provenance every image already carries. Images before 1.7.1 are not signed.
+  SECURITY.md's supported-versions table now names 1.7.x.
+
 ## [1.7.0] — 2026-12-21
 
 Machines behind NAT, backups and isolated replicas. When the server cannot connect to a replica (a server in the

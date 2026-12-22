@@ -2322,7 +2322,8 @@ sudo docker buildx imagetools inspect docker.io/tonyhuang1101/forgeyard:1.7.0
 It prints, among other lines, `Digest: sha256:…`: run `docker.io/tonyhuang1101/forgeyard@sha256:…` instead of the tag. For
 the agents, set `AGENT_IMAGE=docker.io/tonyhuang1101/forgeyard-agent@sha256:…` on the server: **Machines** then puts that
 digest in every agent's command. Each image also carries its build provenance and an SBOM
-(`docker buildx imagetools inspect --format '{{ json .SBOM }}' …`).
+(`docker buildx imagetools inspect --format '{{ json .SBOM }}' …`). From 1.7.1 on, each image is signed: check it
+with `cosign verify` before you run it ([SECURITY.md](https://github.com/xianhong1208/forgeyard/blob/main/SECURITY.md#verifying-the-images) gives the command).
 
 **Build it yourself**, from a checkout: `sudo docker build -f Dockerfile.server -t forgeyard:1.7.0 .`
 

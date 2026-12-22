@@ -13,8 +13,8 @@ fix is released as a patch version, and the advisory names you unless you ask ot
 
 | Version | Security fixes and serious bug fixes |
 |---|---|
-| 1.6.x (the newest minor release) | Yes |
-| 1.5.x | No: upgrade to 1.6.x |
+| 1.7.x (the newest minor release) | Yes |
+| 1.5.x, 1.6.x | No: upgrade to 1.7.x |
 | 1.4.x (long-term support) | Yes, until 2027-06-30 |
 | Anything older | No: upgrade |
 
@@ -46,6 +46,34 @@ face the internet on its own; put it behind a VPN or a reverse proxy you trust (
   way back in for an owner who lost both the phone and the recovery codes. `forgeyard users password-link NAME`
   prints a set-password link for any account, the owner's included (audited as `user.password_link_issued` by
   `cli`), for an owner who lost the password: in the console, only the owner gets the owner's link.
+
+## Verifying the images
+
+From 1.7.1 on, every published image (`tonyhuang1101/forgeyard`, `forgeyard-agent` and `forgeyard-vision`) is signed
+by the release workflow with [cosign](https://docs.sigstore.dev/cosign/) keyless signing: there is no long-lived key.
+The signature's certificate names this repository's `publish-images.yml` workflow and the release tag, and is
+recorded in Sigstore's public transparency log (Rekor). Check an image before you run it:
+
+```bash
+cosign verify tonyhuang1101/forgeyard:1.7.1 \
+  --certificate-identity-regexp '^https://github\.com/xianhong1208/forgeyard/\.github/workflows/publish-images\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+It exits 0 and prints the verified signature only when the image was signed by that workflow for a release tag.
+The same command works for `forgeyard-agent` and `forgeyard-vision`, and for a digest
+(`tonyhuang1101/forgeyard@sha256:…`) in place of a tag. Images before 1.7.1 are not signed.
+
+Each image also carries an SBOM (SPDX, made by BuildKit at build time) and build provenance (SLSA, `mode=max`) for
+every platform, attached to the image on Docker Hub. Read them with Docker:
+
+```bash
+docker buildx imagetools inspect tonyhuang1101/forgeyard:1.7.1 --format '{{ json .SBOM }}'
+docker buildx imagetools inspect tonyhuang1101/forgeyard:1.7.1 --format '{{ json .Provenance }}'
+```
+
+The SBOM lists the Debian packages and the Python packages in the image, with their versions and, where the package
+declares one, its licence.
 
 ## What a report can expect us to treat as a vulnerability
 
