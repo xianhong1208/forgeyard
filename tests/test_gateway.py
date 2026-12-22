@@ -236,8 +236,8 @@ def test_fy_gw_008_no_csrf_no_cors_but_the_host_check(gw):
 
 
 def test_fy_gw_009_models_allowlist_and_error_shapes(gw):
-    """FY-GW-009: /v1/models lists what the key may use; 403 outside its list, 404 for an unknown
-    model, 400 for the wrong endpoint, 404 for an unknown path."""
+    """FY-GW-009: /v1/models lists what the key may use; 404 model_not_found outside its list, as for an
+    unknown model (1.7.1, #467), 400 for the wrong endpoint, 404 for an unknown path."""
     names = [m["id"] for m in gw.api.get("/v1/models").json()["data"]]
     assert names == ["asr", "chat", "embed", "rerank"]
     only = api_client(gw.owner, new_key(gw.owner, "chat-only", models=["chat"])["key"])
@@ -245,9 +245,9 @@ def test_fy_gw_009_models_allowlist_and_error_shapes(gw):
     assert only.get("/v1/models/chat").json()["id"] == "chat"
     assert chat(only).status_code == 200
     r = only.post("/v1/embeddings", json={"model": "embed", "input": "x"})
-    assert r.status_code == 403 and err(r) == {"message": "This API key may not use the model 'embed'.",
-                                               "type": "permission_error", "param": "model", "code": "model_not_allowed"}
-    assert only.get("/v1/models/embed").status_code == 403
+    assert r.status_code == 404 and err(r) == {"message": "The model 'embed' does not exist. GET /v1/models lists yours.",
+                                               "type": "invalid_request_error", "param": "model", "code": "model_not_found"}
+    assert only.get("/v1/models/embed").status_code == 404
     r = gw.api.post("/v1/chat/completions", json={"model": "nope", "messages": []})
     assert r.status_code == 404 and err(r)["code"] == "model_not_found"
     r = gw.api.post("/v1/embeddings", json={"model": "chat", "input": "x"})
@@ -427,7 +427,7 @@ def test_fy_gw_017_a_failed_replica_is_tried_last_until_it_is_ready_again():
 def test_fy_gw_018_an_all_deployments_key_covers_later_ones_a_list_does_not(gw):
     """FY-GW-018: a key without a model list ("every deployment") also covers a deployment created after
     the key: it is listed and callable. A key with a list keeps exactly its list: the later deployment is
-    neither listed nor callable (403 model_not_allowed)."""
+    neither listed nor callable (404 model_not_found)."""
     every = api_client(gw.owner, new_key(gw.owner, "every")["key"])
     only = api_client(gw.owner, new_key(gw.owner, "chat-only", models=["chat"])["key"])
     deploy(gw.owner, "chat-later", "qwen3-1.7b-gguf", "llama-cpp", params={"gpus": 0, "threads": 2}, wait=True)
@@ -438,7 +438,7 @@ def test_fy_gw_018_an_all_deployments_key_covers_later_ones_a_list_does_not(gw):
     assert r.status_code == 200 and r.headers["x-forgeyard-replica"] == "chat-later#0"
     assert [m["id"] for m in only.get("/v1/models").json()["data"]] == ["chat"]
     r = chat(only, model="chat-later")
-    assert r.status_code == 403 and err(r)["code"] == "model_not_allowed"
+    assert r.status_code == 404 and err(r)["code"] == "model_not_found"
     assert chat(only).status_code == 200
 
 

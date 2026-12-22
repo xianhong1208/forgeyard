@@ -316,12 +316,18 @@ def serving(route: Route, cloud: str) -> bool:
                for tier in allowed_tiers(route, cloud, False, endpoint))
 
 
+def unknown_model(model: str, logged: Optional[str] = None) -> GatewayError:
+    """The answer for a model this caller cannot see. 1.7.1 (#467): also for a model the key may not use, so a key
+    limited to some models cannot tell which others exist; only the request log keeps `logged`."""
+    return GatewayError(404, "model_not_found", f"The model {model!r} does not exist. GET /v1/models lists yours.",
+                        param="model", logged=logged)
+
+
 def check_access(caller: KeyCaller, route: Optional[Route], model: str, endpoint: str) -> Route:
     if route is None or not visible(caller.cloud, route.has_local):
-        raise GatewayError(404, "model_not_found", f"The model {model!r} does not exist. GET /v1/models lists yours.",
-                           param="model")
+        raise unknown_model(model)
     if caller.models is not None and route.served_name not in caller.models:
-        raise GatewayError(403, "model_not_allowed", f"This API key may not use the model {model!r}.", param="model")
+        raise unknown_model(model, logged="model_not_allowed")
     need = ENDPOINTS[endpoint][0]
     if route.api != need:
         hint = (" A chat model classifies text with structured outputs: give the labels as "

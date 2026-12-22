@@ -664,8 +664,10 @@ More in [Budgets](cloud-providers.md#budgets).
 
 ### 403
 
-`model_not_allowed`: the key is limited to some models, and this is not one of them. The key's
-owner (or an admin) can change the list on **API keys**.
+Not for a model since 1.7.1: a model the key may not use answers `404 model_not_found`, the same
+answer as a model that does not exist, so a key limited to some models cannot learn which others
+are deployed. The **Requests** page still shows such a call as `model_not_allowed`. The key's
+owner (or an admin) can change the key's models on **API keys**.
 
 ### 429
 
@@ -776,7 +778,8 @@ when:
 
 - **its deployment is stopped**, and no provider the key may use serves it. A starting deployment
   stays in the list; a stopped one leaves it until it is started again;
-- the key is limited to **other models** (then a call answers `403 model_not_allowed`);
+- the key is limited to **other models** (a call answers `404 model_not_found` too; the **Requests** page shows
+  it as `model_not_allowed`);
 - only a **cloud provider** serves it, and the key's cloud setting is not **Allowed**: for that key the
   model does not exist;
 - the deployment or the route was **deleted**, or its name is not what you think: the name programs

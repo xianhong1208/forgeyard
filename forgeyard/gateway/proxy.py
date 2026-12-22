@@ -129,7 +129,7 @@ from forgeyard.gateway.route import (CLOUD_APIS, CLOUD_ENDPOINTS, ENDPOINTS, FIR
                                      MAX_WAIT_MS, UPSTREAM_PATHS, CloudTarget, LocalGroup, Route, Tier, _int, _ready,
                                      _route_query, allowed_tiers, build_route, check_access, cloud_target,
                                      endpoint_for, load_route, local_group, model_names, not_ready_reason, serving,
-                                     visible, wants_local_only)
+                                     unknown_model, visible, wants_local_only)
 from forgeyard.gateway.streaming import (AUDIO_HEADERS, AudioResponse, SpeechSSE, SSEFilter, StreamResponse,
                                          tokens_of)
 from forgeyard.gateway.upstream import (CLIENT_CLOSED, NOT_TAKEN_HEADER, RETRYABLE, SENT_BROKE, ClientGone,
@@ -144,7 +144,7 @@ __all__ = [
     "CLOUD_APIS", "CLOUD_ENDPOINTS", "ENDPOINTS", "FIRST_ANSWER_DEFAULT", "LOCAL_ONLY_HEADER", "MAX_WAIT_MS",
     "UPSTREAM_PATHS", "CloudTarget", "LocalGroup", "Route", "Tier", "_int", "_ready", "_route_query", "allowed_tiers",
     "build_route", "check_access", "cloud_target", "endpoint_for", "load_route", "local_group", "model_names",
-    "not_ready_reason", "serving", "visible", "wants_local_only",
+    "not_ready_reason", "serving", "unknown_model", "visible", "wants_local_only",
     # body.py
     "CEILING_TTL", "USAGE_ENDPOINTS", "Parsed", "_ceiling", "body_ceiling", "forget_ceiling", "parse_body",
     "parse_vision", "read_body", "streams", "upstream_body",

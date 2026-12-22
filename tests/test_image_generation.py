@@ -530,13 +530,13 @@ def test_fy_igen_009_engine_errors_in_openais_shape(img):
 
 
 def test_fy_igen_010_keys_allowlists_rpm_and_no_cloud(img, monkeypatch):
-    """FY-IGEN-010: no key is 401; a key without the model is 403; rpm refuses the next request; an image
+    """FY-IGEN-010: no key is 401; a key without the model is 404 model_not_found; rpm refuses the next request; an image
     route takes no provider target (422), and a key whose cloud setting is on gets 503 when no replica is
     ready, never a provider. Variations are not offered (404); 1.5.5: an edit for a model that edits nothing is 400
     edits_not_supported (tests/test_image_edits.py)."""
     assert api_client(img.owner).post("/v1/images/generations", json={"model": "sd", "prompt": "x"}).status_code == 401
     narrow = new_key(img.owner, "narrow", models=["omni"])["key"]
-    assert err(gen(api_client(img.owner, narrow), "sd"))["code"] == "model_not_allowed"
+    assert err(gen(api_client(img.owner, narrow), "sd"))["code"] == "model_not_found"   # 1.7.1 (#467)
     rpm = new_key(img.owner, "rpm", rpm=1)["key"]
     assert gen(api_client(img.owner, rpm), "sd").status_code == 200
     r = gen(api_client(img.owner, rpm), "sd")
