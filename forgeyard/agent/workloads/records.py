@@ -74,6 +74,8 @@ class Record:
     # 1.5.0 ("engine_cache", agent/workloads/enginecache.py): the engine's compile cache for this replica ({key, env}),
     # from `desired`.
     engine_cache: Optional[dict] = None
+    # 1.7.1 (#468): why the agent refused to start it, as a code (imagerules.CODE_*), besides the reason.
+    code: Optional[str] = None
     # 1.7.1 (#469): its container was started by an older agent on the container engine's default network (#461) and
     # adopted; reported until the container next starts, on its replica network.
     default_network: bool = False
@@ -84,6 +86,8 @@ class Record:
                "pid": self.pid, "container": self.container,
                "ports": [{k: p.get(k) for k in ("name", "port", "host_port", "address")} for p in self.ports],
                "started_at": self.started_at, "finished_at": self.finished_at}
+        if self.code is not None:
+            out["code"] = self.code  # 1.7.1: servers before it ignore it
         if self.download is not None:
             out["download"] = self.download
         if self.default_network:

@@ -244,6 +244,10 @@ class Agent:
                 msg["features"].append(FEATURE_IMAGE_SAVE)
             if getattr(self.supervisor, "can_remove_images", lambda: False)():
                 msg["features"].append(FEATURE_IMAGE_REMOVE)
+        # 1.7.1 (#468): what this machine's own settings let it run; servers before 1.7.1 drop it.
+        rules = getattr(self.supervisor, "rules", None)
+        msg.setdefault("runtime_info", {})["limits"] = (rules.report() if rules is not None
+                                                        else {"workloads": self.supervisor is not None})
         # 1.5.4: the host's GPUs (sysfs) next to the ones this agent sees; servers before 1.5.4 drop it.
         census = gpu_census.for_agent(inventory["accelerators"], simulated=self.inventory.simulated)
         if census is not None:

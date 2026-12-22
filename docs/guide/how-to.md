@@ -1751,6 +1751,46 @@ To keep a model on one card next to other programs, deploy it with **GPU sharing
 **Share VRAM**: it then reserves only its estimate, and vLLM is told to use just that much (see
 [vLLM does not start on a shared card](troubleshooting.md#vllm-does-not-start-on-a-shared-card)).
 
+## Limit what a machine runs
+
+A machine can refuse images its owner has not chosen, whatever the server asks: a server or admin
+account that someone else took over still cannot start an arbitrary image there. The list lives in
+the agent's own settings on the machine, so only someone who can change the machine's files can
+change it.
+
+1. In `/etc/forgeyard/agent.toml` on the machine (or the environment, or flags):
+
+   ```toml
+   [workloads]
+   allowed_images = ["docker.io/vllm/*", "ghcr.io/ggml-org/*"]
+   ```
+
+   Each entry is a full image name with its registry, where `*` stands for any part of one path
+   segment and `**` for several, or a digest (`sha256:` and 64 hex characters). Names the server
+   sends are read the way Docker reads them (`vllm/vllm-openai:v0.9.1` is
+   `docker.io/vllm/vllm-openai:v0.9.1`), so write the patterns in full. `docker.io/vllm/*` covers
+   every image of `docker.io/vllm` with any tag or digest; `docker.io/vllm/vllm-openai:*` only that
+   one image.
+2. Restart the agent. `forgeyard agent config` shows the list and where it came from; the agent
+   refuses to start with a short name (`vllm/*`) or an empty list.
+
+From then on:
+
+- the machine page shows **Limits** with the list, and the machine is left out of every deployment
+  and workload whose image it would refuse, with the reason where placement reasons are shown;
+- the agent itself refuses such a replica, a download, and a relay, even when a server sends one
+  anyway: the replica ends as failed, with the reason, and is not retried;
+- an uploaded or copied image file loads only when the image in it has a digest on the list (names
+  inside a file prove nothing). List the image's Id (`docker images --no-trunc`) or a repo digest the
+  file carries. The file must be a plain or gzip-compressed `docker save` or `podman save`;
+- process workloads (programs on the machine, not images) are refused. To allow them as well, add
+  `allow_processes = true`.
+
+Without a list everything runs, as before. To have a machine only report its hardware and run
+nothing, start its agent with `--no-workloads` (`enabled = false` under `[workloads]`): its page
+says **Reports hardware only**. The list does not touch images already on the machine or containers
+already running.
+
 ## Run a deployment on chosen GPUs
 
 1.7.0. GPU access says which cards Forgeyard may use on a machine; within them the scheduler chooses (binpack: the

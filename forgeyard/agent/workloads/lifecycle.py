@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from forgeyard.agent.workloads import plan, ports as portlib, starts
 from forgeyard.agent.workloads.records import Record
+from forgeyard.workloads import imagerules
 from forgeyard.workloads.spec import WorkloadSpec
 
 log = logging.getLogger("forgeyard.agent")
@@ -94,6 +95,16 @@ class Lifecycle:
         except ValidationError as e:
             rec.state, rec.final = "failed", True
             rec.reason = f"this agent refuses the spec: {e.errors()[0].get('msg', 'invalid')}"[:400]
+            self._save(rec)
+            self._notify(rec)
+            return
+        refused = self.rules.problem(rec.runtime, getattr(spec.runtime, "image", None))
+        if refused:
+            # 1.7.1 (#468): the machine's own allowed_images: whatever the server asks, never started (and never
+            # retried: the same settings would refuse it again).
+            rec.state, rec.final, rec.reason = "failed", True, refused[:400]
+            rec.code = imagerules.CODE_PROCESS if rec.runtime == "process" else imagerules.CODE_IMAGE
+            log.warning("Replica %s of %s: %s.", rec.id[:12], rec.workload, refused)
             self._save(rec)
             self._notify(rec)
             return

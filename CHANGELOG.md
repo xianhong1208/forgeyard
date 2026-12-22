@@ -18,6 +18,17 @@ version until 1.0.
 
 ### Security
 
+- **A machine can limit the images it runs, in its agent's own settings** (#468). `[workloads] allowed_images`
+  (`FORGEYARD_ALLOWED_IMAGES`, `--allowed-image`) lists full image-name patterns (`docker.io/vllm/*`) and digests
+  (`sha256:…`); the server cannot change it. With a list, the agent refuses a replica, a download or a relay of any
+  other image, a process workload unless `allow_processes` is set, and an uploaded or copied image file whose digest
+  is not listed (checked from the file's own bytes before the engine loads it; plain and gzip files only). A refused
+  replica ends as failed with the reason and the status code `image_not_allowed` or `process_not_allowed`, and is
+  not retried. The agent reports the limits when it connects; the machine page shows them (**Limits**, and **Reports
+  hardware only** for an agent started with `--no-workloads`), and deployments and workloads skip a machine that
+  would refuse them, with the reason. No list: everything runs, as before. A 1.7.1 agent works with a 1.7.0 server
+  (which drops the report, so it may still place work there; the agent refuses it) and a 1.7.0 agent with a 1.7.1
+  server (no limits shown).
 - **A machine's identity is an Ed25519 key pair** (#466). The agent keeps the private key in its state directory
   (`identity.key`, mode 0600); the server keeps only the public key (`nodes.public_key`). To open its connection the
   agent signs a one-time challenge from the server (`POST /agent/v1/challenge`) together with its machine id and the

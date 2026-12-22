@@ -53,7 +53,7 @@ from forgeyard.agent.workloads import pull as pulling
 from forgeyard.agent.workloads.records import Record, RecordStore
 from forgeyard.agent.workloads.runtime import Observation, StartError
 from forgeyard.machines.protocol import ENGINE_CACHE_MOUNT
-from forgeyard.workloads import images
+from forgeyard.workloads import imagerules, images
 from forgeyard.workloads.spec import ContainerRuntime as ContainerSpec, WorkloadSpec
 
 log = logging.getLogger("forgeyard.agent")
@@ -77,6 +77,10 @@ Runner = Callable[..., subprocess.CompletedProcess]
 # 1.4.1 ("image_save"): what the agent lists of its images, and how it reads a `docker save` stream.
 LIST_MAX = 256
 SAVE_CHUNK = 1024 * 1024
+
+
+class ImageRefused(StartError):
+    """1.7.1 (#468): the image is not on this machine's allowed_images (message safe to show)."""
 
 
 class SaveFailed(Exception):
@@ -340,8 +344,10 @@ class ContainerRuntime:
 
     def __init__(self, store: RecordStore, *, agent_id: str, engine: str = "auto", log_max_bytes: int = 10 * 1024**2,
                  run: Runner = _run, which=shutil.which, cdi=nvidia_cdi_present, info: Optional[dict] = None,
-                 pull_stall: float = PULL_STALL):
+                 pull_stall: float = PULL_STALL, rules: Optional[imagerules.Rules] = None):
         self.store = store
+        # 1.7.1 (#468): the images this machine's own settings allow (no list: all).
+        self.rules = rules or imagerules.Rules()
         self.agent_id = agent_id
         self.log_max_bytes = log_max_bytes
         self.pull_stall = pull_stall
@@ -556,6 +562,9 @@ class ContainerRuntime:
         StartError or pull.PullCancelled."""
         if not self._info.get("ok"):
             raise StartError(f"no container engine: {self._info.get('reason') or 'not available'}")
+        refused = self.rules.image_problem(image)
+        if refused:
+            raise ImageRefused(refused)  # 1.7.1 (#468): never pulled, relayed or run
         target, found = choose_image(image, check, self._image)
         pinned = tag_of(image) is not None
         if found == LOADED or (found == PINNED and (pinned or self._image(image) is not None)):
@@ -713,20 +722,38 @@ class ContainerRuntime:
 
     def load_upload(self, opened, size: Optional[int], cancel: Optional[threading.Event] = None) -> list[dict]:
         """An uploaded image file (1.4, "image_load"): `opened` is the server's open answer (agent.relay), copied
-        into `docker load` as it arrives; each image loaded, as the console shows it."""
+        into `docker load` as it arrives; each image loaded, as the console shows it. With allowed_images (1.7.1,
+        #468), only a file whose images have a listed digest is loaded (archive.py); ImageRefused otherwise."""
+        from forgeyard.agent.workloads import archive
+
+        refused: list[str] = []
+
         def write(out: BinaryIO) -> None:
             got = 0
+            sink = archive.Prover(out) if self.rules.limited else out
             with opened as resp:
                 while True:
                     chunk = resp.read1(1024 * 1024)
                     if not chunk:
                         break
-                    out.write(chunk)
+                    sink.write(chunk)
                     got += len(chunk)
             if size and got != size:
                 raise OSError(f"the upload ended after {got} of {size} bytes")
+            if isinstance(sink, archive.Prover):
+                try:
+                    sink.finish(self.rules.digests)
+                except archive.ArchiveRefused as e:
+                    refused.append(str(e))
+                    raise
 
-        refs = self.load(write, cancel)
+        try:
+            refs = self.load(write, cancel)
+        except StartError:
+            if refused:
+                raise ImageRefused(refused[0]) from None
+            raise
+
         found: dict[str, dict] = {}
         for ref in refs:
             item = self._image(ref)

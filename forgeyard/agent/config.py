@@ -110,6 +110,12 @@ def _choice(options: tuple[str, ...]) -> Callable[[str], str]:
     return check
 
 
+def _image_entry(v: str) -> str:
+    from forgeyard.workloads.imagerules import check_entry
+
+    return check_entry(v)  # raises ValueError with its own message
+
+
 def _stall_minutes(v: int) -> int:
     if not 1 <= v <= 1440:
         raise ValueError(f"wants a number of minutes from 1 to 1440, got {v}")
@@ -187,6 +193,15 @@ SETTINGS: tuple[Setting, ...] = (
             "--pull-stall-minutes",
             "An image pull fails when no new bytes arrive for this many minutes (three times as long while "
             "it unpacks). A slow pull that keeps moving is never stopped.", _stall_minutes),
+    Setting("workloads.allowed_images", "allowed_image", "FORGEYARD_ALLOWED_IMAGES", "list", None, "--allowed-image",
+            "Run only these images: full image-name patterns (docker.io/vllm/*; * stays within one path part, ** "
+            "crosses them) and digests (sha256:...). Uploaded image files are matched by digest only. Not set: every "
+            "image. The server cannot change it. Environment: comma-separated.", _image_entry,
+            '["docker.io/vllm/*", "ghcr.io/ggml-org/*"]'),
+    Setting("workloads.allow_processes", "allow_processes", "FORGEYARD_ALLOW_PROCESSES", "bool", False,
+            "--allow-processes",
+            "With allowed_images set, also run process workloads (programs on this machine, which no image list "
+            "covers). Without allowed_images every workload runs and this is not used."),
     Setting("models.cache", "model_cache", "FORGEYARD_MODEL_CACHE", "str", None, "--model-cache",
             "Where models and engines are downloaded and kept. Default: /srv/forgeyard-models as root, else "
             "~/.local/share/forgeyard-models. Empty (\"\"): this machine serves no models. In the Docker image "
@@ -294,9 +309,19 @@ def _check(s: Setting, value: Any, *, in_file: bool) -> Any:
         return None
     if s.key in EMPTY_MEANS_NONE and isinstance(value, str) and not value.strip():
         return ""
-    if s.kind == "list" and in_file:
-        return [_abs_path(v) for v in value]
-    if s.check is not None and not (s.kind == "list"):
+    if s.kind == "list":
+        if s.check is not None:
+            if not value:
+                # 1.7.1 (#468): an empty allowed_images would read as "no list" (every image): refused instead.
+                raise ValueError("is empty: leave it out to allow every image, or set [workloads] enabled = false "
+                                 "(--no-workloads) to run nothing")
+            from forgeyard.workloads.imagerules import MAX_ENTRIES
+
+            if len(value) > MAX_ENTRIES:
+                raise ValueError(f"has {len(value)} entries, at most {MAX_ENTRIES} (what the server shows)")
+            return [s.check(v) for v in value]
+        return [_abs_path(v) for v in value] if in_file else value
+    if s.check is not None:
         value = s.check(value)
     if in_file and s.key in PATH_KEYS:
         value = _abs_path(value)
@@ -481,7 +506,8 @@ def describe(res: Resolved) -> str:
     width = max(len(s.key) for s in SETTINGS)
     for s in SETTINGS:
         value = res.values.get(s.key)
-        shown = plain(value) or ("- (serves no models)" if s.key == "models.cache" and value == "" else "-")
+        shown = plain(value) or ("- (serves no models)" if s.key == "models.cache" and value == "" else
+                                 "- (every image)" if s.key == "workloads.allowed_images" else "-")
         lines.append(f"{s.key:<{width}}  {shown}   ({res.source(s.key)})")
     return "\n".join(lines)
 

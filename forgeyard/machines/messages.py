@@ -16,6 +16,7 @@ from forgeyard.machines.protocol import (
     DOWNLOAD_STATES, FEATURE_TUNNEL, MAX_LOG_CHARS, REPLICA_STATES, RUNTIMES, VENDORS,
 )
 from forgeyard.models.cache_keys import parse
+from forgeyard.workloads import imagerules
 
 log = logging.getLogger("forgeyard.machines")
 
@@ -344,6 +345,9 @@ def _runtime_info(value: Any) -> dict:
         out["gpu_census"] = census
     if value.get("tunnel") is True:
         out["tunnel"] = True   # 1.7.0 (#194): HelloIn makes it the "tunnel" feature
+    limits = imagerules.parse_report(value.get("limits"))
+    if limits is not None:
+        out["limits"] = limits  # 1.7.1 (#468): what the machine's own settings let it run
     return out
 
 

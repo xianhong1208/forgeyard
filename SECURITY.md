@@ -43,6 +43,15 @@ face the internet on its own; put it behind a VPN or a reverse proxy you trust (
   session token valid for 10 minutes. Agents older than 1.7.1 use a bearer credential (`credential.json`, stored by
   the server as a SHA-256) until they are updated; `AGENT_KEY_REQUIRED=true` refuses those. See *Machine identity* in
   [docs/design.md](docs/design.md).
+- **A machine can limit what the server may start on it** (1.7.1). With `allowed_images` in its agent's own
+  settings, a server or admin account that someone else controls can still place work on the machine, but the agent
+  refuses any image no entry allows (a replica, a download, a relayed image), any process workload unless
+  `allow_processes` is set, and any uploaded or copied image file whose digest is not listed; the server cannot change
+  the list. What such a server can still do there: run the listed images, with the models, arguments, environment,
+  ports and GPUs it chooses, and stop or remove what runs. Images already on the machine and containers already running
+  are not touched. A pattern such as `docker.io/vllm/*` trusts everything published under that name; a digest trusts
+  one image. See *Isolation* in [docs/design.md](docs/design.md) and
+  [Limit what a machine runs](docs/guide/how-to.md#limit-what-a-machine-runs).
 - **The server's data directory is the crown jewels.** It holds the database, the certificate
   authority's key (`data/tls/`) and the key that encrypts stored secrets (`data/secret.key`). Back
   it up, keep it private, and never commit it. The server makes it 700 and the SQLite database 600, and tightens
@@ -91,6 +100,8 @@ declares one, its licence.
   Hugging Face tokens, workload environment values, the server's keys.
 - A workload getting GPUs, environment or host access it was not given.
 - Data sent to a cloud provider for a key, route or request that does not allow it.
+- A machine with `allowed_images` starting or loading an image its list does not allow, or a process workload when
+  `allow_processes` is not set (1.7.1).
 - An engine copy made with **Try this version** (1.5.2) running an image or program other than the one it pinned,
   or made without its signatures verified when the project signs them, unless an admin chose to (audited).
 

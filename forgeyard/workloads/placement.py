@@ -62,6 +62,7 @@ from forgeyard.db import Accelerator, Node, Replica, Workload, as_utc, utcnow
 from forgeyard.machines import gpu_access
 from forgeyard.machines.protocol import FEATURE_WORKLOADS
 from forgeyard.workloads.spec import WorkloadSpec
+from forgeyard.workloads import imagerules
 
 _lock = threading.Lock()
 
@@ -295,7 +296,8 @@ def runtime_problem(node: Node, spec: WorkloadSpec) -> Optional[str]:
     if node.revoked_at is not None or node.status == "revoked":
         return "revoked"
     if FEATURE_WORKLOADS not in (node.features or []):
-        return "its agent does not run workloads yet (update it to this Forgeyard version)"
+        return (imagerules.hardware_only((node.runtime_info or {}).get("limits"))
+                or "its agent does not run workloads yet (update it to this Forgeyard version)")
     info = (node.runtime_info or {}).get(spec.runtime_type) or {}
     if not info.get("ok"):
         why = info.get("reason") or "not available"
@@ -303,7 +305,9 @@ def runtime_problem(node: Node, spec: WorkloadSpec) -> Optional[str]:
     gpus = spec.resources.gpus
     if spec.runtime_type == "container" and gpus.wanted and gpus.vendor == "nvidia" and not info.get("nvidia"):
         return "its container engine cannot pass NVIDIA GPUs into containers (no NVIDIA runtime or CDI)"
-    return None
+    # 1.7.1 (#468): the images (and process workloads) the machine's own settings let it run.
+    return imagerules.of_report((node.runtime_info or {}).get("limits")).problem(
+        spec.runtime_type, getattr(spec.runtime, "image", None))
 
 
 def choose_gpus(node: Node, spec: WorkloadSpec, taken: dict[str, str],

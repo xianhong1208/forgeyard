@@ -128,7 +128,8 @@ def test_fy_gpuch_004_the_agent_sends_it_and_the_server_checks_it(tmp_path, monk
     assert (census["host_gpus"], census["visible_gpus"], census["missing"]) == (9, 8, ["0000:c1:00.0"])
     assert HelloIn.model_validate(msg).runtime_info["gpu_census"] == census
     monkeypatch.delenv(gc.SYSFS_ENV)
-    assert "runtime_info" not in Agent("http://127.0.0.1:1", "fym_x", inv).hello(inv.full())
+    # No census without sysfs (1.7.1, #468: runtime_info itself always carries the agent's limits now).
+    assert "gpu_census" not in Agent("http://127.0.0.1:1", "fym_x", inv).hello(inv.full()).get("runtime_info", {})
     good = {"vendors": {"nvidia": {"host": 9, "visible": 8, "missing": ["0000:c1:00.0", "x; reboot"]}},
             "host_gpus": 99, "visible_gpus": 0, "missing": []}
     assert parse_gpu_census(good) == {"host_gpus": 9, "visible_gpus": 8, "missing": ["0000:c1:00.0"],

@@ -1124,6 +1124,29 @@ vLLM 每次啟動都會編譯模型（torch.compile，以及 Inductor 和 Triton
 
 如果要讓模型和其他程式共用同一張卡，部署時選擇 **GPU 共用** → **共用 VRAM**：這樣它只會保留估算的記憶體量，vLLM 也會被設定成只使用這麼多（請看 [vLLM 在共用的卡上無法啟動](troubleshooting.md#vllm-does-not-start-on-a-shared-card)）。
 
+## 限制機器能執行什麼
+
+機器可以拒絕擁有者沒選過的映像檔，不管伺服器要求什麼：就算伺服器或 admin 帳號被別人拿走，也沒辦法在這台機器上啟動任意映像檔。清單放在這台機器的 agent 設定裡，所以只有能改這台機器檔案的人才能改。
+
+1. 在機器上的 `/etc/forgeyard/agent.toml`（或環境變數、命令列選項）設定：
+
+   ```toml
+   [workloads]
+   allowed_images = ["docker.io/vllm/*", "ghcr.io/ggml-org/*"]
+   ```
+
+   每一項是寫出 registry 的完整映像檔名稱，`*` 代表一段路徑裡的任意字元，`**` 可跨多段；或是一個 digest（`sha256:` 加 64 個十六進位字元）。伺服器送來的名稱會依 Docker 的讀法解讀（`vllm/vllm-openai:v0.9.1` 就是 `docker.io/vllm/vllm-openai:v0.9.1`），所以樣式要寫完整。`docker.io/vllm/*` 涵蓋 `docker.io/vllm` 底下每個映像檔、任何 tag 或 digest；`docker.io/vllm/vllm-openai:*` 只涵蓋那一個映像檔。
+2. 重新啟動 agent。`forgeyard agent config` 會顯示清單與它的來源；名稱寫得不完整（`vllm/*`）或清單是空的，agent 會拒絕啟動。
+
+從此之後：
+
+- 機器頁面會顯示 **限制** 與清單，凡是映像檔會被拒絕的部署和 workload 都不會放到這台機器上，原因寫在顯示放置原因的地方；
+- 就算伺服器還是送來，agent 自己也會拒絕這樣的副本、下載與轉送：副本以失敗結束並附上原因，不會重試；
+- 上傳或複製來的映像檔，只有檔案裡的映像檔 digest 在清單上才會載入（檔案裡的名稱證明不了什麼）。請列出映像檔的 Id（`docker images --no-trunc`）或檔案裡帶有的 repo digest。檔案必須是未壓縮或 gzip 壓縮的 `docker save` 或 `podman save`；
+- 行程 workload（機器上的程式，不是映像檔）會被拒絕。要一起允許，加上 `allow_processes = true`。
+
+沒有清單時一切照常執行。如果要讓機器只回報硬體、什麼都不執行，用 `--no-workloads`（`[workloads]` 底下 `enabled = false`）啟動 agent：它的頁面會顯示 **只回報硬體**。清單不會動到機器上已有的映像檔或已在執行的容器。
+
 ## 讓部署跑在指定的 GPU 上
 
 1.7.0。GPU 存取決定 Forgeyard 在一台機器上可以用哪些卡；在這些卡裡由排程器選擇（binpack：還放得下的卡中最滿的那張）。如果要把某個部署放在你指定的卡上，例如為它空出來的一張卡，或是避開一張溫度偏高的卡：

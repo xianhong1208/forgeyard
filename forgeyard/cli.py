@@ -163,7 +163,10 @@ def _make_supervisor(args, state_dir: Path):
     from forgeyard.agent.workloads.process import ProcessRuntime
     from forgeyard.agent.workloads.records import RecordStore
     from forgeyard.agent.workloads.supervisor import Supervisor
+    from forgeyard.workloads.imagerules import Rules
 
+    # 1.7.1 (#468): what this machine's own settings let it run (no list: everything).
+    rules = Rules.of(getattr(args, "allowed_image", None), bool(getattr(args, "allow_processes", False)))
     store = RecordStore(state_dir)
     work_root = Path(args.work_dir) if args.work_dir else state.default_work_root(state_dir)
     log_max = max(1, int(args.log_max_mb)) * 1024**2
@@ -171,7 +174,8 @@ def _make_supervisor(args, state_dir: Path):
         "process": ProcessRuntime(store, work_root, workload_user=args.workload_user, limits=args.limits),
         "container": ContainerRuntime(store, agent_id=state.agent_id(state_dir), engine=args.container_engine,
                                       log_max_bytes=log_max,
-                                      pull_stall=60.0 * int(getattr(args, "pull_stall_minutes", None) or 5)),
+                                      pull_stall=60.0 * int(getattr(args, "pull_stall_minutes", None) or 5),
+                                      rules=rules),
     }
     models = None
     if getattr(args, "model_cache", None):
@@ -180,7 +184,7 @@ def _make_supervisor(args, state_dir: Path):
         models = ModelCache(Path(args.model_cache), allow_private=bool(args.allow_private_model_hosts),
                             local_dirs=list(args.model_local_dir or []))
     return Supervisor(state_dir, runtimes, port_range=parse_range(args.port_range), log_max_bytes=log_max,
-                      bind_address=args.bind_address or None, models=models)
+                      bind_address=args.bind_address or None, models=models, rules=rules)
 
 
 def _describe_runtimes(info: dict) -> list[str]:
@@ -355,6 +359,9 @@ def _agent_cmd(args) -> int:
     if supervisor is not None:
         for line in _describe_runtimes(supervisor.runtime_info()):
             log.info("Runtime %s", line)
+        if supervisor.rules.limited:
+            log.info("Limits: runs only %s; process workloads %s.", ", ".join(supervisor.rules.entries),
+                     "allowed" if supervisor.rules.processes else "refused")
         cache = supervisor.model_cache_info()
         if cache is None:
             log.info("Models: not served here (set models.cache in the config file, or --model-cache DIR).")
@@ -839,6 +846,11 @@ def _agent_args(p: argparse.ArgumentParser, *, sub: bool = False) -> None:
     p.add_argument("--model-local-dir", action="append", default=d(), metavar="DIR",
                    help="a directory local:// models may come from on this machine; repeatable")
     p.add_argument("--no-workloads", action="store_true", default=d(), help="only report hardware; run no workloads")
+    p.add_argument("--allowed-image", action="append", default=d(), metavar="PATTERN",
+                   help="run only images matching this full name pattern (docker.io/vllm/*) or digest (sha256:...); "
+                        "repeatable")
+    p.add_argument("--allow-processes", action="store_true", default=d(),
+                   help="with --allowed-image, also run process workloads")
     p.add_argument("-v", "--verbose", action="store_true", default=d())
 
 
