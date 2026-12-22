@@ -6,6 +6,15 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Added
+
+- Setup health and the machine's page warn about replicas that still run on the container engine's default network
+  (`replicas-default-network`, #469). After the 1.7 update, containers an older agent started stay there until their
+  next start (#461), where other containers on the machine can reach the engine without its key; the warning names
+  their deployments and says to stop and start them. It needs agents 1.7.1: the agent reports
+  `default_network: true` in the replica's status. An older agent sends nothing and nothing is shown; an older server
+  ignores the field.
+
 ## [1.7.0] — 2026-12-21
 
 Machines behind NAT, backups and isolated replicas. When the server cannot connect to a replica (a server in the

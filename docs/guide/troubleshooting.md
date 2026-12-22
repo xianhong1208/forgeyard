@@ -539,6 +539,21 @@ machine's agent to 1.7.0 or later, and the gateway goes through connections the 
 or connect the two with a VPN
 ([Run the server and the GPUs on different networks](how-to.md#run-the-server-and-the-gpus-on-different-networks)).
 
+## A machine runs replicas on the default network
+
+**You see:** Setup health and the machine's page show *gpu-02 runs replicas on the container engine's default
+network*, with the deployments' names.
+
+**Why:** from 1.7 the agent starts each replica container on a network of Forgeyard's own (`forgeyard-replicas` on
+Docker, one per replica on Podman), apart from other containers. Containers an older agent started keep running on
+the container engine's default network after the agent is updated: the agent adopts them instead of restarting them,
+so their models stay up. On that network any other container on the machine can connect to the engine's own port
+without its key.
+
+**Do:** on each deployment named, **Stop**, then **Start**. Its containers start again on Forgeyard's network and the
+warning goes away. A crash or an edit of the deployment also restarts them. The agent's log names the same containers
+when it starts.
+
 ## New processes on a machine cannot open its GPUs
 
 **You see:** an error under **Get started → Setup health** and on the machine's page: *New processes on gpu-01 cannot

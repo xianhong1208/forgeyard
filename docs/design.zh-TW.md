@@ -128,7 +128,10 @@ replica 會停在 *pending* 並寫明原因，一有空間就自動放上去。w
   Docker 上每個 replica 一個網路（預設位址池大約只夠 30 個網路，主機上有 Compose 專案時更少，超過後 replica 會
   啟動失敗），以及 `--network none`（無法發布 port）。沒有 recipe 需要兩個容器互連：gateway 都經過守門員連到各
   replica。HIP 探測容器（#427）維持 `--network none`。舊版 agent 啟動的容器會留在預設網路，直到下次啟動；agent
-  會接管它們，並對每一個寫一則警告 log（`owned()` 回報 `isolated`）。
+  會接管它們，並對每一個寫一則警告 log（`owned()` 回報 `isolated`）。從 1.7.1（#469）起，這種 replica 的 status
+  會帶 `default_network: true`，直到容器重新啟動；設定健康檢查和機器頁面會列出它的部署
+  （`replicas-default-network`）。伺服器只把這件事記在記憶體裡：每個 agent 連線時都會送一次完整的 status。舊版 agent
+  不送這個欄位，就什麼都不顯示；舊版伺服器會忽略這個欄位。
 - 能建立 workload 的人就能在機器上執行程式，所以只開放給 admin 與 operator。
 
 ### 期望狀態與 agent

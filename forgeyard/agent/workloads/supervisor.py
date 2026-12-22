@@ -373,6 +373,10 @@ class Supervisor(Lifecycle, Fetching, HealthChecks, KeyGuards, Admin):
                 owned = self._owned.get(rec.id)
                 if owned and owned["generation"] == rec.generation:
                     rec.container = owned["name"]
+            if rec.runtime == "container":
+                # 1.7.1 (#469): the server shows the admin which replicas still run on the default network.
+                owned = self._owned.get(rec.id)
+                rec.default_network = bool(owned and owned["name"] == rec.container and owned.get("isolated") is False)
             if (rec.runtime == "process" and rec.pid is None) or (rec.runtime == "container" and rec.container is None):
                 rec.state, rec.reason = "pending", None  # never got going: start it again
                 if rec.kind == "task":
@@ -469,6 +473,7 @@ class Supervisor(Lifecycle, Fetching, HealthChecks, KeyGuards, Admin):
             if owned and owned["generation"] == rec.generation and rec.runtime == "container":
                 rec.container, rec.ports, rec.state = owned["name"], owned["ports"], "running"
                 rec.started_at = now
+                rec.default_network = owned.get("isolated") is False   # 1.7.1 (#469)
                 log.info("Adopted container %s for replica %s.", owned["name"], rid[:12])
             elif owned:
                 await asyncio.to_thread(self.runtimes["container"].remove_name, owned["name"])
