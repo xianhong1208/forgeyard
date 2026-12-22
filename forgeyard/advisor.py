@@ -659,6 +659,27 @@ def agent_bearer(ctx: Context) -> Iterator[Finding]:
     for n in ctx.nodes:
         if n.credential_hash is None or n.revoked_at is not None:
             continue
+        refused = (n.runtime_info or {}).get("agent_key")
+        if isinstance(refused, dict) and not required:
+            # The agent holds a key, but the server could not register it at its last connection.
+            if refused.get("reason") == "host_mismatch":
+                yield Finding("agent-bearer", "warning", f"{n.name} cannot switch to its key pair: the Host header "
+                              "is rewritten",
+                              f"{n.name}'s agent signed its key for the host it dialled, "
+                              f"{refused.get('dialled')!r}, but the server received the Host header "
+                              f"{refused.get('received')!r}: a proxy between them rewrites it, and every key sign-in "
+                              "would be refused. The machine keeps its bearer credential. Set the proxy to keep the "
+                              "Host header (nginx: proxy_set_header Host $http_host; Traefik: passHostHeader).",
+                              "/guide/en/how-to#refuse-bearer-credentials", "What to do", scope=f"machine:{n.id}",
+                              pages=("machines",))
+            else:
+                yield Finding("agent-bearer", "warning", f"{n.name} cannot switch to its key pair",
+                              f"{n.name}'s agent offered its key pair at its last connection, but the server did not "
+                              f"register it ({refused.get('reason')}); the machine keeps its bearer credential. "
+                              "See the server's log.",
+                              "/guide/en/how-to#refuse-bearer-credentials", "What to do", scope=f"machine:{n.id}",
+                              pages=("machines",))
+            continue
         if required:
             yield Finding("agent-bearer", "error", f"{n.name} cannot connect: it has a bearer credential",
                           f"This server refuses bearer credentials (AGENT_KEY_REQUIRED), and {n.name}'s agent "

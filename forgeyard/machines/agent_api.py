@@ -167,18 +167,23 @@ def _auth(db: DbSession, credential: Optional[str]) -> Optional[int]:
     return node.id if node else None
 
 
-def _stream_auth(db: DbSession, header: str, host: str) -> tuple[Optional[int], str]:
-    """(machine id or None, how): "key" for a signed challenge (1.7.1, #466), "bearer" for a machine credential. A
-    session token never opens a stream."""
+def _stream_auth(db: DbSession, header: str, host: str) -> tuple[Optional[int], str, Optional[str]]:
+    """(machine id or None, how, why not): how is "key" for a signed challenge (1.7.1, #466), "bearer" for a machine
+    credential; why not, for a refused signed challenge (agentkey.check_proof). A session token never opens a
+    stream."""
     fields = agentkey.parse_authorization(header)
     if fields is not None:
-        node = store.authenticate_key(db, fields, host)
-        return (node.id if node else None), "key"
+        node, reason = store.authenticate_key(db, fields, host)
+        if reason == agentkey.HOST_MISMATCH:
+            log.warning("Machine %s signed in with its key for another host. %s", fields["node"],
+                        agentkey.host_mismatch_text(host, fields.get("host")))
+        return (node.id if node else None), "key", (agentkey.host_mismatch_text(host, fields.get("host"))
+                                                     if reason == agentkey.HOST_MISMATCH else None)
     scheme, _, value = header.partition(" ")
     if scheme.lower() != "bearer":
-        return None, "bearer"
+        return None, "bearer", None
     node = store.authenticate_bearer(db, value.strip())
-    return (node.id if node else None), "bearer"
+    return (node.id if node else None), "bearer", None
 
 
 def _live_node(db: DbSession, node_id: int) -> Optional[Node]:
@@ -186,7 +191,7 @@ def _live_node(db: DbSession, node_id: int) -> Optional[Node]:
     return node if store.is_live(node) else None
 
 
-def _hello(db: DbSession, node_id: int, hello: HelloIn, ip: str, how: str = "bearer") -> Optional[dict]:
+def _hello(db: DbSession, node_id: int, hello: HelloIn, ip: str, how: str = "bearer", host: str = "") -> Optional[dict]:
     node = _live_node(db, node_id)
     if node is None:
         return None
@@ -197,9 +202,20 @@ def _hello(db: DbSession, node_id: int, hello: HelloIn, ip: str, how: str = "bea
     out = {"node_id": node.id, "name": node.name}
     if hello.agent_key is not None:
         # 1.7.1 (#466): an agent that holds a key pair. On a connection its bearer credential opened, the key replaces
-        # the credential here, in the hello's transaction, before the welcome names the binding below.
-        if how == "bearer" and store.register_key(db, node, hello.agent_key.public_key, ip):
-            out["agent_key"] = "registered"
+        # the credential here, in the hello's transaction, before the welcome names the binding below; only when its
+        # signed challenge passes through this connection's path (store.register_key).
+        if how == "bearer":
+            reason = store.register_key(db, node, hello.agent_key, host, ip)
+            if reason is None:
+                out["agent_key"] = "registered"
+            else:
+                # Kept until the next hello (apply_hello replaces runtime_info): Setup health says why.
+                out["agent_key"] = reason
+                why = {"reason": reason}
+                if reason == agentkey.HOST_MISMATCH:
+                    why.update(received=agentkey.auth_host(host), dialled=agentkey.auth_host(hello.agent_key.host or ""))
+                    out["agent_key_detail"] = agentkey.host_mismatch_text(host, hello.agent_key.host)
+                node.runtime_info = {**(node.runtime_info or {}), "agent_key": why}
         elif node.public_key == hello.agent_key.public_key:
             out["agent_key"] = "registered"
     if FEATURE_GUARD_TLS in hello.features and FEATURE_WORKLOADS in hello.features:
@@ -377,10 +393,12 @@ async def stream(ws: WebSocket):
     if ws.headers.get("origin"):
         await deny(ws, 403, "browser_refused", "This endpoint is for Forgeyard agents, not browsers.")
         return
-    node_id, how = await run_in_threadpool(_db_call, _stream_auth, ws.headers.get("authorization", ""),
-                                           ws.headers.get("host", ""))
+    host = ws.headers.get("host", "")
+    node_id, how, why = await run_in_threadpool(_db_call, _stream_auth, ws.headers.get("authorization", ""), host)
     if node_id is None:
-        if how == "bearer" and get_settings().agent_key_required:
+        if why is not None:
+            await deny(ws, 401, agentkey.HOST_MISMATCH, why)
+        elif how == "bearer" and get_settings().agent_key_required:
             await deny(ws, 401, "bearer_refused",
                        "This server accepts only agents that hold a key pair (AGENT_KEY_REQUIRED). Update the agent "
                        "and join again with a new token.")
@@ -415,7 +433,7 @@ async def stream(ws: WebSocket):
     if replaced is not None:
         replaced.close(CLOSE_REPLACED, "another agent connected with this credential")
     try:
-        welcome = await run_in_threadpool(_db_call, _hello, node_id, hello, ip, how)
+        welcome = await run_in_threadpool(_db_call, _hello, node_id, hello, ip, how, host)
         if welcome is None:
             await _error_close(ws, CLOSE_REVOKED, "revoked", "This machine was revoked.")
             return

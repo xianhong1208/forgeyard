@@ -465,9 +465,15 @@ def _install(value: Any) -> Optional[dict]:
 
 
 class AgentKeyIn(_Msg):
-    """1.7.1 (#466): the agent's Ed25519 public key, base64url of its 32 bytes."""
+    """1.7.1 (#466): the agent's Ed25519 public key, base64url of its 32 bytes. On a connection its bearer credential
+    opened, with a challenge it signed for this connection (agentkey.check_proof): the nonce, when it was issued, the
+    signature, and the host the agent dialled (only to explain a refusal)."""
 
     public_key: str
+    nonce: Optional[str] = Field(default=None, max_length=200)
+    issued_at: Optional[int] = None
+    signature: Optional[str] = Field(default=None, max_length=200)
+    host: Optional[str] = Field(default=None, max_length=200)
 
     @field_validator("public_key")
     @classmethod

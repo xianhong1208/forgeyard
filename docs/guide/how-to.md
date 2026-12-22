@@ -3496,6 +3496,10 @@ challenge from the server, so nothing it sends can be used again or at another s
 1. Update every agent to 1.7.1 or later (**Machines** → the machine → **Update the agent**). The first time an updated agent
    connects, it registers its public key and the server forgets its bearer credential: a copy of the old
    `credential.json` no longer works. A machine that joins with a join token gets a key pair and never a credential.
+   The agent signs for the host name in its `--server`, and the server checks it against the `Host` header it
+   receives. A reverse proxy in front of the server must keep that header (nginx: `proxy_set_header Host
+   $http_host;`, Traefik: `passHostHeader`, the default). If it does not, the server does not register the key: the
+   machine keeps its credential and stays online, and Setup health names both host names.
 2. Open **Get started** → **Setup health**. Each machine that still uses a bearer credential is listed there (and on
    the **Machines** page). Agents that are not updated keep working with their credential meanwhile.
 3. When none is left, set `AGENT_KEY_REQUIRED=true` in the server's `.env` and restart it. From then on the server

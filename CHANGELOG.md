@@ -12,7 +12,10 @@ version until 1.0.
   a key pair the first time it connects to a 1.7.1 server: from then on the server refuses that credential, so a
   copy of the old `credential.json` no longer works. Agents older than 1.7.1 keep working with their credential;
   Setup health names each machine that still has one (`agent-bearer`). A 1.7.1 agent talking to an older server
-  keeps its credential. The migration `0033_node_public_key` adds `nodes.public_key` and changes no stored row.
+  keeps its credential. The agent signs for the host name in its `--server`, and the server registers the key only
+  when that signature checks against the `Host` header it receives: behind a reverse proxy that rewrites `Host`, the
+  machine keeps its credential and Setup health names both host names; set the proxy to keep the header. The
+  migration `0033_node_public_key` adds `nodes.public_key` and changes no stored row.
 - Going back to a server older than 1.7.1 (or restoring a backup made before an agent's upgrade) after an agent
   registered its key: that machine has no credential the older data accepts and must join again.
 

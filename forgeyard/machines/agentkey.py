@@ -135,31 +135,53 @@ sessions = _Sessions()
 
 
 def parse_authorization(header: str) -> Optional[dict]:
-    """`Forgeyard-Key node=12, nonce=…, ts=…, sig=…` -> {node, nonce, ts, sig}; None for anything else."""
+    """`Forgeyard-Key node=12, nonce=…, ts=…, sig=…[, host=…]` -> {node, nonce, ts, sig, host}; None for anything else.
+    `host`, the host the agent dialled, only explains a refusal (host_mismatch): what is checked is the Host header."""
     scheme, _, rest = (header or "").strip().partition(" ")
     if scheme.lower() != KEY_SCHEME:
         return None
     fields = {}
     for part in rest.split(","):
         name, eq, value = part.strip().partition("=")
-        if eq and name in ("node", "nonce", "ts", "sig") and len(value) <= 200:
+        if eq and name in ("node", "nonce", "ts", "sig", "host") and len(value) <= 200:
             fields[name] = value.strip()
     try:
-        return {"node": int(fields["node"]), "nonce": fields["nonce"], "ts": int(fields["ts"]), "sig": fields["sig"]}
+        return {"node": int(fields["node"]), "nonce": fields["nonce"], "ts": int(fields["ts"]), "sig": fields["sig"],
+                "host": fields.get("host")}
     except (KeyError, ValueError):
         return None
 
 
-def check_signature(public_key: Optional[str], fields: dict, host: str) -> bool:
-    """Whether `fields` (parse_authorization) prove the holder of `public_key` asked to connect to `host` now: the
-    nonce is one this server issued, unused and not expired (it is used up here either way), and the signature covers
-    this machine, this host, that nonce and its time."""
+# Why a signed challenge was refused (check_proof), as the server says it to the agent and Setup health.
+CHALLENGE_REFUSED = "challenge_refused"   # a nonce this server did not issue, used, or expired
+HOST_MISMATCH = "host_mismatch"           # signed for the host the agent dialled, which is not the Host received
+BAD_SIGNATURE = "bad_signature"
+NO_PROOF = "no_proof"                     # a key offered without a signed challenge
+
+
+def check_proof(public_key: Optional[str], fields: dict, host: str) -> Optional[str]:
+    """None when `fields` (parse_authorization, or the proof in a hello's agent_key) prove the holder of `public_key`
+    asked to connect to `host` now: the nonce is one this server issued, unused and not expired (it is used up here
+    either way), and the signature covers this machine, this host, that nonce and its time. Otherwise why not."""
     if not challenges.take(fields["nonce"], fields["ts"]):
-        return False
+        return CHALLENGE_REFUSED
     if not public_key:
-        return False
-    return verify(public_key, auth_message(fields["node"], auth_host(host), fields["nonce"], fields["ts"]),
-                  fields["sig"])
+        return BAD_SIGNATURE
+    if verify(public_key, auth_message(fields["node"], auth_host(host), fields["nonce"], fields["ts"]), fields["sig"]):
+        return None
+    dialled = fields.get("host")
+    if (dialled and auth_host(dialled) != auth_host(host)
+            and verify(public_key, auth_message(fields["node"], auth_host(dialled), fields["nonce"], fields["ts"]),
+                       fields["sig"])):
+        return HOST_MISMATCH
+    return BAD_SIGNATURE
+
+
+def host_mismatch_text(received: str, dialled: Optional[str]) -> str:
+    return (f"The server received the Host header {auth_host(received)!r}, but the agent dialled "
+            f"{auth_host(dialled or '')!r}: a proxy between them rewrites the Host header. Set it to keep the "
+            "Host header (nginx: proxy_set_header Host $http_host; Traefik: passHostHeader), or point the agent at "
+            "the host name the server receives.")
 
 
 def reset() -> None:

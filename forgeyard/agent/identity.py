@@ -6,9 +6,10 @@ together with its machine id and the host it dials (protocol.auth_message), and 
 upload and tunnel requests carry a short-lived session token the server gives it over that stream.
 
 An agent that joined before 1.7.1 holds a bearer credential (credential.json). It makes a key pair, connects with
-the credential once and sends its public key in the hello; when the welcome says the server registered it, the
-credential is removed from credential.json (the server no longer accepts it anyway). A server older than 1.7.1
-never says so, and the agent keeps using its credential there.
+the credential and sends its public key in the hello, with a challenge signed as for a key sign-in; when the welcome
+says the server registered it, the credential is removed from credential.json (the server no longer accepts it
+anyway). When the server could not check the signature over that connection (a proxy that rewrites the Host header),
+it keeps the credential and says why; so does a server older than 1.7.1, which never registers a key.
 
 Without the `cryptography` package (it is in the agent's requirements) the agent has no key and behaves as before.
 """
@@ -142,12 +143,25 @@ class Identity:
     def can_sign(self) -> bool:
         return self.key is not None and isinstance(self.node_id, int)
 
-    def signed_authorization(self, server: str, ssl_context: Optional[ssl.SSLContext]) -> str:
-        """`Forgeyard-Key …` for one stream connection: a fresh challenge, signed."""
+    def _signed(self, server: str, ssl_context: Optional[ssl.SSLContext]) -> dict:
+        """A fresh challenge, signed for the host the agent dials: {nonce, issued_at, signature, host}."""
         c = challenge(server, ssl_context)
         host = auth_host(urlsplit(server).netloc)
         sig = self.key.sign(auth_message(self.node_id, host, c["nonce"], c["issued_at"]))
-        return f"Forgeyard-Key node={self.node_id}, nonce={c['nonce']}, ts={c['issued_at']}, sig={_b64(sig)}"
+        return {"nonce": c["nonce"], "issued_at": c["issued_at"], "signature": _b64(sig), "host": host}
+
+    def signed_authorization(self, server: str, ssl_context: Optional[ssl.SSLContext]) -> str:
+        """`Forgeyard-Key …` for one stream connection."""
+        s = self._signed(server, ssl_context)
+        return (f"Forgeyard-Key node={self.node_id}, nonce={s['nonce']}, ts={s['issued_at']}, sig={s['signature']}, "
+                f"host={s['host']}")
+
+    def key_offer(self, server: str, ssl_context: Optional[ssl.SSLContext]) -> dict:
+        """The hello's `agent_key` on a connection the bearer credential opens: the public key and a challenge signed
+        exactly as for a key sign-in, which the server checks over this same connection before it registers the key
+        (a proxy that rewrites the Host header would otherwise lock the machine out). KeyAuthUnavailable from a
+        server before 1.7.1."""
+        return {"public_key": self.public_key, **self._signed(server, ssl_context)}
 
     def registered(self) -> None:
         """The server holds this machine's public key: the bearer credential is dead, forget it."""

@@ -21,7 +21,7 @@ from forgeyard.agent.client import Agent
 from forgeyard.agent.identity import Identity
 from forgeyard.agent.inventory import SIMULATION_ENV, SimulatedInventory
 from forgeyard.config import get_settings
-from forgeyard.machines import agentkey, store
+from forgeyard.machines import agentkey
 from forgeyard.machines.protocol import auth_message
 from tests.machines_helpers import agent_client, connect, hello, join, joined, machine, new_token
 
@@ -53,6 +53,15 @@ def challenge(owner) -> dict:
 def signed(key, node_id: int, c: dict, host: str = "localhost") -> dict:
     sig = key.sign(auth_message(node_id, host, c["nonce"], c["issued_at"]))
     return {"Authorization": f"Forgeyard-Key node={node_id}, nonce={c['nonce']}, ts={c['issued_at']}, sig={_b64(sig)}"}
+
+
+def offer(owner, key, node_id: int, host: str = "localhost") -> dict:
+    """The hello's agent_key on a bearer connection: the public key with a challenge signed for `host`, the host the
+    agent dialled."""
+    c = challenge(owner)
+    sig = key.sign(auth_message(node_id, host, c["nonce"], c["issued_at"]))
+    return {"public_key": identity.public_key_of(key), "nonce": c["nonce"], "issued_at": c["issued_at"],
+            "signature": _b64(sig), "host": host}
 
 
 def open_signed(owner, headers: dict, host: str = "localhost"):
@@ -181,7 +190,7 @@ def test_fy_mkp_007_a_bearer_machine_registers_its_key_and_its_credential_stops(
     j = joined(owner)
     key, public = new_pair()
     with connect(owner, j["credential"]) as ws:
-        welcome = online(ws, hello(agent_key={"public_key": public}))
+        welcome = online(ws, hello(agent_key=offer(owner, key, j["node_id"])))
         assert welcome["agent_key"] == "registered" and welcome["session_token"]["token"].startswith("fys_")
     row = node_row(j["node_id"])
     assert row.credential_hash is None and row.public_key == public
@@ -203,8 +212,8 @@ def test_fy_mkp_008_a_key_connection_never_registers_another_key(owner):
     assert node_row(j["node_id"]).public_key == identity.public_key_of(key)
     b = joined(owner, "bearer-box")
     with connect(owner, b["credential"]) as ws:
-        welcome = online(ws, hello(agent_key={"public_key": identity.public_key_of(key)}))
-        assert "agent_key" not in welcome
+        welcome = online(ws, hello(agent_key=offer(owner, key, b["node_id"])))
+        assert welcome["agent_key"] == "public_key_in_use"
     assert node_row(b["node_id"]).credential_hash is not None and node_row(b["node_id"]).public_key is None
 
 
@@ -256,9 +265,9 @@ def test_fy_mkp_016_the_replica_binding_name_follows_the_key(owner):
     j = joined(owner)
     with connect(owner, j["credential"]) as ws:
         before = online(ws, hello(features=tls))["replica_tls"]["name"]
-    public = new_pair()[1]
+    key = new_pair()[0]
     with connect(owner, j["credential"]) as ws:
-        after = online(ws, hello(features=tls, agent_key={"public_key": public}))["replica_tls"]["name"]
+        after = online(ws, hello(features=tls, agent_key=offer(owner, key, j["node_id"])))["replica_tls"]["name"]
     assert before and after and after != before and after.startswith(f"m{j['node_id']}-")
     assert replica_tls.binding_name(node_row(j["node_id"])) == after
     k, key = key_joined(owner)
@@ -415,7 +424,8 @@ def test_fy_mkp_014_an_agent_whose_registration_answer_was_lost_connects_with_it
         from forgeyard.db import Node, new_session
 
         db = new_session()   # what the lost welcome's hello did on the server
-        store.register_key(db, db.get(Node, j["node_id"]), me.public_key, None)
+        node = db.get(Node, j["node_id"])
+        node.public_key, node.credential_hash = me.public_key, None
         db.commit()
         db.close()
 
@@ -498,3 +508,184 @@ def test_fy_mkp_017_a_key_agent_says_plainly_that_the_server_is_not_the_one_it_t
             return agent.sessions
 
         assert asyncio.run(connect_once()) == 0
+
+
+# ------------------------------------------------------------------ a proxy that rewrites the Host header
+def test_fy_mkp_018_a_key_signed_for_another_host_is_not_registered(owner):
+    """FY-MKP-018: behind a proxy that rewrites the Host header, the agent signs the host it dialled and the server
+    receives another one: the key is not registered (every key sign-in would fail and the machine would be locked
+    out), the machine keeps its credential and stays online, the welcome and Setup health say why with both hosts,
+    and the next bearer connection still works. Without the rewrite, the same agent's key is registered."""
+    j = joined(owner)
+    key = new_pair()[0]
+    with connect(owner, j["credential"]) as ws:
+        welcome = online(ws, hello(agent_key=offer(owner, key, j["node_id"], host="forgeyard.example.com")))
+        assert welcome["agent_key"] == "host_mismatch" and "forgeyard.example.com" in welcome["agent_key_detail"]
+        assert machine(owner, j["node_id"])["status"] == "online"
+    row = node_row(j["node_id"])
+    assert row.credential_hash is not None and row.public_key is None
+    found = [f for f in owner.get("/api/advisor").json()["findings"] if f["id"] == "agent-bearer"]
+    assert len(found) == 1 and found[0]["scope"] == f"machine:{j['node_id']}" and found[0]["severity"] == "warning"
+    assert "'forgeyard.example.com'" in found[0]["detail"] and "'localhost'" in found[0]["detail"]
+    with connect(owner, j["credential"]) as ws:
+        assert online(ws, hello(agent_key=offer(owner, key, j["node_id"])))["agent_key"] == "registered"
+    assert node_row(j["node_id"]).public_key == identity.public_key_of(key)
+
+
+def test_fy_mkp_019_a_key_offered_without_a_valid_proof_is_not_registered(owner):
+    """FY-MKP-019: a public key alone, a proof signed by another key, and a proof whose challenge was already used
+    leave the machine on its credential, each with its reason."""
+    j = joined(owner)
+    key = new_pair()[0]
+
+    def answer(agent_key) -> str:
+        with connect(owner, j["credential"]) as ws:
+            return online(ws, hello(agent_key=agent_key))["agent_key"]
+
+    assert answer({"public_key": identity.public_key_of(key)}) == "no_proof"
+    forged = {**offer(owner, Ed25519PrivateKey.generate(), j["node_id"]), "public_key": identity.public_key_of(key)}
+    assert answer(forged) == "bad_signature"
+    used = offer(owner, key, j["node_id"])
+    with connect(owner, j["credential"]) as ws:
+        online(ws, hello(agent_key=used))
+    row = node_row(j["node_id"])
+    assert row.public_key == identity.public_key_of(key)   # the first use registered it
+    k = joined(owner, "second")
+    assert bearer_refused(owner, j["credential"]) == 401
+    with connect(owner, k["credential"]) as ws:   # the same proof again, for another machine: the nonce is spent
+        assert online(ws, hello(agent_key={**used, "public_key": new_pair()[1]}))["agent_key"] == "challenge_refused"
+    assert node_row(k["node_id"]).credential_hash is not None
+
+
+def test_fy_mkp_020_a_key_sign_in_through_a_host_rewrite_is_refused_with_the_reason(owner):
+    """FY-MKP-020: a key machine whose stream reaches the server with another Host header than the one it signed gets
+    401 host_mismatch, whose message names both hosts."""
+    j, key = key_joined(owner)
+    c = challenge(owner)
+    sig = _b64(key.sign(auth_message(j["node_id"], "forgeyard.example.com", c["nonce"], c["issued_at"])))
+    header = (f"Forgeyard-Key node={j['node_id']}, nonce={c['nonce']}, ts={c['issued_at']}, sig={sig}, "
+              "host=forgeyard.example.com")
+    with pytest.raises(WebSocketDenialResponse) as e:
+        with open_signed(owner, {"Authorization": header}):
+            pass
+    detail = e.value.json()["detail"]
+    assert e.value.status_code == 401 and detail["code"] == "host_mismatch"
+    assert "'forgeyard.example.com'" in detail["message"] and "'localhost'" in detail["message"]
+
+
+class HostRewritingProxy:
+    """A TCP proxy that sets the Host header of each connection's first request to the server's own address, as a
+    proxy without passHostHeader does."""
+
+    def __init__(self, target_port: int):
+        import socket
+        import threading
+
+        self.target_port = target_port
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(16)
+        self.port = self.sock.getsockname()[1]
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        import socket
+        import threading
+
+        while True:
+            try:
+                client, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._serve, args=(client, socket), daemon=True).start()
+
+    def _serve(self, client, socket):
+        import re
+        import threading
+
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = client.recv(65536)
+            if not chunk:
+                client.close()
+                return
+            buf += chunk
+        buf = re.sub(rb"(?im)^host:[^\r\n]*", f"Host: 127.0.0.1:{self.target_port}".encode(), buf, count=1)
+        upstream = socket.create_connection(("127.0.0.1", self.target_port))
+        upstream.sendall(buf)
+
+        def pump(a, b):
+            try:
+                while data := a.recv(65536):
+                    b.sendall(data)
+            except OSError:
+                pass
+            finally:
+                for s in (a, b):
+                    try:
+                        s.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+
+        threading.Thread(target=pump, args=(upstream, client), daemon=True).start()
+        pump(client, upstream)
+
+    def close(self):
+        self.sock.close()
+
+
+def test_fy_mkp_021_an_agent_behind_a_host_rewriting_proxy_keeps_its_credential(tmp_path, monkeypatch, caplog):
+    """FY-MKP-021: a real agent with a bearer credential reaches the server through a proxy that rewrites the Host
+    header: it stays online on its credential (credential.json keeps it, the server has no key for it), logs why, and
+    reconnects with the credential. With AGENT_KEY_REQUIRED the same agent stops with a plain error instead of
+    retrying forever."""
+    import logging
+
+    monkeypatch.setenv(SIMULATION_ENV, "1")
+    caplog.set_level(logging.WARNING, logger="forgeyard.agent")
+    with Live() as live:
+        proxy = HostRewritingProxy(live.port)
+        j = live.join_bearer()
+        via = f"http://127.0.0.1:{proxy.port}"
+        state_dir = tmp_path / "agent"
+        state.save(state_dir, {"server": via, "node_id": j["node_id"], "name": j["name"],
+                               "credential": j["credential"]})
+        me = Identity.load(state_dir, state.load(state_dir))
+
+        async def scenario():
+            agent = Agent(via, me.credential, SimulatedInventory("nvidia-a100x8"),
+                          backoff=Backoff(base=0.05, cap=0.2), identity=me)
+            run = asyncio.create_task(agent.run())
+            try:
+                assert await _until(lambda: live.status(j["node_id"]) == "online")
+                assert await _until(lambda: "host_mismatch" in caplog.text)
+                sessions = agent.sessions
+                from forgeyard.machines.hub import hub
+
+                hub.get(j["node_id"]).close(4008, "test: reconnect")
+                assert await _until(lambda: agent.sessions > sessions)
+                assert await _until(lambda: live.status(j["node_id"]) == "online")
+                assert agent._try_key is False
+            finally:
+                agent.stop()
+                assert await asyncio.wait_for(run, 10) == 0
+
+        try:
+            asyncio.run(scenario())
+            assert json.loads((state_dir / state.CREDENTIAL_FILE).read_text())["credential"] == j["credential"]
+            row = node_row(j["node_id"])
+            assert row.public_key is None and row.credential_hash is not None
+
+            monkeypatch.setenv("AGENT_KEY_REQUIRED", "true")
+            get_settings.cache_clear()
+            caplog.clear()
+
+            async def refused_run():
+                agent = Agent(via, me.credential, SimulatedInventory("nvidia-a100x8"),
+                              backoff=Backoff(base=0.05, cap=0.2), identity=me)
+                return await asyncio.wait_for(agent.run(), 10)
+
+            assert asyncio.run(refused_run()) == 3
+            assert "AGENT_KEY_REQUIRED" in caplog.text
+        finally:
+            proxy.close()

@@ -197,30 +197,42 @@ def authenticate(db: DbSession, credential: Optional[str]) -> Optional[Node]:
     return authenticate_bearer(db, credential)
 
 
-def authenticate_key(db: DbSession, fields: dict, host: str) -> Optional[Node]:
-    """1.7.1 (#466): the machine that signed this stream's challenge (agentkey.parse_authorization), or None."""
+def authenticate_key(db: DbSession, fields: dict, host: str) -> tuple[Optional[Node], Optional[str]]:
+    """1.7.1 (#466): (the machine that signed this stream's challenge, None) or (None, why not: agentkey.check_proof's
+    reasons). `fields`: agentkey.parse_authorization."""
     from forgeyard.machines import agentkey
 
     node = db.get(Node, fields["node"])
-    public_key = node.public_key if is_live(node) else None
-    return node if agentkey.check_signature(public_key, fields, host) else None
+    reason = agentkey.check_proof(node.public_key if is_live(node) else None, fields, host)
+    return (node, None) if reason is None else (None, reason)
 
 
-def register_key(db: DbSession, node: Node, public_key: str, ip: Optional[str]) -> bool:
-    """1.7.1 (#466): a machine connected with its bearer credential gives its public key; from now on only that key
-    opens its stream, and the credential is gone (a copy of credential.json stops working). False when another
-    machine already holds that key (a copied state directory that joined twice): nothing changes. Called only for a
-    connection its bearer credential opened, so the machine has no key yet."""
-    other = db.scalar(select(Node.id).where(Node.public_key == public_key, Node.id != node.id))
-    if other is not None:
-        log.warning("Machine %r offered a public key machine %s already holds; it keeps its bearer credential.",
-                    node.name, other)
-        return False
-    node.public_key = public_key
+def register_key(db: DbSession, node: Node, offer, host: str, ip: Optional[str]) -> Optional[str]:
+    """1.7.1 (#466): a machine connected with its bearer credential offers its public key (messages.AgentKeyIn) with a
+    signed challenge, checked exactly as a key sign-in is, against the Host header of this connection. Only when it
+    passes does the key replace the credential (a copy of credential.json stops working): a proxy that rewrites the
+    Host header would refuse every later key sign-in, and the machine would be locked out with no credential. None
+    when registered, else why not (agentkey.check_proof's reasons, or public_key_in_use: another machine holds the
+    key, a copied state directory that joined twice); then nothing changes and the machine keeps its credential."""
+    from forgeyard.machines import agentkey
+
+    if offer.nonce is None or offer.issued_at is None or offer.signature is None:
+        reason = agentkey.NO_PROOF
+    else:
+        reason = agentkey.check_proof(offer.public_key, {"node": node.id, "nonce": offer.nonce, "ts": offer.issued_at,
+                                                         "sig": offer.signature, "host": offer.host}, host)
+    if reason is None and db.scalar(select(Node.id).where(Node.public_key == offer.public_key, Node.id != node.id)):
+        reason = "public_key_in_use"
+    if reason is not None:
+        log.warning("Machine %r offered its key pair, but the server did not register it (%s); it keeps its bearer "
+                    "credential.%s", node.name, reason,
+                    " " + agentkey.host_mismatch_text(host, offer.host) if reason == agentkey.HOST_MISMATCH else "")
+        return reason
+    node.public_key = offer.public_key
     node.credential_hash = None
     audit.record(db, "machine.key_registered", actor_name="agent", target=node.name, machine_id=node.id, ip=ip)
     log.info("Machine %r now holds a key pair; its bearer credential no longer works.", node.name)
-    return True
+    return None
 
 
 def revoke(db: DbSession, node: Node, by: str) -> None:

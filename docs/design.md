@@ -96,15 +96,23 @@ The protocol:
   without a default port) and opens the stream with `Authorization: Forgeyard-Key node=…, nonce=…, ts=…, sig=…`. The
   server uses the nonce up first, then checks its time, the Host header of the handshake against the signed host
   (a server that forwards another server's challenge gets a signature for its own name), and the signature against
-  that machine's public key. Any failure is the same 401 as an unknown credential.
+  that machine's public key. Any failure is the same 401 as an unknown credential, except a signature that is valid
+  for the host the agent says it dialled (`host=…`) but not for the Host header received: 401 `host_mismatch`,
+  naming both, since only a proxy that rewrites the Host header causes it.
 - **Relay, upload and tunnel requests** (`/agent/v1/relay…`, `image-upload`, `relay-send`, `image-send`, `tunnel`)
   carry a **session token** (`fys_…`, 10 minutes) as their bearer. The welcome hands out the first one and the
   server sends `session_token` with a new one every 5 minutes; only the hash is kept, in memory, and a revoke drops
   the machine's tokens. A session token never opens a stream, so one taken from such a request cannot get the next.
 - **Upgrade:** a 1.7.1 agent with a bearer credential makes a key pair, connects with the credential and sends
-  `agent_key: {public_key}` in its hello. The server stores the key and clears `credential_hash` in the hello's
-  transaction and says `agent_key: "registered"` in the welcome; the agent then removes the credential from
-  `credential.json`. If that welcome is lost, the next bearer connection gets 401 and the agent tries its key once.
+  `agent_key: {public_key, nonce, issued_at, signature, host}` in its hello: a challenge signed exactly as for a key
+  sign-in. The server checks it with the same code as a key sign-in, against the Host header of the handshake that
+  carries this hello, so a key is registered only when a key sign-in works over the same path. Behind a proxy that
+  rewrites the Host header every key sign-in would get 401, and with the credential gone the machine would be locked
+  out until it joins again. When the check passes, the server stores the key and clears `credential_hash` in the
+  hello's transaction and says `agent_key: "registered"` in the welcome; the agent then removes the credential from
+  `credential.json`. When it fails, nothing changes: the welcome says why (`agent_key: "host_mismatch"` with
+  `agent_key_detail`, `bad_signature`, `challenge_refused`, `no_proof`, `public_key_in_use`), the agent logs it and
+  keeps its credential, and Setup health's `agent-bearer` gives the reason (for a rewritten Host, both host names). If that welcome is lost, the next bearer connection gets 401 and the agent tries its key once.
   An older server drops `agent_key` and never says registered, so the agent keeps its credential there. Agents older
   than 1.7.1 send no key and keep their credential. `AGENT_KEY_REQUIRED=true` refuses every bearer credential (stream,
   relay, and a join without a key); Setup health's `agent-bearer` names each machine that still has one.

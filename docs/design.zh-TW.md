@@ -73,14 +73,20 @@ server 不需要能連到機器。
   的記憶體裡，agent 的連線本來就在那裡）。agent 簽署 `forgeyard-agent-auth/1 \n 機器 id \n 主機 \n nonce \n issued_at`
   （`protocol.auth_message`；主機名稱小寫、不含預設 port），以 `Authorization: Forgeyard-Key node=…, nonce=…, ts=…, sig=…`
   開啟 stream。server 先把 nonce 用掉，再檢查時間、handshake 的 Host 標頭是否等於簽署的主機（轉送別台 server 挑戰值的
-  server，拿到的是簽給它自己名稱的簽章），最後用那台機器的公鑰驗證簽章。任何一項不符，都和未知憑據一樣回 401。
+  server，拿到的是簽給它自己名稱的簽章），最後用那台機器的公鑰驗證簽章。任何一項不符，都和未知憑據一樣回 401；只有一種例外：簽章對 agent 說它連的主機（`host=…`）
+  有效、對收到的 Host 標頭無效時，回 401 `host_mismatch` 並寫出兩個名稱，因為只有改寫 Host 標頭的 proxy 會造成這種情況。
 - **Relay、上傳與 tunnel 請求**（`/agent/v1/relay…`、`image-upload`、`relay-send`、`image-send`、`tunnel`）以
   **工作階段 token**（`fys_…`，10 分鐘）作為 bearer。welcome 發第一個，之後 server 每 5 分鐘送一次 `session_token`
   換新的；只在記憶體保存雜湊值，撤銷機器時一併作廢。工作階段 token 永遠不能開 stream，所以從這些請求偷到的 token
   拿不到下一個。
-- **升級：** 持有 bearer 憑據的 1.7.1 agent 產生金鑰對，用憑據連線，並在 hello 帶 `agent_key: {public_key}`。server 在
-  處理 hello 的同一個交易裡保存公鑰、清掉 `credential_hash`，並在 welcome 回 `agent_key: "registered"`；agent 接著把憑據
-  從 `credential.json` 移除。如果那個 welcome 遺失，下一次 bearer 連線會拿到 401，agent 就改用金鑰試一次。較舊的 server
+- **升級：** 持有 bearer 憑據的 1.7.1 agent 產生金鑰對，用憑據連線，並在 hello 帶
+  `agent_key: {public_key, nonce, issued_at, signature, host}`：一個和金鑰登入完全相同方式簽署的挑戰值。server 用和金鑰
+  登入相同的程式檢查它，比對的是帶著這個 hello 的 handshake 的 Host 標頭，所以只有在同一條路徑上金鑰登入確實可行時才會
+  登記金鑰。若前面有改寫 Host 標頭的 proxy，之後每次金鑰登入都會拿到 401，而憑據已經清掉，機器就會被鎖在外面，直到重新
+  加入。檢查通過時，server 在處理 hello 的同一個交易裡保存公鑰、清掉 `credential_hash`，並在 welcome 回
+  `agent_key: "registered"`；agent 接著把憑據從 `credential.json` 移除。檢查失敗時什麼都不改：welcome 寫出原因
+  （`agent_key: "host_mismatch"` 加 `agent_key_detail`、`bad_signature`、`challenge_refused`、`no_proof`、
+  `public_key_in_use`），agent 記進 log 並保留憑據，Setup health 的 `agent-bearer` 也寫出原因（Host 被改寫時列出兩個名稱）。如果那個 welcome 遺失，下一次 bearer 連線會拿到 401，agent 就改用金鑰試一次。較舊的 server
   會丟掉 `agent_key`、不會回 registered，所以 agent 在那裡會繼續用憑據。1.7.1 之前的 agent 不送金鑰，繼續用憑據。
   `AGENT_KEY_REQUIRED=true` 拒絕所有 bearer 憑據（stream、relay，以及沒帶金鑰的加入）；Setup health 的 `agent-bearer`
   會列出每台還有憑據的機器。

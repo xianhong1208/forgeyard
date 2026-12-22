@@ -2145,6 +2145,9 @@ agent 用的是 **bearer 憑據**（`credential.json`）：任何人複製了這
 
 1. 把每個 agent 更新到 1.7.1 或更新的版本（**機器** → 該機器 → **更新 agent**）。更新後的 agent 第一次連線時會登記它的公鑰，
    伺服器隨即忘掉它的 bearer 憑據：舊的 `credential.json` 複本從此無效。用加入權杖加入的機器會拿到金鑰對，不會拿到憑據。
+   agent 簽署的是它 `--server` 裡的主機名稱，伺服器拿它和收到的 `Host` 標頭比對。伺服器前面的反向代理必須保留這個標頭
+   （nginx：`proxy_set_header Host $http_host;`，Traefik：`passHostHeader`，預設即開啟）。沒有保留的話，伺服器不會登記
+   金鑰：機器保留憑據、照常上線，設定健康檢查會列出兩個主機名稱。
 2. 打開 **開始使用** → **設定健康檢查**。還在用 bearer 憑據的機器都會列在這裡（**機器** 頁面也會顯示）。還沒更新的 agent
    在這段期間仍可用它的憑據繼續運作。
 3. 一台都不剩之後，在伺服器的 `.env` 設定 `AGENT_KEY_REQUIRED=true` 並重新啟動。之後伺服器會拒絕所有 bearer 憑據，
