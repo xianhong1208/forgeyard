@@ -6,6 +6,11 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Added
+
+- **A test checks that test IDs are unique** (#482). `tests/test_test_ids.py` reads every test's ID (`FY-<AREA>-NNN`)
+  from its name and from the start of its docstring and fails on an ID two tests carry, naming both places.
+
 ## [1.7.0] — 2026-12-21
 
 Machines behind NAT, backups and isolated replicas. When the server cannot connect to a replica (a server in the
