@@ -15,6 +15,15 @@ version until 1.0.
   `GET /v1/models/{model}` and `GET /v1/audio/voices`) now answers both with the same `404 model_not_found`: same
   status, headers and body. The request log still records such a call as `model_not_allowed`. A client that
   checked for `403 model_not_allowed` sees `404 model_not_found` instead.
+- **Signed images** (#470): the release workflow signs `forgeyard`, `forgeyard-agent` and `forgeyard-vision` with
+  cosign keyless signing (a Sigstore certificate naming the workflow and the release tag, recorded in the public
+  Rekor log), then verifies each signature with the command SECURITY.md gives. SECURITY.md now says how to verify an
+  image and how to read the SBOM and build provenance every image already carries. Images before 1.7.1 are not signed.
+  SECURITY.md's supported-versions table now names 1.7.x.
+### Added
+
+- **A test checks that test IDs are unique** (#482). `tests/test_test_ids.py` reads every test's ID (`FY-<AREA>-NNN`)
+  from its name and from the start of its docstring and fails on an ID two tests carry, naming both places.
 
 ## [1.7.0] — 2026-12-21
 

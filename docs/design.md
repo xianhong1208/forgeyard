@@ -1036,7 +1036,9 @@ Two images, both built from this repository and published on Docker Hub by
   host).
 - **Tags:** `X.Y.Z`, `X.Y` and `latest`; a pre-release only `X.Y.Z`. A tag that does not match
   `forgeyard/__init__.py` stops the workflow. Every image has OCI labels, provenance (`mode=max`)
-  and an SBOM. After the push the amd64 images are pulled back by digest and run through the same
+  and an SBOM, and from 1.7.1 a cosign keyless signature (the job gets `id-token: write`; cosign is installed before
+  the Docker Hub login and only `cosign sign` runs between the last push and the logout; each signature is then
+  verified with the command in SECURITY.md). After the push the amd64 images are pulled back by digest and run through the same
   smoke tests as CI (`scripts/agent_image_smoke.sh`, `scripts/server_image_smoke.sh`); the digests
   go to the run's summary.
 - **Without the Docker Hub secrets** (`DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`) or the namespace, or

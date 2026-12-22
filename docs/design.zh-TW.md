@@ -558,7 +558,7 @@ Kong 與 GPUStack 之後決定。
   （`forgeyard/install/healthcheck.py`）透過容器的 loopback 詢問 `/api/health`，不驗證憑證：請求不會離開容器，
   也不帶任何憑據；驗證反而會因為和健康無關的原因失敗（自己的憑證上寫的是對外的主機名稱）。
 - **tag：**`X.Y.Z`、`X.Y` 與 `latest`；預發布版本只有 `X.Y.Z`。tag 和 `forgeyard/__init__.py` 的版本不符時，
-  workflow 會停止。每個映像檔都有 OCI 標籤、provenance（`mode=max`）與 SBOM。推送後會用 digest 拉回 amd64
+  workflow 會停止。每個映像檔都有 OCI 標籤、provenance（`mode=max`）與 SBOM；從 1.7.1 起另有 cosign keyless 簽章（該 job 取得 `id-token: write`；cosign 在登入 Docker Hub 前安裝，最後一次推送到登出之間只跑 `cosign sign`；簽完再用 SECURITY.md 的指令驗證）。推送後會用 digest 拉回 amd64
   映像檔，跑和 CI 相同的冒煙測試（`scripts/agent_image_smoke.sh`、`scripts/server_image_smoke.sh`）；
   digest 會寫進該次執行的摘要。
 - **沒有 Docker Hub 的 secrets**（`DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN`）或 namespace，或在分支上手動執行時，
