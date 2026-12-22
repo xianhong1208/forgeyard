@@ -13,6 +13,10 @@ version until 1.0.
   Rekor log), then verifies each signature with the command SECURITY.md gives. SECURITY.md now says how to verify an
   image and how to read the SBOM and build provenance every image already carries. Images before 1.7.1 are not signed.
   SECURITY.md's supported-versions table now names 1.7.x.
+### Added
+
+- **A test checks that test IDs are unique** (#482). `tests/test_test_ids.py` reads every test's ID (`FY-<AREA>-NNN`)
+  from its name and from the start of its docstring and fails on an ID two tests carry, naming both places.
 
 ## [1.7.0] — 2026-12-21
 
