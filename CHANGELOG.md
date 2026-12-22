@@ -6,6 +6,11 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Added
+
+- **A test checks that test IDs are unique** (#482). `tests/test_test_ids.py` reads every test's ID (`FY-<AREA>-NNN`)
+  from its name and from the start of its docstring and fails on an ID two tests carry, naming both places.
+
 ### Security
 
 - **A machine can limit the images it runs, in its agent's own settings** (#468). `[workloads] allowed_images`
