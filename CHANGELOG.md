@@ -6,6 +6,15 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.7.1rc2] — 2026-12-22
+
+The second release candidate of 1.7.1: fixes found by the 1.7.1rc1 regression. A new single sign-on account mapped
+to operator gets its rights from its first sign-in, and the release workflow waits for a signature Docker Hub has not
+listed yet.
+
+**Upgrade notes.** From 1.7.1rc1: no migration, and the agent does not change (a 1.7.1rc1 agent keeps working; the
+agent image is published as 1.7.1rc2 with the same code). From 1.7.0: the upgrade notes of 1.7.1rc1 apply.
+
 ### Fixed
 
 - The release workflow waits up to 2 minutes for Docker Hub to list a signature it just pushed before verifying it.
