@@ -6,6 +6,13 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Fixed
+
+- The release workflow waits up to 2 minutes for Docker Hub to list a signature it just pushed before verifying it.
+  On the 1.7.1rc1 tag the CUDA vision image's signature, checked 4 s after its push, was not found yet and the publish
+  run failed, although every image was signed (each verifies with the command in SECURITY.md). A signature that is
+  really missing still fails the run.
+
 ## [1.7.1rc1] — 2026-12-22
 
 Separation between teams, and a machine's own identity and limits. Machines belong to teams, and operator becomes a
