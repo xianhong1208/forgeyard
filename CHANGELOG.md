@@ -6,6 +6,12 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Fixed
+
+- The teams group of `scripts/accept_all.py` checked the 1.6.1 limits on a team's manager that 1.7.1 replaced: it
+  now checks that the manager may change the engine's extra arguments (with `dry_run`) and gets 404 `team_not_found`
+  for a team it is not in (#497).
+
 ## [1.7.1rc1] — 2026-12-22
 
 Separation between teams, and a machine's own identity and limits. Machines belong to teams, and operator becomes a
