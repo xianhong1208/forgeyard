@@ -28,7 +28,8 @@ TYPES = {
 
 class GatewayError(Exception):
     def __init__(self, status: int, code: str, message: str, *, retry_after: Optional[int] = None,
-                 param: Optional[str] = None, headers: Optional[dict] = None, extra: Optional[dict] = None):
+                 param: Optional[str] = None, headers: Optional[dict] = None, extra: Optional[dict] = None,
+                 logged: Optional[str] = None):
         super().__init__(message)
         self.status = status
         self.code = code
@@ -37,12 +38,18 @@ class GatewayError(Exception):
         self.param = param
         self.headers = dict(headers or {})      # X-Forgeyard-* headers to send with it
         self.extra = dict(extra or {})          # more fields in `error` (a budget's numbers)
+        # 1.7.1 (#467): the code the request log keeps when the answer hides it (a model the key may not use answers
+        # as an unknown one; the log still says model_not_allowed). Never sent to the client.
+        self.logged = logged
 
     def body(self) -> dict:
         return {"error": {"message": self.message, "type": TYPES.get(self.status, "api_error"),
                           "param": self.param, "code": self.code, **self.extra}}
 
     def response(self) -> JSONResponse:
+        if self.logged:
+            from forgeyard.gateway import requestlog
+            requestlog.logged_code(self.logged)
         headers = dict(self.headers)
         if self.retry_after:
             headers["Retry-After"] = str(self.retry_after)

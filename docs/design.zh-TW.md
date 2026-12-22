@@ -285,8 +285,8 @@ client.chat.completions.create(model="qwen3-4b", messages=[{"role": "user", "con
   一樣）。所以停止的模型會從清單消失；`GET /v1/models/{id}` 回 404「…is stopped」，
   硬要呼叫則回 503 `no_ready_replica`「The deployment is stopped.」
 - **錯誤**用 OpenAI 的格式 `{"error": {"message", "type", "param", "code"}}`，`type` 依狀態碼而定：400 請求內容不對或這個模型不走
-  這個端點；401 沒有／錯誤／過期／已撤銷的 key，或帳號不是啟用狀態；402 預算（見下方）；403 這把 key 不能用這個模型；404 沒有這個
-  模型或路徑；413 請求內容超過 `GATEWAY_MAX_BODY_MB`；421 不認得的主機名稱；429 超過限制，附 `Retry-After`；502 連不上 replica 或
+  這個端點；401 沒有／錯誤／過期／已撤銷的 key，或帳號不是啟用狀態；402 預算（見下方）；404 沒有這個
+  模型、這把 key 不能用的模型（1.7.1：回應相同，key 無法得知還有哪些模型）或路徑；413 請求內容超過 `GATEWAY_MAX_BODY_MB`；421 不認得的主機名稱；429 超過限制，附 `Retry-After`；502 連不上 replica 或
   供應商、對方拒絕金鑰、重新導向或失敗；503 沒有 ready 的 replica（附每個 replica 的狀態）、沒有可用的目標，或讀不到本月花費；504
   逾時。每個 `code` 都列在 docs/guide/zh-TW/reference.md，並有測試確保清單完整。引擎自己的錯誤回應以原本的狀態碼與內容轉回（不含它的
   header）。串流開始後才中斷時，最後會送出一個 `upstream_stream_broken` 錯誤事件。

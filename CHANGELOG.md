@@ -8,6 +8,13 @@ version until 1.0.
 
 ### Security
 
+- **A model a key may not use answers as one that does not exist** (#467). A key limited to some models got
+  `403 model_not_allowed` for a deployed model outside its list and `404 model_not_found` for a model that does not
+  exist, so it could tell which other models are deployed. Every `/v1` route that takes a model (chat, completions,
+  embeddings, rerank, score, audio, images, vision, classify, messages, responses, videos, batches,
+  `GET /v1/models/{model}` and `GET /v1/audio/voices`) now answers both with the same `404 model_not_found`: same
+  status, headers and body. The request log still records such a call as `model_not_allowed`. A client that
+  checked for `403 model_not_allowed` sees `404 model_not_found` instead.
 - **Signed images** (#470): the release workflow signs `forgeyard`, `forgeyard-agent` and `forgeyard-vision` with
   cosign keyless signing (a Sigstore certificate naming the workflow and the release tag, recorded in the public
   Rekor log), then verifies each signature with the command SECURITY.md gives. SECURITY.md now says how to verify an
