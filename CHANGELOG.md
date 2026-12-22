@@ -12,6 +12,9 @@ version until 1.0.
   On the 1.7.1rc1 tag the CUDA vision image's signature, checked 4 s after its push, was not found yet and the publish
   run failed, although every image was signed (each verifies with the command in SECURITY.md). A signature that is
   really missing still fails the run.
+- The teams group of `scripts/accept_all.py` checked the 1.6.1 limits on a team's manager that 1.7.1 replaced: it
+  now checks that the manager may change the engine's extra arguments (with `dry_run`) and gets 404 `team_not_found`
+  for a team it is not in (#497).
 
 ## [1.7.1rc1] — 2026-12-22
 
