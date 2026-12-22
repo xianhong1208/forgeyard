@@ -146,10 +146,17 @@ jobs:
           SERVER: ${{ steps.plan.outputs.server_repository }}@${{ steps.server.outputs.digest }}
           IDENTITY: ^https://github\.com/${{ github.repository }}/\.github/workflows/publish-images\.yml@refs/tags/v
         run: |
+          # timing: Docker Hub may list a signature pushed seconds ago only a little later (1.7.1rc1: the CUDA vision
+          # image's, checked 4 s after its push, was not found; minutes later it verified). Wait up to 2 minutes for
+          # it to appear, then fail: a signature that is really missing still stops the release.
           for image in "$AGENT" "$SERVER"; do
-            cosign verify "$image" --certificate-identity-regexp "$IDENTITY" \
-              --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
-            echo "signature verified: $image"
+            for try in $(seq 1 12); do
+              cosign verify "$image" --certificate-identity-regexp "$IDENTITY" \
+                --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null 2> "$RUNNER_TEMP/verify.err" && break
+              [ "$try" -lt 12 ] || { cat "$RUNNER_TEMP/verify.err"; exit 1; }
+              sleep 10
+            done
+            echo "signature verified: $image (try $try)"
           done
 
       # ---------------------------------------------------------------- what to smoke-test
@@ -339,10 +346,17 @@ jobs:
           CUDA: ${{ steps.plan.outputs.vision_repository }}@${{ steps.vision_cuda.outputs.digest }}
           IDENTITY: ^https://github\.com/${{ github.repository }}/\.github/workflows/publish-images\.yml@refs/tags/v
         run: |
+          # timing: Docker Hub may list a signature pushed seconds ago only a little later (1.7.1rc1: the CUDA vision
+          # image's, checked 4 s after its push, was not found; minutes later it verified). Wait up to 2 minutes for
+          # it to appear, then fail: a signature that is really missing still stops the release.
           for image in "$CPU" "$CUDA"; do
-            cosign verify "$image" --certificate-identity-regexp "$IDENTITY" \
-              --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
-            echo "signature verified: $image"
+            for try in $(seq 1 12); do
+              cosign verify "$image" --certificate-identity-regexp "$IDENTITY" \
+                --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null 2> "$RUNNER_TEMP/verify.err" && break
+              [ "$try" -lt 12 ] || { cat "$RUNNER_TEMP/verify.err"; exit 1; }
+              sleep 10
+            done
+            echo "signature verified: $image (try $try)"
           done
 
       - name: Smoke test the CPU build (amd64)
