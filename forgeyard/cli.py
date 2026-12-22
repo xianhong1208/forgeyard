@@ -226,8 +226,9 @@ def _runtimes_cmd(args) -> int:
 
 
 def _join(args, server: Optional[str], state_dir: Path) -> Optional[dict]:
-    """Trade the join token for this machine's credential and save it (with the pinned CA)."""
-    from forgeyard.agent import state, trust
+    """Trade the join token for this machine's identity and save it (with the pinned CA). (1.7.1, #466) A new key
+    pair goes with the token; a server of 1.7.1 or later keeps its public key and sends no credential."""
+    from forgeyard.agent import identity, state, trust
     from forgeyard.agent.client import JoinError, join
 
     log = logging.getLogger("forgeyard.agent")
@@ -236,16 +237,23 @@ def _join(args, server: Optional[str], state_dir: Path) -> Optional[dict]:
         return None
     try:
         ca_pem = trust.resolve(server, fingerprint=args.ca_fingerprint, ca_file=args.ca_file)
+        key = identity.new_key(state_dir)   # a new machine, a new key: never one an earlier join left behind
         joined = join(server, args.join_token, name=args.name,
-                      ssl_context=trust.context(ca_pem) if server.startswith("https://") else None)
+                      ssl_context=trust.context(ca_pem) if server.startswith("https://") else None,
+                      public_key=identity.public_key_of(key) if key is not None else None)
     except (trust.TrustError, JoinError) as e:
         log.error("%s", e)
         return None
     saved = {"server": server, "node_id": joined["node_id"], "name": joined["name"],
-             "credential": joined["credential"], "ca_fingerprint": trust.fingerprint_of(ca_pem) if ca_pem else None}
+             "ca_fingerprint": trust.fingerprint_of(ca_pem) if ca_pem else None}
+    if joined.get("credential"):
+        saved["credential"] = joined["credential"]   # a server before 1.7.1 (or an agent without a key)
+    else:
+        saved["identity"] = "key"
     trust.save_ca(state_dir, ca_pem)
     path = state.save(state_dir, saved)
-    log.info("Joined %s as %r; credential saved to %s (mode 0600).%s", server, joined["name"], path,
+    log.info("Joined %s as %r; %s saved in %s (mode 0600).%s", server, joined["name"],
+             "credential" if saved.get("credential") else "key pair", path.parent,
              f" Trusting only the CA {saved['ca_fingerprint']}." if ca_pem else "")
     return saved
 
@@ -357,11 +365,18 @@ def _agent_cmd(args) -> int:
             log.error("Models: %s", cache.get("reason"))
     from forgeyard.agent import how_it_runs
 
-    install = how_it_runs.for_agent(supervisor, credential=saved["credential"], server=server,
+    install = how_it_runs.for_agent(supervisor, credential=saved.get("credential"), server=server,
                                     config_path=str(settings.path) if settings.path else None, state_dir=str(state_dir))
     log.info("Runs as: %s%s.", install.get("method"), "" if install.get("known") else f" ({install.get('reason')})")
-    agent = Agent(server, saved["credential"], inventory, labels=_labels(args.label), supervisor=supervisor,
-                  ca_pem=ca_pem, install=install)
+    from forgeyard.agent.identity import Identity
+
+    try:
+        me = Identity.load(state_dir, saved)
+    except (ValueError, OSError) as e:
+        log.error("Cannot read this machine's key pair in %s: %s", state_dir, e)
+        return EXIT_USAGE
+    agent = Agent(server, saved.get("credential"), inventory, labels=_labels(args.label), supervisor=supervisor,
+                  ca_pem=ca_pem, install=install, identity=me)
 
     async def main() -> int:
         loop = asyncio.get_running_loop()

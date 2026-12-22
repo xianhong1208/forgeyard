@@ -23,12 +23,12 @@ agent dials out to the server, so the server never needs to reach the machine.
 
    The agent first fetches the server's CA and refuses it unless it matches the fingerprint; from
    then on it trusts **that CA only** (not the system's list), over `https://` and `wss://`, so a
-   machine in the middle is refused. It then trades the token for **this machine's own credential**, which it keeps in its
-   state directory (`/var/lib/forgeyard-agent` as root, else `~/.local/state/forgeyard-agent`;
-   `--state-dir`) with mode 0600. The server keeps only its SHA-256. Later starts need no token:
-   `python -m forgeyard agent`.
-3. The agent opens a WebSocket to `/agent/v1/stream` with `Authorization: Bearer <credential>`,
-   sends its full inventory, then a heartbeat every 10 s with the values that change (free and
+   machine in the middle is refused. It then makes **this machine's key pair** and trades the token for the server
+   keeping its public key (1.7.1; see [Machine identity](#machine-identity-a-key-pair-171-466)). The private key stays
+   in its state directory (`/var/lib/forgeyard-agent` as root, else `~/.local/state/forgeyard-agent`;
+   `--state-dir`) with mode 0600. Later starts need no token: `python -m forgeyard agent`.
+3. The agent opens a WebSocket to `/agent/v1/stream` with a signed one-time challenge (before 1.7.1:
+   `Authorization: Bearer <credential>`), sends its full inventory, then a heartbeat every 10 s with the values that change (free and
    used memory, utilisation, temperature; since 1.6.9 also uncorrectable ECC errors, row remapping and new
    NVIDIA Xid errors). It sends the full inventory again when the hardware
    changes.
@@ -63,6 +63,58 @@ agent dials out to the server, so the server never needs to reach the machine.
   nvidia-rtx4090x2 | amd-gfx1151-apu | <file.json>` reports a fixture instead of real hardware.
   It works only with `FORGEYARD_AGENT_SIMULATION=1`, and the server marks such machines
   *simulated inventory*.
+
+### Machine identity: a key pair (1.7.1, #466)
+
+Before 1.7.1 a machine proved who it was with a bearer credential: a random secret the server stored as a SHA-256 and
+the agent sent on every connection. Anyone who copied `credential.json` (from a backup, an image, a support bundle)
+was that machine. Now the identity is an **Ed25519 key pair**: the secret never crosses the network, a recorded
+connection cannot be used again, and the server stores nothing secret.
+
+How established agents do it, and what we took:
+
+- **GitHub Actions self-hosted runner.** `config.sh` makes an RSA key pair, registers the public key with the
+  service and keeps the private key next to the runner (`.credentials_rsaparams`). The runner then gets short-lived
+  OAuth access tokens with a JWT client assertion signed by that key (RFC 7523). Taken: the public key is registered
+  at join, and the other connections use **short-lived tokens** the key-authenticated session hands out.
+- **Tailscale.** Each node makes its own node key; the private half never leaves the node and the control server
+  holds only public keys. Taken: the server keeps public keys only, and a new join makes a new key.
+- **SSH public-key authentication.** The client signs data that includes the session identifier of this
+  connection, so a signature is worthless on any other connection or server. Taken: the agent signs a **one-time
+  nonce from the server**, together with the **host it dials** and the nonce's time.
+
+The protocol:
+
+- **Key:** `identity.key` in the state directory (PKCS #8 PEM, mode 0600). The public key travels as base64url of its
+  32 raw bytes and is stored in `nodes.public_key` (unique). A machine holds a key or a bearer credential, never both.
+  The `cryptography` package is already one of the agent's requirements (the replica TLS key, 1.4.5).
+- **Join:** the agent makes a new key pair and sends `public_key` with the join token. A 1.7.1 server stores it and
+  answers `credential: null`; an older server ignores the field and sends a credential, which the agent keeps.
+- **Connect:** `POST /agent/v1/challenge` returns `{nonce, issued_at}` (32 random bytes, valid 60 s, one use; kept in
+  the server's memory, which already holds the agents' connections). The agent signs
+  `forgeyard-agent-auth/1 \n machine id \n host \n nonce \n issued_at` (`protocol.auth_message`; the host lower case,
+  without a default port) and opens the stream with `Authorization: Forgeyard-Key node=…, nonce=…, ts=…, sig=…`. The
+  server uses the nonce up first, then checks its time, the Host header of the handshake against the signed host
+  (a server that forwards another server's challenge gets a signature for its own name), and the signature against
+  that machine's public key. Any failure is the same 401 as an unknown credential.
+- **Relay, upload and tunnel requests** (`/agent/v1/relay…`, `image-upload`, `relay-send`, `image-send`, `tunnel`)
+  carry a **session token** (`fys_…`, 10 minutes) as their bearer. The welcome hands out the first one and the
+  server sends `session_token` with a new one every 5 minutes; only the hash is kept, in memory, and a revoke drops
+  the machine's tokens. A session token never opens a stream, so one taken from such a request cannot get the next.
+- **Upgrade:** a 1.7.1 agent with a bearer credential makes a key pair, connects with the credential and sends
+  `agent_key: {public_key}` in its hello. The server stores the key and clears `credential_hash` in the hello's
+  transaction and says `agent_key: "registered"` in the welcome; the agent then removes the credential from
+  `credential.json`. If that welcome is lost, the next bearer connection gets 401 and the agent tries its key once.
+  An older server drops `agent_key` and never says registered, so the agent keeps its credential there. Agents older
+  than 1.7.1 send no key and keep their credential. `AGENT_KEY_REQUIRED=true` refuses every bearer credential (stream,
+  relay, and a join without a key); Setup health's `agent-bearer` names each machine that still has one.
+- **Replica certificates:** a key machine's binding name (security/replica_tls.py) is derived from its public key, so
+  it changes once at the upgrade. The welcome of that connection already carries the new name, and the agent asks
+  for a certificate at once.
+- **Not covered:** the private key is a file, so a copy of the whole state directory still carries the identity (the
+  check that refuses a second agent with the same identity, close code 4009, stays). Keeping the key in a TPM was left
+  out of 1.7.1. A server downgraded below 1.7.1, or a backup restored from before a machine's upgrade, has only the
+  old credential for it: that machine joins again.
 
 ## Workloads
 

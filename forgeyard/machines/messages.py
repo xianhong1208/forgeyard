@@ -10,7 +10,7 @@ import re
 from datetime import datetime
 from typing import Annotated, Any, Literal, Optional
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
 from forgeyard.machines.protocol import (
     DOWNLOAD_STATES, FEATURE_TUNNEL, MAX_LOG_CHARS, REPLICA_STATES, RUNTIMES, VENDORS,
@@ -460,6 +460,22 @@ def _install(value: Any) -> Optional[dict]:
     return value
 
 
+class AgentKeyIn(_Msg):
+    """1.7.1 (#466): the agent's Ed25519 public key, base64url of its 32 bytes."""
+
+    public_key: str
+
+    @field_validator("public_key")
+    @classmethod
+    def _key(cls, value: str) -> str:
+        from forgeyard.machines.agentkey import valid_public_key
+
+        key = valid_public_key(value)
+        if key is None:
+            raise ValueError("not an Ed25519 public key")
+        return key
+
+
 class HelloIn(_Msg):
     v: int
     type: Literal["hello"]
@@ -478,6 +494,8 @@ class HelloIn(_Msg):
     model_cache: Annotated[Optional[dict], BeforeValidator(_model_cache)] = None
     # Added in 1.4.2: how the agent runs, for its update command (older agents do not send it).
     install: Annotated[Optional[dict], BeforeValidator(_install)] = None
+    # Added in 1.7.1 (#466): an agent that holds a key pair (servers before 1.7.1 drop it).
+    agent_key: Optional[AgentKeyIn] = None
 
     @model_validator(mode="after")
     def _tunnel(self):

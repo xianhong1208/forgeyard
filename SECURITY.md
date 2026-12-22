@@ -37,6 +37,12 @@ face the internet on its own; put it behind a VPN or a reverse proxy you trust (
   controls that host. Process workloads never run as root (`--workload-user`), get an empty
   environment and only their GPUs; containers never run `--privileged`. See *Isolation* in
   [docs/design.md](docs/design.md).
+- **A machine is who holds its key.** Since 1.7.1 each machine's agent keeps an Ed25519 private key in its state
+  directory (`identity.key`, mode 0600) and the server keeps only the public key; the agent signs a one-time
+  challenge bound to the server's host at every connection, and its relay, upload and tunnel requests carry a
+  session token valid for 10 minutes. Agents older than 1.7.1 use a bearer credential (`credential.json`, stored by
+  the server as a SHA-256) until they are updated; `AGENT_KEY_REQUIRED=true` refuses those. See *Machine identity* in
+  [docs/design.md](docs/design.md).
 - **The server's data directory is the crown jewels.** It holds the database, the certificate
   authority's key (`data/tls/`) and the key that encrypts stored secrets (`data/secret.key`). Back
   it up, keep it private, and never commit it. The server makes it 700 and the SQLite database 600, and tightens
@@ -61,6 +67,11 @@ face the internet on its own; put it behind a VPN or a reverse proxy you trust (
   or made without its signatures verified when the project signs them, unless an admin chose to (audited).
 
 ## Known limits (not vulnerabilities)
+
+- A machine's private key is a file: a copy of the agent's whole state directory (a backup, a disk image) carries
+  the machine's identity, and a machine with a bearer credential (an agent older than 1.7.1) can be impersonated
+  with a copy of `credential.json`. Revoke a machine whose state directory was copied. Keeping the key in a TPM is
+  not supported.
 
 - Two-factor sign-in, required or not, protects signing in to the console. API keys are not affected: they keep
   working until they are revoked or their owner's account is disabled.

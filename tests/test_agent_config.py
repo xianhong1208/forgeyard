@@ -353,7 +353,7 @@ def test_fy_acfg_009_agent_join_joins_once_and_exits(tmp_path, monkeypatch, capl
 
     calls = []
 
-    def fake_join(server, token, name=None, ssl_context=None):
+    def fake_join(server, token, name=None, ssl_context=None, public_key=None):  # a server before 1.7.1
         calls.append((server, token, name))
         return {"node_id": 7, "name": name or "box", "credential": "fyc_new"}
 

@@ -6,6 +6,28 @@ version until 1.0.
 
 ## [Unreleased]
 
+**Upgrade notes.**
+
+- **Update the agents to 1.7.1, after the server** (#466). A 1.7.1 agent replaces its machine's bearer credential with
+  a key pair the first time it connects to a 1.7.1 server: from then on the server refuses that credential, so a
+  copy of the old `credential.json` no longer works. Agents older than 1.7.1 keep working with their credential;
+  Setup health names each machine that still has one (`agent-bearer`). A 1.7.1 agent talking to an older server
+  keeps its credential. The migration `0033_node_public_key` adds `nodes.public_key` and changes no stored row.
+- Going back to a server older than 1.7.1 (or restoring a backup made before an agent's upgrade) after an agent
+  registered its key: that machine has no credential the older data accepts and must join again.
+
+### Security
+
+- A machine's identity is an Ed25519 key pair (#466). The agent keeps the private key in its state directory
+  (`identity.key`, mode 0600); the server keeps only the public key (`nodes.public_key`). To open its connection the
+  agent signs a one-time challenge from the server (`POST /agent/v1/challenge`) together with its machine id and the
+  server's host name, so a recorded connection cannot be replayed or passed on to another server. Relay, upload and
+  tunnel requests carry a session token the server hands out over that connection (valid 10 minutes, renewed every 5)
+  instead of a long-lived secret. A machine that joins with a join token sends its public key and gets no bearer
+  credential. `AGENT_KEY_REQUIRED=true` refuses every bearer credential (default off; turn it on once Setup health
+  names no machine with one). A copy of the whole state directory still carries the identity; keeping the key in a
+  TPM is not part of 1.7.1.
+
 ## [1.7.0] — 2026-12-21
 
 Machines behind NAT, backups and isolated replicas. When the server cannot connect to a replica (a server in the

@@ -78,10 +78,15 @@ def _now() -> dt.datetime:
 # ------------------------------------------------------------------ which machine
 def binding_name(node) -> Optional[str]:
     """The name in this machine's replica certificate and the one the gateway checks; None for a machine without a
-    credential (revoked), which is never dialled."""
-    if node is None or not getattr(node, "credential_hash", None) or not getattr(node, "id", None):
+    credential or key (revoked), which is never dialled. (1.7.1, #466) A machine that holds a key pair is named after
+    its public key: registering the key changes the name once, and the welcome of that connection already carries
+    the new one, so the agent asks for its certificate at once."""
+    if node is None or not getattr(node, "id", None):
         return None
-    tag = hashlib.sha256(b"forgeyard-replica-binding:" + node.credential_hash.encode()).hexdigest()[:16]
+    identity = getattr(node, "public_key", None) or getattr(node, "credential_hash", None)
+    if not identity:
+        return None
+    tag = hashlib.sha256(b"forgeyard-replica-binding:" + identity.encode()).hexdigest()[:16]
     return f"m{int(node.id)}-{tag}{BINDING_SUFFIX}"
 
 

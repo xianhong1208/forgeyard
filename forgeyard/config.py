@@ -146,6 +146,9 @@ class Settings(BaseSettings):
     # hands the same value to the server and to its agent. It admits one machine, once, and only on a server that
     # had no machine yet; the rules and their refusals are in forgeyard/machines/store.py (arm_bootstrap_token).
     bootstrap_join_token: str = ""
+    # 1.7.1 (#466): refuse every machine's bearer credential; only agents that hold a key pair connect. Turn it on
+    # once Setup health names no machine with a bearer credential left (agents older than 1.7.1 have one).
+    agent_key_required: bool = False
 
     # Models (M3).
     # Where Hugging Face models are inspected and downloaded from (a mirror can be set here).

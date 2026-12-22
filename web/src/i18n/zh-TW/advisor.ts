@@ -58,6 +58,7 @@ export default {
   "advisor.fix.What to do": "該怎麼做",
   "advisor.fix.Why a machine is offline": "機器為什麼離線",
   "advisor.finding.admin-password-left": "第一個管理員的密碼還留在設定裡",
+  "advisor.finding.agent-bearer": "有機器還在用 bearer 憑據",
   "advisor.finding.agent-outdated": "有 agent 的版本比伺服器舊",
   "advisor.finding.apps-removed": "1.5.3 升級已移除應用程式或 /x/ 存取",
   "advisor.finding.budget-zero": "有預算設為 $0",

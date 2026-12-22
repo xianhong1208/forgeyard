@@ -148,28 +148,84 @@ def unique_name(db: DbSession, raw: Optional[str]) -> str:
 
 
 def create_node(db: DbSession, *, name: Optional[str], hostname: Optional[str], agent_version: Optional[str],
-                protocol: int, ip: Optional[str]) -> tuple[str, Node]:
-    credential = CREDENTIAL_PREFIX + secrets.token_urlsafe(32)
+                protocol: int, ip: Optional[str], public_key: Optional[str] = None) -> tuple[Optional[str], Node]:
+    """A new machine. With `public_key` (1.7.1, #466) it is identified by that key alone and gets no bearer
+    credential (None is returned in its place)."""
+    credential = None if public_key else CREDENTIAL_PREFIX + secrets.token_urlsafe(32)
     node = Node(name=unique_name(db, name or hostname), hostname=(hostname or "")[:255] or None,
-                credential_hash=token_hash(credential), status="offline", agent_version=(agent_version or "")[:32] or None,
+                credential_hash=token_hash(credential) if credential else None, public_key=public_key,
+                status="offline", agent_version=(agent_version or "")[:32] or None,
                 protocol=protocol, ip=ip, labels={}, runtimes=[], platform={}, collectors={})
     db.add(node)
     db.flush()
     return credential, node
 
 
-def authenticate(db: DbSession, credential: Optional[str]) -> Optional[Node]:
-    """The machine this credential belongs to, or None (unknown, revoked or removed)."""
-    if not credential:
+def is_live(node: Optional[Node]) -> bool:
+    """Not revoked or removed: the machine holds a bearer credential or a key pair (1.7.1)."""
+    return (node is not None and node.revoked_at is None and node.status != "revoked"
+            and (node.credential_hash is not None or node.public_key is not None))
+
+
+def key_required() -> bool:
+    """1.7.1 (#466): AGENT_KEY_REQUIRED, every bearer credential refused."""
+    from forgeyard.config import get_settings
+
+    return bool(get_settings().agent_key_required)
+
+
+def authenticate_bearer(db: DbSession, credential: Optional[str]) -> Optional[Node]:
+    """The machine this long-lived bearer credential belongs to, or None (unknown, revoked, removed, replaced by a key
+    pair, or refused altogether by AGENT_KEY_REQUIRED)."""
+    if not credential or key_required():
         return None
     node = db.scalar(select(Node).where(Node.credential_hash == token_hash(credential.strip())))
-    if node is None or node.revoked_at is not None or node.status == "revoked":
+    return node if is_live(node) else None
+
+
+def authenticate(db: DbSession, credential: Optional[str]) -> Optional[Node]:
+    """The machine behind a bearer token on the relay, upload and tunnel requests: a session token its stream got
+    (1.7.1, agentkey.sessions) or its bearer credential. None: unknown, expired, revoked or removed."""
+    if not credential:
         return None
-    return node
+    from forgeyard.machines import agentkey
+
+    if credential.strip().startswith(agentkey.SESSION_PREFIX):
+        node_id = agentkey.sessions.node_of(credential)
+        node = db.get(Node, node_id) if node_id is not None else None
+        return node if is_live(node) else None
+    return authenticate_bearer(db, credential)
+
+
+def authenticate_key(db: DbSession, fields: dict, host: str) -> Optional[Node]:
+    """1.7.1 (#466): the machine that signed this stream's challenge (agentkey.parse_authorization), or None."""
+    from forgeyard.machines import agentkey
+
+    node = db.get(Node, fields["node"])
+    public_key = node.public_key if is_live(node) else None
+    return node if agentkey.check_signature(public_key, fields, host) else None
+
+
+def register_key(db: DbSession, node: Node, public_key: str, ip: Optional[str]) -> bool:
+    """1.7.1 (#466): a machine connected with its bearer credential gives its public key; from now on only that key
+    opens its stream, and the credential is gone (a copy of credential.json stops working). False when another
+    machine already holds that key (a copied state directory that joined twice): nothing changes. Called only for a
+    connection its bearer credential opened, so the machine has no key yet."""
+    other = db.scalar(select(Node.id).where(Node.public_key == public_key, Node.id != node.id))
+    if other is not None:
+        log.warning("Machine %r offered a public key machine %s already holds; it keeps its bearer credential.",
+                    node.name, other)
+        return False
+    node.public_key = public_key
+    node.credential_hash = None
+    audit.record(db, "machine.key_registered", actor_name="agent", target=node.name, machine_id=node.id, ip=ip)
+    log.info("Machine %r now holds a key pair; its bearer credential no longer works.", node.name)
+    return True
 
 
 def revoke(db: DbSession, node: Node, by: str) -> None:
     node.credential_hash = None
+    node.public_key = None
     node.revoked_at = utcnow()
     node.revoked_by = by
     node.status = "revoked"

@@ -107,11 +107,15 @@ def platform_info() -> dict:
 
 
 def join(server: str, token: str, *, name: Optional[str] = None, timeout: float = 15.0,
-         ssl_context: Optional[ssl.SSLContext] = None) -> dict:
-    """Trade a join token for this machine's credential. Over https the server is verified with
-    `ssl_context` (the pinned CA, see agent/trust.py), else with the system trust store."""
-    body = json.dumps({"join_token": token, "protocol": PROTOCOL_VERSION, "name": name,
-                       "hostname": socket.gethostname(), "agent_version": __version__}).encode()
+         ssl_context: Optional[ssl.SSLContext] = None, public_key: Optional[str] = None) -> dict:
+    """Trade a join token for this machine's identity. Over https the server is verified with
+    `ssl_context` (the pinned CA, see agent/trust.py), else with the system trust store. With `public_key` (1.7.1)
+    a server of 1.7.1 or later stores the key and answers `credential: null`; an older one sends a credential."""
+    fields = {"join_token": token, "protocol": PROTOCOL_VERSION, "name": name,
+              "hostname": socket.gethostname(), "agent_version": __version__}
+    if public_key:
+        fields["public_key"] = public_key
+    body = json.dumps(fields).encode()
     req = urllib.request.Request(server + JOIN_PATH, data=body, method="POST",
                                  headers={"Content-Type": "application/json", "Accept": "application/json",
                                           "User-Agent": f"forgeyard-agent/{__version__}"})
@@ -132,11 +136,15 @@ def join(server: str, token: str, *, name: Optional[str] = None, timeout: float 
 
 
 class Agent:
-    def __init__(self, server: str, credential: str, inventory: Inventory, *, labels: Optional[dict] = None,
+    def __init__(self, server: str, credential: Optional[str], inventory: Inventory, *, labels: Optional[dict] = None,
                  backoff: Optional[Backoff] = None, heartbeat: float = 10.0,
                  connector: Callable = connect, supervisor=None, ca_pem: Optional[str] = None,
-                 install: Optional[dict] = None):
+                 install: Optional[dict] = None, identity=None):
         self.server = server
+        # 1.7.1 (#466): the key pair (agent/identity.py). None: only the bearer `credential` (tests, and the behaviour
+        # of agents before 1.7.1).
+        self.identity = identity
+        self._try_key = identity is not None and not identity.credential  # sign challenges instead of the bearer
         # 1.4.2 (#121): how this agent runs (agent/how_it_runs.py), for its update command; sent in hello.
         self.install = install
         # wss:// is verified against the pinned CA only (agent/trust.py); None: the system store.
@@ -156,14 +164,15 @@ class Agent:
         self.supervisor = supervisor
         # 1.4 ("relay"): model files, engine archives and images through this server, and image files an admin
         # uploads ("image_load"), with this credential and the same TLS trust as the connection.
-        self.relay_client = RelayClient(server, self.ssl_context, credential)
+        token = identity.request_token if identity is not None else credential
+        self.relay_client = RelayClient(server, self.ssl_context, token)
         models = getattr(supervisor, "models", None) if supervisor is not None else None
         if models is not None:
             models.relay_client = self.relay_client
         self.server_features: set[str] = set()
         self._answers: set[asyncio.Task] = set()
         # 1.7.0 (#194): requests from the server to this agent's replicas over connections the agent opens.
-        self.tunnels = TunnelClient(server, self.ssl_context, credential, supervisor) if supervisor is not None else None
+        self.tunnels = TunnelClient(server, self.ssl_context, token, supervisor) if supervisor is not None else None
         # 1.4.5 (#163): the binding name and CA the server gave in its welcome, and a wake-up for the certificate loop.
         self._tls_want: Optional[dict] = None
         self._tls_wake = asyncio.Event()
@@ -193,6 +202,9 @@ class Agent:
                "inventory": {"accelerators": inventory["accelerators"], "collectors": inventory["collectors"]}}
         if self.install:
             msg["install"] = self.install
+        if self.identity is not None and self.identity.public_key:
+            # 1.7.1 (#466): servers before 1.7.1 drop it.
+            msg["agent_key"] = {"public_key": self.identity.public_key}
         if self.supervisor is not None:
             msg["features"] = [FEATURE_WORKLOADS, FEATURE_REPLICA_KEYS, FEATURE_REPLICA_GUARD, FEATURE_IMAGE_IDS,
                                FEATURE_ENGINE_ZIP, FEATURE_WORKLOAD_GUARD]
@@ -264,9 +276,19 @@ class Agent:
                 return e.exit_code
             except InvalidStatus as e:
                 status = e.response.status_code
+                if status == 401 and not self._try_key and self.identity is not None and self.identity.can_sign():
+                    # 1.7.1 (#466): the server registered this machine's key but the welcome that said so was lost
+                    # (or the server refuses bearer credentials): the key pair it holds, once.
+                    log.warning("The server refused this machine's bearer credential; trying its key pair.")
+                    self._try_key = True
+                    continue
                 if status == 401:
-                    log.error("The server refused this machine's credential (revoked or removed). "
-                              "Join again with a new token.")
+                    if b"bearer_refused" in (e.response.body or b""):
+                        log.error("The server accepts only agents that hold a key pair (AGENT_KEY_REQUIRED), and it "
+                                  "never registered this machine's key. Join again with a new token.")
+                    else:
+                        log.error("The server refused this machine's credential (revoked or removed). "
+                                  "Join again with a new token.")
                     return EXIT_REFUSED
                 if status == 421:
                     log.error("The server does not answer to the host name in --server. Add it to the server's "
@@ -299,9 +321,27 @@ class Agent:
                 pass
         return EXIT_OK
 
+    async def _authorization(self) -> str:
+        """The stream's Authorization header: a signed challenge (1.7.1) or the bearer credential."""
+        if not self._try_key:
+            return f"Bearer {self.credential}"
+        if not self.identity.can_sign():
+            raise AgentStop("This machine has no key pair and no credential in its state directory. Join again with "
+                            "a new token.", EXIT_REFUSED)
+        from forgeyard.agent.identity import KeyAuthUnavailable
+
+        try:
+            return await asyncio.to_thread(self.identity.signed_authorization, self.server, self.ssl_context)
+        except KeyAuthUnavailable as e:
+            raise AgentStop(f"This machine is identified by its key pair, but {e}. Update the server, or join this "
+                            "machine again.", EXIT_INCOMPATIBLE) from None
+        except urllib.error.URLError as e:
+            raise OSError(str(e.reason)) from None
+
     async def _session(self, url: str) -> None:
         extra = {"ssl": self.ssl_context} if self.ssl_context is not None else {}
-        async with self._connect(url, additional_headers={"Authorization": f"Bearer {self.credential}"}, **extra,
+        authorization = await self._authorization()
+        async with self._connect(url, additional_headers={"Authorization": authorization}, **extra,
                                  user_agent_header=f"forgeyard-agent/{__version__}", open_timeout=10,
                                  ping_interval=10, ping_timeout=20, close_timeout=5, max_size=2**20) as ws:
             inventory = await asyncio.to_thread(self.inventory.full)
@@ -321,6 +361,14 @@ class Agent:
             self.sessions += 1
             self.name = welcome.get("name")
             self.server_features = set(welcome.get("features") or [])
+            if self.identity is not None:
+                session = welcome.get("session_token")
+                if isinstance(session, dict):
+                    self.identity.set_session(session.get("token"))
+                if welcome.get("agent_key") == "registered" and self.identity.credential:
+                    await asyncio.to_thread(self.identity.registered)
+                    self.credential = None
+                    self._try_key = True
             interval = float(welcome.get("heartbeat_interval") or self.heartbeat)
             log.info("Connected to %s as %r (%d accelerators; heartbeat every %.0f s).", self.server, self.name,
                      len(inventory["accelerators"]), interval)
@@ -386,6 +434,8 @@ class Agent:
                 continue
             if kind == "error":
                 log.warning("Server: %s (%s)", data.get("message"), data.get("code"))
+            elif kind == "session_token" and self.identity is not None:
+                self.identity.set_session(data.get("token"))
             elif kind == "desired" and self.workloads:
                 self.supervisor.set_desired(data)
             elif kind == "logs_request" and self.workloads:

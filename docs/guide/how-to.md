@@ -3445,6 +3445,26 @@ Models still running on a revoked machine are not stopped by the server, which c
 reach the agent. Stop them on the machine: `docker ps --filter label=forgeyard.agent` lists the
 containers.
 
+## Refuse bearer credentials
+
+Since 1.7.1 a machine proves who it is with a key pair: the agent keeps the private key in its state directory
+(`identity.key`, mode 0600) and the server keeps only the public key. At every connection the agent signs a one-time
+challenge from the server, so nothing it sends can be used again or at another server. Agents older than 1.7.1 use a
+**bearer credential** instead (`credential.json`): anyone who copies that file can act as the machine.
+
+1. Update every agent to 1.7.1 or later (**Machines** → the machine → **Update the agent**). The first time an updated agent
+   connects, it registers its public key and the server forgets its bearer credential: a copy of the old
+   `credential.json` no longer works. A machine that joins with a join token gets a key pair and never a credential.
+2. Open **Get started** → **Setup health**. Each machine that still uses a bearer credential is listed there (and on
+   the **Machines** page). Agents that are not updated keep working with their credential meanwhile.
+3. When none is left, set `AGENT_KEY_REQUIRED=true` in the server's `.env` and restart it. From then on the server
+   refuses every bearer credential, and a join token works only for an agent that sends a public key. A machine that
+   still had a credential cannot connect: update its agent and join it again
+   (`forgeyard agent join --rejoin --join-token fyj_…`).
+
+The private key is a file: a copy of the whole state directory (a backup, a disk image) still carries the machine's
+identity. Keep the state directory out of shared images, and revoke a machine whose state directory was copied.
+
 ## Uninstall the agent
 
 On the machine, the same command as the install, with `--uninstall` instead of `--join`:

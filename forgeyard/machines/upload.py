@@ -225,7 +225,7 @@ def _node_of(credential: Optional[str]) -> Optional[tuple[int, str]]:
     db = new_session()
     try:
         node = store.authenticate(db, credential)
-        if node is None or node.credential_hash is None:
+        if node is None:
             return None
         return node.id, node.name
     finally:

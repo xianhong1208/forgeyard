@@ -244,7 +244,7 @@ def _node_of(credential: Optional[str]) -> Optional[int]:
     db = new_session()
     try:
         node = store.authenticate(db, credential)
-        return node.id if node is not None and node.credential_hash is not None else None
+        return node.id if node is not None else None
     finally:
         db.close()
 

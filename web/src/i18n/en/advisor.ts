@@ -59,6 +59,7 @@ export default {
   "advisor.fix.What to do": "What to do",
   "advisor.fix.Why a machine is offline": "Why a machine is offline",
   "advisor.finding.admin-password-left": "The first admin's password is still in the settings",
+  "advisor.finding.agent-bearer": "A machine still uses a bearer credential",
   "advisor.finding.agent-outdated": "An agent is older than the server",
   "advisor.finding.apps-removed": "The 1.5.3 upgrade removed apps or /x/ access",
   "advisor.finding.budget-zero": "A budget is $0",
