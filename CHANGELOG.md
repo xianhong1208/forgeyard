@@ -6,18 +6,41 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.7.1rc1] — 2026-12-22
+
+Separation between teams, and a machine's own identity and limits. Machines belong to teams, and operator becomes a
+team role: a team's operators see and deploy on its machines and the shared pool. An agent proves who it is with an
+Ed25519 key pair instead of a bearer credential, and a machine can limit the images it runs in its agent's own
+settings. A key that may not use a model gets the same 404 as for a model that does not exist. Setup health names
+replicas still on the container engine's default network, and the published images are signed with cosign. This is
+the first release candidate of 1.7.1.
+
 **Upgrade notes.**
 
+- Two migrations. `0032_node_teams` (#465) adds `node_teams` and `users.pool_operator`, and turns each install-wide
+  operator into a user with `pool_operator` and operator in every team they were a member of (a manager stays
+  manager). Every machine starts in no team, so operators see and deploy on every machine as before. People who are
+  neither admins nor operators no longer see machines; operators no longer see machine addresses, host names or
+  network settings. `0033_node_public_key` (#466) adds `nodes.public_key` and changes no stored row.
 - **Update the agents to 1.7.1, after the server** (#466). A 1.7.1 agent replaces its machine's bearer credential with
   a key pair the first time it connects to a 1.7.1 server: from then on the server refuses that credential, so a
   copy of the old `credential.json` no longer works. Agents older than 1.7.1 keep working with their credential;
   Setup health names each machine that still has one (`agent-bearer`). A 1.7.1 agent talking to an older server
-  keeps its credential. The agent signs for the host name in its `--server`, and the server registers the key only
-  when that signature checks against the `Host` header it receives: behind a reverse proxy that rewrites `Host`, the
-  machine keeps its credential and Setup health names both host names; set the proxy to keep the header. The
-  migration `0033_node_public_key` adds `nodes.public_key` and changes no stored row.
+  keeps its credential.
 - Going back to a server older than 1.7.1 (or restoring a backup made before an agent's upgrade) after an agent
   registered its key: that machine has no credential the older data accepts and must join again.
+- **Behind a reverse proxy, keep the `Host` header** (#466). An agent signs for the host name in its `--server`,
+  and the server checks the signature against the `Host` header it receives. An upgraded machine behind a proxy that
+  rewrites the header keeps its bearer credential, and Setup health names both host names. A machine that joins
+  through such a proxy holds only a key pair and cannot connect until the proxy keeps the header (nginx:
+  `proxy_set_header Host $http_host;`, Traefik: `passHostHeader`).
+- `AGENT_KEY_REQUIRED` is off by default: bearer credentials keep working. Turn it on once Setup health names no
+  machine with one.
+- **API change** (#467): a key limited to some models now gets `404 model_not_found` for a deployed model outside its
+  list, where it got `403 model_not_allowed`. A client that checked for the 403 sees the 404.
+- The published images are signed with cosign from this tag on (#470); earlier images are not signed.
+- An installed extension must be its build for 1.7.1rc1: the server refuses to start with one built for another
+  version.
 
 ### Security
 
@@ -56,6 +79,34 @@ version until 1.0.
 
 ### Added
 
+- Machines belong to teams; operator is a team role (#465). An admin puts a machine in one or more teams (the
+  machine's page, **Teams**, or the team's page, **Machines**; `PUT /api/machines/{id}/teams`, audit
+  `machine.teams_changed`). Install-wide roles are now `admin` and `user`; team roles are member < operator < manager
+  (a manager can do what an operator can). A team's operators see its machines and the shared pool (the machines in
+  no team), and deploy, stop, start, change (the engine version and extra arguments too) and delete the team's
+  deployments; every operator also uses the shared pool (deployments without a team). A team with machines places
+  its deployments only there; a team with none, and a deployment without a team, place anywhere, as before.
+  `users.pool_operator` (**Operator of the shared pool** on Users) makes someone an operator of the shared pool
+  without a team role; an identity provider's role mapping to `operator` sets it. Only admins see machine addresses,
+  host names and network settings. For a machine the caller does not see, answers keep their shape with the machine
+  fields null; the events and placement reasons of a deployment on such a machine are withheld (`events_hidden`),
+  and other free text loses the machine's name. Deployments stay listed for everyone, and the Playground, Try it and
+  the model pages keep working. Setup health shows `machines-in-no-team` while teams exist. API changes: team role
+  `operator`; `POST /api/users` and `PATCH /api/users/{id}` take `admin` or `user` (`pool_operator` on PATCH); users
+  answer `pool_operator` and `is_operator`; machines answer `teams`; a team answers `machine_list`; deploy and
+  estimate answer 403 `not_team_operator` for a team the caller does not operate and 404 `machine_not_found` for a
+  machine they do not see. **Upgrade:** migration `0032_node_teams` adds `node_teams` and `users.pool_operator`, and
+  turns each install-wide operator into a user with `pool_operator` and operator in every team they were a member of
+  (a manager stays manager). Every machine starts in no team, so operators see and deploy on every machine as before.
+  People who are neither admins nor operators no longer see machines (the Machines page, replica machines, model
+  cache rows, downloads) until an admin makes them operators of a team; operators no longer see machine addresses,
+  host names or network settings. Team operators see and act on their own teams' deployments only (before, operators
+  acted on every deployment). Agents need no update.
+- An extension hook for the GPUs a deployment may use on a machine (#465): `gpu_filter(fn(db, ctx, node, cards) ->
+  cards or (cards, reason))` beside `placement_filter` (forgeyard/extensions.py). The scheduler never picks a card
+  the hook leaves out; a machine left with none gives the hook's reason, or "none of the GPUs it may use here".
+  Without an extension nothing is filtered and placement is unchanged. The enterprise edition uses it to reserve
+  cards for teams.
 - Setup health and the machine's page warn about replicas that still run on the container engine's default network
   (`replicas-default-network`, #469). After the 1.7 update, containers an older agent started stay there until their
   next start (#461), where other containers on the machine can reach the engine without its key; the warning names
@@ -103,34 +154,6 @@ default network. A deployment can be held to chosen GPUs. 1.7.0 ships the four r
 
 ### Added
 
-- Machines belong to teams; operator is a team role (#465). An admin puts a machine in one or more teams (the
-  machine's page, **Teams**, or the team's page, **Machines**; `PUT /api/machines/{id}/teams`, audit
-  `machine.teams_changed`). Install-wide roles are now `admin` and `user`; team roles are member < operator < manager
-  (a manager can do what an operator can). A team's operators see its machines and the shared pool (the machines in
-  no team), and deploy, stop, start, change (the engine version and extra arguments too) and delete the team's
-  deployments; every operator also uses the shared pool (deployments without a team). A team with machines places
-  its deployments only there; a team with none, and a deployment without a team, place anywhere, as before.
-  `users.pool_operator` (**Operator of the shared pool** on Users) makes someone an operator of the shared pool
-  without a team role; an identity provider's role mapping to `operator` sets it. Only admins see machine addresses,
-  host names and network settings. For a machine the caller does not see, answers keep their shape with the machine
-  fields null; the events and placement reasons of a deployment on such a machine are withheld (`events_hidden`),
-  and other free text loses the machine's name. Deployments stay listed for everyone, and the Playground, Try it and
-  the model pages keep working. Setup health shows `machines-in-no-team` while teams exist. API changes: team role
-  `operator`; `POST /api/users` and `PATCH /api/users/{id}` take `admin` or `user` (`pool_operator` on PATCH); users
-  answer `pool_operator` and `is_operator`; machines answer `teams`; a team answers `machine_list`; deploy and
-  estimate answer 403 `not_team_operator` for a team the caller does not operate and 404 `machine_not_found` for a
-  machine they do not see. **Upgrade:** migration `0032_node_teams` adds `node_teams` and `users.pool_operator`, and
-  turns each install-wide operator into a user with `pool_operator` and operator in every team they were a member of
-  (a manager stays manager). Every machine starts in no team, so operators see and deploy on every machine as before.
-  People who are neither admins nor operators no longer see machines (the Machines page, replica machines, model
-  cache rows, downloads) until an admin makes them operators of a team; operators no longer see machine addresses,
-  host names or network settings. Team operators see and act on their own teams' deployments only (before, operators
-  acted on every deployment). Agents need no update.
-- An extension hook for the GPUs a deployment may use on a machine (#465): `gpu_filter(fn(db, ctx, node, cards) ->
-  cards or (cards, reason))` beside `placement_filter` (forgeyard/extensions.py). The scheduler never picks a card
-  the hook leaves out; a machine left with none gives the hook's reason, or "none of the GPUs it may use here".
-  Without an extension nothing is filtered and placement is unchanged. The enterprise edition uses it to reserve
-  cards for teams.
 - The gateway reaches replicas through their agent (#194). A server behind a proxy (Cloudflare, ngrok) or on another
   network than its machines could not connect to their replicas: the address was refused
   (`replica-address-refused`) or the connection timed out (`replica-unreachable`), and requests answered 503 or 502.
