@@ -15,7 +15,6 @@ from forgeyard import advisor
 from forgeyard.config import get_settings
 from forgeyard.db import (AuditEvent, LoginChallenge, MfaFactor, RecoveryCode, Session, User, new_session, utcnow)
 from forgeyard.security import mfa, totp
-from forgeyard.security.ratelimit import limiter
 from tests.conftest import OWNER, add_user, sign_in
 from tests.parallel import burst
 
@@ -647,7 +646,6 @@ def test_fy_mfa_036_parallel_wrong_codes_also_meet_the_sign_in_back_off(owner, c
     """FY-MFA-036: the account's back-off holds across sign-ins: 40 wrong codes sent at the same moment, each on its
     own challenge (40 right passwords first, none counted as a failure): 5 codes are checked and the other 35 wait
     (429), as wrong passwords do."""
-    monkeypatch.setattr(limiter, "_clock", lambda: 1000.0)  # the back-off's 2 s do not run out during the burst
     key, _ = enrol(owner, clock)
     clock[0] += 30
     challenges = []
@@ -665,7 +663,6 @@ def test_fy_mfa_037_parallel_wrong_passwords_when_confirming_a_change_get_only_t
                                                                                                monkeypatch):
     """FY-MFA-037: a signed-in session confirming a change (removing an authenticator) with 20 wrong passwords at the
     same moment: 5 are checked, 15 wait (429), and the authenticator stays."""
-    monkeypatch.setattr(limiter, "_clock", lambda: 1000.0)
     enrol(owner, clock)
     fid = owner.get("/api/auth/mfa/factors").json()["factors"][0]["id"]
     c = _parallel_client(owner)
