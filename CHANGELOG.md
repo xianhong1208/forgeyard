@@ -6,6 +6,12 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Fixed
+
+- A new single sign-on account whose first token maps to `operator` was stored with the install-wide role
+  `operator`, which 1.7.1 replaced with `pool_operator`: it had no operator rights until its next sign-in. It is now
+  a user with `pool_operator` from the start; `scripts/accept_sso.py` reads the role the same way (#498).
+
 ## [1.7.1rc1] — 2026-12-22
 
 Separation between teams, and a machine's own identity and limits. Machines belong to teams, and operator becomes a
