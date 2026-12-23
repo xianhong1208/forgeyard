@@ -204,11 +204,11 @@ function ModelRow({ m, canManage, canDeploy, reload, downloads, onDownload, onCh
       </td>
       <td data-label={t("library.col.format")} className="mono small cat-format">{m.format}</td>
       <td data-label={t("library.col.size")} className="small cat-size">{bytes(m.size_bytes)}</td>
-      <td data-label={t("library.col.architecture")} className="small cat-arch">
+      <td data-label={t("library.col.architecture")} className="small cat-arch"><div>
         {m.summary.architecture ?? "—"}{m.summary.params ? t("library.paramsSuffix", { params: params(m.summary.params) }) : ""}
         {m.vision?.zero_shot ? <div className="muted" title={t("library.zeroShotTitle")}>{t("library.findsWhatYouName")}</div>
           : m.vision?.labels ? <div className="muted" title={m.vision.label_examples?.join(", ")}>{t("library.classes", { count: String(m.vision.labels) })}</div> : null}
-        {m.summary.layers ? <div className="muted">{t("library.layers", { count: String(m.summary.layers) })}{m.summary.kv_heads ? t("library.kvHeads", { count: String(m.summary.kv_heads) }) : ""}{m.summary.max_context ? t("library.ctx", { count: String(m.summary.max_context) }) : ""}</div> : null}
+        {m.summary.layers ? <div className="muted">{t("library.layers", { count: String(m.summary.layers) })}{m.summary.kv_heads ? t("library.kvHeads", { count: String(m.summary.kv_heads) }) : ""}{m.summary.max_context ? t("library.ctx", { count: String(m.summary.max_context) }) : ""}</div> : null}</div>
       </td>
       <td data-label={t("library.col.licence")} className="small cat-licence">
         <div className="cell-stack">
@@ -216,11 +216,11 @@ function ModelRow({ m, canManage, canDeploy, reload, downloads, onDownload, onCh
           {m.gated && <span className="muted"><IconLock size={11} aria-hidden="true" /> {t("library.gated")}</span>}
         </div>
       </td>
-      <td data-label={t("library.col.engines")} className="mono small cat-engines">{m.base
+      <td data-label={t("library.col.engines")} className="mono small cat-engines"><span>{m.base
         // 1.7.2 (#471): a LoRA adapter runs in a deployment of its base.
         ? t.rich("library.adapterOf", { base: <Link to={modelHref(m.base.name)}>{m.base.name}</Link> })
         : m.recipes.length
-        ? m.recipes.map((r, i) => <span key={r}>{i ? ", " : ""}<Link to={engineHref(r)}>{r}</Link></span>) : t("library.noneFits")}</td>
+        ? m.recipes.map((r, i) => <span key={r}>{i ? ", " : ""}<Link to={engineHref(r)}>{r}</Link></span>) : t("library.noneFits")}</span></td>
       <td className="cell-actions">
                 <div className="catalog-actions" role="group" aria-label={t("library.actionsFor", { name: m.name })}>
         {canDeploy && m.recipes.length > 0 && <Link className="btn btn-small" to={`/serving/deploy?model=${encodeURIComponent(m.name)}`}>{t("library.deployShort")}</Link>}
