@@ -160,6 +160,17 @@ def test_fy_agt_010_fingerprint_ignores_changing_values():
 
 
 # ------------------------------------------------------------------ a real server
+# python -m http.server on 127.0.0.1:<argv[1]>, joining the test's hold on that port (tests/ports.py: SO_REUSEPORT).
+SHARED_PORT_HTTP = """
+import http.server, socket, sys
+class Server(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        super().server_bind()
+Server(("127.0.0.1", int(sys.argv[1])), http.server.SimpleHTTPRequestHandler).serve_forever()
+"""
+
+
 class LiveServer:
     """The app on a real uvicorn server in a thread, serving on a port the test holds (tests/ports.py); the same
     port can serve again after this server stops."""
@@ -297,7 +308,7 @@ def test_fy_agt_030_workloads_end_to_end_with_an_agent_restart(monkeypatch, tmp_
 
     fast_heartbeat(monkeypatch)
     get_settings.cache_clear()
-    port = held_port()
+    port, web_port = held_port(), held_port()
     server = f"http://127.0.0.1:{port}"
     state_dir = tmp_path / "agent"
 
@@ -306,7 +317,9 @@ def test_fy_agt_030_workloads_end_to_end_with_an_agent_restart(monkeypatch, tmp_
     def supervisor():
         rt = ProcessRuntime(RecordStore(state_dir), tmp_path / "work", euid=lambda: 4242)
         made.append(rt)
-        return Supervisor(state_dir, {"process": rt}, tick=0.1, port_range=(32240, 32249)), rt
+        # The service joins the port this test holds, which the agent's own probe would find taken: all count as free.
+        return Supervisor(state_dir, {"process": rt}, tick=0.1, port_range=(web_port, web_port),
+                          port_probe=lambda _port: True), rt
 
     def api(method, path, body=None):
         return _http(port, method, path, body, cookie)[0]
@@ -335,12 +348,10 @@ def test_fy_agt_030_workloads_end_to_end_with_an_agent_restart(monkeypatch, tmp_
             web = create_workload(None, {"name": "web", "kind": "service", "ports": [{"name": "http"}],
                                          "health": {"type": "http", "interval": 1},
                                          "runtime": {"type": "process", "command": "python3",
-                                                     "args": ["-m", "http.server", "${PORT}",
-                                                              "--bind", "127.0.0.1"]}})["workload"]
+                                                     "args": ["-c", SHARED_PORT_HTTP, "${PORT}"]}})["workload"]
             assert await _wait(lambda: replica0(web["id"])["state"] == "healthy", timeout=20)
             rep = replica0(web["id"])
-            web_port = rep["ports"][0]["host_port"]   # the agent's pick: the service binds it, so the test cannot hold it
-            assert 32240 <= web_port <= 32249
+            assert rep["ports"][0]["host_port"] == web_port
             body = await asyncio.to_thread(lambda: urllib.request.urlopen(f"http://127.0.0.1:{web_port}/", timeout=5).read())
             assert b"Directory listing" in body
             # Off this event loop: the agent answering the request runs on it.
