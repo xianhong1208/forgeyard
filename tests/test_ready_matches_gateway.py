@@ -4,13 +4,13 @@ deployment's `readiness`, its routing and Try it give the same count, and the re
 checks; a real agent tunnel client for the tunnelled case."""
 
 import asyncio
-import socket
 
 import pytest
 
 from forgeyard.machines import reachability
 from forgeyard.machines.hub import hub
 from tests.gateway_helpers import make_ready
+from tests.ports import held_port, listener
 from tests.test_multimodal import KEYS
 from tests.test_scheduler import deploy, seed_catalog
 from tests.test_tunnel import FarAgent, far, set_port, set_reach_via  # noqa: F401 (far: the fixture)
@@ -77,7 +77,7 @@ def test_fy_rdy_002_through_the_tunnel_the_same_replica_is_ready_everywhere(owne
         assert try_it(owner, d).json()["detail"]["code"] == "not_ready"
 
         # An accepted address the server cannot reach: on `auto` through the tunnel again, so ready.
-        set_port(far.uid, host_port=free_port(), address="127.0.0.1")   # nothing listens there
+        set_port(far.uid, host_port=held_port(), address="127.0.0.1")   # nothing listens there
         set_reach_via(far.node_id, "auto")
         asyncio.run(reachability.probe_once())
         asyncio.run(reachability.probe_once())
@@ -88,18 +88,12 @@ def test_fy_rdy_002_through_the_tunnel_the_same_replica_is_ready_everywhere(owne
         assert try_it(owner, d).status_code == 200
 
 
-def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 def test_fy_rdy_003_a_replica_the_server_cannot_reach_is_not_ready_anywhere(owner):
     """FY-RDY-003: the only replica is healthy and its address accepted, but the server's checks fail twice: 1 healthy,
     0 ready with the reason unreachable; its row says unreachable and not ready; routing 0/1; Try it 409 not_ready
     with the reason (before: 1/1 everywhere, and Try it a 502). Once the server reaches it: 1 ready again."""
     seed_catalog()
-    port = free_port()
+    port = held_port()
     node_id = make_node("gpu-02", allowlist=[4], features=KEYS,
                         runtime_info={**PROCESS_OK, "ports": {"low": 1, "high": 65535}})
     deploy(owner, "chat", "qwen3-4b", "vllm", params={"share": "vram", "context": 4096})
@@ -118,9 +112,7 @@ def test_fy_rdy_003_a_replica_the_server_cannot_reach_is_not_ready_anywhere(owne
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["code"] == "not_ready" and r.json()["detail"]["reason"] == "unreachable"
 
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", port))
-        listener.listen()
+    with listener(port):
         asyncio.run(reachability.probe_once())
     d = deployment(owner)
     assert d["readiness"] == {"healthy": 1, "ready": 1, "unused": []}

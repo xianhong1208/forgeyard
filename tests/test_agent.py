@@ -3,7 +3,6 @@
 import asyncio
 import json
 import os
-import socket
 import stat
 import threading
 import time
@@ -29,6 +28,7 @@ from forgeyard.config import get_settings
 from forgeyard.machines.hub import hub
 from tests.conftest import OWNER, SETUP_TOKEN, fast_heartbeat
 from tests.leaks import kill_group
+from tests.ports import held_port, listener
 from tests.workload_helpers import create_workload, stop_workload
 
 
@@ -160,20 +160,17 @@ def test_fy_agt_010_fingerprint_ignores_changing_values():
 
 
 # ------------------------------------------------------------------ a real server
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 class LiveServer:
+    """The app on a real uvicorn server in a thread, serving on a port the test holds (tests/ports.py); the same
+    port can serve again after this server stops."""
+
     def __init__(self, port: int):
         from forgeyard.app import create_app
 
         self.port = port
         self.server = uvicorn.Server(uvicorn.Config(create_app(), host="127.0.0.1", port=port, log_level="warning",
                                                     lifespan="on"))
-        self.thread = threading.Thread(target=self.server.run, daemon=True)
+        self.thread = threading.Thread(target=self.server.run, kwargs={"sockets": [listener(port)]}, daemon=True)
 
     def __enter__(self):
         self.thread.start()
@@ -215,7 +212,7 @@ def test_fy_agt_020_join_connect_heartbeat_reconnect_after_restart_then_revoke(m
     fast_heartbeat(monkeypatch)
     monkeypatch.setenv(SIMULATION_ENV, "1")
     get_settings.cache_clear()
-    port = _free_port()
+    port = held_port()
     server = f"http://127.0.0.1:{port}"
 
     inv = SimulatedInventory("nvidia-a100x8")
@@ -265,7 +262,7 @@ def test_fy_agt_021_stop_closes_cleanly_and_the_machine_goes_offline(monkeypatch
     """FY-AGT-021: SIGTERM/Ctrl-C path: stop() closes the socket, the server marks it offline at once."""
     monkeypatch.setenv(SIMULATION_ENV, "1")
     get_settings.cache_clear()
-    port = _free_port()
+    port = held_port()
     server = f"http://127.0.0.1:{port}"
     with LiveServer(port):
         _, cookie = _http(port, "POST", "/api/auth/setup",
@@ -300,7 +297,7 @@ def test_fy_agt_030_workloads_end_to_end_with_an_agent_restart(monkeypatch, tmp_
 
     fast_heartbeat(monkeypatch)
     get_settings.cache_clear()
-    port, web_port = _free_port(), _free_port()
+    port = held_port()
     server = f"http://127.0.0.1:{port}"
     state_dir = tmp_path / "agent"
 
@@ -309,7 +306,7 @@ def test_fy_agt_030_workloads_end_to_end_with_an_agent_restart(monkeypatch, tmp_
     def supervisor():
         rt = ProcessRuntime(RecordStore(state_dir), tmp_path / "work", euid=lambda: 4242)
         made.append(rt)
-        return Supervisor(state_dir, {"process": rt}, tick=0.1, port_range=(web_port, web_port)), rt
+        return Supervisor(state_dir, {"process": rt}, tick=0.1, port_range=(32240, 32249)), rt
 
     def api(method, path, body=None):
         return _http(port, method, path, body, cookie)[0]
@@ -342,7 +339,8 @@ def test_fy_agt_030_workloads_end_to_end_with_an_agent_restart(monkeypatch, tmp_
                                                               "--bind", "127.0.0.1"]}})["workload"]
             assert await _wait(lambda: replica0(web["id"])["state"] == "healthy", timeout=20)
             rep = replica0(web["id"])
-            assert rep["ports"][0]["host_port"] == web_port
+            web_port = rep["ports"][0]["host_port"]   # the agent's pick: the service binds it, so the test cannot hold it
+            assert 32240 <= web_port <= 32249
             body = await asyncio.to_thread(lambda: urllib.request.urlopen(f"http://127.0.0.1:{web_port}/", timeout=5).read())
             assert b"Directory listing" in body
             # Off this event loop: the agent answering the request runs on it.
@@ -393,7 +391,7 @@ def test_fy_agt_031_after_a_server_restart_the_same_agent_takes_new_work(monkeyp
 
     fast_heartbeat(monkeypatch)
     get_settings.cache_clear()
-    port = _free_port()
+    port = held_port()
     server = f"http://127.0.0.1:{port}"
     state_dir = tmp_path / "agent"
     rt = ProcessRuntime(RecordStore(state_dir), tmp_path / "work", euid=lambda: 4242)

@@ -31,7 +31,7 @@ from forgeyard.workloads import pins
 from forgeyard.workloads.autoscale import autoscaler
 from forgeyard.workloads.sleep import idle
 from forgeyard.gateway import waking
-from tests import dbtemplate, leaks
+from tests import dbtemplate, leaks, ports
 from tests.shard_report import pytest_collection_modifyitems, pytest_runtest_logreport, pytest_sessionfinish  # noqa: F401
 
 OWNER = ("owner", "harbour-lantern-71")
@@ -110,6 +110,13 @@ def no_process_left_by_the_test(tmp_path):
     found = leaks.check([tmp_path, *leaks.made[made_before:]])
     if found:
         pytest.fail(f"The test left processes running (killed now): {leaks.describe(found)}", pytrace=False)
+
+
+@pytest.fixture(autouse=True)
+def held_ports_released():
+    """Every port a test held with tests.ports.held_port() is freed when the test ends."""
+    yield
+    ports.release_all()
 
 
 def fast_heartbeat(monkeypatch) -> None:

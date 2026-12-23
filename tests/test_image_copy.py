@@ -393,10 +393,11 @@ def live(monkeypatch, tmp_path, img):
     from forgeyard.agent.client import join
     from forgeyard.agent.inventory import SIMULATION_ENV
     from tests.conftest import OWNER, SETUP_TOKEN
-    from tests.test_agent import LiveServer, _free_port, _http
+    from tests.ports import held_port
+    from tests.test_agent import LiveServer, _http
 
     monkeypatch.setenv(SIMULATION_ENV, "1")
-    port = _free_port()
+    port = held_port()
     server = f"http://127.0.0.1:{port}"
     with LiveServer(port):
         _, cookie = _http(port, "POST", "/api/auth/setup",

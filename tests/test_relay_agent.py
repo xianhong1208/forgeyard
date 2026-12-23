@@ -369,14 +369,15 @@ def test_fy_relay_018_a_real_agent_that_cannot_reach_the_source_downloads_throug
     from forgeyard.models import hf_token
     from tests.conftest import OWNER, SETUP_TOKEN
     from tests.model_helpers import add_catalog
-    from tests.test_agent import LiveServer, _free_port, _http, _wait
+    from tests.ports import held_port
+    from tests.test_agent import LiveServer, _http, _wait
 
     data = BIG
     hf = FakeHF(Repo("acme/gated-gguf", REV, {"g.gguf": data}, gated=True))
     monkeypatch.setenv(SIMULATION_ENV, "1")
     monkeypatch.setenv("HF_ENDPOINT", hf.url)
     monkeypatch.setenv("MODEL_ALLOW_PRIVATE_HOSTS", "1")
-    port = _free_port()
+    port = held_port()
     server = f"http://127.0.0.1:{port}"
     root = tmp_path / "cache"
     try:

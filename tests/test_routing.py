@@ -16,7 +16,8 @@ from forgeyard.gateway.balancer import balancer
 from forgeyard.gateway.usage import recorder
 from tests.cloud_helpers import (CLOUD_KEY, FakeCloud, add_provider, cloud_key, deployment_id, model_id, route_id,
                                  set_tiers)
-from tests.gateway_helpers import FakeEngine, api_client, free_port, make_ready, set_state
+from tests.gateway_helpers import FakeEngine, api_client, make_ready, set_state
+from tests.ports import held_port
 from tests.test_scheduler import MODELS, deploy, seed_catalog
 from tests.waits import wait_until
 from tests.workload_helpers import make_node
@@ -151,7 +152,7 @@ def test_fy_rt_004_unavailable_spills(mixed):
     set_state("chat", 0, "starting", "loading")
     r = chat(mixed.api)
     assert r.status_code == 200 and r.headers["x-forgeyard-spilled"] == "unavailable"
-    make_ready("chat", [(mixed.node, free_port(), "secret-a")])
+    make_ready("chat", [(mixed.node, held_port(), "secret-a")])
     r = chat(mixed.api)
     assert r.status_code == 200 and r.headers["x-forgeyard-target"] == "provider:cloudy/gpt-mini"
     assert r.headers["x-forgeyard-spilled"] == "unavailable" and len(mixed.cloud.posts()) == 2

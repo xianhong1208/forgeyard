@@ -324,9 +324,10 @@ class Live:
 
     def __enter__(self):
         from tests.conftest import OWNER, SETUP_TOKEN
-        from tests.test_agent import LiveServer, _free_port
+        from tests.ports import held_port
+        from tests.test_agent import LiveServer
 
-        self.port = _free_port()
+        self.port = held_port()
         self.url = f"http://127.0.0.1:{self.port}"
         self.server = LiveServer(self.port).__enter__()
         _, self.cookie = self.http("POST", "/api/auth/setup",
@@ -487,11 +488,12 @@ def test_fy_mkp_017_a_key_agent_says_plainly_that_the_server_is_not_the_one_it_t
     lost, or a machine in the middle) is refused there, with the same plain message as on the stream."""
     import logging
 
-    from tests.tls_helpers import LiveTLS, free_port
+    from tests.ports import held_port
+    from tests.tls_helpers import LiveTLS
     from tests.waits import until
 
     monkeypatch.setenv(SIMULATION_ENV, "1")
-    port = free_port()
+    port = held_port()
     monkeypatch.setenv("HOST", "127.0.0.1")
     monkeypatch.setenv("PORT", str(port))
     get_settings.cache_clear()

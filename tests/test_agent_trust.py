@@ -19,8 +19,9 @@ from forgeyard.config import get_settings
 from forgeyard.db import reset_engine
 from forgeyard.security import crypto, tls
 from tests.conftest import OWNER, SETUP_TOKEN, fast_heartbeat
+from tests.ports import held_port
 from tests.test_agent import LiveServer, _http
-from tests.tls_helpers import LiveTLS, ca_of, free_port, https
+from tests.tls_helpers import LiveTLS, ca_of, https
 from tests.waits import until
 
 
@@ -58,7 +59,7 @@ async def _wait(predicate, timeout=10.0):
 def tls_server(monkeypatch):
     monkeypatch.setenv(SIMULATION_ENV, "1")
     fast_heartbeat(monkeypatch)
-    port = free_port()
+    port = held_port()
     monkeypatch.setenv("HOST", "127.0.0.1")
     monkeypatch.setenv("PORT", str(port))
     get_settings.cache_clear()

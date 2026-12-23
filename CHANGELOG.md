@@ -6,6 +6,12 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Fixed
+
+- The test suite no longer picks a free port and binds it later: every port a test uses is held from the moment it
+  is chosen (`tests/ports.py`), and test servers bind the socket they were given or port 0. Two suites on one host
+  could fail with `[Errno 98] address already in use` when the other one took the port in between (#495).
+
 ## [1.7.1rc2] — 2026-12-22
 
 The second release candidate of 1.7.1: fixes found by the 1.7.1rc1 regression. A new single sign-on account mapped

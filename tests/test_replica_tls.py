@@ -22,9 +22,10 @@ from forgeyard.db import Node, Replica, new_session
 from forgeyard.gateway import proxy
 from forgeyard.machines.protocol import FEATURE_GUARD_TLS
 from forgeyard.security import replica_tls, tls
-from tests.gateway_helpers import FakeEngine, api_client, free_port, make_ready, new_key
+from tests.gateway_helpers import FakeEngine, api_client, make_ready, new_key
 from tests.guard_helpers import KEY, GuardThread, OpenEngine
 from tests.machines_helpers import connect, hello, joined
+from tests.ports import held_port
 from tests.test_scheduler import MODELS, deploy, seed_catalog
 from tests.workload_helpers import make_node
 
@@ -316,7 +317,7 @@ def test_fy_rtls_009_engine_down_still_says_not_taken_over_tls(tmp_path):
     so the gateway tries the next replica."""
     a = fake_node(1, "a" * 64)
     t = certified(a, tmp_path)
-    g = GuardThread(free_port(), ssl_context=t.context)
+    g = GuardThread(held_port(), ssl_context=t.context)
     try:
         r = run(get(f"https://127.0.0.1:{g.port}", replica_tls.binding_name(a)))
         assert r.status_code == 503 and r.headers["x-forgeyard-not-taken"] == "engine-unreachable"
@@ -342,7 +343,7 @@ def tls_gw(owner, tmp_path):
             e = FakeEngine(label, KEY)
             fakes.append(e)
             ctx = certified(node_of(nid), tmp_path).context if FEATURE_GUARD_TLS in features else None
-            g = GuardThread(free_port() if i in dead else e.port, ssl_context=ctx)
+            g = GuardThread(held_port() if i in dead else e.port, ssl_context=ctx)
             guards.append(g)
         made.extend(guards + fakes)
         make_ready("chat", [(nid, g.port, KEY) for nid, g in zip(ids, guards)])
@@ -596,9 +597,9 @@ def test_fy_rtls_018_guards_follow_the_server_and_switch_when_it_changes(tmp_pat
     async def scenario():
         from forgeyard.agent.workloads.records import Record
 
-        port, internal = free_port(), free_port()
+        # host_port 0: each guard binds a port the OS picks (a number chosen here could be taken before it binds).
         rec = Record(id="r1", workload="chat", ordinal=0, generation=1, kind="service", runtime="process", spec={},
-                     ports=[{"name": "http", "host_port": port, "internal": internal, "address": "127.0.0.1"}])
+                     ports=[{"name": "http", "host_port": 0, "internal": held_port(), "address": "127.0.0.1"}])
         sup.keys["r1"] = (None, KEY)
         assert await sup._open_guard(rec) is None
         first = sup.guards["r1"][0]

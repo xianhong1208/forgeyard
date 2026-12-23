@@ -18,8 +18,9 @@ from forgeyard.db import Node, new_session
 from forgeyard.machines.messages import HelloIn, same_end
 from tests.conftest import OWNER, SETUP_TOKEN
 from tests.machines_helpers import connect, hello, joined, machine
+from tests.ports import held_port
 from tests.test_advisor import edit, findings, node
-from tests.test_agent import LiveServer, _free_port, _http
+from tests.test_agent import LiveServer, _http
 
 
 @pytest.fixture(autouse=True)
@@ -81,7 +82,7 @@ def test_fy_lba_003_a_real_agent_on_the_servers_host_is_on_the_same_host(monkeyp
 
     monkeypatch.setenv(SIMULATION_ENV, "1")
     get_settings.cache_clear()
-    port, low = _free_port(), _free_port()
+    port = held_port()
     with LiveServer(port):
         _, cookie = _http(port, "POST", "/api/auth/setup",
                           {"setup_token": SETUP_TOKEN, "username": OWNER[0], "password": OWNER[1]})
@@ -97,7 +98,7 @@ def test_fy_lba_003_a_real_agent_on_the_servers_host_is_on_the_same_host(monkeyp
 
         state = tmp_path / "agent"
         sup = Supervisor(state, {"process": ProcessRuntime(RecordStore(state), tmp_path / "work", euid=lambda: 4242)},
-                         tick=0.1, port_range=(low, low))
+                         tick=0.1, port_range=(32250, 32250))
         agent = Agent(f"http://127.0.0.1:{port}", cred, SimulatedInventory("nvidia-rtx4090x2"),
                       backoff=Backoff(base=0.05, cap=0.2), supervisor=sup)
 
