@@ -97,6 +97,8 @@ export function modelKind(d: Deployment): ModelKind {
   if (d.model.task === "chat") return (d.model.modalities ?? []).length > 0 ? "multimodal" : "chat";
   // 1.4: detection, segmentation and depth share one section, each row saying its task.
   if (isVisionTask(d.model.task)) return "vision";
+  // 1.7.2 (#471): an adapter is never deployed on its own (it answers in its base's deployment, a chat model).
+  if (d.model.task === "adapter") return "chat";
   return d.model.task;
 }
 

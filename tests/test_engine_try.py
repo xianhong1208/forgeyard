@@ -517,7 +517,7 @@ def test_fy_etry_012_based_on_is_checked_and_the_catalogs_engine_arguments_follo
     assert recipes.engine_args_for({"vllm-pooling": args, "vllm-pooling-0-34-0": []}, r) == []
     assert recipes.engine_args_for({"vllm-pooling": args}, recipes.builtin_recipes()["vllm"][0]) == []
     ctx = SimpleNamespace(recipe=r, params={}, model=SimpleNamespace(engine_args={"vllm-pooling": args}, meta={},
-                                                                     format="safetensors"))
+                                                                     format="safetensors"), adapters=())
     out = render.args_for(ctx, r.variants[0], {k: "x" for k in recipes.BUILTIN_PLACEHOLDERS})
     assert out[-2:] == args
 

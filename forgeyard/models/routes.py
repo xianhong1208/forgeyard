@@ -131,6 +131,9 @@ def route_out(route: GatewayRoute) -> dict:
     kind = route_kind(route)
     return {"id": route.id, "served_name": route.served_name, "api": route.api, "upstream_model": owner_upstream,
             "deployment_id": route.deployment_id, "local_only": bool(route.local_only),
+            # 1.7.2 (#471): a LoRA adapter's route: the adapter and the deployment that serves it (null otherwise).
+            "adapter": {"id": route.adapter.id, "name": route.adapter.name,
+                        "deployment_id": route.adapter_deployment_id} if route.adapter is not None else None,
             "spill_on_long_prompt": bool(route.spill_on_long_prompt), "wait_ms": route.wait_ms or 0,
             "kind": kind, "has_local": kind != "cloud", "has_cloud": kind != "local",
             "created_by": route.created_by, "endpoints": ready, "targets": [target_out(t) for t in route.targets]}

@@ -41,7 +41,7 @@ from forgeyard.gateway import imageedit, imagegen, proxy, waking
 from forgeyard.gateway.speech import wav_ms
 from forgeyard.machines import sight
 from forgeyard.machines.hub import hub
-from forgeyard.models import catalog, encoders, modalities, routes, scheduler, textcls, trials, vision
+from forgeyard.models import adapters, catalog, encoders, modalities, routes, scheduler, textcls, trials, vision
 from forgeyard.models.catalog import Context
 from forgeyard.models.estimate import EstimateError, estimate as compute_estimate
 from forgeyard.models.recipes import Recipe
@@ -55,6 +55,15 @@ SERVED_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 CLIP = Path(__file__).resolve().parent.parent / "models" / "assets" / "jfk-ask-not.mp3"
 TRY_TIMEOUT = 120.0
 TRY_IMAGE_TIMEOUT = 300.0     # an image on a CPU takes a while
+
+
+class AdapterIn(BaseModel):
+    """1.7.2 (#471): a LoRA adapter the deployment serves: a catalog adapter of its model (name or id), and the model
+    name it answers to (default: the adapter's catalog name)."""
+    model_config = ConfigDict(extra="forbid")
+
+    model: str = Field(max_length=64)
+    served_name: Optional[str] = Field(default=None, max_length=128)
 
 
 class DeploymentIn(BaseModel):
@@ -74,6 +83,8 @@ class DeploymentIn(BaseModel):
     wait: bool = False
     # 1.6.1 (#190): the team it belongs to (its name): that team's managers may stop, start and change it. None: none.
     team: Optional[str] = Field(default=None, max_length=64)
+    # 1.7.2 (#471): the LoRA adapters of the model it serves, each under its own model name.
+    adapters: list[AdapterIn] = Field(default_factory=list, max_length=adapters.MAX_PER_DEPLOYMENT)
 
 
 def _team(db: DbSession, name: Optional[str]):
@@ -250,9 +261,10 @@ def build_context(db: DbSession, body: DeploymentIn, kept: Collection[str] = ())
     params = normalise_params(recipe, body.params)
     fit_default_context(recipe, body.params, params, m.meta or {})
     device = "gpu" if params["gpus"] > 0 else "cpu"
+    served = adapters_for(db, body.adapters, m, recipe)
     try:
         est = compute_estimate(m.meta or {}, recipe, params, device=device, gpu_context=scheduler.gpu_context(),
-                               task=m.task)
+                               task=m.task, adapter_ranks=[adapters.rank_of(a.model) for a in served])
     except EstimateError as e:
         raise fail(422, "cannot_estimate", str(e)) from None
     if body.machine_id is not None and db.get(Node, body.machine_id) is None:
@@ -261,8 +273,60 @@ def build_context(db: DbSession, body: DeploymentIn, kept: Collection[str] = ())
     # 1.6.2 (#190): the team it names, for an extension's placement check (an unknown name: create answers 404 itself).
     team = tm.by_name(db, body.team) if body.team and body.team.strip() else None
     ctx = Context(None, m, recipe, params, est, device, params["share"], params["gpus"], body.machine_id, body.replicas,
-                  team.id if team else None, gpu_keys)
+                  team.id if team else None, gpu_keys, tuple(served))
     return ctx, recipe, m
+
+
+def adapters_for(db: DbSession, wanted: list[AdapterIn], m: CatalogModel, recipe: Recipe) -> list[adapters.Served]:
+    """1.7.2 (#471): the LoRA adapters a deploy or a change names, checked: catalog adapters of this model, each once,
+    on an engine that serves adapters, each under a valid model name (default: its catalog name)."""
+    if not wanted:
+        return []
+    if not recipe.lora_args:
+        raise fail(422, "adapters_not_supported",
+                   f"{recipe.name} does not serve LoRA adapters: deploy {m.name} with vLLM to serve them.")
+    out: list[adapters.Served] = []
+    for a in wanted:
+        found = db.scalar(select(CatalogModel).where(CatalogModel.name == a.model.strip()))
+        if found is None and a.model.strip().isdigit():
+            found = db.get(CatalogModel, int(a.model.strip()))
+        if found is None:
+            raise fail(404, "model_not_found", f"No model {a.model.strip()!r} in the catalog.")
+        if found.task != adapters.TASK:
+            raise fail(422, "not_an_adapter", f"{found.name} is a {found.task} model, not a LoRA adapter.")
+        if found.base_model_id != m.id:
+            base = found.base.name if found.base is not None else "another model"
+            raise fail(422, "adapter_base_mismatch", f"{found.name} is an adapter of {base}, not of {m.name}.")
+        if any(o.model.id == found.id for o in out):
+            raise fail(422, "duplicate_adapter", f"{found.name} is listed twice.")
+        name = (a.served_name or found.name).strip()
+        if not SERVED_NAME_RE.match(name):
+            raise fail(422, "bad_served_name", "served_name: letters, digits and . _ : / - (at most 128)")
+        out.append(adapters.Served(name, found))
+    return out
+
+
+def adapter_names_taken(db: DbSession, served: list[adapters.Served], own: str, deployment_id: Optional[int]) -> None:
+    """1.7.2 (#471): every adapter answers to a model name of its own: not the deployment's, not another adapter's, and
+    no other route's (its own routes aside, on a change)."""
+    seen = {own}
+    for a in served:
+        if a.name in seen:
+            raise fail(409, "served_name_taken", f"The model name {a.name} is used twice in this deployment.")
+        seen.add(a.name)
+        row = db.scalar(select(GatewayRoute).where(GatewayRoute.served_name == a.name))
+        if row is not None and (deployment_id is None or row.adapter_deployment_id != deployment_id):
+            raise fail(409, "served_name_taken", f"Another deployment or route already serves the model name {a.name}.")
+
+
+def add_adapter_routes(db: DbSession, d: Deployment, api: str, served: list[adapters.Served], by: str) -> None:
+    """1.7.2 (#471): a route per adapter: the deployment's replicas, asked for the adapter by its name in the engine."""
+    for a in served:
+        route = GatewayRoute(served_name=a.name, api=api, adapter_deployment_id=d.id, adapter_id=a.model.id,
+                             created_by=by)
+        route.targets.append(RouteTarget(tier=0, kind="local", deployment_id=d.id, upstream_model=a.name, weight=1,
+                                         enabled=True))
+        db.add(route)
 
 
 def _served_name(body: DeploymentIn) -> str:
@@ -492,6 +556,10 @@ def _deployment_out(db: DbSession, d: Deployment, caller: Caller, *, detail: boo
         "last_start": starts.last_start(db, w.id),
         # 1.5.0 (#37): automatic replicas, the load and the last decision.
         "autoscale": autoscale.autoscaler.status(d),
+        # 1.7.2 (#471): the LoRA adapters it serves, each under its own model name.
+        "adapters": [{"served_name": a.name, "model": {"id": a.model.id, "name": a.model.name, "title": a.model.title,
+                                                       "source": a.model.source},
+                      "rank": adapters.rank_of(a.model)} for a in adapters.served_by(db, d.id)],
     }
     if detail:
         from forgeyard.api.keys import deployment_usage
@@ -500,7 +568,9 @@ def _deployment_out(db: DbSession, d: Deployment, caller: Caller, *, detail: boo
         # Other routes this deployment is a target of (an admin added it to them).
         out["also_in"] = [r.served_name for r in db.scalars(
             select(GatewayRoute).join(RouteTarget, RouteTarget.route_id == GatewayRoute.id)
-            .where(RouteTarget.deployment_id == d.id, GatewayRoute.id != (route.id if route else 0))).all()]
+            .where(RouteTarget.deployment_id == d.id, GatewayRoute.id != (route.id if route else 0),
+                   # 1.7.2 (#471): its adapters' routes are its own, listed under `adapters`
+                   GatewayRoute.adapter_deployment_id.is_distinct_from(d.id))).all()]
 
         out["cards"] = live_cards(db, w)
         out["usage"] = deployment_usage(db, d)
@@ -551,6 +621,7 @@ def create_deployment(body: DeploymentIn, caller: Caller = Depends(require_opera
     team = _team(db, body.team)
     _may_deploy(db, caller, body.team, body.machine_id)
     ctx, recipe, m = build_context(db, body)
+    adapter_names_taken(db, list(ctx.adapters), served, None)
     if autoscale.setting(ctx.params).on:
         # 1.5.0 (#37): automatic replicas start with their minimum (at least 1); the autoscaler adds the rest.
         body.replicas = ctx.replicas = autoscale.setting(ctx.params).floor
@@ -588,6 +659,7 @@ def create_deployment(body: DeploymentIn, caller: Caller = Depends(require_opera
     route.targets.append(RouteTarget(tier=0, kind="local", deployment_id=d.id, upstream_model=upstream, weight=1,
                                      enabled=True))
     db.add(route)
+    add_adapter_routes(db, d, route.api, list(ctx.adapters), caller.user.username)
     what = f"{ctx.estimate.amount / 1024**3:.2f} GiB {'per GPU' if ctx.device == 'gpu' else 'of RAM'}"
     wstate.event(db, w, "created", f"Deployment of {m.name} with {recipe.name} by {caller.user.username}; "
                                    f"estimated {what}.")
@@ -595,7 +667,8 @@ def create_deployment(body: DeploymentIn, caller: Caller = Depends(require_opera
                  workload_id=w.id, model=m.name, recipe=recipe.name, served_name=served, replicas=body.replicas,
                  machine_id=body.machine_id, gpus=ctx.gpus, share=ctx.share, estimate=ctx.estimate.amount,
                  gpu_keys=list(ctx.gpu_keys) or None,
-                 token=bool(d.hf_token) or None, team=team.name if team else None)
+                 token=bool(d.hf_token) or None, team=team.name if team else None,
+                 adapters=[f"{a.model.name}={a.name}" for a in ctx.adapters] or None)
     db.commit()
     sleep.idle.forget(d.id)   # 1.5.0: a removed deployment's id may come back (SQLite): start from nothing
     waking.forget(d.id)
@@ -678,6 +751,9 @@ class DeploymentEdit(BaseModel):
     dry_run: bool = False
     # 1.6.1 (#190): move it to this team (its name), or to none with null. Admins and operators only.
     team: Optional[str] = Field(default=None, max_length=64)
+    # 1.7.2 (#471): the LoRA adapters it serves from now on (all of them; [] for none). Left out: kept. Adding or
+    # removing one restarts the replicas (the engine loads adapters when it starts).
+    adapters: Optional[list[AdapterIn]] = Field(default=None, max_length=adapters.MAX_PER_DEPLOYMENT)
 
 
 # ------------------------------------------------------------------ another version of the engine (1.5.2, #95)
@@ -871,9 +947,17 @@ def edit_deployment(dep_id: int, body: DeploymentEdit, caller: Caller = Depends(
         gpu_keys = list(body.gpu_keys or [])
     else:
         gpu_keys = before_keys if machine_id == spec.get("machine_id") else []
+    before_adapters = adapters.served_by(db, d.id)
+    wanted = body.adapters if body.adapters is not None else [AdapterIn(model=a.model.name, served_name=a.name)
+                                                              for a in before_adapters]
     ctx, _, m = build_context(db, DeploymentIn(name=d.name, model=d.model.name, recipe=recipe.name, params=params,
-                                               replicas=replicas, machine_id=machine_id, gpu_keys=gpu_keys),
+                                               replicas=replicas, machine_id=machine_id, gpu_keys=gpu_keys,
+                                               adapters=wanted),
                               kept=before_keys if machine_id == spec.get("machine_id") else ())
+    # 1.7.2 (#471): adapters added, removed or renamed restart the engine (it loads them when it starts).
+    adapters_changed = [(a.model.id, a.name) for a in ctx.adapters] != [(a.model.id, a.name) for a in before_adapters]
+    if adapters_changed:
+        adapter_names_taken(db, list(ctx.adapters), d.served_name, d.id)
     ctx.deployment = d
     # 1.6.2 (#190): the preview asks for the team it would belong to: the new one when the edit moves it.
     ctx.team_id = (new_team.id if new_team else None) if team_changed else d.team_id
@@ -898,7 +982,7 @@ def edit_deployment(dep_id: int, body: DeploymentEdit, caller: Caller = Depends(
     # 1.7.0 (#433): a replica on a card the new GPU choice leaves out moves to one of the chosen cards.
     repinned = bool(ctx.gpu_keys) and any(r.node_id is not None and any(g.get("key") not in ctx.gpu_keys
                                                                         for g in r.gpus or []) for r in live)
-    restart = running and (engine_changed or moved or switched or repinned)
+    restart = running and (engine_changed or moved or switched or repinned or adapters_changed)
     mode = _restart_mode(running, restart, replicas, asleep=w.desired_state == sleep.ASLEEP)
     changes: dict[str, dict] = {}
     if switched:
@@ -914,6 +998,8 @@ def edit_deployment(dep_id: int, body: DeploymentEdit, caller: Caller = Depends(
         changes["gpu_keys"] = {"before": before_keys, "after": list(ctx.gpu_keys)}
     if team_changed:
         changes["team"] = {"before": d.team.name if d.team else None, "after": new_team.name if new_team else None}
+    if adapters_changed:
+        changes["adapters"] = {"before": [a.name for a in before_adapters], "after": [a.name for a in ctx.adapters]}
     with placement._lock:
         plan = scheduler.plan_for(sight.for_caller(db, caller), scheduler.preview(
             db, ctx, release={r.id for r in w.replicas},
@@ -950,6 +1036,17 @@ def edit_deployment(dep_id: int, body: DeploymentEdit, caller: Caller = Depends(
                           "start_period": recipe.health.start_period}
     if team_changed:
         d.team_id = new_team.id if new_team else None   # nothing restarts for it
+    if adapters_changed:
+        keep = {(a.model.id, a.name) for a in ctx.adapters}
+        for row in adapters.routes_of(db, d.id):
+            if (row.adapter_id, next((t.upstream_model for t in row.targets if t.deployment_id == d.id), None)) \
+                    not in keep:
+                db.delete(row)   # its targets go with it (delete-orphan); keys that name it no longer reach it
+        db.flush()
+        had = {(a.model.id, a.name) for a in before_adapters}
+        own = routes.own_route(db, d.id)
+        add_adapter_routes(db, d, own.api if own else recipe.api_for(d.model.task),
+                           [a for a in ctx.adapters if (a.model.id, a.name) not in had], caller.user.username)
     spec["replicas"], spec["machine_id"] = replicas, machine_id
     w.spec = spec
     d.gpu_keys = list(ctx.gpu_keys)
@@ -975,13 +1072,16 @@ def edit_deployment(dep_id: int, body: DeploymentEdit, caller: Caller = Depends(
             return "automatic" if value is None else (node.name if node is not None else f"machine {value}")
         if k == "team":
             return value or "no team"
+        if k == "adapters":
+            return ", ".join(value) or "none"
         if k == "gpu_keys":
             on = changes.get("machine_id", {}).get(side, machine_id)
             node = db.get(Node, on) if on is not None else None
             return gpu_choice_text(scheduler.gpu_choice(node, value)) if value else "automatic"
         return str(value)
 
-    said = ", ".join(f"{'machine' if k == 'machine_id' else 'engine' if k == 'recipe' else 'GPU' if k == 'gpu_keys' else k} "
+    words = {"machine_id": "machine", "recipe": "engine", "gpu_keys": "GPU", "adapters": "LoRA adapters"}
+    said = ", ".join(f"{words.get(k, k)} "
                      f"{shown(k, v['before'], 'before')} → {shown(k, v['after'], 'after')}"
                      for k, v in changes.items() if k != "extra_args")
     if "extra_args" in changes:
@@ -1013,6 +1113,9 @@ def delete_deployment(dep_id: int, caller: Caller = Depends(require_operator), d
     w = get_workload(db, d.workload_id)
     nodes = {r.node_id for r in w.replicas if r.node_id is not None and not r.final}
     name = d.name
+    for row in adapters.routes_of(db, d.id):
+        db.delete(row)   # 1.7.2 (#471): its adapters' routes (and their targets) first
+    db.flush()
     db.delete(d)
     db.delete(w)
     audit.record(db, "deployment.deleted", actor=caller.user, target=name, ip=caller.ip, deployment_id=dep_id)

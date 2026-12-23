@@ -76,6 +76,8 @@ export default {
   "deployment.gw.none": "無",
   "deployment.gw.addOne": "新增",
   "deployment.gw.alsoAs": "也以這些名稱回應",
+  "deployment.gw.adapters": "LoRA adapter",
+  "deployment.gw.adapterOf": "{name} · rank {rank}",
   "deployment.gw.how": "程式使用 <key>API 金鑰</key>呼叫它（任何 OpenAI 用戶端，{baseUrl} = {base}）；也可以在<play>試用區</play>試用。請求會送到進行中請求最少的就緒副本。",
   "deployment.gw.lastDays": "最近 {days} 天",
   "deployment.gw.requestsDays": "請求數（{days} 天）",

@@ -339,6 +339,7 @@ export default {
   "cloud.route.save": "Save",
   "cloud.route.cancel": "Cancel",
   "cloud.route.delete": "Delete",
+  "cloud.route.adapterRoute": "It serves the LoRA adapter {name}: <link>remove the adapter from its deployment</link> to remove this name.",
   "cloud.route.fallback": "Routing and fallback",
   "cloud.route.fallbackLead":
     "When this deployment is busy or down, a request can move on to the next tier: another local deployment or a cloud model. Targets in one tier share the requests. API keys decide whether a request may use the cloud at all.",

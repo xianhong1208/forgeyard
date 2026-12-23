@@ -61,10 +61,11 @@ from sqlalchemy.orm import Session as DbSession, selectinload
 from forgeyard import extensions
 from forgeyard.config import get_settings
 from forgeyard.db import Accelerator, Node, Replica, utcnow
-from forgeyard.machines.protocol import FEATURE_ENGINE_ZIP, FEATURE_MODELS, FEATURE_REPLICA_GUARD, FEATURE_WORKLOADS
+from forgeyard.machines.protocol import (FEATURE_ADAPTERS, FEATURE_ENGINE_ZIP, FEATURE_MODELS, FEATURE_REPLICA_GUARD,
+                                         FEATURE_WORKLOADS)
 from forgeyard.machines import gpu_access, relay
 from forgeyard.models import reach, render, sources
-from forgeyard.models.catalog import Context, context_for, deployment_of, model_block
+from forgeyard.models.catalog import Context, context_for, deployment_of, model_block, replica_model
 from forgeyard.models.estimate import EstimateError, gib
 from forgeyard.models.recipes import Variant, variant_matches, variant_params_problem
 from forgeyard.workloads import imagerules, placement
@@ -277,6 +278,10 @@ def evaluate_node(db: DbSession, node: Node, ctx: Context, *, exclude: Optional[
         # 1.3: an engine with no API key of its own (stable-diffusion.cpp) is closed only by the agent's
         # key guard; without one, its port would answer anyone who can reach it.
         v.reason = f"{ctx.recipe.engine} has no API key of its own and the agent has no key guard (update the agent)"
+        return v
+    if ctx.adapters and FEATURE_ADAPTERS not in feats:
+        # 1.7.2 (#471): an agent before 1.7.2 would start the engine without the adapters it cannot fetch.
+        v.reason = "its agent cannot fetch LoRA adapters (update the agent to 1.7.2 or later)"
         return v
     used = placement.usage(db, node.id, exclude, node=node, release=release)
     back = dict(used.credit)
@@ -667,7 +672,7 @@ def place_replica(db: DbSession, r: Replica, credit: Optional[tuple[int, dict[st
     r.gpus = [placement.gpu_ref(a, kfd=opt.variant.amd_kfd) for a in opt.cards]
     r.vram = ctx.amount
     r.spec = spec
-    r.model = model_block(ctx.model)
+    r.model = replica_model(ctx)   # 1.7.2 (#471): with its LoRA adapters
     r.engine = render.engine_block(ctx, opt.variant)
     # A fresh internal key for every placement (M4): only the gateway, which adds it, can use the
     # engine. An agent with the key guard requires it on every path, whatever the engine; elsewhere

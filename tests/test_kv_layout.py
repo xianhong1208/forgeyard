@@ -313,7 +313,8 @@ def test_fy_kvl_012_the_engine_gets_what_the_estimate_counted():
         est = estimate(meta, rec, {**{k: q.default for k, q in rec.params.items()}, **params}, device="gpu",
                        gpu_context=0)
         model = SimpleNamespace(meta=meta, format="safetensors", engine_args={}, task="chat")
-        ctx = SimpleNamespace(params=params, recipe=rec, model=model, deployment=None, estimate=est)
+        ctx = SimpleNamespace(params=params, recipe=rec, model=model, deployment=None, estimate=est,
+                              adapters=())
         a = render.args_for(ctx, rec.variants[0], render.values(ctx, rec.variants[0], [], 0))
         return int(a[a.index("--max-num-batched-tokens") + 1]), est
 

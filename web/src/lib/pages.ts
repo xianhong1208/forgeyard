@@ -13,6 +13,8 @@ export const engineHref = (name: string) => `/models/engines/${encodeURIComponen
 export function catalogKind(m: Pick<CatalogModel, "task" | "modalities">): ModelKind {
   if (m.task === "chat") return (m.modalities ?? []).length > 0 ? "multimodal" : "chat";
   if (isVisionTask(m.task)) return "vision";
+  // 1.7.2 (#471): a LoRA adapter is listed with the chat models (it answers chat requests through its base).
+  if (m.task === "adapter") return "chat";
   return m.task;
 }
 

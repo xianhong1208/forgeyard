@@ -8,7 +8,7 @@ import type { CatalogModel, Deployment, DownloadProgress, Medium, Recipe, Task }
 // Anything with a download in progress: a replica (M3, 1.3.1) or a download ahead of a deployment (1.4).
 type WithDownload = { download?: DownloadProgress | null };
 
-export const TASK_LABEL: Record<Task, string> = labels({ chat: "fleet.task.chat", embed: "fleet.task.embed", rerank: "fleet.task.rerank",
+export const TASK_LABEL: Record<Task, string> = labels({ adapter: "fleet.task.adapter", chat: "fleet.task.chat", embed: "fleet.task.embed", rerank: "fleet.task.rerank",
   asr: "fleet.task.asr", tts: "fleet.task.tts", image: "fleet.task.image", video: "fleet.task.video", detect: "fleet.task.detect",
   segment: "fleet.task.segment", depth: "fleet.task.depth", classify: "fleet.task.classify", "image-classify": "fleet.task.image-classify" });
 

@@ -18,7 +18,7 @@ import { bytes } from "../lib/machines";
 import { embedSummary, embedsImages, embedsText, englishOnly, languagesLine } from "../lib/encoders";
 import { abilities, startImage } from "../lib/imageEdit";
 import { API_LABEL, VISION_TASKS, gib, mediaText, params, shortSource, taskLabel } from "../lib/models";
-import { catalogKind, cpuMemory, engineHref, filesLine, headlineEstimate, hfRepo, machineFit, presenceText, type MachineFit } from "../lib/pages";
+import { catalogKind, cpuMemory, engineHref, filesLine, headlineEstimate, hfRepo, machineFit, modelHref, presenceText, type MachineFit } from "../lib/pages";
 import { useDocumentTitle } from "../lib/title";
 import type { Accelerator, CatalogModel, Deployment, DeploymentsResponse, Machine, MachinesResponse, ModelPage as Page, ModelPageMachine } from "../lib/types";
 import { useApi } from "../lib/useApi";
@@ -257,6 +257,9 @@ function ModelAbout({ p }: { p: Page }) {
       {m.kind !== "local" && <div className="fact"><dt>{t("modelpage.fact.revision")}</dt><dd className="mono small" title={m.revision ?? undefined}>{m.revision ? m.revision.slice(0, 12) : "—"}{m.ref && m.ref !== m.revision ? <span className="muted">{t("modelpage.fact.pinnedFrom", { ref: m.ref })}</span> : null}</dd></div>}
       <div className="fact"><dt>{t("modelpage.fact.licence")}</dt><dd><span className="mono small">{m.license ?? "—"}</span>{m.license_from ? <span className="muted small">{t("modelpage.fact.licenceFrom", { source: m.license_from.replace("hf://", "") })}</span> : null}{m.gated ? <span className="muted small">{t("modelpage.fact.gated")}</span> : null}</dd></div>
       <div className="fact"><dt>{t("modelpage.fact.task")}</dt><dd>{taskLabel(m)}{path && <><span className="muted small">{t("modelpage.fact.at")}</span><code>{path}</code></>}</dd></div>
+      {/* 1.7.2 (#471): a LoRA adapter's base (deployed with it) and its rank. */}
+      {m.base && <div className="fact"><dt>{t("modelpage.fact.base")}</dt><dd><Link to={modelHref(m.base.name)} className="mono">{m.base.name}</Link>
+        {m.adapter && <span className="muted small"> · {m.adapter.peft_type}, rank {m.adapter.rank}</span>}</dd></div>}
       {m.task === "chat" && <div className="fact"><dt>{t("modelpage.fact.takes")}</dt><dd>{m.modalities === null || m.modalities === undefined ? <span className="muted">{t("modelpage.fact.notRecorded")}</span> : m.modalities.length ? t("modelpage.fact.textAnd", { media: String(mediaText(m.modalities)?.toLowerCase()) }) : t("modelpage.fact.text")}</dd></div>}
       <div className="fact"><dt>{t("modelpage.fact.architecture")}</dt><dd>{m.summary.architecture ?? m.vision?.architecture ?? "—"}{m.summary.params ? t("modelpage.fact.paramsSuffix", { params: params(m.summary.params) }) : ""}{m.summary.dtype ? ` · ${m.summary.dtype}` : ""}</dd></div>
       {(m.summary.layers || m.summary.max_context) ? (

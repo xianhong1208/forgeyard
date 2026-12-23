@@ -255,6 +255,8 @@ class Agent:
             cache = self.supervisor.model_cache_info()
             if cache is not None:
                 msg["features"] += [FEATURE_MODELS, FEATURE_CACHE_ADMIN, FEATURE_PREFETCH]
+                # 1.7.2 (#471): LoRA adapters fetched beside the model, outside `features` like the tunnel.
+                msg["runtime_info"]["adapters"] = True
                 if getattr(self.supervisor.models, "relay_client", None) is not None:
                     msg["features"].append(FEATURE_RELAY)
                     if self.sender is not None:

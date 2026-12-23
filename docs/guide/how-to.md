@@ -1479,6 +1479,47 @@ deployment served it. The second deployment still answers under its own name too
 cloud setting on the key: every key may use it. To share two deployments under a new name instead, make
 one on **Cloud → Cloud models** with both in its first tier.
 
+## Serve LoRA adapters
+
+A LoRA adapter is a small set of weights trained on top of a model (with Hugging Face's PEFT). Forgeyard serves
+adapters you already have, beside their base model, on vLLM: one deployment of the base answers under its own model
+name and under one model name per adapter. Admins:
+
+1. Add the base model to the catalog as usual (a safetensors chat model from Hugging Face, say `Qwen/Qwen3-0.6B`).
+2. **Models → Add a model**, and give the adapter's repository (say `vllm/self_cognition_Alice`). Forgeyard reads its
+   `adapter_config.json`: the kind (LoRA), the rank, the layers it changes and the model it was trained on. Choose
+   the **Base model**: only catalog models of the repository the adapter names are offered (the case of the name
+   aside). Choose **Add to the catalog**.
+3. **Deploy it** (or **Serving → Deploy a model** with the base): under **LoRA adapters**, tick the adapters to serve.
+   Each answers under its catalog name, or under the **Model name** you give it. Deploy.
+
+Clients ask for an adapter by its model name, like any other model:
+
+```bash
+curl https://forgeyard.example/v1/chat/completions -H "Authorization: Bearer $KEY" \
+  -d '{"model": "alice", "messages": [{"role": "user", "content": "Who are you?"}]}'
+```
+
+The base keeps answering under the deployment's own model name. `/v1/models` lists every name a key may use; a key
+limited to some models names adapters like models; usage has a row per adapter name and counts toward the
+deployment.
+
+- To add or remove adapters, or rename one: **Edit** on the deployment's page, **LoRA adapters**. The preview says
+  that the replicas restart: vLLM loads its adapters when it starts.
+- The estimate adds a **LoRA adapters** part: vLLM keeps one slot per adapter (`--max-loras`) at the largest rank
+  among them, rounded up to a rank vLLM takes (`--max-lora-rank`: 1, 8, 16, 32, 64, 128, 256, 320 or 512), in every
+  layer it can adapt.
+- The adapters' machines need agent 1.7.2 or later: an older agent does not download adapters, so a deployment with
+  adapters is never placed on its machine (the deploy page says why for each machine).
+- The machine downloads each adapter from Hugging Face itself, with the deployment's token, never through the
+  server's relay: a machine without internet access cannot serve adapters yet.
+- An adapter's catalog entry cannot be deleted while a deployment serves it, and the base cannot be deleted while
+  adapters of it are in the catalog. Deleting the deployment removes the adapters' model names.
+
+Only LoRA adapters from Hugging Face with `adapter_model.safetensors` are taken, without what vLLM refuses (DoRA,
+`modules_to_save`, trained biases). Only the vLLM engine serves them; other engines refuse a deployment with adapters.
+See [LoRA adapters through the API](reference.md#lora-adapters-through-the-api).
+
 ## Add a cloud provider
 
 Admins: open **Cloud → Providers**, choose **Add a provider**, pick OpenAI, Anthropic, Google

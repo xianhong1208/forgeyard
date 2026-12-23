@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
 import { useAuth } from "../auth";
+import { AdapterPicker, adaptersBody, adaptersOf, type AdapterPick } from "../components/Adapters";
 import { LastTrialLine } from "../components/EngineTrials";
 import { GpuChoiceField } from "../components/GpuChoice";
 import { ReplicasField, ScaleAdvancedFields } from "../components/Replicas";
@@ -21,7 +22,7 @@ import { BatchMaxField, ESTIMATE_DELAY_MS, EstimatePanel, ParamField, ShareHintN
 
 // What a change shows next to each changed setting.
 const CHANGE_LABEL: Record<string, string> = labels({ recipe: "deploy.change.recipe", share: "deploy.change.share", gpus: "deploy.change.gpus", vram: "deploy.change.vram",
-  extra_args: "deploy.change.extra_args", first_answer_timeout: "deploy.change.first_answer_timeout", replicas: "deployment.replicas",
+  extra_args: "deploy.change.extra_args", adapters: "deploy.change.adapters", first_answer_timeout: "deploy.change.first_answer_timeout", replicas: "deployment.replicas",
   machine_id: "deployment.col.machine", gpu_keys: "deploy.gpu.change", team: "teams.field.label", sleep_when_idle: "deployment.sleep.label", idle_minutes: "deploy.change.idle_minutes",
   wake_wait: "deploy.change.wake_wait", batch_max_inflight: "deploy.change.batch_max_inflight", autoscale: "deploy.change.autoscale", min_replicas: "deploy.change.min_replicas",
   max_replicas: "deploy.change.max_replicas", autoscale_target: "deploy.change.autoscale_target",
@@ -45,13 +46,13 @@ export function DeploymentEditPage() {
     return (<><PageHeader index={t("deploy.eyebrow")} title={t("deploy.edit.title")} /><Notice>{t("deploy.edit.notAllowed")}</Notice></>);
   }
   if (!d || !recipe || !cat) return <><PageHeader index={t("deploy.eyebrow")} title={t("deploy.edit.title")} /><p className="muted">{t("common.loading")}</p></>;
-  return <EditView key={d.id} d={d} recipe={recipe} recipes={cat.recipes} model={cat.models.find((m) => m.id === d.model.id)}
+  return <EditView key={d.id} d={d} recipe={recipe} recipes={cat.recipes} model={cat.models.find((m) => m.id === d.model.id)} catalog={cat.models}
     machines={(machines?.machines ?? []).filter((m) => m.status !== "revoked")} operator={operator} teams={mine} />;
 }
 
 // The form starts from what the deployment runs with now, once (a reload does not undo edits).
-function EditView({ d, recipe: current, recipes, model, machines: usable, operator, teams }: {
-  d: Deployment; recipe: Recipe; recipes: Recipe[]; model: CatalogModel | undefined; machines: Machine[]; operator: boolean; teams: TeamBrief[];
+function EditView({ d, recipe: current, recipes, model, catalog, machines: usable, operator, teams }: {
+  d: Deployment; recipe: Recipe; recipes: Recipe[]; model: CatalogModel | undefined; catalog: CatalogModel[]; machines: Machine[]; operator: boolean; teams: TeamBrief[];
 }) {
   const t = useT();
   const navigate = useNavigate();
@@ -65,6 +66,9 @@ function EditView({ d, recipe: current, recipes, model, machines: usable, operat
   const [error, setError] = useState<{ text: string; machines?: MachineVerdict[] } | null>(null);
   const [scale, setScale] = useState<ScaleForm>(() => scaleForm(d.params));   // 1.5.0: fixed or automatic replicas
   const [team, setTeam] = useState(d.team?.name ?? "");   // 1.6.1: admins and operators only
+  // 1.7.2 (#471): the LoRA adapters it serves (a name equal to the adapter's catalog name is shown as the default).
+  const [adPicks, setAdPicks] = useState<AdapterPick[]>(() => (d.adapters ?? []).map((a) =>
+    ({ model: a.model.name, served_name: a.served_name === a.model.name ? "" : a.served_name })));
 
   const body = editBody(f, recipe);
   if (engine !== d.recipe) body.recipe = engine;
@@ -72,6 +76,10 @@ function EditView({ d, recipe: current, recipes, model, machines: usable, operat
   body.params = { ...(body.params as Record<string, unknown>), ...scaleEditParams(scale) };
   if (auto) delete body.replicas;   // the autoscaler sets the number; the bounds keep it within them
   if (operator && team !== (d.team?.name ?? "")) body.team = team || null;
+  // Sent only when the list changes (left out, the server keeps it).
+  const adapterKey = (list: { model: string; served_name?: string }[]) => JSON.stringify(list.map((a) => [a.model, a.served_name || a.model]));
+  if (adapterKey(adaptersBody(adPicks)) !== adapterKey((d.adapters ?? []).map((a) => ({ model: a.model.name, served_name: a.served_name }))))
+    body.adapters = adaptersBody(adPicks);
   const bodyKey = JSON.stringify(body);
 
   useEffect(() => {
@@ -210,6 +218,8 @@ function EditView({ d, recipe: current, recipes, model, machines: usable, operat
               </div>
             </details>
           </section>
+          <AdapterPicker prefix="e" choices={adaptersOf(catalog, d.model.id)} value={adPicks} onChange={setAdPicks}
+            engineServes={!!recipe.adapters} />
           <SleepSetting prefix="e" on={f.sleepOn} minutes={f.idleMinutes} last={d.last_start}
             onChange={(on, minutes) => setF((cur) => ({ ...cur, sleepOn: on, idleMinutes: minutes }))} />
           <section className="panel" aria-labelledby="what-title">
@@ -320,6 +330,7 @@ function changeValue(k: string, v: unknown, machines: Machine[]): string {
   }
   if (k === "autoscale") return v === true ? on : off;
   if (k === "team") return v ? String(v) : tNow("teams.field.none");
+  if (k === "adapters" && Array.isArray(v)) return v.length ? v.join(", ") : tNow("deploy.adapters.none");
   if (v === null || v === undefined) return k === "machine_id" ? tNow("deploy.value.automatic") : k === "vram" ? tNow("deploy.theEstimate") : k === "sleep_when_idle" ? off : "—";
   if (k === "sleep_when_idle") return v === true ? on : off;
   if (k === "machine_id") return machines.find((m) => m.id === v)?.name ?? tNow("deployment.machineN", { id: String(v) });

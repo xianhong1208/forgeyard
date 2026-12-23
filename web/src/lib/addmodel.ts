@@ -60,9 +60,15 @@ export type InspectMeta = {
   // 1.5.4 (#141, #144): an embedding model's modalities and vector size, a text classifier's labels (zero_shot: an NLI
   // model), and the languages its card names.
   embed?: EmbedModel; classify?: TextClassifier; languages?: string[];
+  // 1.7.2 (#471): a LoRA adapter (it runs in a deployment of its base model).
+  adapter?: AdapterInfo;
 };
 
-export type InspectResponse = { meta: InspectMeta; recipes: string[]; suggestion: Suggestion };
+// 1.7.2 (#471): what adapter_config.json says: its kind, rank, alpha, the layers it changes and the base it was trained on.
+export type AdapterInfo = { peft_type: string; rank: number; alpha: number | null; target_modules: string[]; base_model: string };
+
+// suggestion: null and bases (the catalog models it can be added for) for an adapter.
+export type InspectResponse = { meta: InspectMeta; recipes: string[]; suggestion: Suggestion | null; bases?: string[] };
 
 // What is being added: picked from the list or the search, or typed in.
 export type Pick = {
@@ -72,6 +78,8 @@ export type Pick = {
   recipe: string; device: "" | "gpu" | "cpu"; engine_args: Record<string, string[]>; gated: boolean; from: "list" | "search" | "source";
   // local:// models only: the server cannot look at them, so the format is given.
   format: string;
+  // 1.7.2 (#471): a LoRA adapter's base, a catalog model's name.
+  base?: string;
 };
 
 export function emptyPick(): Pick {
@@ -118,6 +126,11 @@ export function deployLink(name: string, s: Suggestion | null | undefined): stri
   if (s?.recipe) q.set("recipe", s.recipe);
   if (s?.device) q.set("device", s.device);
   return `/serving/deploy?${q.toString()}`;
+}
+
+// 1.7.2 (#471): an adapter is deployed with its base: the base's deploy page, the adapter chosen.
+export function deployAdapterLink(adapter: string, base: string): string {
+  return `/serving/deploy?${new URLSearchParams({ model: base, adapter }).toString()}`;
 }
 
 // 1.4: why a vision model cannot be added as `task` (the server's rule, said before it is asked), or null.

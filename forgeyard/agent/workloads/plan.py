@@ -17,7 +17,8 @@ from typing import Optional
 
 BASIC_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 WRAPPER_NAME = "forgeyard-replica"
-_PORT_REF = re.compile(r"\$\{(PORT(?:_[A-Z0-9_]+)?|MODEL_PATH|MODEL_FILE|MODEL_HUB|BIND_ADDRESS)\}")
+_PORT_REF = re.compile(r"\$\{(PORT(?:_[A-Z0-9_]+)?|MODEL_PATH|MODEL_FILE|MODEL_HUB|BIND_ADDRESS"
+                       r"|ADAPTER_PATH_[0-9]{1,2})\}")
 
 
 def port_var(name: str) -> str:
@@ -160,25 +161,32 @@ def container_env(spec_env: dict[str, str], gpus: list[dict], ports: list[dict],
 def substitute(args: list[str], env: dict[str, str], extra: Optional[dict[str, str]] = None) -> list[str]:
     """${PORT} and ${PORT_<NAME>} in arguments become the assigned ports, ${BIND_ADDRESS} the address
     to listen on (127.0.0.1 behind the key guard), and for model replicas ${MODEL_PATH}, ${MODEL_FILE}
-    and ${MODEL_HUB} the model's paths; nothing else is expanded."""
+    and ${MODEL_HUB} the model's paths (1.7.2: ${ADAPTER_PATH_<i>} its LoRA adapters'); nothing else is expanded."""
     values = {**env, **(extra or {})}
     return [_PORT_REF.sub(lambda m: values.get(m.group(1), m.group(0)), a) for a in args]
 
 
-def model_values(paths: dict, *, container: bool, model: dict, bind: str) -> dict[str, str]:
+def model_values(paths: dict, *, container: bool, model: dict, bind: str,
+                 adapter_paths: Optional[list] = None) -> dict[str, str]:
     """What ${MODEL_*} and ${BIND_ADDRESS} become: the read-only mount inside a container, the
-    cache directory for a process."""
+    cache directory for a process; (1.7.2) ${ADAPTER_PATH_<i>}, the i-th LoRA adapter's directory."""
+    from forgeyard.machines.protocol import ADAPTER_PATH_VAR
     from forgeyard.models import sources
 
+    adapters = model.get("adapters") or []
     if container:
         c = sources.container_paths(model)
         out = {"MODEL_PATH": c["path"], "MODEL_HUB": c["hub"], "BIND_ADDRESS": "0.0.0.0"}
         if c["file"]:
             out["MODEL_FILE"] = c["file"]
+        for i, a in enumerate(adapters):
+            out[ADAPTER_PATH_VAR.format(i)] = sources.adapter_container_paths(a, i)["path"]
         return out
     out = {"MODEL_PATH": paths["path"], "MODEL_HUB": paths.get("hub") or paths["path"], "BIND_ADDRESS": bind}
     if paths.get("file"):
         out["MODEL_FILE"] = paths["file"]
+    for i, p in enumerate(adapter_paths or []):
+        out[ADAPTER_PATH_VAR.format(i)] = p["path"]
     return out
 
 

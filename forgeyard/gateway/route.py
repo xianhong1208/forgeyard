@@ -248,7 +248,9 @@ def _route_query():
 
 
 def build_route(row: GatewayRoute, recipes: Optional[dict] = None) -> Route:
-    route = Route(served_name=row.served_name, api=row.api, id=row.id, deployment_id=row.deployment_id,
+    # 1.7.2 (#471): a LoRA adapter's route counts its usage for the deployment that serves it.
+    route = Route(served_name=row.served_name, api=row.api, id=row.id,
+                  deployment_id=row.deployment_id or row.adapter_deployment_id,
                   local_only=bool(row.local_only), spill_on_long_prompt=bool(row.spill_on_long_prompt),
                   wait_ms=max(0, min(int(row.wait_ms or 0), MAX_WAIT_MS)))
     tiers: dict[int, Tier] = {}

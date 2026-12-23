@@ -42,6 +42,7 @@ export default {
   "library.licenceFrom": "The licence of {source}, which this is converted from",
   "library.gated": "gated",
   "library.noneFits": "none fits",
+  "library.adapterOf": "with {base}",
   "library.actionsFor": "Actions for {name}",
   "library.moreFor": "More actions for {name}",
   "library.deployShort": "Deploy",

@@ -30,8 +30,9 @@ from forgeyard import audit
 from forgeyard.api.deps import Caller, can_run_workloads, current, fail, require_admin
 from forgeyard.config import get_settings
 from forgeyard.machines import sight
-from forgeyard.db import CatalogModel, CustomRecipe, Deployment, EngineTrial, Node, get_db, new_session, utcnow
-from forgeyard.models import (catalog, editing, encoders, hf_token, hub as hf_hub, inspect as inspector, modalities, recipes,
+from forgeyard.db import (CatalogModel, CustomRecipe, Deployment, EngineTrial, GatewayRoute, Node, get_db, new_session,
+                          utcnow)
+from forgeyard.models import (adapters, catalog, editing, encoders, hf_token, hub as hf_hub, inspect as inspector, modalities, recipes,
                               recommended as rec, scheduler, sources, textcls, videoinput, vision)
 from forgeyard.models.catalog import Context
 from forgeyard.models.estimate import EstimateError, estimate as compute_estimate
@@ -47,10 +48,10 @@ MODEL_NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$")
 # paths (/api/models/recommended, /search, /inspect), so no model is named after them.
 RESERVED_NAMES = frozenset({"deploy", "deployments", "routes", "engines", "catalog", "sources", "recommended",
                             "search", "inspect"})
-TASK_LABEL = {"chat": "Chat", "embed": "Embeddings", "rerank": "Rerank", "asr": "Speech to text", "tts": "Text to speech",
+TASK_LABEL = {"adapter": "LoRA adapter", "chat": "Chat", "embed": "Embeddings", "rerank": "Rerank", "asr": "Speech to text", "tts": "Text to speech",
               "image": "Images", "video": "Video", "detect": "Object detection", "segment": "Segmentation",
               "depth": "Depth estimation", "classify": "Text classification", "image-classify": "Image classification"}
-TASK_WORDS = "chat, embed, rerank, asr, tts, image, video, detect, segment, depth, image-classify or classify"
+TASK_WORDS = "chat, embed, rerank, asr, tts, image, video, detect, segment, depth, image-classify, classify or adapter"
 
 
 def _engine_args(raw) -> dict:
@@ -114,7 +115,10 @@ def model_out(m: CatalogModel, all_recipes: dict, deployments: int = 0) -> dict:
             "voices": list((m.meta or {}).get("voices") or []), "image": image_out(m.meta or {}),
             "video": video_out(m.meta or {}), "vision": vision_out(m.meta or {}),
             "classify": textcls.out(m.meta or {}), "embed": embed_out(m.meta or {}, m.task),
-            "languages": languages_out(m.meta or {}), **media_out(m.meta or {}, m.format)}
+            "languages": languages_out(m.meta or {}), **media_out(m.meta or {}, m.format),
+            # 1.7.2 (#471): a LoRA adapter's rank and layers, and the catalog model it belongs to.
+            "adapter": (m.meta or {}).get("adapter") if m.task == adapters.TASK else None,
+            "base": {"id": m.base.id, "name": m.base.name} if m.base is not None else None}
 
 
 def embed_out(meta: dict, task: Optional[str]) -> Optional[dict]:
@@ -185,6 +189,8 @@ def recipe_out(r: Recipe, text: Optional[str] = None) -> dict:
            # 1.5.2 (#95): a copy of a built-in engine ("Try this version"), and what the copy did.
            "based_on": r.based_on, "copy": r.copy_of.model_dump() if r.copy_of is not None else None,
            "estimate": r.estimate.method,
+           # 1.7.2 (#471): it can serve LoRA adapters beside its model.
+           "adapters": bool(r.lora_args),
            "media": r.media.model_dump() if r.media is not None else None,
            "tts": r.tts.model_dump() if r.tts is not None else None,
            "params": {k: p.model_dump(exclude_none=True) for k, p in r.params.items()},
@@ -204,8 +210,12 @@ def recipe_out(r: Recipe, text: Optional[str] = None) -> dict:
 def _counts(db: DbSession) -> dict[int, int]:
     from forgeyard.models import trials
 
-    return dict(db.execute(select(Deployment.model_id, func.count()).where(trials.not_trial())
-                           .group_by(Deployment.model_id)).all())
+    out = dict(db.execute(select(Deployment.model_id, func.count()).where(trials.not_trial())
+                          .group_by(Deployment.model_id)).all())
+    # 1.7.2 (#471): an adapter counts the deployments that serve it.
+    out.update(db.execute(select(GatewayRoute.adapter_id, func.count()).where(GatewayRoute.adapter_id.is_not(None))
+                          .group_by(GatewayRoute.adapter_id)).all())
+    return out
 
 
 @router.get("/models")
@@ -257,6 +267,8 @@ class ModelIn(InspectIn):
     name: str = Field(max_length=64)
     title: Optional[str] = Field(default=None, max_length=120)
     engine_args: Optional[dict] = None
+    # 1.7.2 (#471): a LoRA adapter's base, the catalog model (name or id) it was trained on.
+    base: Optional[str] = Field(default=None, max_length=64)
 
 
 def _recommended_components(source: str, file: Optional[str]) -> Optional[dict]:
@@ -284,7 +296,7 @@ def _inspect(db: DbSession, body: InspectIn) -> dict:
                                         local_dirs=s["local_dirs"],
                                         token=hf_token.choose(body.token, hf_token.get(db) if src.kind == "hf" else None),
                                         fmt=body.format, size_bytes=body.size_bytes, mmproj=body.mmproj,
-                                        task=body.task if body.task in recipes.TASKS else None,
+                                        task=body.task if body.task in recipes.TASKS + (adapters.TASK,) else None,
                                         components=body.components)
     except (inspector.InspectError, sources.SourceError) as e:
         raise fail(422, "cannot_inspect", str(e)) from None
@@ -353,9 +365,21 @@ def suggest(db: DbSession, meta: dict, task: Optional[str], recipe_name: Optiona
     return out
 
 
+def bases_for(db: DbSession, meta: dict) -> list[str]:
+    """1.7.2 (#471): the catalog models an inspected adapter can be added for (its base, by repository)."""
+    return [m.name for m in db.scalars(select(CatalogModel).where(CatalogModel.task == "chat")
+                                       .order_by(CatalogModel.name)).all()
+            if adapters.base_problem(meta, m) is None]
+
+
 @router.post("/models/inspect")
 def inspect_model(body: InspectPreviewIn, _: Caller = Depends(require_admin), db: DbSession = Depends(get_db)):
     meta = _inspect(db, body)
+    if "adapter" in meta:
+        # 1.7.2 (#471): a LoRA adapter runs in a deployment of its base: no engine of its own, nothing to estimate.
+        preview = {k: v for k, v in meta.items() if k != "files"} | {"file_count": len(meta.get("files") or [])}
+        return {"meta": preview | media_out(meta, meta["format"]), "recipes": [], "suggestion": None,
+                "bases": bases_for(db, meta)}
     all_r = catalog.all_recipes(db)
     fmt = meta.get("format")
     task = body.task if body.task in recipes.TASKS else meta.get("task_hint")
@@ -438,6 +462,8 @@ def add_model(body: ModelIn, caller: Caller = Depends(require_admin), db: DbSess
     engine_args = _engine_args(body.engine_args)
     meta = _inspect(db, body)
     task = (body.task or meta.get("task_hint") or "").strip()
+    if task == adapters.TASK or "adapter" in meta:
+        return _add_adapter(db, body, caller, name, task, meta)
     if task not in recipes.TASKS:
         raise fail(422, "task_required", f"task: say what the model does ({TASK_WORDS})")
     if task in vision.TASKS and (why := vision.refusal(task, meta)):
@@ -498,6 +524,35 @@ def add_model(body: ModelIn, caller: Caller = Depends(require_admin), db: DbSess
     return {"model": model_out(m, catalog.all_recipes(db))}
 
 
+def _add_adapter(db: DbSession, body: ModelIn, caller: Caller, name: str, task: str, meta: dict) -> dict:
+    """1.7.2 (#471): a LoRA adapter, for the catalog model it was trained on (`base`)."""
+    if "adapter" not in meta:
+        raise fail(422, "not_an_adapter", "This is not a LoRA adapter (no adapter_config.json on Hugging Face). "
+                                          "Adapters are added from Hugging Face.")
+    if task != adapters.TASK:
+        raise fail(422, "is_an_adapter", "This repository is a LoRA adapter: add it as an adapter of its base model.")
+    if not (body.base or "").strip():
+        raise fail(422, "adapter_base_required", "base: the catalog model the adapter was trained on.")
+    base = db.scalar(select(CatalogModel).where(CatalogModel.name == body.base.strip()))
+    if base is None and body.base.strip().isdigit():
+        base = db.get(CatalogModel, int(body.base.strip()))
+    if base is None:
+        raise fail(404, "base_not_found", f"No model {body.base.strip()!r} in the catalog.")
+    if why := adapters.base_problem(meta, base):
+        raise fail(422, "adapter_base_mismatch", f"This adapter is not for {base.name}: {why}.")
+    src = sources.parse_source(body.source)
+    m = CatalogModel(name=name, title=(body.title or "").strip() or None, source=str(src), kind=src.kind,
+                     ref=meta.get("ref"), revision=meta.get("revision"), file=None, format=meta["format"],
+                     task=adapters.TASK, meta=meta, engine_args={}, size_bytes=int(meta.get("size_bytes") or 0),
+                     created_by=caller.user.username, base_model_id=base.id)
+    db.add(m)
+    db.flush()
+    audit.record(db, "model.added", actor=caller.user, target=name, ip=caller.ip, model_id=m.id, source=m.source,
+                 revision=m.revision, task=adapters.TASK, base=base.name)
+    db.commit()
+    return {"model": model_out(m, catalog.all_recipes(db))}
+
+
 def _by_ref(db: DbSession, ref: str) -> CatalogModel:
     """A catalog model by its name, else by its id."""
     m = db.scalar(select(CatalogModel).where(CatalogModel.name == ref))
@@ -542,6 +597,9 @@ def change_model(model_id: int, body: ModelPatch, caller: Caller = Depends(requi
     if body.task is not None:
         if body.task not in recipes.TASKS:
             raise fail(422, "bad_task", f"task: {TASK_WORDS}")
+        if adapters.TASK in (m.task, body.task) and body.task != m.task:
+            # 1.7.2 (#471): an adapter is never a model of its own, nor a model an adapter.
+            raise fail(422, "bad_task", "A LoRA adapter stays an adapter, and a model never becomes one: add it again.")
         if body.task in vision.TASKS and body.task != m.task and (why := vision.refusal(body.task, m.meta or {})):
             raise fail(422, "not_a_vision_model", why)
         if body.task != m.task and (why := _classify_retask(body.task, m)):
@@ -585,6 +643,19 @@ def remove_model(model_id: int, caller: Caller = Depends(require_admin), db: DbS
     used = db.scalars(select(Deployment.name).where(Deployment.model_id == m.id)).all()
     if used:
         raise fail(409, "model_in_use", f"{m.name} is deployed as {', '.join(used)}. Delete those deployments first.")
+    serving_it = db.scalars(select(Deployment.name)
+                            .join(GatewayRoute, GatewayRoute.adapter_deployment_id == Deployment.id)
+                            .where(GatewayRoute.adapter_id == m.id)).all()
+    if serving_it:
+        # 1.7.2 (#471): an adapter that deployments serve.
+        raise fail(409, "model_in_use", f"Deployments serve {m.name}: {', '.join(serving_it)}. Remove it from them "
+                                        "first (Edit).")
+    kids = db.scalars(select(CatalogModel.name).where(CatalogModel.base_model_id == m.id)
+                      .order_by(CatalogModel.name)).all()
+    if kids:
+        # 1.7.2 (#471): a base model whose adapters are in the catalog.
+        raise fail(409, "base_has_adapters", f"The catalog has LoRA adapters of {m.name}: {', '.join(kids)}. Remove "
+                                             "them first.")
     name = m.name
     from forgeyard.machines.hub import hub
     from forgeyard.models import prefetch

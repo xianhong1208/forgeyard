@@ -35,6 +35,7 @@ export default {
   "fleet.modelHint.image": "Text to image",
   "fleet.modelHint.video": "Text to video, as jobs",
   "fleet.modelHint.vision": "Object detection, segmentation, depth and image classification",
+  "fleet.task.adapter": "LoRA adapter",
   "fleet.task.chat": "Chat",
   "fleet.task.embed": "Embeddings",
   "fleet.task.rerank": "Rerank",

@@ -22,7 +22,7 @@ from typing import Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
-from forgeyard.db import CatalogModel, Deployment, Node
+from forgeyard.db import CatalogModel, Deployment, GatewayRoute, Node
 from forgeyard.machines import sight
 from forgeyard.machines import cache, engineimages, relay
 from forgeyard.machines.hub import hub
@@ -222,8 +222,10 @@ def model_page(db: DbSession, m: CatalogModel, all_recipes: dict, view: sight.Si
         rows.append({**node_out(node), "cache": cache_entry(db, node, m, key),
                      "download": prefetch.row_out(active[node.id]) if node.id in active else None,
                      "engines": {n: engine_on(node, all_recipes[n][0], sizes) for n in names}})
-    deps = db.scalars(select(Deployment).where(Deployment.model_id == m.id, trials.not_trial())
-                      .order_by(Deployment.name)).all()
+    # 1.7.2 (#471): an adapter's deployments are those of its base that serve it.
+    own = (Deployment.id.in_(select(GatewayRoute.adapter_deployment_id).where(GatewayRoute.adapter_id == m.id))
+           if m.task == "adapter" else Deployment.model_id == m.id)
+    deps = db.scalars(select(Deployment).where(own, trials.not_trial()).order_by(Deployment.name)).all()
     return view.redact({"files": files_of(m), "machines": rows,
                         "fits": {n: fits(db, m, all_recipes[n][0], view) for n in names},
                         "deployments": [{"id": d.id, "name": d.name, "recipe": d.recipe} for d in deps]})

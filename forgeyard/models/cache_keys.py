@@ -66,6 +66,8 @@ def model_uses(model: Optional[dict], target: dict) -> bool:
     anything the target would delete."""
     if not isinstance(model, dict):
         return False
+    if any(model_uses(a, target) for a in model.get("adapters") or [] if isinstance(a, dict)):
+        return True   # 1.7.2 (#471): one of its LoRA adapters
     kind = model.get("kind")
     if target.get("kind") == "hf" and kind == "hf":
         try:

@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal, Optional
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
 from forgeyard.machines.protocol import (
-    DOWNLOAD_STATES, FEATURE_TUNNEL, MAX_LOG_CHARS, REPLICA_STATES, RUNTIMES, VENDORS,
+    DOWNLOAD_STATES, FEATURE_ADAPTERS, FEATURE_TUNNEL, MAX_LOG_CHARS, REPLICA_STATES, RUNTIMES, VENDORS,
 )
 from forgeyard.models.cache_keys import parse
 from forgeyard.workloads import imagerules
@@ -345,6 +345,8 @@ def _runtime_info(value: Any) -> dict:
         out["gpu_census"] = census
     if value.get("tunnel") is True:
         out["tunnel"] = True   # 1.7.0 (#194): HelloIn makes it the "tunnel" feature
+    if value.get("adapters") is True:
+        out["adapters"] = True   # 1.7.2 (#471): HelloIn makes it the "adapters" feature
     limits = imagerules.parse_report(value.get("limits"))
     if limits is not None:
         out["limits"] = limits  # 1.7.1 (#468): what the machine's own settings let it run
@@ -513,6 +515,9 @@ class HelloIn(_Msg):
         as `runtime_info.tunnel`; from here on it is the feature like any other."""
         if self.runtime_info.pop("tunnel", None) is True and FEATURE_TUNNEL not in self.features:
             self.features.append(FEATURE_TUNNEL)
+        # 1.7.2 (#471): LoRA adapters, declared the same way.
+        if self.runtime_info.pop("adapters", None) is True and FEATURE_ADAPTERS not in self.features:
+            self.features.append(FEATURE_ADAPTERS)
         return self
 
 

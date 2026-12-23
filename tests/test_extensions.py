@@ -39,7 +39,7 @@ from tests.workload_helpers import make_node
 
 GIB = 1024**3
 SAMPLE = EntryPoint("sample", "tests.fixtures.ext_sample:extension", extensions.GROUP)
-COMMUNITY_HEAD = "0033_node_public_key"
+COMMUNITY_HEAD = "0034_lora_adapters"
 COMMUNITY_TABLE = "node_teams"        # made by the community head
 
 

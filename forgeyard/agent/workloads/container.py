@@ -192,6 +192,24 @@ def pull_failed_reason(engine: str, image: str, found: str, detail: str) -> str:
     return f"{why}. {pulling.brief(detail, max(80, REASON_MAX - len(why) - 2))}"
 
 
+def adapter_mounts(rec: Record) -> list[tuple[str, str]]:
+    """1.7.2 (#471): each LoRA adapter's cache directory, read-only at /models/adapters/<i>; StartError when one is
+    not there (the engine never starts without its adapters)."""
+    from forgeyard.models import sources
+
+    adapters = (rec.model or {}).get("adapters") or []
+    found = rec.adapter_paths or []
+    if len(found) != len(adapters):
+        raise StartError("its LoRA adapters are not in the cache")
+    out = []
+    for i, (a, paths) in enumerate(zip(adapters, found)):
+        host = paths["mount"]
+        if "," in host or not os.path.isdir(host):
+            raise StartError(f"cannot mount the adapter directory {host}")
+        out.append((host, sources.adapter_container_paths(a, i)["mount"]))
+    return out
+
+
 def _unix_path(host: str) -> Optional[str]:
     return host[len("unix://"):] if host.startswith("unix://") and len(host) > len("unix://") else None
 
@@ -443,6 +461,7 @@ class ContainerRuntime:
             if "," in host or not os.path.isdir(host):
                 raise StartError(f"cannot mount the model directory {host}")
             mounts = [(host, sources.container_paths(rec.model)["mount"])]
+            mounts += adapter_mounts(rec)
         cache_mount, cache_env = None, None
         cache = rec.engine_cache or {}
         if cache.get("dir"):
