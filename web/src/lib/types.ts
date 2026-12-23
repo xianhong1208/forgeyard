@@ -276,7 +276,14 @@ export type Replica = {
   not_picked_up?: string | null;
   // 1.4: why it is on this machine, when one that could not fetch what it needs decided it.
   placement_note?: string | null;
+  // 1.7.2 (#283): what its own processes hold on its GPUs (null: it holds no GPU now).
+  gpu_memory?: ReplicaGpuMemory | null;
 };
+
+export type ReplicaGpuMemory =
+  | { measured: true; used: number; peak: number | null; at: string | null;
+      gpus: { key: string; index: number | null; used: number }[] }
+  | { measured: false; code: string; reason: string | null; at?: string | null };
 
 export type ContainerRuntimeSpec = { type: "container"; image: string; command: string[] | null; args: string[] };
 export type ProcessRuntimeSpec = { type: "process"; command: string; args: string[]; workdir: string | null };

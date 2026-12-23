@@ -19,7 +19,7 @@ from forgeyard import audit, removed
 from forgeyard.api.deps import Caller, can_run_workloads, current, fail, require_operator
 from forgeyard.db import Replica, Workload, WorkloadEvent, get_db, utcnow
 from forgeyard.gateway import waking
-from forgeyard.machines import sight
+from forgeyard.machines import replica_memory, sight
 from forgeyard.machines.hub import hub
 from forgeyard.models import reach
 from forgeyard.machines.protocol import FEATURE_WORKLOADS, PROTOCOL_VERSION
@@ -40,9 +40,13 @@ def replica_out(r: Replica, view: sight.Sight = sight.EVERYTHING, open_: bool = 
         return out
     if not view.sees(r.node_id):
         out.update(machine=None, gpus=[], pid=None, container=None, ports=[], not_picked_up=None)
+        if out["gpu_memory"] and out["gpu_memory"].get("gpus"):
+            out["gpu_memory"] = {**out["gpu_memory"], "gpus": []}
     out["ports"] = [{k: v for k, v in p.items() if k != "address"} for p in out["ports"] if isinstance(p, dict)]
     out["reason"] = view.scrub(out["reason"]) if open_ else None
     out["placement_note"] = view.scrub(out["placement_note"]) if open_ else None
+    if out["gpu_memory"] and "reason" in out["gpu_memory"]:
+        out["gpu_memory"] = {**out["gpu_memory"], "reason": view.scrub(out["gpu_memory"]["reason"]) if open_ else None}
     return out
 
 
@@ -64,6 +68,8 @@ def _replica_out(r: Replica) -> dict:
         "not_picked_up": wstate.not_picked_up(r, utcnow(), hub.connected) if node is not None else None,
         # 1.4: why it is on this machine, when a machine that could not fetch what it needs decided it.
         "placement_note": reach.note_of(r.id),
+        # 1.7.2 (#283): what its own processes hold on its GPUs, or why that is not measured (machines/replica_memory.py).
+        "gpu_memory": replica_memory.of(r),
     }
 
 

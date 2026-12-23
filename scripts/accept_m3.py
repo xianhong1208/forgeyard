@@ -39,6 +39,7 @@ import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
+from typing import Optional
 
 GIB = 1024**3
 CLIP = Path(__file__).resolve().parent.parent / "forgeyard" / "models" / "assets" / "jfk-ask-not.mp3"
@@ -159,6 +160,40 @@ def settle_card(c: Client, name: str, key: str, seconds: int = 25) -> dict:
     """Wait for two heartbeats so the inventory shows the memory as it is now."""
     time.sleep(seconds)
     return card_now(c, name, key)
+
+
+def replica_memory(c: Client, dep_id: int, fresh: bool = False, timeout: float = 60) -> Optional[dict]:
+    """1.7.2 (#283): what replica #0's own processes hold on its GPUs, as its agent read it per process through NVML
+    (the API's `gpu_memory`), never the card's used memory: on a shared card that moves with other tenants. `fresh`:
+    from a heartbeat after this call (so after the requests just made). None: it holds no GPU. Not measured: the
+    answer says why (an agent or a server before 1.7.2 included)."""
+    def now() -> Optional[dict]:
+        r = c.ok("GET", f"/api/deployments/{dep_id}")["deployment"]["workload"]["replica_list"][0]
+        if "gpu_memory" not in r:
+            return {"measured": False, "code": "server", "reason": "the server is older than 1.7.2"}
+        return r["gpu_memory"]
+
+    first = now()
+    seen = (first or {}).get("at")
+    deadline = time.time() + timeout
+    m = first
+    while m is not None and time.time() < deadline:
+        if m.get("code") != "no_reading" and (not fresh or m.get("at") != seen or m.get("code") in ("server", "not_reported")):
+            return m
+        time.sleep(2)
+        m = now()
+    return m
+
+
+def memory_text(m: Optional[dict]) -> str:
+    """One line for the report: the replica's peak and its memory now, or why it was not measured."""
+    if m is None:
+        return "no GPU"
+    if not m.get("measured"):
+        return f"not measured: {m.get('reason') or m.get('code')}"
+    per = " · ".join(f"GPU #{g.get('index')} {g['used'] / GIB:.2f}" for g in m.get("gpus") or [])
+    peak = f"peak {m['peak'] / GIB:.2f} GiB" if m.get("peak") is not None else "no peak yet"
+    return f"{peak}, now {m['used'] / GIB:.2f} GiB ({per}; the replica's own processes, sampled every heartbeat)"
 
 
 def ensure_model(c: Client, spec: dict) -> bool:

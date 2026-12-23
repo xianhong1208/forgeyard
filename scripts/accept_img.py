@@ -7,7 +7,7 @@ Through Forgeyard's API only (an admin session), for each model of --only, on --
   1. adds the model to the catalog unless it is there (pinned to the commit below; GGUF models with the
      files beside them), deploys it there as `accept-img-<model>` and waits until it is ready. A GPU
      deployment goes to --machine's allowed GPU (or --gpu); the previous model's card is freed first, and
-     the card's memory is read before, once ready, and after the largest request the caps allow, against
+     the replica's own GPU memory is read once ready and after the largest request the caps allow, against
      the estimate;
   2. creates an API key and, with the SDK: one image at the model's own size (it must decode as a PNG of
      that size: CRCs and pixel data checked here, no Pillow), two images in one request (two different
@@ -34,8 +34,11 @@ deployment takes --max-inputs input images (default 2), and after the checks abo
      (input_image_too_large);
   9. the usage of the edits: the input images (media_items), their bytes (bytes_in) and the images made.
 
-The card's memory after the largest request (step 1 and the edits) is compared with the estimate. vLLM-Omni reports a
-peak_memory_mb in its answer, but the gateway answers in OpenAI's shape and drops it, so the card is what is read.
+The replica's peak after the largest request (step 1 and the edits) is compared with the estimate: what its own
+processes held, as its agent reads it through NVML per process with every heartbeat (1.7.2, #283; the API's
+`gpu_memory`), never the card's used memory, which on a shared card moves with other tenants. The report prints the
+peak, the memory now and each GPU's share (`peak_gib`, `used_gib`, `per_gpu_gib`). An agent or a server before 1.7.2,
+or a card without per-process memory, makes the check a SKIP that says why.
 
 then removes what it created (deployments, the catalog entries it added, keys) and prints a report (also
 JSON with --out; --save-images keeps the images). Everything is named accept-img-*, and leftovers of an
@@ -335,9 +338,6 @@ def main() -> int:
         tag = "SKIP" if skip else "INFO" if info else "PASS" if ok else "FAIL"
         log(f"{tag}  {name}" + (f"  ({detail})" if detail else ""))
 
-    def card(index: int) -> dict:
-        return next(a for a in machine(c, m["name"])["accelerators"] if a["index"] == index and a["vendor"] != "cpu")
-
     cleanup(c, [])
     recipes = {r["name"]: r for r in c.ok("GET", "/api/models")["recipes"]}
     try:
@@ -375,7 +375,6 @@ def main() -> int:
             index = placed["gpus"][0] if placed["gpus"] else None
             if device == "gpu" and args.gpu is not None and index != args.gpu:
                 raise Fail(f"{dep_name} would go to GPU {index}, not #{args.gpu}; stopping")
-            before = accept_m3.settle_card(c, m["name"], card(index)["key"], 1) if index is not None else None
             dep = c.ok("POST", "/api/deployments", body)["deployment"]
             log(f"{dep_name}: deployed on {placed['machine']} {'GPU #' + str(index) if index is not None else 'CPU'} "
                 f"({placed['variant']}); estimate {dep['estimate']['amount'] / GIB:.2f} GiB: "
@@ -387,21 +386,30 @@ def main() -> int:
                     "estimate_parts": {p["label"]: round(p["bytes"] / GIB, 3) for p in dep["estimate"]["parts"]}}
             report["deployments"][dep_name] = info
             if index is not None:
-                ready = accept_m3.settle_card(c, m["name"], card(index)["key"])
-                info["loaded_gib"] = round(((ready["vram_total"] - ready["vram_free"])
-                                            - (before["vram_total"] - before["vram_free"])) / GIB, 2)
+                # 1.7.2 (#283): the replica's own processes (NVML per process), never the card's delta.
+                loaded = accept_m3.replica_memory(c, dep["id"])
+                info["loaded_gib"] = round(loaded["used"] / GIB, 2) if loaded and loaded.get("measured") else None
+                log(f"{dep_name}: loaded: {accept_m3.memory_text(loaded)}")
             exercise(c, d, dep_name, spec, side, args, check, httpx, openai, report, save)
             if args.edit and spec.get("edit"):
                 exercise_edit(c, d, dep_name, side, args, check, httpx, openai, report, save)
             if index is not None:
-                # PyTorch keeps what the largest request took: the card now shows the peak of the run.
-                after = accept_m3.settle_card(c, m["name"], card(index)["key"])
-                used = (after["vram_total"] - after["vram_free"]) - (before["vram_total"] - before["vram_free"])
-                info["peak_gib"] = round(used / GIB, 2)
-                check(f"{dep_name}: memory on GPU #{index} within the estimate", used <= dep["estimate"]["amount"],
-                      f"after the largest request{' and the edits' if args.edit and spec.get('edit') else ''} {used / GIB:.2f} GiB (loaded {info['loaded_gib']} GiB; card used "
-                      f"before/after, other work on the card adds noise), estimate {dep['estimate']['amount'] / GIB:.2f} GiB",
-                      info=used > dep["estimate"]["amount"])
+                # The replica's peak since it became ready (sampled every heartbeat), from a heartbeat after the last
+                # request; compared with the estimate. Not measured (an agent before 1.7.2, a card without per-process
+                # memory) is a SKIP that says why, never the card's used memory instead.
+                mem = accept_m3.replica_memory(c, dep["id"], fresh=True)
+                estimate = dep["estimate"]["amount"]
+                if mem and mem.get("measured"):
+                    peak = max(mem.get("peak") or 0, mem["used"])
+                    info["peak_gib"], info["used_gib"] = round(peak / GIB, 2), round(mem["used"] / GIB, 2)
+                    info["per_gpu_gib"] = {str(g.get("index")): round(g["used"] / GIB, 2) for g in mem.get("gpus") or []}
+                    check(f"{dep_name}: memory of the replica within the estimate", peak <= estimate,
+                          f"after the largest request{' and the edits' if args.edit and spec.get('edit') else ''}: {accept_m3.memory_text(mem)}; loaded {info['loaded_gib']} GiB; estimate "
+                          f"{estimate / GIB:.2f} GiB", info=peak > estimate)
+                else:
+                    info["peak_gib"] = None
+                    check(f"{dep_name}: memory of the replica within the estimate", True, accept_m3.memory_text(mem),
+                          skip=True)
             if not args.keep:
                 status, _ = c.call("DELETE", f"/api/deployments/{dep['id']}")
                 log(f"done with {dep_name}: deployment removed -> {status}")

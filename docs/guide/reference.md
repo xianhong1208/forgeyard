@@ -1701,7 +1701,15 @@ was placed on a connected machine whose agent has not reported it for 2 minutes
 `placement_note`: why the replica is on its machine when a machine that could not fetch what it needs
 decided it, such as *cpu-01 could not reach huggingface.co; placed on cpu-02 instead*
 ([A machine cannot reach Hugging Face](troubleshooting.md#a-machine-cannot-reach-hugging-face)). The
-deployment's `workload` (as in `GET /api/workloads/{id}`) names it back: `deployment: {id, name}`. In
+deployment's `workload` (as in `GET /api/workloads/{id}`) names it back: `deployment: {id, name}`. Each replica that
+holds a GPU (1.7.2, #283) has `gpu_memory`: what its own processes hold there, as its agent reads it per process
+through NVML with every heartbeat: `{measured: true, used, peak, at, gpus: [{key, index, used}]}` (bytes; `peak` is the
+highest reading since the replica became ready, `null` before; a spike shorter than a heartbeat can be missed), or
+`{measured: false, code, reason}`: `not_reported` (its agent is older than 1.7.2), `no_reading`, `not_nvidia` (only
+NVIDIA cards report each process's memory), `nvml`, `pid_namespace` (a process replica of an agent in a container
+without `--pid=host`), `pids`, `no_process_memory` (the driver does not give it: no permission, MIG, vGPU) or
+`not_found` (none of its processes holds GPU memory yet). It is never the card's used memory, which on a shared card
+moves with other work. `null` for a replica without a GPU or not running. In
 `placement`, each machine and each placed replica lists `needs` (what it would download there:
 `model`, `engine`, `image`) and, when that machine could not reach one of those sources in the last
 hour, `unreachable`.

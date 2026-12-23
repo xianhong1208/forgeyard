@@ -110,6 +110,22 @@ class FakeNvml:
             raise RuntimeError("Not Supported")
         return tuple(self._dev(h)["rows"])
 
+    # Each replica's own memory (1.7.2, #283): data["devices"][i]["processes"] = [[pid, bytes or None], ...];
+    # "old_driver" lacks the v3 call (FunctionNotFound), "procs_error" refuses every version.
+    def _procs(self, h):
+        dev = self._dev(h)
+        if dev.get("procs_error"):
+            raise RuntimeError(dev["procs_error"])
+        return [SimpleNamespace(pid=pid, usedGpuMemory=used) for pid, used in dev.get("processes", [])]
+
+    def nvmlDeviceGetComputeRunningProcesses_v3(self, h):
+        if self._dev(h).get("old_driver"):
+            raise RuntimeError("Function Not Found")
+        return self._procs(h)
+
+    def nvmlDeviceGetComputeRunningProcesses(self, h):
+        return self._procs(h)
+
     def nvmlEventSetCreate(self):
         self.event_sets += 1
         return "set"
