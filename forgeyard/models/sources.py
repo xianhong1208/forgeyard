@@ -181,6 +181,14 @@ def container_paths(model: dict) -> dict:
             "file": f"{CONTAINER_ROOT}/{lay['file']}" if lay["file"] else None, "hub": f"{CONTAINER_ROOT}/hub"}
 
 
+def adapter_container_paths(model: dict, index: int) -> dict:
+    """1.7.2 (#471): the i-th LoRA adapter's paths inside a container: its own read-only mount at /models/adapters/<i>
+    (never where the model or another adapter is mounted, whatever their sources)."""
+    lay = layout(model)
+    mount = f"{CONTAINER_ROOT}/adapters/{index}"
+    return {"mount": mount, "path": mount + lay["path"][len(lay["mount"]):]}
+
+
 # ------------------------------------------------------------------ which files to fetch
 def _matches(path: str, patterns) -> bool:
     name = posixpath.basename(path)

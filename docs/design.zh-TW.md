@@ -328,6 +328,17 @@ Cloud、Playground、API keys、Usage、Users、Audit log，各頁編號 01 到 
 
 真機檢查：`scripts/accept_m3.py`。
 
+### LoRA adapter（1.7.2，#471）
+
+Forgeyard 提供已經存在的 LoRA adapter（不負責訓練）。2026-12-23 與 Tony 決定：adapter 是目錄中自己的一個項目，基礎模型的部署選擇要提供哪些 adapter，每個 adapter 有自己的模型名稱與路由，adapter 有變動時副本會重新啟動。
+
+- **目錄。** adapter 是 task 為 `adapter`、帶有 `base_model_id`（它執行時用的目錄模型）的模型。加入時讀它的 `adapter_config.json`，拒絕 vLLM 啟動時會拒絕的東西（`peft_helper`：不是 LoRA、DoRA、`modules_to_save`、訓練過的 bias、層複製、aLoRA、QALoRA、其他初始化方式、rank 超過 512）。基礎模型必須是 adapter 所指 Hugging Face 儲存庫（`base_model_name_or_path`，不分大小寫）的 safetensors 對話模型：同一個儲存庫不同 revision 的兩個目錄項目都會列出。有 adapter 的基礎模型、有部署在提供的 adapter 都不能刪除；task 不會改成 `adapter`，也不會從 `adapter` 改掉。
+- **路由。** `gateway_routes.deployment_id` 維持唯一，仍代表「部署自己的路由」。adapter 的路由改用 `adapter_deployment_id` 和 `adapter_id`，並有一個本機目標：那個部署，`upstream_model` 是 adapter 的模型名稱。閘道用這個名稱把請求送到部署的副本，vLLM 依名稱選 adapter。金鑰、`/v1/models`、用量和備援層級都和其他路由一樣；用量算在部署上。刪除部署時會先刪除這些路由；外鍵沒有 ON DELETE（SQLite 不會從欄位自己的 REFERENCES 子句讀出 ON DELETE，而 0034 正是這樣在不重建資料表的情況下加入外鍵）。
+- **推論引擎。** 配方有 `lora_args` 才提供 adapter（只有 vLLM）。副本的參數會加上 `--enable-lora --max-loras N --max-lora-rank R --lora-modules name=${ADAPTER_PATH_i}…`：N 是 adapter 數，R 是 vLLM 接受、又能容納最大 rank 的最小值（1、8、16、32、64、128、256、320、512）。adapter 在啟動時載入（任何一個載入失敗，`init_static_loras` 就讓啟動失敗），所以不需要執行期載入的端點。
+- **估算。** vLLM 會為每個可調整的層預先配置 `max_loras × rank × (in + out)` 個值（`create_lora_weights`），不管 adapter 實際改了哪些層。Forgeyard 加上 `N × R × layers × (7h + 2q + 2kv + 3i) × dtype 位元組`（h 是 hidden size，q 和 kv 是 attention 寬度，i 是 MLP 寬度），不分攤到多張 GPU。MoE 的 expert 沒有算進去；還沒在 GPU 上量過。
+- **Agent。** 副本的模型區塊列出 `adapters`（只限 Hugging Face，各有名稱）。agent 用模型的權杖把每個 adapter 下載到模型快取，不經過 relay，再以唯讀方式掛在 `/models/adapters/<i>`（行程則拿到主機路徑），並填入 `${ADAPTER_PATH_i}`。1.7.2 的 agent 會在 hello 裡說明（`runtime_info.adapters`，功能 `adapters`）；agent 沒有這個功能的機器不會接下有 adapter 的部署，部署頁面會寫出原因。
+- **之後：** 不重新啟動就載入與卸載 adapter（vLLM 的執行期 LoRA 端點）、其他推論引擎上的 adapter、從 URL 或本機資料夾來的 adapter，以及訓練。
+
 ## Gateway 與 API key
 
 每個部署都在 **`https://<server>:7860/v1`** 對外，OpenAI 相容，和 console 同一個 port：`GET /v1/models`、

@@ -263,6 +263,16 @@ function Gateway({ d }: { d: Deployment }) {
             </dd>
           </>
         )}
+        {/* 1.7.2 (#471): its LoRA adapters, each a model name of its own on the same replicas. */}
+        {d.adapters && d.adapters.length > 0 && (
+          <>
+            <dt>{t("deployment.gw.adapters")}</dt>
+            <dd><ul className="gw-adapters">{d.adapters.map((a) => (
+              <li key={a.served_name}><code className="gw-model">{a.served_name}</code>{" "}
+                <span className="muted small">{t("deployment.gw.adapterOf", { name: a.model.name, rank: String(a.rank ?? "?") })}</span></li>
+            ))}</ul></dd>
+          </>
+        )}
         {d.also_in && d.also_in.length > 0 && (
           <>
             <dt>{t("deployment.gw.alsoAs")}</dt>

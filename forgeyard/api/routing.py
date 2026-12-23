@@ -65,8 +65,10 @@ def deployment_api(db: DbSession, d: Deployment) -> Optional[str]:
     return own
 
 
-def _targets(db: DbSession, api: str, body: RouteSettings, owner: Optional[int]) -> list[RouteTarget]:
-    """The checked targets, tiers renumbered 0, 1, 2… in their order."""
+def _targets(db: DbSession, api: str, body: RouteSettings, owner: Optional[int],
+             owner_upstream: Optional[str] = None) -> list[RouteTarget]:
+    """The checked targets, tiers renumbered 0, 1, 2… in their order. `owner_upstream` (1.7.2, #471): on a LoRA
+    adapter's route, the name its deployment's engine serves the adapter under, which the owner's target keeps."""
     tiers = sorted({t.tier for t in body.targets})
     if len(tiers) > MAX_TIERS:
         raise fail(422, "too_many_tiers", f"At most {MAX_TIERS} tiers.")
@@ -85,6 +87,8 @@ def _targets(db: DbSession, api: str, body: RouteSettings, owner: Optional[int])
             own = db.scalar(select(RouteTarget.upstream_model).join(GatewayRoute, GatewayRoute.id == RouteTarget.route_id)
                             .where(GatewayRoute.deployment_id == d.id, RouteTarget.deployment_id == d.id))
             key = ("local", d.id)
+            if d.id == owner and owner_upstream is not None:
+                own = owner_upstream
             target = RouteTarget(tier=number[t.tier], kind="local", deployment_id=d.id, upstream_model=own or d.served_name,
                                  weight=t.weight, enabled=t.enabled)
         else:
@@ -189,7 +193,10 @@ def change_route(route_id: int, body: RouteSettings, caller: Caller = Depends(re
     row = _route(db, route_id)
     before = {"targets": _summary(row.targets), "local_only": row.local_only,
               "spill_on_long_prompt": row.spill_on_long_prompt, "wait_ms": row.wait_ms}
-    targets = _targets(db, row.api, body, row.deployment_id)
+    owner = row.deployment_id or row.adapter_deployment_id
+    upstream = next((t.upstream_model for t in row.targets if t.kind == "local" and t.deployment_id == owner), None) \
+        if row.adapter_deployment_id is not None else None
+    targets = _targets(db, row.api, body, owner, upstream)
     row.targets.clear()
     db.flush()
     row.targets.extend(targets)
@@ -211,6 +218,9 @@ def delete_route(route_id: int, caller: Caller = Depends(require_admin), db: DbS
     row = _route(db, route_id)
     if row.deployment_id is not None:
         raise fail(409, "deployment_route", "This is a deployment's own route: it goes away with the deployment.")
+    if row.adapter_deployment_id is not None:
+        raise fail(409, "adapter_route", "This route serves a LoRA adapter of a deployment: remove the adapter from "
+                                         "the deployment (Edit), or delete the deployment.")
     name = row.served_name
     db.delete(row)
     audit.record(db, "route.deleted", actor=caller.user, target=name, ip=caller.ip, route_id=route_id)

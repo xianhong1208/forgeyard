@@ -55,6 +55,8 @@ class Record:
     model: Optional[dict] = None
     engine: Optional[dict] = None
     paths: Optional[dict] = None
+    # 1.7.2 (#471): each LoRA adapter's host paths once fetched, in the model block's order.
+    adapter_paths: Optional[list] = None
     engine_path: Optional[str] = None
     download: Optional[dict] = None
     loading: bool = False

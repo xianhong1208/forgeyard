@@ -1997,6 +1997,13 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .chips-input .field-chip-input, .field .chips-input input { flex: 1 1 9rem; min-width: 7rem; border: 0; padding: 4px 6px; min-height: 28px; background: none; }
 .field .chips-input input:focus { outline: none; }
 .check-line { display: flex; align-items: center; gap: 8px; font-size: 14px; margin: 6px 0 2px; cursor: pointer; }
+/* 1.7.2 (#471): the LoRA adapters of the deploy and edit forms, and of a deployment's gateway facts */
+.adapter-picks { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 10px; }
+.adapter-pick { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 18px; }
+.adapter-pick .check-line { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.adapter-pick .check-line input { width: 16px; height: 16px; min-height: 0; padding: 0; margin: 0; flex: none; accent-color: var(--steel); }
+.adapter-served { flex: 0 1 260px; margin: 0; min-width: 0; }
+.gw-adapters { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .field .check-line input { width: 16px; height: 16px; min-height: 0; padding: 0; margin: 0; flex: none; accent-color: var(--steel); }
 .cls-zs-row { margin-top: 0; }
 .cls-best .cls-name { font-weight: 700; color: var(--heat-ink); }

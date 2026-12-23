@@ -11,8 +11,8 @@ import re
 from typing import Optional
 from urllib.parse import quote
 
-from forgeyard.models import (editing, encoders, families, fetch, gguf, kvlayout, modalities, safetensors, sources, textcls,
-                             videoinput, vision)
+from forgeyard.models import (adapters, editing, encoders, families, fetch, gguf, kvlayout, modalities, safetensors,
+                              sources, textcls, videoinput, vision)
 from forgeyard.models.estimate import vllm_mm_item_tokens
 from forgeyard.models.sources import Source, SourceError
 
@@ -84,6 +84,8 @@ def config_summary(config: dict) -> dict:
         "kv_heads": int(text.get("num_key_value_heads") or heads or 0),
         "head_dim": int(head_dim or 0),
         "hidden_size": hidden,
+        # 1.7.2 (#471): the MLP's width, for the LoRA adapter slots vLLM reserves (forgeyard/models/adapters.py).
+        "intermediate_size": int(text.get("intermediate_size") or 0),
         "vocab": int(text.get("vocab_size") or 0),
         "max_context": max_context,
         "dtype": str(config.get("torch_dtype") or config.get("dtype") or text.get("torch_dtype") or "bfloat16"),
@@ -317,6 +319,9 @@ def inspect_hf(repo: str, ref: Optional[str], file: Optional[str], *, endpoint: 
             entry["oid"] = s["blobId"]
         files.append(entry)
     paths = [f["path"] for f in files]
+    if task == adapters.TASK or (adapters.CONFIG_FILE in paths and "config.json" not in paths):
+        # 1.7.2 (#471): a LoRA adapter (PEFT): its adapter_config.json and weights, nothing else.
+        return _adapter(repo, ref, sha, info, files, f"{ep}/{repo}/resolve/{sha}", policy, token)
     fmt = sources.detect_format(paths, info.get("library_name"))
     out = {
         "kind": "hf", "repo": repo, "ref": ref, "revision": sha, "format": fmt,
@@ -443,6 +448,34 @@ def inspect_hf(repo: str, ref: Optional[str], file: Optional[str], *, endpoint: 
     if fmt == "safetensors" and "weights" in out and out["weights"]["bytes"] == 0:
         out["weights"]["bytes"] = sum(f["size"] for f in selected if f["path"].endswith(".safetensors"))
     return out
+
+
+def _adapter(repo: str, ref: str, sha: str, info: dict, files: list[dict], base_url: str, policy: fetch.Policy,
+             token: Optional[str]) -> dict:
+    """A LoRA adapter repository (1.7.2, #471): what its adapter_config.json says (forgeyard/models/adapters.py), and
+    the two files a deployment fetches."""
+    by_path = {f["path"]: f for f in files}
+    if adapters.CONFIG_FILE not in by_path:
+        raise InspectError(f"{repo} has no {adapters.CONFIG_FILE}: it is not a PEFT adapter")
+    if adapters.WEIGHTS_FILE not in by_path:
+        raise InspectError(f"{repo} has no {adapters.WEIGHTS_FILE}: Forgeyard serves adapters saved as safetensors")
+    try:
+        config = json.loads(fetch.get_bytes(f"{base_url}/{adapters.CONFIG_FILE}", policy, headers=_auth(token),
+                                            limit=1024**2))
+    except fetch.FetchError as e:
+        raise _hf_error(e, repo) from None
+    except ValueError:
+        raise InspectError(f"{adapters.CONFIG_FILE} is not JSON") from None
+    try:
+        summary = adapters.summary(config)
+    except adapters.AdapterError as e:
+        raise InspectError(str(e)) from None
+    selected = [by_path[adapters.CONFIG_FILE], by_path[adapters.WEIGHTS_FILE]]
+    return {"kind": "hf", "repo": repo, "ref": ref, "revision": sha, "format": "safetensors",
+            "task_hint": adapters.TASK,
+            "pipeline_tag": info.get("pipeline_tag"), "library": info.get("library_name"),
+            "gated": bool(info.get("gated")), "private": bool(info.get("private")), "license": license_of(info),
+            "adapter": summary, "modalities": [], "files": selected, "size_bytes": sum(f["size"] for f in selected)}
 
 
 def inspect_url(url: str, *, policy: fetch.Policy) -> dict:

@@ -43,6 +43,7 @@ export default {
   "modelpage.fact.licenceFrom": " · the licence of {source}, which this is converted from",
   "modelpage.fact.gated": " · gated: needs a Hugging Face token",
   "modelpage.fact.task": "Task",
+  "modelpage.fact.base": "Base model",
   "modelpage.fact.at": " at ",
   "modelpage.fact.takes": "Takes",
   "modelpage.fact.notRecorded": "not recorded",

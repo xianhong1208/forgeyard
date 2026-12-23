@@ -332,7 +332,7 @@ export type LogsResponse = { source: "live" | "stored"; text: string; truncated:
 // 1.4 (#86): detect, segment and depth are vision models (Forgeyard's vision server, /v1/vision/<task>).
 // 1.4.4 (#144): classify is text classification (vLLM's pooling runner, /v1/classify); image-classify (#141) is
 // image classification on the vision server (/v1/vision/classify).
-export type Task = "chat" | "embed" | "rerank" | "asr" | "tts" | "image" | "video" | "detect" | "segment" | "depth" | "classify" | "image-classify";
+export type Task = "adapter" | "chat" | "embed" | "rerank" | "asr" | "tts" | "image" | "video" | "detect" | "segment" | "depth" | "classify" | "image-classify";
 
 export type RecipeParam = {
   type: "int" | "choice" | "size" | "float"; default: number | string; min?: number; max?: number; choices?: string[]; label?: string; help?: string;
@@ -350,6 +350,8 @@ export type RecipeVariant = { name: string; vendor: "nvidia" | "amd" | "cpu"; ru
 export type Recipe = {
   name: string; title: string; description: string; engine: string; version: string; tasks: Task[]; formats: string[];
   api: Record<string, string>; share: "exclusive" | "vram"; builtin: boolean; estimate: string;
+  // 1.7.2 (#471): it serves LoRA adapters beside its model (vLLM).
+  adapters?: boolean;
   params: Record<string, RecipeParam>; devices: ("gpu" | "cpu")[]; variants: RecipeVariant[]; yaml?: string;
   // 1.5.2 (#95, PR 4): in the catalog's list (GET /api/models), its latest finished trial and whether one runs now.
   last_trial?: TrialBrief | null; trial_running?: boolean;
@@ -397,6 +399,9 @@ export type CatalogModel = {
   // A conversion without a licence of its own (1.3): the original model whose licence it is.
   license_from?: string | null;
   mmproj?: { path: string; size: number } | null; mmproj_files?: { path: string; size: number }[];
+  // 1.7.2 (#471): a LoRA adapter's facts and the catalog model it is for (null for other models).
+  adapter?: { peft_type: string; rank: number; alpha: number | null; target_modules: string[]; base_model: string } | null;
+  base?: { id: number; name: string } | null;
   // 1.3, text to speech: the built-in voices its config names (Qwen3-TTS), if any.
   voices?: string[];
   // 1.3, image models: the native size, and the pipeline's components or the files beside the model file.
@@ -526,6 +531,8 @@ export type Deployment = {
   readiness?: Readiness;
   // 1.2: the deployment's own route with its tiers, and other routes it is a target of.
   routing?: RouteInfo | null; also_in?: string[];
+  // 1.7.2 (#471): the LoRA adapters it serves, each under its own name.
+  adapters?: DeploymentAdapter[];
   usage?: { days: number; total: UsageRow; by_day: UsageRow[]; gpu?: GpuMonth };
   // 1.3.1: the machine a person chose (null: Forgeyard chooses), and an edit's restarts in progress.
   pinned?: { id: number; name: string | null } | null;
@@ -543,6 +550,8 @@ export type Deployment = {
   engine?: DeploymentEngine | null;
   engines?: (DeploymentEngine & { current: boolean })[];
 };
+
+export type DeploymentAdapter = { served_name: string; model: { id: number; name: string; title: string | null; source: string }; rank: number | null };
 
 export type DeploymentEngine = {
   name: string; title: string; version: string; builtin: boolean; based_on: string | null;
@@ -748,6 +757,8 @@ export type RouteInfo = {
   id: number; served_name: string; api: string; upstream_model: string | null; deployment_id: number | null;
   local_only: boolean; spill_on_long_prompt: boolean; wait_ms: number; kind: RouteKind; has_local: boolean; has_cloud: boolean;
   created_by?: string | null; endpoints: Endpoint[]; targets: RouteTarget[]; usable?: boolean;
+  // 1.7.2 (#471): a LoRA adapter's route: the adapter and the deployment that serves it (it goes away with them).
+  adapter?: { id: number; name: string; deployment_id: number } | null;
 };
 
 export type RoutesResponse = { routes: RouteInfo[]; cloud: CloudLevel; is_admin: boolean };

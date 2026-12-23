@@ -541,6 +541,41 @@ page shows that name, its usage, each replica and a small **Try it** that checks
 
 Real-hardware check: `scripts/accept_m3.py`.
 
+### LoRA adapters (1.7.2, #471)
+
+Forgeyard serves LoRA adapters that already exist (it does not train them). Decided with Tony on 2026-12-23: an
+adapter is a catalog entry of its own, a deployment of the base chooses the adapters it serves, each adapter gets its
+own model name and route, and a change of adapters restarts the replicas.
+
+- **Catalog.** An adapter is a model with task `adapter` and `base_model_id`, the catalog model it runs on. Adding
+  one reads its `adapter_config.json` and refuses what vLLM would refuse at startup (`peft_helper`: not LoRA, DoRA,
+  `modules_to_save`, trained biases, layer replication, aLoRA, QALoRA, another initialisation, a rank over 512). The
+  base must be a safetensors chat model of the Hugging Face repository the adapter names
+  (`base_model_name_or_path`, case aside): two catalog entries of one repository at different revisions are both
+  offered. A base with adapters, and an adapter a deployment serves, cannot be deleted; a task never changes to or
+  from `adapter`.
+- **Routes.** `gateway_routes.deployment_id` stays unique and keeps meaning *the deployment's own route*. An
+  adapter's route has `adapter_deployment_id` and `adapter_id` instead, and one local target, the deployment, whose
+  `upstream_model` is the adapter's model name: the gateway sends the request to the deployment's replicas with that
+  name, and vLLM picks the adapter by it. Keys, `/v1/models`, usage and fallback tiers work on it as on any route;
+  usage counts toward the deployment. Deleting the deployment deletes these routes first; the foreign keys have no
+  ON DELETE (SQLite reads none from a column's own REFERENCES clause, which is how 0034 adds them without a rebuild).
+- **Engine.** A recipe serves adapters when it has `lora_args` (only vLLM). The replica's arguments get
+  `--enable-lora --max-loras N --max-lora-rank R --lora-modules name=${ADAPTER_PATH_i}…`: N is the number of adapters,
+  R the smallest rank vLLM takes (1, 8, 16, 32, 64, 128, 256, 320, 512) that holds the largest. Adapters are loaded
+  at startup (`init_static_loras` fails the start when one does not load), so no runtime loading endpoint is needed.
+- **Estimate.** vLLM preallocates `max_loras × rank × (in + out)` values for every layer it can adapt
+  (`create_lora_weights`), whatever the adapters target. Forgeyard adds `N × R × layers × (7h + 2q + 2kv + 3i) × dtype
+  bytes` (h hidden size, q and kv the attention widths, i the MLP width), not divided over GPUs. MoE experts are not
+  counted; not measured on a GPU yet.
+- **Agent.** The replica's model block lists `adapters` (Hugging Face only, each with its name). The agent downloads
+  each into the model cache with the model's token, never through the relay, then mounts each read-only at
+  `/models/adapters/<i>` (a process gets the host path) and fills `${ADAPTER_PATH_i}`. A 1.7.2 agent says so in its
+  hello (`runtime_info.adapters`, the feature `adapters`); a machine whose agent does not is not a place for a
+  deployment with adapters, with the reason on the deploy page.
+- **Later:** loading and unloading adapters without a restart (vLLM's runtime LoRA endpoints), adapters on other
+  engines, adapters from URLs or local folders, and training.
+
 ## Gateway and API keys
 
 Every deployment answers at **`https://<server>:7860/v1`**, OpenAI-compatible, on the console's own

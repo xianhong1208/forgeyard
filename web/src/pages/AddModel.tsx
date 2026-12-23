@@ -7,7 +7,7 @@ import { labels, t as tNow } from "../i18n/core";
 import { useT } from "../i18n/react";
 import { ApiError, api, errorText } from "../lib/api";
 import {
-  compact, deployLink, emptyPick, fitsLine, nameFor, pickFromList, pickFromSearch, searchLicenceProblem, twoJobs, visionProblem,
+  compact, deployAdapterLink, deployLink, emptyPick, fitsLine, nameFor, pickFromList, pickFromSearch, searchLicenceProblem, twoJobs, visionProblem,
   type InspectMeta, type InspectResponse, type Pick, type RecommendedModel, type RecommendedResponse, type SearchResponse, type Suggestion,
 } from "../lib/addmodel";
 import { embedSummary, languagesLine } from "../lib/encoders";
@@ -69,7 +69,7 @@ function AddModelPanel({ onAdded, onClose }: { onAdded: () => void; onClose: () 
   const t = useT();
   const [mode, setMode] = useState<Mode>("list");
   const [pick, setPick] = useState<Pick | null>(null);
-  const [added, setAdded] = useState<{ name: string; suggestion: Suggestion | null } | null>(null);
+  const [added, setAdded] = useState<{ name: string; suggestion: Suggestion | null; base?: string } | null>(null);
   const rec = useApi<RecommendedResponse>("/models/recommended");
   const choose = (p: Pick) => { setAdded(null); setPick(p); };
   return (
@@ -81,7 +81,9 @@ function AddModelPanel({ onAdded, onClose }: { onAdded: () => void; onClose: () 
       <p className="muted small add-model-lead">{t("addmodel.lead")}</p>
       {added && (
         <Notice tone="ok">
-          {t.rich("addmodel.added", { name: <strong>{added.name}</strong>, link: (x) => <Link to={deployLink(added.name, added.suggestion)}>{x}</Link> })}
+          {added.base
+            ? t.rich("addmodel.addedAdapter", { name: <strong>{added.name}</strong>, base: added.base, link: (x) => <Link to={deployAdapterLink(added.name, added.base!)}>{x}</Link> })
+            : t.rich("addmodel.added", { name: <strong>{added.name}</strong>, link: (x) => <Link to={deployLink(added.name, added.suggestion)}>{x}</Link> })}
         </Notice>
       )}
       <div className="segmented add-model-modes" role="group" aria-label={t("addmodel.modes")}>
@@ -96,7 +98,7 @@ function AddModelPanel({ onAdded, onClose }: { onAdded: () => void; onClose: () 
       {pick && (
         <Review key={`${pick.source}|${pick.revision}|${pick.file}|${pick.from}`} initial={pick}
           onCancel={() => setPick(null)}
-          onAdded={(name, s) => { setPick(null); setAdded({ name, suggestion: s }); onAdded(); rec.reload(); }} />
+          onAdded={(name, s, base) => { setPick(null); setAdded({ name, suggestion: s, base }); onAdded(); rec.reload(); }} />
       )}
     </section>
   );
@@ -303,7 +305,7 @@ function SourceForm({ onPick }: { onPick: (p: Pick) => void }) {
 }
 
 // ------------------------------------------------------------------ review and add
-function Review({ initial, onCancel, onAdded }: { initial: Pick; onCancel: () => void; onAdded: (name: string, s: Suggestion | null) => void }) {
+function Review({ initial, onCancel, onAdded }: { initial: Pick; onCancel: () => void; onAdded: (name: string, s: Suggestion | null, base?: string) => void }) {
   const t = useT();
   const [f, setF] = useState<Pick>(initial);
   const [res, setRes] = useState<InspectResponse | null>(null);
@@ -358,11 +360,13 @@ function Review({ initial, onCancel, onAdded }: { initial: Pick; onCancel: () =>
       const body: Record<string, unknown> = { source: f.source, revision: f.revision || undefined, file: f.file || undefined, mmproj: f.mmproj || undefined,
         token: f.token.trim() || undefined, name: f.name.trim(), title: f.title.trim() || undefined, task: f.task || undefined,
         format: f.format || undefined };
+      // 1.7.2 (#471): a LoRA adapter names the catalog model it runs on (the only one offered is chosen for you).
+      if (adapter) body.base = base;
       // An image model's files beside the main one: what the inspection found (or the recommended list named).
       if (f.task === "image" && res?.meta.image?.components) body.components = res.meta.image.components;
       if (Object.keys(f.engine_args).length) body.engine_args = f.engine_args;
       const r = await api<{ model: { name: string } }>("/models", { method: "POST", body });
-      onAdded(r.model.name, res?.suggestion ?? null);
+      onAdded(r.model.name, res?.suggestion ?? null, adapter ? base : undefined);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -372,6 +376,9 @@ function Review({ initial, onCancel, onAdded }: { initial: Pick; onCancel: () =>
 
   const meta = res?.meta;
   const s = res?.suggestion;
+  const adapter = meta?.adapter;
+  const bases = res?.bases ?? [];
+  const base = f.base || bases[0] || "";
   const params = meta?.weights ? Object.values(meta.weights.params).reduce((a, b) => a + b, 0)
     : meta?.diffusers ? Object.values(meta.diffusers.components).reduce((a, c) => a + c.params, 0) : meta?.gguf?.elements;
   const label = f.title || f.source.replace(/^hf:\/\//, "");
@@ -424,13 +431,15 @@ function Review({ initial, onCancel, onAdded }: { initial: Pick; onCancel: () =>
           <div className="fact"><dt>{t("addmodel.fact.download")}</dt><dd>{t("addmodel.fact.downloadValue", { size: bytes(meta.size_bytes), count: String(meta.file_count) })}</dd></div>
           {params ? <div className="fact"><dt>{t("addmodel.fact.parameters")}</dt><dd>{billions(params)}</dd></div> : null}
           {meta.vision && <div className="fact"><dt>{t("addmodel.fact.vision")}</dt><dd className="small">{TASK_LABEL[meta.vision.task]} · {meta.vision.architecture}{meta.vision.zero_shot ? t("addmodel.fact.zeroShot") : meta.vision.labels ? t("addmodel.fact.classes", { count: String(meta.vision.labels), examples: (meta.vision.label_examples ?? []).slice(0, 4).join(", ") }) : ""}</dd></div>}
-          {meta.modalities !== undefined && !meta.vision && <div className="fact"><dt>{t("addmodel.fact.takes")}</dt><dd>{meta.modalities?.length === 0 ? t("addmodel.fact.textOnly") : t("addmodel.fact.textAnd", { media: String(mediaText(meta.modalities)?.toLowerCase()) })}</dd></div>}
+          {meta.modalities !== undefined && !meta.vision && !meta.adapter && <div className="fact"><dt>{t("addmodel.fact.takes")}</dt><dd>{meta.modalities?.length === 0 ? t("addmodel.fact.textOnly") : t("addmodel.fact.textAnd", { media: String(mediaText(meta.modalities)?.toLowerCase()) })}</dd></div>}
           {meta.license !== undefined && <div className="fact"><dt>{t("addmodel.fact.licence")}</dt><dd className="mono small">{meta.license ?? t("addmodel.fact.notStated")}{meta.gated ? t("addmodel.fact.gated") : ""}</dd></div>}
           {meta.video && <div className="fact"><dt>{t("addmodel.fact.pipeline")}</dt><dd className="small">{meta.diffusers?.pipeline ? `${meta.diffusers.pipeline}: ` : ""}{videoFacts(meta.video, meta.diffusers)}</dd></div>}
           {meta.image && <div className="fact"><dt>{meta.diffusers ? t("addmodel.fact.pipeline") : t("addmodel.fact.imageModel")}</dt><dd className="small">{meta.diffusers?.pipeline ? `${meta.diffusers.pipeline}: ` : ""}{imageFacts(meta.image, meta.diffusers)}</dd></div>}
           {meta.embed && (f.task || meta.task_hint) === "embed" && <div className="fact"><dt>{t("addmodel.fact.embeds")}</dt><dd>{embedSummary(meta.embed)}</dd></div>}
           {meta.classify?.zero_shot && <div className="fact"><dt>{t("addmodel.fact.labels")}</dt><dd>{t("addmodel.fact.zeroShotText")}</dd></div>}
           {meta.languages && meta.languages.length > 0 && <div className="fact"><dt>{t("addmodel.fact.languages")}</dt><dd title={languagesLine(meta.languages).full}>{languagesLine(meta.languages).text}</dd></div>}
+          {adapter && <div className="fact"><dt>{t("addmodel.fact.adapter")}</dt><dd>{t("addmodel.fact.adapterValue", { type: adapter.peft_type, rank: String(adapter.rank), modules: adapter.target_modules.join(", ") })}</dd></div>}
+          {adapter && <div className="fact"><dt>{t("addmodel.fact.trainedOn")}</dt><dd className="mono small">{adapter.base_model}</dd></div>}
           {meta.config && !meta.vision && <div className="fact"><dt>{t("addmodel.fact.shape")}</dt><dd>{t("addmodel.fact.shapeValue", { layers: String(meta.config.layers), kv: String(meta.config.kv_heads), context: t.num(meta.config.max_context), dtype: meta.config.dtype })}</dd></div>}
         </dl>
       )}
@@ -466,24 +475,35 @@ function Review({ initial, onCancel, onAdded }: { initial: Pick; onCancel: () =>
               <label htmlFor="m-title">{t("addmodel.title")}</label>
               <input id="m-title" value={f.title} onChange={(e) => set("title", e.target.value)} placeholder={t("addmodel.titlePlaceholder")} />
             </div>
-            <div className="field">
-              <label htmlFor="m-task">{t("addmodel.task")}</label>
-              <select id="m-task" value={f.task} onChange={(e) => set("task", e.target.value)} required>
-                <option value="">{t("addmodel.review.choosePlaceholder")}</option>
-                {(Object.entries(TASK_LABEL) as [Task, string][]).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-              </select>
-            </div>
+            {adapter ? (
+              <div className="field">
+                <label htmlFor="m-base">{t("addmodel.base")}</label>
+                <select id="m-base" value={base} onChange={(e) => set("base", e.target.value)} required disabled={bases.length === 0}>
+                  {bases.map((b) => <option key={b} value={b}>{b}</option>)}
+                </select>
+                <p className="field-hint">{t("addmodel.baseHint")}</p>
+              </div>
+            ) : (
+              <div className="field">
+                <label htmlFor="m-task">{t("addmodel.task")}</label>
+                <select id="m-task" value={f.task} onChange={(e) => set("task", e.target.value)} required>
+                  <option value="">{t("addmodel.review.choosePlaceholder")}</option>
+                  {(Object.entries(TASK_LABEL) as [Task, string][]).filter(([k]) => k !== "adapter").map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              </div>
+            )}
           </div>
           {Object.keys(f.engine_args).length > 0 && (
             <p className="small muted engine-args">
               {t.rich("addmodel.engineArgs", { names: Object.keys(f.engine_args).join(", "), args: <code>{Object.values(f.engine_args)[0].slice(0, 2).join(" ")}…</code> })}
             </p>
           )}
+          {adapter && bases.length === 0 && <Notice tone="error">{t("addmodel.noBase", { base: adapter.base_model })}</Notice>}
           {meta && twoJobs(meta) && <p className="small muted two-jobs" role="note">{t.rich("addmodel.twoJobs", { strong: (x) => <strong>{x}</strong> })}</p>}
           {meta && visionProblem(meta, f.task as Task) && <Notice tone="error">{visionProblem(meta, f.task as Task)}</Notice>}
           <div className="form-foot">
             <span className="muted small">{t("addmodel.foot")}</span>
-            <button className="btn btn-primary" disabled={busy || inspecting || (!meta && !isLocal) || Boolean(meta && visionProblem(meta, f.task as Task))}>{busy ? t("addmodel.adding") : t("addmodel.add")}</button>
+            <button className="btn btn-primary" disabled={busy || inspecting || (!meta && !isLocal) || Boolean(meta && visionProblem(meta, f.task as Task)) || Boolean(adapter && !base)}>{busy ? t("addmodel.adding") : t("addmodel.add")}</button>
           </div>
         </>
       )}

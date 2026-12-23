@@ -252,7 +252,11 @@ export function RoutingEditor({ r, admin, opts, reload, embedded = false }: {
         {busy ? t("cloud.route.saving") : isNew ? t("cloud.route.create") : embedded ? t("cloud.route.saveFallback") : t("cloud.route.save")}
       </button>
       {!embedded && <Link className="btn btn-quiet" to="/cloud?tab=models">{t("cloud.route.cancel")}</Link>}
-      {!embedded && r && (
+      {!embedded && r?.adapter && (
+        <span className="muted small">{t.rich("cloud.route.adapterRoute", { name: r.adapter.name,
+          link: (x) => <Link to={`/serving/${r.adapter!.deployment_id}/edit`}>{x}</Link> })}</span>
+      )}
+      {!embedded && r && !r.adapter && (
         <button type="button" className="btn btn-danger fallback-delete" onClick={() => void remove()}><IconTrash size={16} aria-hidden="true" /> {t("cloud.route.delete")}</button>
       )}
     </div>

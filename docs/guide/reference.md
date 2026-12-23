@@ -1665,6 +1665,7 @@ value.
 | `gpu_keys` | (1.7.0) The cards of that machine it may use, by key; `null` or `[]`: Automatic ([Choose the GPUs of a deployment](#choose-the-gpus-of-a-deployment)). Left out: kept, unless `machine_id` changes, which sets it back to Automatic |
 | `wait` | `true`: save even though it does not fit now; the restarted replicas wait for room |
 | `dry_run` | `true`: only check. The answer is the same, without `deployment`, and nothing is saved |
+| `adapters` | (1.7.2) The LoRA adapters it serves from now on, all of them: `[{model, served_name}]`, `[]` for none ([LoRA adapters through the API](#lora-adapters-through-the-api)). Left out: kept. A change restarts the replicas |
 | `recipe` | (1.5.2) Another version of its engine: the built-in recipe it runs or was copied from, or a copy of that built-in (`based_on`), which serves the model with the same protocol. The name, served name, keys and routes stay; the estimate is made again with it; parameters it does not take are dropped (`dropped`) |
 
 The model, the name and the served name cannot be changed (422). The answer:
@@ -1673,7 +1674,7 @@ The model, the name and the served name cannot be changed (422). The answer:
 |---|---|
 | `estimate` | The new estimate |
 | `placement` | Where each replica would go, as for a deploy; `previous` marks a replica that stays on its machine, and `share_hint` is set when an exclusive model needs half its card or less |
-| `changes` | `{name: {before, after}}` for each parameter, `replicas`, `machine_id` and (1.7.0) `gpu_keys` that changes; `{}` when nothing does |
+| `changes` | `{name: {before, after}}` for each parameter, `replicas`, `machine_id`, (1.7.0) `gpu_keys` and (1.7.2) `adapters` (their model names) that changes; `{}` when nothing does |
 | `restart` | `rolling` (one replica at a time), `all` (the only replica restarts), `none`, `on_start` (stopped: the settings apply when it starts), or (1.5.0) `on_wake` (asleep: the settings apply when it wakes) |
 | `restart_text` | The same in a sentence |
 | `recipe` | (1.5.2) The engine it would run |
@@ -1830,6 +1831,46 @@ M: …* (once while it does not fit), *Draining replica N: …*, *Kept replica N
 draining for … s*, *Asleep with N replicas (its minimum)*. They are not audited. The load samples, drains and
 decisions live in the server's memory: after a restart the windows start again and no replica is removed by a
 drain that was under way.
+
+## LoRA adapters through the API
+
+(1.7.2) A LoRA adapter is a catalog model with `task` `adapter` and a `base`: the catalog model it runs on
+([Serve LoRA adapters](how-to.md#serve-lora-adapters)). The same requests as the console, for admins (deployments: admins
+and operators), with a console session and the `X-Forgeyard: 1` header on writes.
+
+`POST /api/models/inspect` with an adapter's repository answers `meta.adapter` (`{peft_type, rank, alpha,
+target_modules, base_model}`, from its `adapter_config.json`), `suggestion: null` and `bases`: the names of the catalog
+models it can be added for. `POST /api/models` adds it with `"base": "<catalog model>"` (name or id); `task` may be
+left out or be `adapter`. A model's `adapter` and `base` (`{id, name}`) are set for adapters and `null` for other
+models.
+
+`POST /api/deployments` and `POST /api/deployments/estimate` take `adapters`: up to 16 `{model, served_name}`, the
+model an adapter of the deployment's model (name or id), `served_name` the model name it answers to (default: its
+catalog name). `GET /api/deployments/{id}` lists them as `adapters: [{served_name, model: {id, name, title, source},
+rank}]`. Each has a route in `GET /api/routes` with `adapter: {id, name, deployment_id}`; its tiers can be changed like
+any route's, and it goes away with the deployment or when the adapter is taken off it.
+
+vLLM starts with `--enable-lora --max-loras <adapters> --max-lora-rank <rank> --lora-modules <name>=<path>…`. The
+recipe field `lora_args` says how: a recipe without it serves no adapters.
+
+| Status | `code` | When |
+|---|---|---|
+| 422 | `not_an_adapter` | Added with a `base`, but the repository is not a LoRA adapter; or a deployment names a model that is not an adapter |
+| 422 | `is_an_adapter` | Added with a `task` other than `adapter` |
+| 422 | `adapter_base_required` | An adapter added without `base` |
+| 422 | `adapter_base_mismatch` | `base` is not a safetensors chat model of the repository the adapter names; or a deployment names an adapter of another model |
+| 422 | `adapter_not_lora`, `adapter_not_supported`, `adapter_rank` | The adapter is not LoRA; uses what vLLM refuses (DoRA, `modules_to_save`, trained biases, a layer replication, another initialisation); or its rank is above 512 |
+| 422 | `adapters_not_supported` | The deployment's engine serves no adapters (only vLLM does) |
+| 422 | `duplicate_adapter`, `bad_served_name` | An adapter listed twice; a model name that is not letters, digits and `. _ : / -` (at most 128) |
+| 422 | `bad_task` | A change of `task` to or from `adapter` |
+| 409 | `served_name_taken` | An adapter's model name is the deployment's, another adapter's or another route's |
+| 409 | `model_in_use` | Deleting an adapter that deployments serve |
+| 409 | `base_has_adapters` | Deleting a model whose adapters are in the catalog |
+| 409 | `adapter_route` | Deleting an adapter's route on its own (`DELETE /api/routes/{id}`) |
+| 404 | `base_not_found`, `model_not_found` | No such catalog model for `base`, or for an adapter of a deployment |
+
+A machine takes a deployment with adapters only when its agent fetches them (1.7.2 or later); otherwise its
+`reason` says so.
 
 ## Teams through the API
 

@@ -35,6 +35,7 @@ export default {
   "fleet.modelHint.image": "文字生成圖片",
   "fleet.modelHint.video": "文字生成影片，以工作方式執行",
   "fleet.modelHint.vision": "物件偵測、影像分割、深度估計與圖片分類",
+  "fleet.task.adapter": "LoRA adapter",
   "fleet.task.chat": "對話",
   "fleet.task.embed": "嵌入",
   "fleet.task.rerank": "重排序",

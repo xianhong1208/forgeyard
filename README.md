@@ -87,6 +87,10 @@ them where they fit, and every program calls them at `/v1` with an API key.
   jobs (1.5.5: also from a start image, `input_reference`, with Wan2.2-TI2V-5B), and
   vision models: object detection (1.4.4: also detectors that find what you name), segmentation, depth and
   (1.4.4) image classification at `/v1/vision/…`, deployed like any other model.
+- **LoRA adapters (1.7.2).** Add a PEFT LoRA adapter from Hugging Face to the catalog for the model it was
+  trained on (checked against its `adapter_config.json`), then choose it when you deploy that model with vLLM. Each
+  adapter answers under its own model name on the same replicas, with its own key allowlists and usage rows; the
+  estimate adds vLLM's adapter slots.
 - **Search images by text, classify without training (1.5.4).** Forgeyard's own transformers engine runs on any
   CPU: image embeddings with CLIP, SigLIP 2 or DINOv2 at `/v1/embeddings` (images beside texts, a text finds
   pictures; images never go to a cloud provider), and text classifiers with fixed labels or zero-shot ones that

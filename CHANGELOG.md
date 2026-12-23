@@ -6,6 +6,24 @@ version until 1.0.
 
 ## [Unreleased]
 
+**Upgrade notes.** Migration 0034 is additive (`models.base_model_id`, and `adapter_deployment_id` and `adapter_id` on
+`gateway_routes`; every existing row gets NULL and works as before). Serving LoRA adapters needs agent 1.7.2 on the
+machines that run them: a deployment with adapters is not placed on a machine with an older agent, which keeps
+everything else working.
+
+### Added
+
+- LoRA adapters (#471). An adapter from Hugging Face (PEFT, `adapter_model.safetensors`) is added to the catalog as a
+  model of its own, for the catalog model it was trained on: its `adapter_config.json` must name that model's
+  repository, and what vLLM refuses (DoRA, `modules_to_save`, trained biases, a rank over 512) is refused with a code.
+  A vLLM deployment of the base lists the adapters it serves; each answers under its own model name through its own
+  route (key allowlists, `/v1/models`, usage rows), and the base still answers under its name. vLLM starts with
+  `--enable-lora --max-loras --max-lora-rank --lora-modules`, and the estimate adds the adapter slots vLLM
+  preallocates. Changing the adapters (Edit) restarts the replicas; the preview says so. The agent downloads each
+  adapter into the model cache and mounts it read-only. Other engines refuse adapters (`adapters_not_supported`), a
+  base with adapters in the catalog cannot be deleted (`base_has_adapters`), nor an adapter a deployment serves
+  (`model_in_use`). See "Serve LoRA adapters" in the how-to guide.
+
 ## [1.7.1] — 2026-12-23
 
 Separation between teams and security. Machines belong to teams and `operator` becomes a team role; an agent proves

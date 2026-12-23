@@ -21,4 +21,11 @@ export const SAME_IN_BOTH: readonly string[] = [
   "keys.connect.block.agents",
   "keys.connect.block.codexConfig",
   "machine.health.xid", // 1.6.9 (#191): "Xid 79, 48", NVIDIA's name for the error
+  "addmodel.fact.adapter", // 1.7.2 (#471): "Adapter", kept in English (GLOSSARY.md)
+  "fleet.task.adapter",
+  "deploy.change.adapters",
+  "deploy.adapters.title",
+  "deploy.adapters.rank",
+  "deployment.gw.adapters",
+  "deployment.gw.adapterOf", // 1.7.2 (#471): "LoRA adapter", kept in English (GLOSSARY.md)
 ];

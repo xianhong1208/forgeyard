@@ -39,6 +39,7 @@ export default {
   "library.licenceFrom": "沿用 {source} 的授權（這個模型由它轉換而來）",
   "library.gated": "受限",
   "library.noneFits": "沒有適用的推論引擎",
+  "library.adapterOf": "搭配 {base}",
   "library.actionsFor": "{name} 的操作",
   "library.moreFor": "{name} 的更多操作",
   "library.deployShort": "部署",

@@ -216,7 +216,10 @@ function ModelRow({ m, canManage, canDeploy, reload, downloads, onDownload, onCh
           {m.gated && <span className="muted"><IconLock size={11} aria-hidden="true" /> {t("library.gated")}</span>}
         </div>
       </td>
-      <td data-label={t("library.col.engines")} className="mono small cat-engines">{m.recipes.length
+      <td data-label={t("library.col.engines")} className="mono small cat-engines">{m.base
+        // 1.7.2 (#471): a LoRA adapter runs in a deployment of its base.
+        ? t.rich("library.adapterOf", { base: <Link to={modelHref(m.base.name)}>{m.base.name}</Link> })
+        : m.recipes.length
         ? m.recipes.map((r, i) => <span key={r}>{i ? ", " : ""}<Link to={engineHref(r)}>{r}</Link></span>) : t("library.noneFits")}</td>
       <td className="cell-actions">
                 <div className="catalog-actions" role="group" aria-label={t("library.actionsFor", { name: m.name })}>

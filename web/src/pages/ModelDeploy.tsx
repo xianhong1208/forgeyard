@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "re
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { useAuth } from "../auth";
+import { AdapterPicker, adaptersBody, adaptersOf, type AdapterPick } from "../components/Adapters";
 import { EngineImage } from "../components/EngineImage";
 import { GpuChoiceField } from "../components/GpuChoice";
 import { ReplicasField, ScaleAdvancedFields } from "../components/Replicas";
@@ -47,6 +48,8 @@ export function ModelDeployPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; machines?: MachineVerdict[] } | null>(null);
   const [scale, setScale] = useState<ScaleForm>(emptyScale);   // 1.5.0: a fixed number or automatic replicas
+  // 1.7.2 (#471): the LoRA adapters it serves (?adapter=… from "Deploy … with it" after adding one).
+  const [adPicks, setAdPicks] = useState<AdapterPick[]>(() => (search.get("adapter") ? [{ model: search.get("adapter")!, served_name: "" }] : []));
 
   const model = cat?.models.find((m) => m.name === f.model);
   const recipes = useMemo(() => compatibleRecipes(model, cat?.recipes ?? []), [model, cat]);
@@ -61,6 +64,9 @@ export function ModelDeployPage() {
 
   const body = deployBody(view, recipe);
   if (team) body.team = team;
+  const adapterChoices = adaptersOf(cat?.models, model?.id);
+  const picks = adPicks.filter((p) => adapterChoices.some((a) => a.name === p.model));
+  if (picks.length) body.adapters = adaptersBody(picks);
   const auto = canAutoscale(recipe) && scale.mode === "auto";
   if (auto) {
     const chosen = scaleDeployParams(scale);
@@ -135,9 +141,9 @@ export function ModelDeployPage() {
             <div className="grid-2">
               <div className="field">
                 <label htmlFor="d-model">{t("machine.dlg.model")}</label>
-                <select id="d-model" value={f.model} onChange={(e) => setF({ ...emptyDeploy(), model: e.target.value })} required>
+                <select id="d-model" value={f.model} onChange={(e) => { setF({ ...emptyDeploy(), model: e.target.value }); setAdPicks([]); }} required>
                   <option value="">{t("deploy.choose")}</option>
-                  {(cat?.models ?? []).map((m) => <option key={m.id} value={m.name}>{m.title ?? m.name} · {TASK_LABEL[m.task]} · {m.format}</option>)}
+                  {(cat?.models ?? []).filter((m) => m.task !== "adapter").map((m) => <option key={m.id} value={m.name}>{m.title ?? m.name} · {TASK_LABEL[m.task]} · {m.format}</option>)}
                 </select>
                 {model && <p className="field-hint mono">{model.source}{model.file ? ` · ${model.file}` : ""} · {bytes(model.size_bytes)}</p>}
               </div>
@@ -241,6 +247,7 @@ export function ModelDeployPage() {
               </details>
             </section>
           )}
+          {recipe && <AdapterPicker prefix="d" choices={adapterChoices} value={picks} onChange={setAdPicks} engineServes={!!recipe.adapters} />}
           {recipe && (
             <SleepSetting prefix="d" on={f.sleepOn} minutes={f.idleMinutes}
               onChange={(on, minutes) => setF((cur) => ({ ...cur, sleepOn: on, idleMinutes: minutes }))}

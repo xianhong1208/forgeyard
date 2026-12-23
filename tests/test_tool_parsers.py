@@ -57,7 +57,7 @@ def args(meta: dict, recipe=R, extra_args=None, engine_args=None) -> list[str]:
     est = SimpleNamespace(kv_tokens=0, per_gpu=0, parts=[])   # what rendering reads of an estimate, with no card
     model = SimpleNamespace(meta=meta, format="safetensors", engine_args=engine_args or {}, task="chat")
     ctx = SimpleNamespace(params=params, recipe=recipe, model=model, deployment=SimpleNamespace(served_name="m"),
-                          estimate=est)
+                          estimate=est, adapters=())
     v = recipe.variants[0]
     return render.args_for(ctx, v, render.values(ctx, v, [], 0))
 

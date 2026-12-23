@@ -28,6 +28,7 @@ reader plainly with 你, never 您.
 | registry (container images) | registry | Kept in English (映像檔 registry). |
 | export / load an image (docker save / load) | 匯出 / 載入 | |
 | deployment / deploy | 部署 | |
+| LoRA adapter | LoRA adapter | Kept in English, like agent: the word on Hugging Face and in vLLM. Its base model: 基礎模型. |
 | replica | 副本 | Only a replica. A copy of something else is 複本 (a cloned provider, a copied engine). |
 | workload | workload | Kept in English (the guide does). |
 | app (deprecated) | 應用程式 | |

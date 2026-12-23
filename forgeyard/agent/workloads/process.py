@@ -295,7 +295,8 @@ class ProcessRuntime:
                 raise StartError("the model is not in the cache")
             # Behind the guard the engine binds loopback only; the guard holds the published address.
             bind = plan.LOOPBACK if plan.guarded(rec.ports) else address
-            extra = plan.model_values(rec.paths, container=False, model=rec.model, bind=bind)
+            extra = plan.model_values(rec.paths, container=False, model=rec.model, bind=bind,
+                                      adapter_paths=rec.adapter_paths)
         env = plan.process_env(spec.env, rec.gpus, rec.ports, home=str(home), user=self.user,
                                replica_id=rec.id, workload=rec.workload, ordinal=rec.ordinal, extra=extra,
                                secret=secret)

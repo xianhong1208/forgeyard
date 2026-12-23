@@ -3,8 +3,8 @@ container or process workload spec, so the agent runs it like any other workload
 
 The server fills every placeholder except what only the machine knows: the model's paths
 (${MODEL_PATH}, ${MODEL_FILE}, ${MODEL_HUB}: the read-only mount in a container, the cache
-directory for a process), a process's host port (${PORT}) and its bind address
-(${BIND_ADDRESS}). The agent fills those, and nothing else, when it starts the replica.
+directory for a process; 1.7.2: each LoRA adapter's, ${ADAPTER_PATH_<i>}), a process's host port (${PORT}) and its
+bind address (${BIND_ADDRESS}). The agent fills those, and nothing else, when it starts the replica.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from __future__ import annotations
 import posixpath
 
 from forgeyard.db import Accelerator
-from forgeyard.models import families, modalities
+from forgeyard.models import adapters, families, modalities
 from forgeyard.models.catalog import Context
 from forgeyard.models.estimate import (CODEC_LABEL, GIB, gpu_memory_utilization, image_caps, image_side,
                                        vllm_batch_tokens)
@@ -135,7 +135,12 @@ def args_for(ctx: Context, variant: Variant, vals: dict) -> list[str]:
     # 1.6.7 (#378): the model family's arguments (vLLM's tool-call and reasoning parsers), unless its own name the flag.
     base += families.family_args(ctx.recipe, ctx.model.meta, own, lambda f: model_has(ctx, f))
     base += own
-    return [render_text(a, vals) for a in base]
+    out = [render_text(a, vals) for a in base]
+    if ctx.adapters and ctx.recipe.lora_args:
+        # 1.7.2 (#471): the LoRA adapters, each `<name>=${ADAPTER_PATH_<i>}` (the agent fills in the paths).
+        lora = {**vals, **adapters.lora_values(ctx.adapters)}
+        out += [render_text(a, lora) for a in ctx.recipe.lora_args] + adapters.module_args(ctx.adapters)
+    return out
 
 
 def render(ctx: Context, variant: Variant, cards: list[Accelerator], name: str, *, gpu_context: int) -> dict:

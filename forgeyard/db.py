@@ -484,13 +484,18 @@ class CatalogModel(Base):
     revision: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)   # the commit it is pinned to
     file: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)      # the GGUF file
     format: Mapped[str] = mapped_column(String(16))                       # safetensors | gguf | ctranslate2 | onnx | diffusers
-    task: Mapped[str] = mapped_column(String(16))                         # chat | embed | rerank | asr | tts | image | video | detect | segment | depth | image-classify | classify
+    task: Mapped[str] = mapped_column(String(16))                         # chat | embed | rerank | asr | tts | image | video | detect | segment | depth | image-classify | classify | adapter (1.7.2)
     meta: Mapped[dict] = mapped_column(JSON, default=dict)
     # Extra engine arguments per recipe (e.g. Qwen3-Reranker's --hf-overrides for vllm-pooling).
     engine_args: Mapped[dict] = mapped_column(JSON, default=dict)
     size_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
     created_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # 1.7.2 (#471): a LoRA adapter (task "adapter") names the catalog model it was trained on; a deployment of that
+    # model serves it. NULL for every other model. A base model that adapters name cannot be removed.
+    base_model_id: Mapped[Optional[int]] = mapped_column(ForeignKey("models.id"), index=True, nullable=True)
+
+    base: Mapped[Optional["CatalogModel"]] = relationship(remote_side=[id])
 
 
 class CustomRecipe(Base):
@@ -555,6 +560,12 @@ class GatewayRoute(Base):
     # The deployment this route was created with (NULL: a route an admin made, e.g. cloud only).
     deployment_id: Mapped[Optional[int]] = mapped_column(ForeignKey("deployments.id", ondelete="CASCADE"),
                                                          unique=True, nullable=True)
+    # 1.7.2 (#471): a LoRA adapter a deployment serves under its own name: the deployment (which deletes these routes
+    # first when it is deleted) and the catalog adapter. NULL on every other route. `deployment_id` stays the
+    # deployment's own route only.
+    adapter_deployment_id: Mapped[Optional[int]] = mapped_column(ForeignKey("deployments.id"), index=True,
+                                                                 nullable=True)
+    adapter_id: Mapped[Optional[int]] = mapped_column(ForeignKey("models.id"), index=True, nullable=True)
     # Never leaves your network: cloud targets are not used, whatever a key allows.
     local_only: Mapped[bool] = mapped_column(Boolean, default=False)
     # Spill to the next tier when the prompt (estimated) does not fit a local deployment's context.
@@ -566,6 +577,7 @@ class GatewayRoute(Base):
 
     targets: Mapped[list["RouteTarget"]] = relationship(
         back_populates="route", cascade="all, delete-orphan", order_by="[RouteTarget.tier, RouteTarget.id]")
+    adapter: Mapped[Optional[CatalogModel]] = relationship()
 
 
 class RouteTarget(Base):

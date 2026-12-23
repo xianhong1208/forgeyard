@@ -79,6 +79,8 @@ export default {
   "deployment.gw.none": "none",
   "deployment.gw.addOne": "Add one",
   "deployment.gw.alsoAs": "Also answers as",
+  "deployment.gw.adapters": "LoRA adapters",
+  "deployment.gw.adapterOf": "{name} · rank {rank}",
   "deployment.gw.how":
     "Programs call it with an <key>API key</key> (any OpenAI client, {baseUrl} = {base}); you can also try it in the <play>playground</play>. Requests go to the ready replica with the fewest in flight.",
   "deployment.gw.lastDays": "Last {days} days",
