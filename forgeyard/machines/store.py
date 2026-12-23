@@ -365,8 +365,17 @@ def apply_hello(db: DbSession, node: Node, hello: HelloIn, ip: Optional[str]) ->
     replica_address.recheck(db, node)  # 1.6.5: what the gateway may dial depends on this connection
 
 
-def apply_heartbeat(db: DbSession, node: Node, metrics: list[MetricIn], ip: Optional[str]) -> None:
+REPLICA_MEMORY_KEY = "replica_memory"
+
+
+def apply_heartbeat(db: DbSession, node: Node, metrics: list[MetricIn], ip: Optional[str],
+                    replicas: Optional[list[dict]] = None) -> None:
     now = utcnow()
+    if replicas is not None:
+        # 1.7.2 (#283): the last reading of each replica's own GPU memory, replaced by every heartbeat that carries one
+        # (forgeyard/machines/replica_memory.py). Not a KEPT_KEY: a reconnect drops it until the next heartbeat.
+        node.runtime_info = {**(node.runtime_info or {}), REPLICA_MEMORY_KEY: {
+            "at": now.isoformat(), "replicas": {r["id"]: {k: v for k, v in r.items() if k != "id"} for r in replicas}}}
     node.last_heartbeat_at = now
     node.status = "online"
     node.ip = ip

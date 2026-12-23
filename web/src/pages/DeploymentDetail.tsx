@@ -395,7 +395,56 @@ function Memory({ d }: { d: Deployment }) {
           })}
         </ul>
       )}
+      <Measured d={d} />
     </section>
+  );
+}
+
+// 1.7.2 (#283): what each replica's own processes hold on its GPUs (the agent reads it per process), against the
+// estimate. Never the card's used memory instead, and never 0: what cannot be measured says why.
+const NOT_MEASURED = {
+  not_reported: "deployment.mem.not.not_reported", no_reading: "deployment.mem.not.no_reading",
+  not_nvidia: "deployment.mem.not.not_nvidia", nvml: "deployment.mem.not.nvml",
+  pid_namespace: "deployment.mem.not.pid_namespace", pids: "deployment.mem.not.pids",
+  no_process_memory: "deployment.mem.not.no_process_memory", not_found: "deployment.mem.not.not_found",
+} as const;
+const WITH_DETAIL = new Set(["nvml", "pids"]);
+
+function Measured({ d }: { d: Deployment }) {
+  const t = useT();
+  const rows = d.workload.replica_list.filter((r) => r.gpu_memory);
+  if (rows.length === 0) return null;
+  return (
+    <>
+      <h3 className="sub">{t("deployment.mem.measuredTitle")}</h3>
+      <ul className="live-cards" data-testid="replica-gpu-memory">
+        {rows.map((r) => {
+          const m = r.gpu_memory!;
+          const estimate = (r.vram ?? d.estimate.amount) * Math.max(1, r.gpus.length);
+          if (!m.measured) {
+            const key = NOT_MEASURED[m.code as keyof typeof NOT_MEASURED] as (typeof NOT_MEASURED)[keyof typeof NOT_MEASURED] | undefined;
+            const known = key !== undefined;
+            const why = key ? t(key) : (m.reason ?? m.code);
+            return (
+              <li key={r.ordinal}>
+                <span className="small"><span className="mono">#{r.ordinal}</span>{" "}
+                  {t("deployment.mem.notMeasured", { why: known && WITH_DETAIL.has(m.code) && m.reason ? `${why}: ${m.reason}` : why })}</span>
+              </li>
+            );
+          }
+          return (
+            <li key={r.ordinal}>
+              <span className="small"><span className="mono">#{r.ordinal}</span>{" "}
+                {m.peak !== null
+                  ? t("deployment.mem.measured", { used: gib(m.used), peak: gib(m.peak), estimate: gib(estimate) })
+                  : t("deployment.mem.measuredNoPeak", { used: gib(m.used), estimate: gib(estimate) })}</span>
+              {m.gpus.length > 1 && <span className="mono small">{m.gpus.map((g) => `GPU #${g.index ?? "?"} ${gib(g.used)}`).join(" · ")}</span>}
+              <span className="muted small">{t("deployment.mem.measuredAt", { when: when(m.at) })}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </>
   );
 }
 

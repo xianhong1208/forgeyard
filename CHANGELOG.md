@@ -23,6 +23,21 @@ everything else working.
   adapter into the model cache and mounts it read-only. Other engines refuse adapters (`adapters_not_supported`), a
   base with adapters in the catalog cannot be deleted (`base_has_adapters`), nor an adapter a deployment serves
   (`model_in_use`). See "Serve LoRA adapters" in the how-to guide.
+### Added
+
+- Each replica's own GPU memory (#283, step 1). The agent reads what a replica's own processes hold on its GPUs
+  through NVML per process (a process replica's process group and what it started, a container's processes from the
+  engine's `top`) and sends it with every heartbeat; the server keeps the last reading. The deployment page shows,
+  per replica, the memory now and the peak since it became ready against the estimate, and the API gives it as
+  `gpu_memory`. On a shared card the card's used memory moves with other work and cannot check an estimate; this
+  can. What cannot be measured says why instead of a number: an agent before 1.7.2, an AMD card, a driver that does
+  not give per-process memory (no permission, MIG, vGPU), a process replica of an agent in a container without
+  `--pid=host`. The peak is sampled every heartbeat, so a shorter spike can be missed. `scripts/accept_img.py` and
+  `scripts/accept_video.py` compare the replica's peak with the estimate and print it (with each GPU's part) instead
+  of the card's delta; not measured is a SKIP with the reason.
+
+  **Upgrade note:** the agent changes; update the agents to see the readings (older agents keep working and show
+  "not measured"). No migration: the readings live in the machine's `runtime_info`.
 
 ## [1.7.1] — 2026-12-23
 

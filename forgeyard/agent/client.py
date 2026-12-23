@@ -21,6 +21,7 @@ from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidSta
 from forgeyard import __version__
 from forgeyard.agent import gpu_census, gpu_check, replica_tls, trust
 from forgeyard.agent.backoff import Backoff
+from forgeyard.agent.gpu_memory import ReplicaMemory
 from forgeyard.agent.inventory import Inventory, fingerprint
 from forgeyard.agent.relay import RelayClient
 from forgeyard.agent.tunnel import TunnelClient
@@ -209,6 +210,8 @@ class Agent:
         self.gpu_check = (gpu_check.GpuCheck(process, simulated=getattr(inventory, "simulated", False))
                           if process is not None else None)
         self.gpu_check_every = gpu_check.CHECK_EVERY
+        # 1.7.2 (#283): each replica's own GPU memory, sent with every heartbeat (agent/gpu_memory.py).
+        self.memory = ReplicaMemory(inventory) if supervisor is not None else None
         self._accelerators: list[dict] = []
 
     def stop(self) -> None:
@@ -774,7 +777,11 @@ class Agent:
             await asyncio.sleep(interval)
             seq += 1
             metrics = await asyncio.to_thread(self.inventory.metrics)
-            await ws.send(json.dumps({"v": PROTOCOL_VERSION, "type": "heartbeat", "seq": seq, "metrics": metrics}))
+            beat = {"v": PROTOCOL_VERSION, "type": "heartbeat", "seq": seq, "metrics": metrics}
+            if self.memory is not None:
+                # 1.7.2 (#283): servers before 1.7.2 ignore it.
+                beat["replicas"] = await asyncio.to_thread(self.memory.read, self.memory.targets(self.supervisor))
+            await ws.send(json.dumps(beat))
             if seq % INVENTORY_EVERY == 0:
                 inventory = await asyncio.to_thread(self.inventory.full)
                 fp = fingerprint(inventory)

@@ -124,6 +124,11 @@ them where they fit, and every program calls them at `/v1` with an API key.
   any other image, a process workload, or an uploaded image file whose digest is not listed. The machine page shows
   the limits, and deployments skip a machine that would refuse them
   ([how](docs/guide/how-to.md#limit-what-a-machine-runs)).
+- **Each replica's own GPU memory (1.7.2).** The agent reads what a replica's own processes hold on its GPUs (NVIDIA,
+  through NVML, with every heartbeat), and the deployment page shows it, with its peak, against the estimate. On a
+  card shared with other work this is the number to trust; the card's used memory moves with the other tenants. An
+  agent before 1.7.2 or a card that cannot report it shows "not measured" and why
+  ([reference](docs/guide/reference.md#change-a-deployment-through-the-api)).
 - **GPU hours (1.6.1).** How much GPU time each deployment, team, machine and GPU model held, counted from the
   moment an engine starts until its cards are free again (not while it downloads or sleeps), with the busy share
   beside it. A shared card counts the reservation's share of it. On **Usage** → **GPU hours**, on a deployment's page

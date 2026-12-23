@@ -27,6 +27,12 @@ Health (1.6.9, #191), read with each heartbeat:
   nvmlEventSetWait_v2(set, 0)               -> the Xid errors the driver raised since the last read, without
                                                waiting (NVML_ERROR_TIMEOUT when there is none). The agent sends
                                                the numbers; the server decides which need a person.
+
+Each replica's own memory (1.7.2, #283), read with each heartbeat by agent/gpu_memory.py:
+  nvmlDeviceGetComputeRunningProcesses_v3(h) (else _v2, else the unversioned call)
+                                            -> [{pid, usedGpuMemory, ...}]: the processes with a CUDA context on
+                                               the card, by their pid in the host's process namespace; usedGpuMemory
+                                               None when the driver does not say (no permission, MIG, vGPU)
 """
 
 from __future__ import annotations
@@ -211,6 +217,38 @@ class NvidiaCollector:
                 m["xid"] = xids[key][:32]
             out.append(m)
         return out
+
+    def processes(self) -> tuple[dict[str, list[tuple[int, Optional[int]]]], dict[str, str]]:
+        """1.7.2 (#283): the compute processes on each card, by card key: (pid, bytes it holds there, None when the
+        driver does not say); and, by card key, why a card's list could not be read."""
+        if not self._handles:
+            return {}, {}
+        nv = self._nvml or importlib.import_module("pynvml")
+        calls = [getattr(nv, n) for n in ("nvmlDeviceGetComputeRunningProcesses_v3",
+                                          "nvmlDeviceGetComputeRunningProcesses_v2",
+                                          "nvmlDeviceGetComputeRunningProcesses") if hasattr(nv, n)]
+        out: dict[str, list[tuple[int, Optional[int]]]] = {}
+        errors: dict[str, str] = {}
+        for key, h in self._handles.items():
+            listed, problem = None, "NVML does not list processes"
+            for call in calls:   # an older driver lacks the newer versions: FunctionNotFound
+                try:
+                    listed = call(h)
+                    break
+                except Exception as e:
+                    problem = error_text(e)
+            if listed is None:
+                errors[key] = problem
+                continue
+            procs = []
+            for p in listed:
+                pid = integer(getattr(p, "pid", None))
+                used = integer(getattr(p, "usedGpuMemory", None))
+                if pid is None or pid <= 0:
+                    continue
+                procs.append((pid, used if used is not None and 0 <= used < 2**62 else None))
+            out[key] = procs
+        return out, errors
 
     def close(self) -> None:
         if self._started:

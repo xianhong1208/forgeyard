@@ -553,11 +553,37 @@ class MetricIn(_Msg):
     xid: list[Annotated[int, Field(ge=1, le=100000)]] = Field(default_factory=list, max_length=32)
 
 
+def parse_replica_memory(value: Any) -> Optional[list[dict]]:
+    """1.7.2 (#283): each live replica's own GPU memory (agent/gpu_memory.py): {id, used, peak, gpus: [{key, used}]}
+    in bytes, or {id, code, reason} when it cannot be measured. None when the agent sends none (before 1.7.2). An entry
+    that does not fit is dropped, never the heartbeat."""
+    if not isinstance(value, list):
+        return None
+    out = []
+    for item in value[:512]:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"].strip():
+            continue
+        rid = item["id"].strip()[:32]
+        used = _bytes(item.get("used")) if item.get("used") is not None else None
+        if used is None:
+            code = str(item.get("code") or "unknown").strip()[:32]
+            out.append({"id": rid, "code": code, "reason": str(item.get("reason") or "").strip()[:300] or None})
+            continue
+        peak = _bytes(item.get("peak")) if item.get("peak") is not None else None
+        gpus = [{"key": str(g["key"]).strip()[:160], "used": _bytes(g.get("used"))}
+                for g in (item.get("gpus") or [])[:16] if isinstance(g, dict) and g.get("key")] \
+            if isinstance(item.get("gpus"), list) else []
+        out.append({"id": rid, "used": used, "peak": peak, "gpus": [g for g in gpus if g["used"] is not None]})
+    return out
+
+
 class HeartbeatIn(_Msg):
     v: int
     type: Literal["heartbeat"]
     seq: int = 0
     metrics: list[MetricIn] = Field(default_factory=list, max_length=256)
+    # 1.7.2 (#283): each live replica's own GPU memory; agents before 1.7.2 leave it out (None).
+    replicas: Annotated[Optional[list[dict]], BeforeValidator(parse_replica_memory)] = None
 
 
 class InventoryMsgIn(_Msg):

@@ -56,6 +56,36 @@ def proc_stat(pid: int) -> Optional[tuple[str, int, int]]:
         return None
 
 
+def _table() -> dict[int, tuple[int, int, str]]:
+    """Every process: pid -> (parent pid, process group, state)."""
+    out = {}
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            rest = (entry / "stat").read_text().rsplit(")", 1)[-1].split()
+            out[int(entry.name)] = (int(rest[1]), int(rest[2]), rest[0])
+        except (OSError, ValueError, IndexError):
+            continue
+    return out
+
+
+def descendants(roots: set[int], table: Optional[dict[int, tuple[int, int, str]]] = None) -> set[int]:
+    """`roots` and every living process started below them."""
+    table = _table() if table is None else table
+    children: dict[int, list[int]] = {}
+    for pid, (ppid, _, state) in table.items():
+        if state != "Z":
+            children.setdefault(ppid, []).append(pid)
+    out, todo = set(roots), list(roots)
+    while todo:
+        for child in children.get(todo.pop(), []):
+            if child not in out:
+                out.add(child)
+                todo.append(child)
+    return out
+
+
 def is_ours(pid: Optional[int], start: Optional[int], boot: Optional[str]) -> bool:
     """The process we started is still alive: same pid, same start time, same boot."""
     if not pid or start is None or (boot and boot != boot_id()):
@@ -430,4 +460,13 @@ class ProcessRuntime:
 
     def owned(self) -> dict[str, dict]:
         return {}  # records are the source of truth for processes
+
+    def pids(self, rec: Record) -> set[int]:
+        """1.7.2 (#283): the replica's processes: its process group (found as `_signal` finds it) and everything they
+        started, also what left the group with a new session (an engine's workers)."""
+        if is_ours(rec.pid, rec.proc_start, rec.boot_id) and rec.pgid:
+            members = {pid for pid, (_, pgid, state) in _table().items() if pgid == rec.pgid and state != "Z"}
+        else:
+            members = set(marked_members(rec.id, rec.pgid, rec.proc_start, rec.boot_id))
+        return descendants(members)
 

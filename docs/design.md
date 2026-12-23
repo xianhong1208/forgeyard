@@ -502,7 +502,17 @@ page shows that name, its usage, each replica and a small **Try it** that checks
   32,760 tokens), plus `vae_per_mp` (8 GiB) × one frame's megapixels (Wan's VAE decodes a few frames at
   a time), the overhead (1.5 GiB) and the CUDA context: about 21.6 GiB for Wan2.1-1.3B and 32.8 GiB for
   Wan2.2-TI2V-5B with the defaults. The activation and VAE terms are first estimates, to be calibrated
-  on the A100 (`scripts/accept_video.py` reads the card's memory).
+  on the A100 (`scripts/accept_video.py` reads the replica's own memory, below).
+- **Measured per replica** (1.7.2, #283): on a shared card the card's used memory moves with every other tenant, so
+  it cannot check an estimate. The agent reads what each replica's own processes hold through NVML
+  (`nvmlDeviceGetComputeRunningProcesses`, by host pid) with every heartbeat and matches the pids with the replica's:
+  a process replica's process group and everything below it (from /proc; an agent in a container without
+  `--pid=host` sees other pids and says so), a container's processes from the engine's `top`. The heartbeat carries
+  `{id, used, peak, gpus}` per live replica with GPUs, or `{id, code, reason}`; the server keeps the last one in
+  `nodes.runtime_info["replica_memory"]` (no migration; a reconnect drops it) and the deployment page shows it against
+  the estimate. `peak` is sampled, so a spike between two heartbeats can be missed. What cannot be measured (an older
+  agent, an AMD card, a process whose memory the driver does not give) says why: never 0, never the card's delta. The
+  image and video acceptance compare the replica's peak with the estimate and print it.
 - **Scheduling**: filter (a recipe variant for the hardware and driver, the runtime, the GPU
   allowlist, enough memory), then score: **binpack** (the tightest card that fits; whole cards stay
   free for big models), and on a tie the machine that already **has the model cached**. Memory is
