@@ -178,9 +178,11 @@ def test_fy_gmem_006_process_replica_pids_include_workers_in_a_new_session(tmp_p
     worker = None
     try:
         assert int(leader.stdout.readline()) == leader.pid
-        worker = wait_until(lambda: next((p for p, (pp, _, _) in proclib._table().items() if pp == leader.pid), None),
-                            "the worker started")
-        assert proclib._table()[worker][1] != leader.pid          # it left the group
+        # Wait until the worker has called setsid(), not only until it exists: between fork and setsid it is still
+        # in the leader's group (CI caught that window once).
+        worker = wait_until(lambda: next((p for p, (pp, pg, _) in proclib._table().items()
+                                          if pp == leader.pid and pg != leader.pid), None),
+                            "the worker started and left the group")
         st = proclib.proc_stat(leader.pid)
         r = rec("p", ["nvidia:x"], runtime="process", pid=leader.pid, pgid=leader.pid, proc_start=st[2],
                 boot_id=proclib.boot_id())
