@@ -6,8 +6,8 @@ Through Forgeyard's API only (an admin session), for each model of --only, on --
 
   1. adds the model to the catalog unless it is there (pinned to the commit below), deploys it there as
      `accept-video-<model>` with keep_minutes = --keep-minutes (so the expiry check can run) and waits
-     until it is ready; the card's memory is read before, once ready and after the videos, against the
-     estimate;
+     until it is ready; the replica's own GPU memory (its agent reads it per process, 1.7.2, #283) is read
+     once ready and after the videos, against the estimate (not measured: a SKIP that says why);
   2. creates an API key and, with the SDK: asks for one video (--seconds at --size, default the model's
      own), polls it until it is completed (timing it, and printing its status as it changes), lists it,
      and downloads it through the gateway: it must be a real MP4 (its boxes read here, no ffmpeg needed:
@@ -256,9 +256,6 @@ def main() -> int:
         tag = "SKIP" if skip else "INFO" if info else "PASS" if ok else "FAIL"
         log(f"{tag}  {name}" + (f"  ({detail})" if detail else ""))
 
-    def card(index: int) -> dict:
-        return next(a for a in machine(c, m["name"])["accelerators"] if a["index"] == index and a["vendor"] != "cpu")
-
     cleanup(c, [])
     recipes = {r["name"]: r for r in c.ok("GET", "/api/models")["recipes"]}
     try:
@@ -287,7 +284,6 @@ def main() -> int:
             index = placed["gpus"][0] if placed["gpus"] else None
             if args.gpu is not None and index != args.gpu:
                 raise Fail(f"{dep_name} would go to GPU {index}, not #{args.gpu}; stopping")
-            before = accept_m3.settle_card(c, m["name"], card(index)["key"], 1) if index is not None else None
             dep = c.ok("POST", "/api/deployments", body)["deployment"]
             log(f"{dep_name}: deployed on {placed['machine']} GPU #{index} ({placed['variant']}); estimate "
                 f"{dep['estimate']['amount'] / GIB:.2f} GiB: "
@@ -299,20 +295,30 @@ def main() -> int:
                     "estimate_parts": {p["label"]: round(p["bytes"] / GIB, 3) for p in dep["estimate"]["parts"]}}
             report["deployments"][dep_name] = info
             if index is not None:
-                ready = accept_m3.settle_card(c, m["name"], card(index)["key"])
-                info["loaded_gib"] = round(((ready["vram_total"] - ready["vram_free"])
-                                            - (before["vram_total"] - before["vram_free"])) / GIB, 2)
+                # 1.7.2 (#283): the replica's own processes (NVML per process), never the card's delta.
+                loaded = accept_m3.replica_memory(c, dep["id"])
+                info["loaded_gib"] = round(loaded["used"] / GIB, 2) if loaded and loaded.get("measured") else None
+                log(f"{dep_name}: loaded: {accept_m3.memory_text(loaded)}")
             exercise(c, d, dep_name, spec, size, args, check, httpx, openai, report, save)
             if args.image:
                 exercise_image(c, d, dep_name, spec, size, args, check, httpx, openai, report, save)
             if index is not None:
-                after = accept_m3.settle_card(c, m["name"], card(index)["key"])
-                used = (after["vram_total"] - after["vram_free"]) - (before["vram_total"] - before["vram_free"])
-                info["peak_gib"] = round(used / GIB, 2)
-                check(f"{dep_name}: memory on GPU #{index} within the estimate", used <= dep["estimate"]["amount"],
-                      f"after the videos {used / GIB:.2f} GiB (loaded {info['loaded_gib']} GiB; card used before/after, "
-                      f"other work on the card adds noise), estimate {dep['estimate']['amount'] / GIB:.2f} GiB",
-                      info=used > dep["estimate"]["amount"])
+                # The replica's peak since it became ready (sampled every heartbeat), from a heartbeat after the last
+                # request; compared with the estimate. Not measured (an agent before 1.7.2, a card without per-process
+                # memory) is a SKIP that says why, never the card's used memory instead.
+                mem = accept_m3.replica_memory(c, dep["id"], fresh=True)
+                estimate = dep["estimate"]["amount"]
+                if mem and mem.get("measured"):
+                    peak = max(mem.get("peak") or 0, mem["used"])
+                    info["peak_gib"], info["used_gib"] = round(peak / GIB, 2), round(mem["used"] / GIB, 2)
+                    info["per_gpu_gib"] = {str(g.get("index")): round(g["used"] / GIB, 2) for g in mem.get("gpus") or []}
+                    check(f"{dep_name}: memory of the replica within the estimate", peak <= estimate,
+                          f"after the videos: {accept_m3.memory_text(mem)}; loaded {info['loaded_gib']} GiB; estimate "
+                          f"{estimate / GIB:.2f} GiB", info=peak > estimate)
+                else:
+                    info["peak_gib"] = None
+                    check(f"{dep_name}: memory of the replica within the estimate", True, accept_m3.memory_text(mem),
+                          skip=True)
             if not args.no_restart:
                 restart_check(c, d, dep_name, size, args, check, httpx, openai)
             if not args.keep:

@@ -269,7 +269,7 @@ def _heartbeat(db: DbSession, node_id: int, hb: HeartbeatIn, ip: str) -> bool:
     node = _live_node(db, node_id)
     if node is None:
         return False
-    store.apply_heartbeat(db, node, hb.metrics, ip)
+    store.apply_heartbeat(db, node, hb.metrics, ip, hb.replicas)
     return True
 
 

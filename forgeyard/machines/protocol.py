@@ -18,7 +18,10 @@ agent -> server
              processes?}): what the machine's own agent settings let it run (workloads/imagerules.py); older
              servers drop it. A replica the agent refuses for it reports `code` image_not_allowed or
              process_not_allowed in its status (older servers ignore the field)
-  heartbeat  every 10 s: only the values that change (free/used memory, utilisation, temperature)
+  heartbeat  every 10 s: only the values that change (free/used memory, utilisation, temperature). (1.7.2, #283)
+             `replicas`: each live replica with GPUs and the memory its own processes hold there
+             ({id, used, peak, gpus: [{key, used}]}, bytes; or {id, code, reason} when it cannot be measured; see
+             agent/gpu_memory.py); older servers ignore it, older agents leave it out
   inventory  the full inventory again, sent when the hardware changed
 
   status     (M2) replica states: after every desired, and whenever one changes. `full` lists

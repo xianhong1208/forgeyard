@@ -1036,6 +1036,18 @@ class ContainerRuntime:
     def trim(self, rec: Record, max_bytes: int) -> None:
         pass  # the engine's log driver keeps the size (--log-opt max-size)
 
+    def pids(self, rec: Record) -> set[int]:
+        """1.7.2 (#283): the container's processes by their pid on the host (what NVML reports), from the engine's
+        `top` (Docker runs `ps` there; Podman's `hpid` is the host pid). Raises RuntimeError, saying why, when the
+        engine cannot list them."""
+        if not rec.container:
+            raise RuntimeError("the replica has no container")
+        argv = ("top", rec.container, "hpid") if self._podman() else ("top", rec.container, "-eo", "pid")
+        r = self._cli(*argv, timeout=10)
+        if r.returncode != 0:
+            raise RuntimeError(f"`{Path(self.engine).name} top` failed: {(r.stderr or r.stdout or '').strip()[:200]}")
+        return {int(w) for line in (r.stdout or "").splitlines()[1:] for w in line.split()[:1] if w.isdigit()}
+
     def owned(self) -> dict[str, dict]:
         """Containers this agent started: {replica id: {name, generation, ports, isolated}}. `isolated` (1.7, #461): on
         its replica network; False for one an older agent started on the engine's default network. Podman: the

@@ -62,6 +62,27 @@ class Inventory:
                 continue
         return out
 
+    def gpu_processes(self) -> tuple[Optional[dict], dict, Optional[str]]:
+        """1.7.2 (#283): the compute processes on each card ({key: [(pid, bytes or None)]}), why some cards' lists
+        could not be read ({key: why}), and, when no collector here lists processes, why not."""
+        procs: dict = {}
+        errors: dict = {}
+        listed = False
+        for c in self.collectors:
+            read = getattr(c, "processes", None)
+            if read is None:
+                continue
+            try:
+                got, bad = read()
+            except Exception as e:
+                return None, {}, f"NVML could not list the processes: {error_text(e)}"
+            listed = listed or bool(got) or bool(bad)
+            procs.update(got)
+            errors.update(bad)
+        if not listed:
+            return None, {}, "NVML is not available here (no NVIDIA driver, or nvidia-ml-py is not installed)"
+        return procs, errors, None
+
     def close(self) -> None:
         for c in self.collectors:
             try:
