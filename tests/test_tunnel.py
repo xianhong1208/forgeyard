@@ -18,7 +18,8 @@ from forgeyard.machines.hub import hub
 from tests.gateway_helpers import FakeEngine, make_ready, new_key
 from tests.conftest import add_user, sign_in
 from tests.machines_helpers import hello, joined
-from tests.test_agent import LiveServer, _free_port
+from tests.ports import held_port
+from tests.test_agent import LiveServer
 from tests.test_scheduler import deploy, seed_catalog
 from tests.waits import wait_until
 from tests.workload_helpers import make_node
@@ -42,9 +43,10 @@ class FarAgent:
 
     async def main(self):
         self.stop = asyncio.Event()
-        guard = Guard(listen=("127.0.0.1", _free_port()), upstream=("127.0.0.1", self.engine.port), key=SECRET,
+        guard = Guard(listen=("127.0.0.1", 0), upstream=("127.0.0.1", self.engine.port), key=SECRET,
                       name="far #0", ssl_context=self.ssl_context)
         await guard.start()
+        guard.listen = guard._server.sockets[0].getsockname()[:2]   # bound to port 0: the port it got, which the client dials
         sup = type("Sup", (), {"guards": {self.uid: [guard]}})()
         self.client = TunnelClient(f"http://127.0.0.1:{self.port}", None, self.credential, sup)
         tasks = set()
@@ -105,7 +107,7 @@ def far(owner):
     """A live server; a machine joined from far away with a ready chat replica whose port the server refused (the
     agent seemed to connect from a proxy's address); a key to call it with."""
     seed_catalog()
-    port = _free_port()
+    port = held_port()
     make_node("gpu-02", allowlist=[4], features=("workloads", "models", "replica_keys"))
     deploy(owner, "chat", "qwen3-4b", "vllm", params={"share": "vram", "context": 4096})
     m = joined(owner, "far-box")
@@ -164,7 +166,7 @@ def test_fy_tun_003_reach_via_forces_or_forbids_the_tunnel(far):
         assert ask(far).status_code == 503
         assert agent.opened == 0
         set_reach_via(far.node_id, "tunnel")
-        set_port(far.uid, host_port=_free_port(), address="127.0.0.1")   # nothing listens there
+        set_port(far.uid, host_port=held_port(), address="127.0.0.1")   # nothing listens there
         assert ask(far).status_code == 200
         assert agent.opened == 1
         assert far.uid not in reachability.targets()   # the server's reachability checks leave it alone

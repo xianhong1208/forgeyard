@@ -6,6 +6,24 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.7.1] — 2026-12-23
+
+Separation between teams and security. Machines belong to teams and `operator` becomes a team role; an agent proves
+who it is with an Ed25519 key pair; a machine can limit the images it runs; a key gets the same 404 for a model it
+may not use as for one that does not exist; the published images are signed. 1.7.1 ships the release candidates
+1.7.1rc1 and 1.7.1rc2 as one release: their entries below cover it, with the one change after them here.
+
+**Upgrade notes.** From 1.7.0: the upgrade notes of 1.7.1rc1 apply (two migrations; update the agents after the
+server; behind a reverse proxy keep the `Host` header; a key limited to some models gets 404 where it got 403). From
+1.7.1rc1 or 1.7.1rc2: no migration, and the agent code is the same. An installed extension must be its build for
+1.7.1.
+
+### Fixed
+
+- The test suite no longer picks a free port and binds it later: every port a test uses is held from the moment it
+  is chosen (`tests/ports.py`), and test servers bind the socket they were given or port 0. Two suites on one host
+  could fail with `[Errno 98] address already in use` when the other one took the port in between (#495).
+
 ## [1.7.1rc2] — 2026-12-22
 
 The second release candidate of 1.7.1: fixes found by the 1.7.1rc1 regression. A new single sign-on account mapped

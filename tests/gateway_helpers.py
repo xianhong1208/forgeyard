@@ -360,15 +360,6 @@ class FakeEngine:
         return [s for s in self.seen if path is None or s["path"] == path]
 
 
-def free_port() -> int:
-    """A port nothing listens on (bound, then closed)."""
-    import socket
-
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 def make_ready(workload_name: str, targets: list[tuple[int, int, Optional[str]]]) -> list[str]:
     """Replicas 0..n-1 of a deployment: on machine `node_id`, healthy, answering on 127.0.0.1:port,
     with the internal key `secret`. Returns their uids."""

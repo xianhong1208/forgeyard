@@ -509,14 +509,15 @@ def test_fy_pf_021_a_real_agent_downloads_ahead_cancels_and_resumes(monkeypatch,
     from forgeyard.agent.workloads.supervisor import Supervisor
     from tests.conftest import OWNER, SETUP_TOKEN
     from tests.model_helpers import FakeHF, Repo
-    from tests.test_agent import LiveServer, _free_port, _http, _wait
+    from tests.ports import held_port
+    from tests.test_agent import LiveServer, _http, _wait
 
     rev = "f" * 40
     data = b"GGUF" + os.urandom(400_000)
     hf = FakeHF(Repo("acme/small-gguf", rev, {"small.gguf": data}), rate=8192)
     monkeypatch.setenv(SIMULATION_ENV, "1")
     monkeypatch.setenv("HF_ENDPOINT", hf.url)
-    port = _free_port()
+    port = held_port()
     server = f"http://127.0.0.1:{port}"
     root = tmp_path / "cache"
     try:

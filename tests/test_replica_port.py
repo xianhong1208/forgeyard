@@ -19,8 +19,8 @@ import pytest
 
 from forgeyard.config import get_settings
 from forgeyard.security import replica_tls, tls
-from tests.gateway_helpers import free_port
 from tests.guard_helpers import KEY, GuardThread, OpenEngine
+from tests.ports import held_port
 from tests.test_replica_tls import certified, fake_node
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -298,7 +298,7 @@ def test_fy_rport_012_unreachable_is_its_own_failure(rp):
     """FY-RPORT-012: a port nothing listens on is "unreachable" (the only failure the scripts may skip as another
     network's), and the plain-HTTP check is skipped there rather than passed."""
     r = rp.Replicas([], None)
-    port = free_port()
+    port = held_port()
     a = r.request(rp.Port("127.0.0.1", port, "x", False), "GET", "/")
     assert a.status == 0 and a.failure == "unreachable"
     out = r.transport_checks(rp.Port("127.0.0.1", port, "x", True, "m1-0" + rp.BINDING_SUFFIX), "x")
@@ -331,7 +331,7 @@ def test_fy_rport_014_accept_all_guard_checks_over_tls(rp, guards, engine, monke
             skip=lambda name, reason: results.append(("skip", name, reason)),
             deps={"chat": {"name": "dep", "recipe": "vllm", "route": {"api": "openai-chat", "upstream_model": "m"},
                            "endpoints": [endpoint(guards.ga.port, "a"), endpoint(guards.gb.port, "b", "http"),
-                                         endpoint(free_port(), "a")]}})
+                                         endpoint(held_port(), "a")]}})
         acc.guard_checks(run, "fyk_client")
         fails = [r for r in results if r[0] == "fail"]
         passes = [r[1] for r in results if r[0] == "pass"]

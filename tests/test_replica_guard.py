@@ -21,8 +21,8 @@ from forgeyard.agent.workloads.guard import Guard
 from forgeyard.agent.workloads.process import ProcessRuntime, beyond_loopback
 from forgeyard.agent.workloads.records import RecordStore
 from forgeyard.agent.workloads.supervisor import Supervisor
-from tests.gateway_helpers import free_port
 from tests.guard_helpers import KEY, GuardThread, OpenEngine
+from tests.ports import held_port
 from tests.waits import wait_until
 from tests.workload_helpers import FakeDocker, container, converge, desired, replica, cleanup_world, world_dir
 
@@ -181,7 +181,7 @@ def test_fy_rg_006_engine_down_keep_alive_timeouts():
     gateway cannot tell from an engine that broke off midway); a kept-alive connection
     carries several authorised requests; a refused one is closed; Expect: 100-continue is answered by
     the guard; a request head sent too slowly is cut off; a closed guard no longer listens."""
-    port = free_port()
+    port = held_port()
     g = GuardThread(port, head_timeout=0.5)
     try:
         out = _raw(g.port, f"POST /invocations HTTP/1.1\r\nHost: r\r\nAuthorization: Bearer {KEY}\r\nContent-Length: 0\r\n\r\n".encode())
@@ -517,9 +517,9 @@ def test_fy_rg_013_close_cuts_open_streams():
     engine = OpenEngine()
 
     async def scenario():
-        port = free_port()
-        g = Guard(listen=("127.0.0.1", port), upstream=("127.0.0.1", engine.port), key=KEY)
+        g = Guard(listen=("127.0.0.1", 0), upstream=("127.0.0.1", engine.port), key=KEY)
         await g.start()
+        port = g._server.sockets[0].getsockname()[1]
         reader, writer = await asyncio.open_connection("127.0.0.1", port)
         writer.write(f"POST /forever HTTP/1.1\r\nHost: r\r\nAuthorization: Bearer {KEY}\r\nContent-Length: 0\r\n\r\n".encode())
         await writer.drain()
@@ -542,9 +542,9 @@ def test_fy_rg_020_close_does_not_wait_for_a_client_that_does_not_read():
     engine = OpenEngine(big=256 * 1024 * 1024)
 
     async def scenario():
-        port = free_port()
-        g = Guard(listen=("127.0.0.1", port), upstream=("127.0.0.1", engine.port), key=KEY)
+        g = Guard(listen=("127.0.0.1", 0), upstream=("127.0.0.1", engine.port), key=KEY)
         await g.start()
+        port = g._server.sockets[0].getsockname()[1]
         reader, writer = await asyncio.open_connection("127.0.0.1", port, limit=1024)
         writer.transport.pause_reading()  # this client never reads: the guard's writes back up
         writer.write(f"GET /big HTTP/1.1\r\nHost: r\r\nAuthorization: Bearer {KEY}\r\nContent-Length: 0\r\n\r\n".encode())
@@ -659,7 +659,7 @@ def test_fy_rg_017_the_gateway_through_a_guard(owner):
     deploy(owner, "chat", "qwen3-1.7b-gguf", "llama-cpp", replicas=2, params={"gpus": 0, "threads": 2}, wait=True)
     engine = FakeEngine("guarded", "secret-g", chunks=4)
     g0 = GuardThread(engine.port, key="secret-g")
-    g1 = GuardThread(free_port(), key="secret-x")  # replica 1: its engine is gone
+    g1 = GuardThread(held_port(), key="secret-x")  # replica 1: its engine is gone
     try:
         make_ready("chat", [(a, g0.port, "secret-g"), (b, g1.port, "secret-x")])
         api = api_client(owner, new_key(owner, "k")["key"])
@@ -749,24 +749,16 @@ def test_fy_rg_019_a_guarded_model_process_gets_loopback_and_the_internal_port(t
         cleanup_world(work)
 
 
-def test_fy_rg_021_guard_never_listens_on_its_own_upstream(monkeypatch):
-    """FY-RG-021: a test guard never takes its upstream's port as its own, even when the OS hands the just-released
-    "dead engine" number out again; otherwise the guard forwards to itself and the client sees a dropped connection
-    (the CI flake of FY-RTLS-009). The guard in front of a dead port still answers 503 not-taken."""
-    import tests.guard_helpers as gh
-
-    dead = gh.free_port()
-    real, handed = gh.free_port, []
-
-    def first_the_dead_one():
-        handed.append(dead if not handed else real())
-        return handed[-1]
-
-    monkeypatch.setattr(gh, "free_port", first_the_dead_one)
-    g = gh.GuardThread(dead)
+def test_fy_rg_021_guard_never_listens_on_its_own_upstream():
+    """FY-RG-021: a test guard never takes its upstream's port as its own; otherwise the guard forwards to itself and
+    the client sees a dropped connection (the CI flake of FY-RTLS-009, when a "dead engine" was a port number closed
+    again at once). The dead engine's port is held (tests/ports.py), so the guard, binding port 0, gets another one;
+    the guard in front of it answers 503 not-taken."""
+    dead = held_port()
+    g = GuardThread(dead)
     try:
-        assert g.port != dead and handed[0] == dead
-        r = httpx.get(g.url + "/v1/models", headers={"Authorization": f"Bearer {gh.KEY}"}, timeout=10)
+        assert g.port != dead
+        r = httpx.get(g.url + "/v1/models", headers={"Authorization": f"Bearer {KEY}"}, timeout=10)
         assert r.status_code == 503 and r.headers.get("x-forgeyard-not-taken") == "engine-unreachable"
     finally:
         g.close()

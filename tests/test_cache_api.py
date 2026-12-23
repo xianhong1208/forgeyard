@@ -273,7 +273,8 @@ def test_fy_cache_019_a_real_agent_lists_and_removes(monkeypatch, tmp_path):
     from forgeyard.agent.workloads.records import RecordStore
     from forgeyard.agent.workloads.supervisor import Supervisor
     from tests.conftest import OWNER, SETUP_TOKEN
-    from tests.test_agent import LiveServer, _free_port, _http, _wait
+    from tests.ports import held_port
+    from tests.test_agent import LiveServer, _http, _wait
 
     monkeypatch.setenv(SIMULATION_ENV, "1")
     root = tmp_path / "cache"
@@ -286,7 +287,7 @@ def test_fy_cache_019_a_real_agent_lists_and_removes(monkeypatch, tmp_path):
     (base / "snapshots" / REV / "m-Q4_K_M.gguf").symlink_to(f"../../blobs/{'9' * 64}")
     (base / ".forgeyard" / f"{REV}.json").write_text(json.dumps({"repo": "acme/gguf", "revision": REV,
                                                                  "files": [{"path": "m-Q4_K_M.gguf", "size": 4096}]}))
-    port = _free_port()
+    port = held_port()
     server = f"http://127.0.0.1:{port}"
     state = tmp_path / "agent"
     with LiveServer(port):

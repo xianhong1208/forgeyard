@@ -191,11 +191,12 @@ def test_fy_relay_038_a_real_agent_loads_an_uploaded_file(monkeypatch, tmp_path,
     from forgeyard.agent.workloads.records import RecordStore
     from forgeyard.agent.workloads.supervisor import Supervisor
     from tests.conftest import OWNER, SETUP_TOKEN
-    from tests.test_agent import LiveServer, _free_port, _http, _wait
+    from tests.ports import held_port
+    from tests.test_agent import LiveServer, _http, _wait
     from tests.workload_helpers import FakeDocker
 
     monkeypatch.setenv(SIMULATION_ENV, "1")
-    port = _free_port()
+    port = held_port()
     server = f"http://127.0.0.1:{port}"
     data = docker_save(img, compress=True)
     fake = FakeDocker(tmp_path / "bin")

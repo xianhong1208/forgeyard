@@ -117,14 +117,15 @@ def world(monkeypatch, tmp_path):
     from forgeyard.agent.client import join
     from forgeyard.agent.inventory import SIMULATION_ENV
     from tests.conftest import OWNER, SETUP_TOKEN
-    from tests.test_agent import LiveServer, _free_port, _http
+    from tests.ports import held_port
+    from tests.test_agent import LiveServer, _http
 
     hf = FakeHF(Repo("acme/shared", REV, {"m.gguf": DATA, "README.md": README}))
     monkeypatch.setenv(SIMULATION_ENV, "1")
     monkeypatch.setenv("HF_ENDPOINT", hf.url)
     monkeypatch.setenv("MODEL_ALLOW_PRIVATE_HOSTS", "1")
     get_settings.cache_clear()
-    port = _free_port()
+    port = held_port()
     server = f"http://127.0.0.1:{port}"
     live = LiveServer(port).__enter__()
     try:

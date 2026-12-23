@@ -5,12 +5,12 @@ are real TCP connections to the port the gateway dials."""
 
 import asyncio
 import logging
-import socket
 
 import pytest
 
 from forgeyard.machines import reachability
 from tests.gateway_helpers import api_client, make_ready, new_key, set_state
+from tests.ports import held_port, listener
 from tests.test_multimodal import KEYS
 from tests.test_scheduler import deploy, seed_catalog
 from tests.workload_helpers import PROCESS_OK, make_node
@@ -23,18 +23,11 @@ def fresh():
     reachability.reset()
 
 
-def free_port() -> int:
-    """A loopback port nothing listens on (connections to it are refused)."""
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 @pytest.fixture()
 def chat(owner):
     """A chat deployment with one ready replica on gpu-02, published on a loopback port nothing listens on."""
     seed_catalog()
-    port = free_port()
+    port = held_port()
     node_id = make_node("gpu-02", allowlist=[4], features=KEYS,
                         runtime_info={**PROCESS_OK, "ports": {"low": 1, "high": 65535}})
     deploy(owner, "chat", "qwen3-4b", "vllm", params={"share": "vram", "context": 4096})
@@ -86,9 +79,7 @@ def test_fy_rch_001_a_replica_the_server_cannot_reach_is_shown_and_clears(owner,
     assert r.json()["error"]["code"] == "upstream_unreachable"
     assert f"127.0.0.1:{port}" in r.json()["error"]["message"]
 
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", port))
-        listener.listen()
+    with listener(port):
         check()
     assert findings(owner) == [] and "unreachable" not in endpoint(owner)
     assert reachability.unreachable(uid) is None
@@ -109,9 +100,7 @@ def test_fy_rch_002_only_ready_replicas_are_checked(owner, chat):
 def test_fy_rch_003_a_reached_replica_shows_nothing(owner, chat):
     """FY-RCH-003: the server reaches the replica's port: no finding, no mark, however many checks."""
     _, uid, port = chat
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", port))
-        listener.listen(8)
+    with listener(port):
         for _ in range(3):
             check()
     assert findings(owner) == [] and "unreachable" not in endpoint(owner)

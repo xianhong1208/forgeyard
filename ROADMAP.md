@@ -712,6 +712,23 @@ No migration; agents need no update.
 Four migrations (`0028` to `0031`) add two columns and the table `backup_runs` and replace an index; none changes a
 stored row. Update the agents to 1.7.0 after the server.
 
+## Shipped: 1.7.1 (2026-12-23), separation between teams and security
+
+1. ✅ **Machines belong to teams** (#465): people see and deploy only on their teams' machines and on the shared pool
+   (machines in no team), and `operator` becomes a team role; an install-wide operator becomes an operator of the
+   shared pool on the upgrade. People who are neither admins nor operators no longer see machines.
+2. ✅ **A machine's identity in a key pair** (#466): an agent signs in with an Ed25519 key instead of a bearer
+   credential, and its relay, upload and tunnel requests carry short-lived session tokens. Older agents keep working
+   on their credential; Setup health names each machine that still has one.
+3. ✅ **Limits set on the machine itself** (#468): image names and digests the machine runs, and a mode that takes no
+   workloads; an uploaded image file loads only when the digests it proves are on the list.
+4. ✅ **404 for a model a key may not use** (#467), **replicas still on the default network named in Setup health**
+   (#469) and **signed images with a documented SBOM** (#470).
+
+Two migrations: `0032` adds machine teams and turns install-wide operators into operators of the shared pool and of
+their teams; `0033` adds the machines' public keys. Update the agents to 1.7.1 after the server; a reverse proxy in
+front of the server must keep the `Host` header.
+
 ## Community and enterprise editions
 
 Forgeyard is open source under the Apache License 2.0, and this repository is its **community edition**.
@@ -744,7 +761,6 @@ the rest one release at a time.
 
 | Version | What you get |
 |---|---|
-| **1.7.1: separation between teams and security** | **Machines belong to teams:** people see and deploy only on their teams' machines, and `operator` becomes a team role (#465). An agent's identity held in a key pair (#466); 404 for a model a key may not use (#467); limits set on the machine itself: allowed image sources and a no-deploy mode (#468); the machine page names containers still on Docker's default network (#469); signed images and a documented SBOM (#470). Merged (1.7.1rc2 is out). |
 | **1.7.2: LoRA adapters** | **Serve existing LoRA adapters** on vLLM, each under its own model name, so one card serves many fine-tuned variants (#471); closer memory estimates for image and video models (#283). |
 | **1.8.0: high availability** *(enterprise edition)* | **More than one server:** limits, budgets and the balancer share their state (for example in Redis), and one server is elected to schedule, so the gateway keeps answering when a server stops (#196). |
 | **1.8.1: fine-tuning** | A first-class **single-machine LoRA / QLoRA fine-tune**: pick a base model, upload a dataset, train with sensible defaults and a loss curve, then **deploy the adapter in one click** on vLLM (details below; #41). |

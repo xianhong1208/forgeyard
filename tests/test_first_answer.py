@@ -12,7 +12,8 @@ import pytest
 
 from forgeyard.gateway import proxy, route as groute
 from forgeyard.gateway.balancer import balancer
-from tests.gateway_helpers import free_port, make_ready
+from tests.gateway_helpers import make_ready
+from tests.ports import held_port
 from tests.test_gateway import chat, gw  # noqa: F401  (the fixture)
 from tests.test_routing import mixed  # noqa: F401  (the fixture)
 from tests.test_routing import events
@@ -96,7 +97,7 @@ def test_fy_fa_002_a_replica_that_breaks_off_is_not_retried_elsewhere(gw, reset)
 def test_fy_fa_003_a_replica_that_cannot_be_reached_still_fails_over(gw):  # noqa: F811
     """FY-FA-003: nothing listens on replica 0's port: the request goes to replica 1 (connect errors are
     retried), every time."""
-    make_ready("chat", [(gw.a, free_port(), "secret-a"), (gw.b, gw.e2.port, gw.e2.secret)])
+    make_ready("chat", [(gw.a, held_port(), "secret-a"), (gw.b, gw.e2.port, gw.e2.secret)])
     for _ in range(3):
         r = chat(gw.api)
         assert r.status_code == 200 and r.headers["x-forgeyard-replica"] == "chat#1"

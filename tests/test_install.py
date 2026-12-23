@@ -26,7 +26,8 @@ from forgeyard.config import get_settings
 from forgeyard.install import commands, images, wheel
 from forgeyard.security import tls
 from tests.conftest import OWNER, SETUP_TOKEN, fast_heartbeat, make_client
-from tests.tls_helpers import LiveTLS, ca_of, free_port, https
+from tests.ports import held_port
+from tests.tls_helpers import LiveTLS, ca_of, https
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "forgeyard" / "install" / "install.sh"
@@ -295,7 +296,7 @@ def _python_313() -> bool:
 def live(monkeypatch, tmp_path):
     monkeypatch.setenv(SIMULATION_ENV, "1")
     fast_heartbeat(monkeypatch)
-    port = free_port()
+    port = held_port()
     monkeypatch.setenv("HOST", "127.0.0.1")
     monkeypatch.setenv("PORT", str(port))
     get_settings.cache_clear()

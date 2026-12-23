@@ -16,7 +16,8 @@ from cryptography.x509.oid import ExtendedKeyUsageOID
 from forgeyard.config import get_settings
 from forgeyard.security import tls
 from tests.conftest import OWNER, SETUP_TOKEN, add_user, make_client, sign_in
-from tests.tls_helpers import LiveTLS, ca_of, free_port, https, peer_cert
+from tests.ports import held_port
+from tests.tls_helpers import LiveTLS, ca_of, https, peer_cert
 
 
 def _mode(path) -> int:
@@ -109,7 +110,7 @@ def test_fy_tls_003_renewal_before_expiry_and_for_new_names_keeps_the_ca(monkeyp
 def test_fy_tls_004_a_running_server_switches_to_the_renewed_certificate(monkeypatch):
     """FY-TLS-004: the twice-a-day check renews the certificate and the listener uses it for new
     connections, without a restart; a client trusting the CA notices nothing."""
-    port = free_port()
+    port = held_port()
     monkeypatch.setenv("HOST", "127.0.0.1")
     monkeypatch.setenv("PORT", str(port))
     with LiveTLS(port) as srv:
@@ -161,7 +162,7 @@ def test_fy_tls_005_own_certificate(monkeypatch, tmp_path):
     get_settings.cache_clear()
     assert tls.ensure().ca_pem == (company / "ca.crt").read_text() == tls.trust_anchor_pem()
 
-    port = free_port()
+    port = held_port()
     monkeypatch.setenv("HOST", "127.0.0.1")
     monkeypatch.setenv("PORT", str(port))
     with LiveTLS(port):
@@ -180,7 +181,7 @@ def test_fy_tls_006_plain_http_only_when_asked_and_admins_are_warned(monkeypatch
     monkeypatch.setenv("TLS", "off")
     get_settings.cache_clear()
     assert tls.ensure().mode == "off" and not get_settings().tls_dir.exists()
-    port = free_port()
+    port = held_port()
     monkeypatch.setenv("HOST", "127.0.0.1")
     monkeypatch.setenv("PORT", str(port))
     with LiveTLS(port) as srv:
