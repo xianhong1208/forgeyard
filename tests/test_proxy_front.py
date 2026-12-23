@@ -24,7 +24,8 @@ from forgeyard.cli import main as cli_main
 from forgeyard.config import get_settings
 from forgeyard.security import front, tls
 from tests.conftest import OWNER, SETUP_TOKEN, fast_heartbeat
-from tests.tls_helpers import LiveTLS, ca_of, free_port, https
+from tests.ports import held_port
+from tests.tls_helpers import LiveTLS, ca_of, https
 
 PROXY_ORG = "Stand-in Edge CA"
 
@@ -75,11 +76,11 @@ class Edge:
 
     def __init__(self, upstream_port: int, cert_dir):
         self.upstream = upstream_port
-        self.port = free_port()
         self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.ctx.load_cert_chain(str(cert_dir / "edge.crt"), str(cert_dir / "edge.key"))
         self.up_ctx = ssl._create_unverified_context()
-        self.sock = socket.create_server(("127.0.0.1", self.port))
+        self.sock = socket.create_server(("127.0.0.1", 0))
+        self.port: int = self.sock.getsockname()[1]
         self.stop = threading.Event()
         self.threads: list[threading.Thread] = []
 
@@ -142,7 +143,7 @@ class Edge:
 def live(monkeypatch, tmp_path):
     monkeypatch.setenv(SIMULATION_ENV, "1")
     fast_heartbeat(monkeypatch)
-    port = free_port()
+    port = held_port()
     monkeypatch.setenv("HOST", "127.0.0.1")
     monkeypatch.setenv("PORT", str(port))
     monkeypatch.delenv("SSL_CERT_FILE", raising=False)
@@ -224,7 +225,7 @@ def test_fy_front_002_no_answer_keeps_the_pin(live, monkeypatch):
     """FY-FRONT-002: when the server cannot reach the address the command names (nothing listens there), the
     command pins the CA as before 1.7.0, and nothing is reported."""
     srv, ca, cookie, _edge, _ = live
-    dead = free_port()
+    dead = held_port()
     monkeypatch.setenv("PUBLIC_URL", f"https://127.0.0.1:{dead}")
     get_settings.cache_clear()
     issued = _token(srv.port, ca, cookie)

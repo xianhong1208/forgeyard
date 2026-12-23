@@ -370,7 +370,8 @@ def test_fy_relay_039_a_real_agent_that_cannot_reach_the_registry_gets_the_image
     from forgeyard.agent.workloads.supervisor import Supervisor
     from tests.conftest import OWNER, SETUP_TOKEN
     from tests.model_helpers import FakeHF, Repo, add_catalog, git_oid
-    from tests.test_agent import LiveServer, _free_port, _http, _wait
+    from tests.ports import held_port
+    from tests.test_agent import LiveServer, _http, _wait
     from tests.workload_helpers import FakeDocker
 
     img, server_reg = reg
@@ -380,7 +381,7 @@ def test_fy_relay_039_a_real_agent_that_cannot_reach_the_registry_gets_the_image
     monkeypatch.setenv(SIMULATION_ENV, "1")
     monkeypatch.setenv("HF_ENDPOINT", hf.url)
     get_settings.cache_clear()
-    port = _free_port()
+    port = held_port()
     server = f"http://127.0.0.1:{port}"
     fake = FakeDocker(tmp_path / "bin")
     fake.offline()

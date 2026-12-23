@@ -15,7 +15,8 @@ from forgeyard.db import ApiKey, ApiKey as _K, User, Workload, new_session  # no
 from forgeyard.gateway.balancer import balancer
 from forgeyard.gateway.usage import recorder
 from tests.conftest import add_user, sign_in
-from tests.gateway_helpers import (FakeEngine, LiveServer, api_client, free_port, make_ready, new_key, set_state)
+from tests.gateway_helpers import FakeEngine, LiveServer, api_client, make_ready, new_key, set_state
+from tests.ports import held_port
 from tests.test_scheduler import MODELS, deploy, seed_catalog
 from tests.waits import wait_until
 from tests.workload_helpers import make_node
@@ -118,7 +119,7 @@ def test_fy_gw_003_least_in_flight_wins(gw):
 def test_fy_gw_004_failover_before_the_first_byte(gw):
     """FY-GW-004: replica 0's engine is gone (nothing listens): every request is answered by replica 1,
     and replica 0 is tried last for a while."""
-    make_ready("chat", [(gw.a, free_port(), "secret-a"), (gw.b, gw.e2.port, gw.e2.secret)])
+    make_ready("chat", [(gw.a, held_port(), "secret-a"), (gw.b, gw.e2.port, gw.e2.secret)])
     answers = [chat(gw.api) for _ in range(4)]
     assert all(r.status_code == 200 and r.headers["x-forgeyard-replica"] == "chat#1" for r in answers)
     assert len(gw.e2.posts()) == 4
@@ -136,7 +137,7 @@ def balancer_uid(workload, ordinal):
 
 def test_fy_gw_005_unreachable_and_not_ready(gw):
     """FY-GW-005: 502 when no replica can be reached, 503 with the reason when none is ready."""
-    make_ready("chat", [(gw.a, free_port(), "x"), (gw.b, free_port(), "y")])
+    make_ready("chat", [(gw.a, held_port(), "x"), (gw.b, held_port(), "y")])
     r = chat(gw.api)
     assert r.status_code == 502 and err(r)["code"] == "upstream_unreachable" and err(r)["type"] == "upstream_error"
     set_state("chat", 0, "starting", "loading; waiting for the health check to pass")

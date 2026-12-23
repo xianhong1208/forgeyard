@@ -20,7 +20,8 @@ from forgeyard import __version__
 from forgeyard.config import Settings, get_settings
 from forgeyard.install import commands, healthcheck, images
 from forgeyard.security import tls
-from tests.tls_helpers import LiveTLS, free_port
+from tests.ports import held_port
+from tests.tls_helpers import LiveTLS
 
 ROOT = Path(__file__).resolve().parent.parent
 DIGEST = "sha256:" + "0f" * 32
@@ -226,7 +227,7 @@ def test_fy_img_006_the_health_check_asks_the_containers_own_server(monkeypatch)
     assert healthcheck.url({"HOST": "0.0.0.0", "PORT": "8443"}) == "https://127.0.0.1:8443/api/health"
     assert healthcheck.url({"HOST": "::", "TLS": "off"}) == "http://[::1]:7860/api/health"
     assert healthcheck.url({"HOST": "10.0.0.5", "TLS": "False"}) == "http://10.0.0.5:7860/api/health"
-    port = free_port()
+    port = held_port()
     monkeypatch.setenv("HOST", "127.0.0.1")
     monkeypatch.setenv("PORT", str(port))
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")  # a proxy that is not there
@@ -235,7 +236,7 @@ def test_fy_img_006_the_health_check_asks_the_containers_own_server(monkeypatch)
         assert healthcheck.check(f"https://127.0.0.1:{port}/api/health")
         assert healthcheck.main() == 0
         assert not healthcheck.check(f"https://127.0.0.1:{port}/api/no-such-thing")
-    dead = free_port()
+    dead = held_port()
     monkeypatch.setenv("PORT", str(dead))
     assert healthcheck.main() == 1
     # As the image runs it: a module, standard library only.

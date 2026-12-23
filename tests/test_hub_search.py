@@ -13,7 +13,7 @@ from forgeyard.config import get_settings
 from forgeyard.models import fetch, hub as hub_mod
 from forgeyard.models.hub import Hub, make_query
 from tests.conftest import add_user, sign_in
-from tests.gateway_helpers import free_port
+from tests.ports import held_port
 
 PW = "quiet-meadow-4821"
 
@@ -191,7 +191,7 @@ def test_fy_hub_005_no_internet_is_a_clear_503(owner, fake, monkeypatch, mode):
     """FY-HUB-005: Hugging Face down, answering an error or junk, or too slow: 503 saying the
     recommended list still works, never a 500."""
     if mode == "down":
-        monkeypatch.setenv("HF_ENDPOINT", f"http://127.0.0.1:{free_port()}")
+        monkeypatch.setenv("HF_ENDPOINT", f"http://127.0.0.1:{held_port()}")
         get_settings.cache_clear()
     elif mode == "slow":
         monkeypatch.setattr(hub_mod, "TIMEOUT", 0.3)

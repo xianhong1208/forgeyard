@@ -17,16 +17,12 @@ import uvicorn
 from forgeyard.config import get_settings
 from forgeyard.machines.hub import hub
 from forgeyard.security import tls
-
-
-def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+from tests.ports import listener
 
 
 class LiveTLS:
-    """`python -m forgeyard` in a thread: certificates made or renewed, HTTPS on 127.0.0.1:port."""
+    """`python -m forgeyard` in a thread: certificates made or renewed, HTTPS on 127.0.0.1:port, a port the test
+    holds (tests/ports.py)."""
 
     def __init__(self, port: int):
         from forgeyard.app import create_app
@@ -35,7 +31,7 @@ class LiveTLS:
         get_settings.cache_clear()
         self.config = tls.uvicorn_config(create_app(), log_level="warning", lifespan="on")
         self.server = uvicorn.Server(self.config)
-        self.thread = threading.Thread(target=self.server.run, daemon=True)
+        self.thread = threading.Thread(target=self.server.run, kwargs={"sockets": [listener(port)]}, daemon=True)
 
     @property
     def url(self) -> str:

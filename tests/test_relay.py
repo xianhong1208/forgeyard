@@ -269,7 +269,8 @@ def test_fy_relay_007_cancelling_closes_a_relay_under_way(monkeypatch, tmp_path,
     """FY-RELAY-007 (over real HTTP): a relay whose source has stalled is closed within the recheck once the
     download is cancelled: the agent's read ends, the slot is given back, and the log says why and how much."""
     from tests.conftest import OWNER, SETUP_TOKEN
-    from tests.test_agent import LiveServer, _free_port, _http
+    from tests.ports import held_port
+    from tests.test_agent import LiveServer, _http
     from forgeyard.agent.client import join
 
     hf = FakeHF(Repo("acme/small", REV, {"small.gguf": DATA}))
@@ -278,7 +279,7 @@ def test_fy_relay_007_cancelling_closes_a_relay_under_way(monkeypatch, tmp_path,
     monkeypatch.setenv("MODEL_ALLOW_PRIVATE_HOSTS", "1")
     monkeypatch.setattr(relay, "RECHECK", 0.2)
     get_settings.cache_clear()
-    port = _free_port()
+    port = held_port()
     caplog.set_level(logging.INFO, logger="forgeyard.relay")
     try:
         with LiveServer(port):
@@ -417,7 +418,8 @@ def test_fy_relay_043_a_source_that_breaks_off_reads_as_such_in_the_log(monkeypa
     and the bytes sent, and nothing from uvicorn ("Exception in ASGI application" / "Response content shorter than
     Content-Length"). Other records of uvicorn's error logger still pass."""
     from tests.conftest import OWNER, SETUP_TOKEN
-    from tests.test_agent import LiveServer, _free_port, _http
+    from tests.ports import held_port
+    from tests.test_agent import LiveServer, _http
     from forgeyard.agent.client import join
 
     hf = FakeHF(Repo("acme/small", REV, {"small.gguf": DATA}))
@@ -425,7 +427,7 @@ def test_fy_relay_043_a_source_that_breaks_off_reads_as_such_in_the_log(monkeypa
     monkeypatch.setenv("HF_ENDPOINT", hf.url)
     monkeypatch.setenv("MODEL_ALLOW_PRIVATE_HOSTS", "1")
     get_settings.cache_clear()
-    port = _free_port()
+    port = held_port()
     caplog.set_level(logging.INFO, logger="forgeyard.relay")
     uvicorn_log = logging.getLogger("uvicorn.error")
     seen = Records()
