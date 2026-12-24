@@ -3520,8 +3520,10 @@ and `FORGEYARD_MODEL_CACHE`, then recreate the container.
 2. **Machines** → the machine → **Revoke**. Its credential stops working, its agent is disconnected
    and exits (the installed service does not restart it), and its replicas are taken off the
    gateway.
-3. **Remove** takes it off the list. To bring the machine back, join it again with a new token
-   (`forgeyard agent join --rejoin --join-token fyj_…`).
+3. **Remove** takes it off the list. Deployments pinned to it (a machine chosen when deploying) are placed
+   automatically from then on, with their GPU choice dropped: the question names them before you confirm,
+   and each one's events and the audit record (`machine.removed`, `unpinned`) say so (1.7.3). To bring the
+   machine back, join it again with a new token (`forgeyard agent join --rejoin --join-token fyj_…`).
 
 Models still running on a revoked machine are not stopped by the server, which can no longer
 reach the agent. Stop them on the machine: `docker ps --filter label=forgeyard.agent` lists the

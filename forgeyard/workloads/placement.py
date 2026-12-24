@@ -524,9 +524,7 @@ def place_pending(db: DbSession) -> set[int]:
                 db.flush()
                 break
             else:
-                if spec.machine_id is not None and not nodes:
-                    reasons = ["the chosen machine no longer exists"]
-                elif not nodes:
+                if not nodes:
                     reasons = ["no machine is online"]
                 reason = ("Cannot be placed: " + "; ".join(reasons))[:400]
                 if reason != r.reason:

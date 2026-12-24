@@ -6,6 +6,17 @@ version until 1.0.
 
 ## [Unreleased]
 
+**Upgrade notes.** Migration 0035 rewrites data only: a deployment still pinned to a machine that was removed is
+placed automatically from then on (no column changes; back up the data first, as for every migration).
+
+### Fixed
+
+- Removing a machine no longer leaves the deployments pinned to it naming a machine that does not exist: they
+  waited for it forever and their edit page answered "No such machine." on every change, with Save disabled (#533).
+  The removal now unpins them (Automatic, GPU choice dropped), the remove question names them first, and each one's
+  events and the `machine.removed` audit record (`unpinned`) say so. Migration 0035 does the same for deployments
+  left pinned by an earlier removal.
+
 ## [1.7.2] — 2026-12-24
 
 LoRA adapters and each replica's own GPU memory. A LoRA adapter from Hugging Face is served on vLLM with its base

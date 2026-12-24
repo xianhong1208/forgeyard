@@ -164,6 +164,7 @@ export default {
   "machine.removeExtra": " Its agent is disconnected and its credential stops working.",
   "machine.removeQuestion": "Remove {name} from the list?{extra} This cannot be undone.",
   "machine.removed": "Removed {name}.",
+  "machine.removePinned": " These deployments are pinned to it and will be placed automatically on another machine: {names}.",
   "machine.notFound": "No such machine: it may have been removed.",
   "machine.revoke": "Revoke",
   "machine.teams.title": "Teams",

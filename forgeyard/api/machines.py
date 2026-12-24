@@ -225,13 +225,14 @@ def remove_machine(machine_id: int, caller: Caller = Depends(require_admin), db:
     node = _get(db, machine_id)
     name, was_revoked = node.name, node.revoked_at is not None
     wstate.unplace_node(db, node.id, f"{name} was removed")
+    unpinned = wstate.unpin_node(db, node.id, f"{name}, the machine it was pinned to, was removed")
     db.delete(node)
     audit.record(db, "machine.removed", actor=caller.user, target=name, ip=caller.ip, machine_id=machine_id,
-                 was_revoked=was_revoked)
+                 was_revoked=was_revoked, unpinned=unpinned or None)
     db.commit()
     closed = hub.close(machine_id, CLOSE_REVOKED, "removed by an admin")
     placement.place_and_poke(db)
-    return {"ok": True, "connection_closed": closed}
+    return {"ok": True, "connection_closed": closed, "unpinned": unpinned}
 
 
 @router.get("/{machine_id}/agent-update")
