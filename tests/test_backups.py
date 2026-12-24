@@ -595,8 +595,8 @@ def test_fy_upg_003_check_upgrade_lists_pending_migrations_and_exits_by_what_nee
                                                                        ("0033_node_public_key", "additive"),
                                                                        ("0034_lora_adapters", "additive"),
                                                                        ("0035_unpin_removed_machines", "rewrites")]
-    assert code == 1 and [a for a in r["attention"] if a.startswith("Migration ")] == [
-        a for a in r["attention"] if a.startswith("Migration 0032_node_teams rewrites")] != []
+    rewrites = [a for a in r["attention"] if a.startswith("Migration ")]
+    assert code == 1 and [a.split()[1] for a in rewrites] == ["0032_node_teams", "0035_unpin_removed_machines"]
     assert db_file.read_bytes() == before and not Path(str(db_file) + "-wal").exists()
     assert cli.main(["check-upgrade", "--json"]) == 1
     assert json.loads(capsys.readouterr().out)["migrations"][0]["revision"] == "0030_usage_per_deployment"
