@@ -171,6 +171,8 @@ def tick(now: Optional[datetime] = None) -> Optional[dict]:
 async def run_forever(every: float = CHECK_SECONDS) -> None:
     while True:
         await asyncio.sleep(every)
+        if not extensions.registry.is_leader("backups"):   # 1.8.0 (#196): one server of several makes the backups
+            continue
         try:
             await asyncio.to_thread(tick)
         except Exception:

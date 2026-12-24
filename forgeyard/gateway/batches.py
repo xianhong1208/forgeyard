@@ -748,7 +748,10 @@ class Dispatcher:
         try:
             while True:
                 try:
-                    await self.round()
+                    if extensions.registry.is_leader("batches"):   # 1.8.0 (#196): one dispatcher of several servers
+                        await self.round()
+                    else:
+                        self._sync_due = True   # leading again: the batches are read from the database first
                 except asyncio.CancelledError:
                     raise
                 except Exception:

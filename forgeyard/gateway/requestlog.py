@@ -619,7 +619,8 @@ async def prune_forever() -> None:
     await asyncio.sleep(PRUNE_FIRST)
     while True:
         try:
-            await asyncio.to_thread(prune)
+            if extensions.registry.is_leader("request log prune"):   # 1.8.0 (#196): one server of several
+                await asyncio.to_thread(prune)
         except Exception:
             log.exception("Pruning the request log failed; trying again in an hour")
         await asyncio.sleep(PRUNE_SECONDS)

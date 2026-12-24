@@ -764,7 +764,8 @@ async def sweep() -> None:
 async def run_forever(interval: float = POLL_SECONDS) -> None:
     while True:
         try:
-            await sweep()
+            if extensions.registry.is_leader("videos"):   # 1.8.0 (#196): one server of several sweeps
+                await sweep()
         except asyncio.CancelledError:
             raise
         except Exception:

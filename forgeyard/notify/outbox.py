@@ -35,7 +35,7 @@ from typing import Optional
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session as DbSession
 
-from forgeyard import exports, notify
+from forgeyard import exports, extensions, notify
 from forgeyard.agent.backoff import Backoff
 from forgeyard.db import NotifyAlert, NotifyChannel, NotifyDelivery, as_utc, new_session, utcnow
 from forgeyard.notify import channels, heartbeat, messages, senders
@@ -395,7 +395,8 @@ async def prune_forever() -> None:
     await asyncio.sleep(PRUNE_FIRST)
     while True:
         try:
-            deleted = await asyncio.to_thread(prune)
+            # 1.8.0 (#196): one server of several prunes
+            deleted = await asyncio.to_thread(prune) if extensions.registry.is_leader("notifications prune") else 0
             if deleted:
                 log.info("Notifications: %s sent-log rows older than 30 days deleted.", deleted)
         except Exception:

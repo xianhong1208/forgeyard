@@ -64,8 +64,12 @@ Forgeyard 版本建置的，伺服器遇到其他版本就拒絕啟動。
   背景工作和請求紀錄的保留下限（1.6.3），以及為自己的健檢項目定義通知事件種類，並提供分派與暫緩的 hook（1.6.4），
   還有身分相關的 hook（1.6.8）：第一次單一登入時要連結到哪個既有帳號、每次單一登入之後執行的 hook、對密碼登入、兩步驟驗證與自行註冊的檢查，哪些帳號由目錄管理（使用者 API 的 `managed_by`；這些帳號的電子郵件與刪除在那裡會被拒絕），以及管理員最多能設定幾個身分提供者（`identity_provider_limit`；沒有擴充功能時是 1）。
   目錄同步用 `forgeyard.accounts.set_status` 改帳號的狀態，跟使用者 API 用的是同一個函式。
+  1.8.0（#196）起有三個 hook 為多台伺服器共用一個資料庫做準備：`leader(fn(name))` 決定哪一台伺服器執行只能由一台執行的工作
+  （`LEADER_WORK`：把副本移出離線的機器、引擎試跑、批次派送、影片工作、警示判斷、備份與各種清理；以 `leader_only=True` 註冊的背景工作也是），
+  `placement_lock(fn(db))` 在放置鎖裡面再加上跨伺服器的鎖（`forgeyard.workloads.placement.locked`），
+  `startup_offline(fn(db))` 取代啟動時把所有機器標成離線的動作。
   沒有擴充功能時，每個 hook 都回傳社群版的預設值，`GET /api/info` 回答 `"edition": "community"`，其他一切照舊。hook 拋出例外時會記錄下來並放行：
-  擴充功能的錯誤絕不會讓模型停止服務。
+  擴充功能的錯誤絕不會讓模型停止服務（leader hook 例外，這時跳過這一輪；放置鎖也例外，這時停止這次放置：重複執行可能把工作做兩次，或把同一張卡給兩個副本）。
 - **主控台**（`web/src/ext/index.ts`）：頁面、選單連結、用量分頁、團隊頁區塊、設定健檢卡片，以及（1.6.4 起）通知頁分頁的空清單，
   由社群版的頁面顯示。通知頁分頁（`notifyTabs`：`{ id, feature, admin?, label: (t) => string, render: () => ReactNode }`，和用量分頁一樣）
   排在「通知管道」、「事件」、「送出紀錄」之後，用 `/notifications?tab=<id>` 開啟。帳號選單連結（1.6.8，`userMenuItems`：

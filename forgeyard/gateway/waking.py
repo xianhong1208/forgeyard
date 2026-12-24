@@ -201,7 +201,7 @@ def _wake(dep_id: int, by: str) -> str:
         dep_lock = _dep_locks.setdefault(dep_id, threading.Lock())
     db = new_session()
     try:
-        with dep_lock, placement._lock:   # not while the idle sweeper or a placement pass works on it
+        with dep_lock, placement.locked(db):   # not while the idle sweeper or a placement pass works on it
             d = db.scalar(select(Deployment).where(Deployment.id == dep_id).options(
                 selectinload(Deployment.workload).selectinload(Workload.replicas)))
             if d is None or d.workload is None:

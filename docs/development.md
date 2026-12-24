@@ -85,9 +85,16 @@ names the one Forgeyard version it was built for, and the server refuses to star
   single sign-on, a check of password sign-in, the two-factor step and self-registration, and which accounts a
   directory manages (`managed_by` in the users API; their e-mail and deletion are refused there), and how many
   identity providers admins may set up (`identity_provider_limit`; 1 without an extension). A directory sync
-  changes an account's status with `forgeyard.accounts.set_status`, as the users API does. Without an extension
+  changes an account's status with `forgeyard.accounts.set_status`, as the users API does. Since 1.8.0 (#196) three
+  hooks prepare several servers on one database: `leader(fn(name))` decides which server runs the leader-only work
+  (`LEADER_WORK`: moving replicas off offline machines, engine trials, the batch dispatcher, video jobs, the alert
+  evaluator, backups and the prunes; a background job registered with `leader_only=True` too), `placement_lock(fn(db))`
+  adds a lock across servers inside the placement lock (`forgeyard.workloads.placement.locked`), and
+  `startup_offline(fn(db))` replaces marking every machine offline at the start. Without an extension
   every hook gives the community default, `GET /api/info` says `"edition": "community"` and nothing else changes. A
-  hook that raises is logged and allows: an extension's bug never stops models from serving.
+  hook that raises is logged and allows: an extension's bug never stops models from serving (except the leader hook,
+  which then skips the tick, and the placement lock, which then stops the placement: running either twice could do
+  the work twice or give one card to two replicas).
 - **Console** (`web/src/ext/index.ts`): empty lists of pages, menu links, Usage tabs, team page sections, Setup
   health cards and (1.6.4) Notifications tabs, which the community pages render. A Notifications tab
   (`notifyTabs`: `{ id, feature, admin?, label: (t) => string, render: () => ReactNode }`, like a Usage tab) comes

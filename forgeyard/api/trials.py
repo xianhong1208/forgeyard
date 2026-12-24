@@ -71,7 +71,7 @@ def start_trial(name: str, body: TrialIn, response: Response, caller: Caller = D
             served_name = m.name
 
         ctx.deployment = _Dep()  # type: ignore[assignment]
-        with placement._lock:
+        with placement.locked(db):
             pv = scheduler.preview(db, ctx)
         from forgeyard.models.pages import engine_on
 

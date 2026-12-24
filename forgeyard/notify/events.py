@@ -740,6 +740,9 @@ def evaluate(now: Optional[datetime] = None) -> dict:
 async def run_forever() -> None:
     while True:
         await asyncio.sleep(TICK_SECONDS)
+        if not extensions.registry.is_leader("alerts"):   # 1.8.0 (#196): one server of several works alerts out
+            heartbeat.passed("alerts")   # this loop is well: it has nothing to do here
+            continue
         try:
             await asyncio.to_thread(evaluate)
         except Exception:

@@ -319,7 +319,7 @@ class Autoscaler:
             shares = self._shares(db, self.signals.waiting()) if ids else {}
             seen: set[int] = set()
             for dep_id in ids:
-                with placement._lock:   # not while a placement pass places replicas
+                with placement.locked(db):   # not while a placement pass places replicas
                     db.expire_all()
                     d = db.scalar(select(Deployment).where(Deployment.id == dep_id).options(
                         selectinload(Deployment.workload).selectinload(Workload.replicas).selectinload(Replica.node)))

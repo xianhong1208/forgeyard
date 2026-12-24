@@ -17,6 +17,16 @@ placed automatically from then on (no column changes; back up the data first, as
   events and the `machine.removed` audit record (`unpinned`) say so. Migration 0035 does the same for deployments
   left pinned by an earlier removal.
 
+### Changed
+
+- Groundwork for running several servers on one database (#196); one server behaves as before. Usage and GPU-hour
+  counts are now added in the database (`SET col = col + n`) instead of being read, added to and written back, so two
+  writers no longer lose each other's counts. For extensions: a `leader(fn(name))` hook decides which server runs the
+  leader-only work (moving replicas off offline machines, engine trials, the batch dispatcher, video jobs, the alert
+  evaluator, backups, the prunes), background jobs take `leader_only=True`, a `placement_lock(fn(db))` hook adds a
+  lock across servers to every placement, and a `startup_offline(fn(db))` hook replaces marking every machine offline
+  at the start.
+
 ## [1.7.2] — 2026-12-24
 
 LoRA adapters and each replica's own GPU memory. A LoRA adapter from Hugging Face is served on vLLM with its base
