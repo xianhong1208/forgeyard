@@ -711,7 +711,7 @@ def _diffusion(meta: dict, recipe: Recipe, params: dict, gpus: int, ctx: int, de
         cap = recipe.imagegen.edit.input_mp
         if cap is not None:
             in_mp = min(in_mp, cap)
-        what = (f"{inputs} input image{'s' if inputs > 1 else ''} per image made, "
+        what = (f"{inputs} input image{'s' if inputs > 1 else ''} per request, "
                 + (f"resized by the engine to about {in_mp:.2f} MP" if cap is not None and in_mp == cap
                    else f"up to {input_side}x{input_side} ({in_mp:.2f} MP)"))
         # 1.7.2 (#283): once per request, not per image made. Measured on an A100 (vLLM-Omni, FLUX.2 [klein] 4B, the

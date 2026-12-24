@@ -517,6 +517,8 @@ def test_fy_iedt_019_edit_estimate_matches_the_measured_peak():
     assert lab_weights + beyond < 1.35 * measured         # was 31.55 GiB (1.6x) before 1.7.2
     one = estimate(klein, omni, {**p, "max_images": 1}, device="gpu", gpu_context=0)
     assert {x.label: x.bytes for x in one.parts}["Input images"] == parts["Input images"]
+    # The line says what it counts: the inputs of one request (1.7.2 pre-tag pass: it still said "per image made").
+    assert "per request" in {x.label: x.detail for x in e.parts}["Input images"]
     sd_e = estimate(klein_gguf_meta(), sd, {"gpus": 0, "max_images": 1, "max_side": 0, "max_input_images": 1,
                                             "max_input_side": 1024}, device="cpu", gpu_context=0)
     assert "VAE encode" in {x.label for x in sd_e.parts}
