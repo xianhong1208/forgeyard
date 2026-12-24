@@ -714,9 +714,12 @@ def _diffusion(meta: dict, recipe: Recipe, params: dict, gpus: int, ctx: int, de
         what = (f"{inputs} input image{'s' if inputs > 1 else ''} per image made, "
                 + (f"resized by the engine to about {in_mp:.2f} MP" if cap is not None and in_mp == cap
                    else f"up to {input_side}x{input_side} ({in_mp:.2f} MP)"))
-        est.parts.append(Part("Input images", int(recipe.estimate.activation_per_mp * in_mp * inputs * at_once),
+        # 1.7.2 (#283): once per request, not per image made. Measured on an A100 (vLLM-Omni, FLUX.2 [klein] 4B, the
+        # replica's own processes, 3 runs, no spread): two inputs and two 1024x1024 images made together peaked at
+        # 19.76 GiB, 4.89 GiB over the weights, less than Z-Image-Turbo's two images without inputs (5.07 GiB).
+        est.parts.append(Part("Input images", int(recipe.estimate.activation_per_mp * in_mp * inputs),
                               what + " (recipe)"))
-        if recipe.estimate.vae_per_mp:
+        if recipe.estimate.vae_per_mp and not recipe.estimate.encode_in_decode:
             est.parts.append(Part("VAE encode", int(recipe.estimate.vae_per_mp * in_mp),
                                   "one input image at a time (recipe)"))
     if device == "cpu":
