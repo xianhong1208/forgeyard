@@ -26,6 +26,9 @@ export default {
   "modelpage.downloadFirst": " Download it to machines first, and a deployment there starts at once.",
   "modelpage.enginesTitle": "Engines that run it",
   "modelpage.noEngine": "No engine runs this format and task.",
+  "modelpage.adapterEngine": "It runs on {base}'s engine: vLLM, with LoRA adapters on.",
+  "modelpage.adapterDeploy": "A LoRA adapter is deployed with its base model: deploy {base} with this adapter ticked, and the adapter answers under its own model name. Its deployments are on {base}'s page.",
+  "modelpage.deployWithBase": "Deploy with {base}",
   "modelpage.filesWhat": "files",
 
   // Display name

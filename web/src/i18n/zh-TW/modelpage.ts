@@ -27,6 +27,9 @@ export default {
   "modelpage.downloadFirst": "先把它下載到機器上，之後在那裡部署就能馬上啟動。",
   "modelpage.enginesTitle": "可以執行它的推論引擎",
   "modelpage.noEngine": "沒有推論引擎能執行這個格式和用途。",
+  "modelpage.adapterEngine": "它在 {base} 的推論引擎上執行：開啟 LoRA adapter 的 vLLM。",
+  "modelpage.adapterDeploy": "LoRA adapter 要和基礎模型一起部署：部署 {base} 時勾選這個 adapter，它就會以自己的模型名稱回應。它的部署列在 {base} 的頁面上。",
+  "modelpage.deployWithBase": "和 {base} 一起部署",
   "modelpage.filesWhat": "檔案",
 
   "modelpage.shownAs": "{name} 現在顯示為「{title}」。",

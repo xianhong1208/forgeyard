@@ -590,9 +590,10 @@ Nothing of an edit is kept: not the prompt, not the input images (no log line, n
 filtering**: Forgeyard checks the request's shape, not what the images show or the prompt asks; an edit model changes
 real photos realistically, so a deployment open to others needs a filter in front of it and its operator's rules.
 
-The memory a deployment reserves counts the input images too (*Input images* x what each takes, and one VAE encode):
-vLLM-Omni's edit pipelines resize each input to about a megapixel, stable-diffusion.cpp works on it at the size it
-comes, so there *Largest input* raises the estimate with its square.
+The memory a deployment reserves counts the input images too: *Input images* x what each takes, once per request
+(1.7.2: not again for each image made), and on stable-diffusion.cpp one VAE encode (on vLLM-Omni the encode reuses the
+decode's memory). vLLM-Omni's edit pipelines resize each input to about a megapixel, stable-diffusion.cpp works on it at
+the size it comes, so there *Largest input* raises the estimate with its square.
 
 ### Video
 
@@ -1509,7 +1510,7 @@ detection, segmentation, depth and image classification models deployed from **M
 
 ### What answers 410
 
-These addresses answer **410 Gone** in 1.5.3 and later, 1.7.1 included, so a script or program that still calls them
+These addresses answer **410 Gone** in 1.5.3 and later, 1.7.2 included, so a script or program that still calls them
 learns why. A later release makes them ordinary 404s; its release notes will say so.
 
 | Address | Was |

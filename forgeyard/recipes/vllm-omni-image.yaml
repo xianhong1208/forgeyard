@@ -48,10 +48,14 @@ estimate:
   parallel: true
   # A request's images are denoised together: per image and megapixel, the transformer's or UNet's
   # activations (with classifier-free guidance's second pass) under PyTorch's caching allocator.
-  # Calibrated on the A100 at acceptance (scripts/accept_img.py reports the card's memory).
+  # Calibrated on the A100 at acceptance (scripts/accept_img.py reports the replica's own GPU memory since 1.7.2).
   activation_per_mp: 1536MiB
   # One image's VAE decode at a time (slicing), per megapixel.
   vae_per_mp: 3GiB
+  # 1.7.2 (#283): an edit's VAE encode reuses the decode's memory. Measured on the A100 with the replica's own
+  # processes (3 runs each, no spread; scripts/accept_img.py, two images at 1024x1024): Z-Image-Turbo 24.18 GiB
+  # (estimate 26.80), SDXL 11.70 (14.14), FLUX.2 [klein] 4B with two-input edits 19.76.
+  encode_in_decode: true
   overhead: 1GiB
 params:
   max_images: {type: int, default: 4, min: 1, max: 10, label: Images per request (most),

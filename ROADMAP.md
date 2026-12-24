@@ -729,6 +729,18 @@ Two migrations: `0032` adds machine teams and turns install-wide operators into 
 their teams; `0033` adds the machines' public keys. Update the agents to 1.7.1 after the server; a reverse proxy in
 front of the server must keep the `Host` header.
 
+## Shipped: 1.7.2 (2026-12-24), LoRA adapters
+
+1. ✅ **Serve existing LoRA adapters** (#471): an adapter from Hugging Face is added to the catalog for the model it
+   was trained on and deployed with that base model on vLLM, so one card serves many fine-tuned variants; each answers
+   under its own model name, with its own key allowlists and usage rows.
+2. ✅ **Each replica's own GPU memory** (#283): the agent reports what each replica's processes hold on its GPUs, and
+   the deployment page shows it against the estimate, also on a card shared with other work. Image edits on
+   vLLM-Omni are estimated closer to what they use. AMD cards are not measured yet (#516).
+
+One migration: `0034` adds the adapter's base model and the adapter routes (every existing row gets NULL). Update
+the agents to 1.7.2 after the server.
+
 ## Community and enterprise editions
 
 Forgeyard is open source under the Apache License 2.0, and this repository is its **community edition**.
@@ -744,7 +756,10 @@ SCIM, group-to-team sync, sign-in through SSO only, more than one identity provi
 reports per team, organisations above teams, sending the request log and the audit log to other
 systems with tamper evidence, notification routing rules, maintenance windows and escalation, PII masking, more than one server for high
 availability, and extended support (longer support periods, with fixes back-ported to older releases). They
-are marked *(enterprise edition)* in the table below.
+are marked *(enterprise edition)* in the table below. Where a planned feature has a community part and enterprise
+controls, its row says which is which: the community edition gets a complete feature, the enterprise edition the
+controls a larger organisation needs (quotas and machine pools extended to it, per-team policy, schedules, approval,
+audit export).
 Nothing that is in the community edition today moves to the enterprise edition.
 
 ## Support
@@ -761,43 +776,47 @@ the rest one release at a time.
 
 | Version | What you get |
 |---|---|
-| **1.7.2: LoRA adapters** | **Serve existing LoRA adapters** on vLLM, each under its own model name, so one card serves many fine-tuned variants (#471); closer memory estimates for image and video models (#283). Released as 1.7.2rc2 (adapters; each replica's own GPU memory). |
-| **1.8.0: high availability** *(enterprise edition)* | **More than one server:** limits, budgets and the balancer share their state (for example in Redis), and one server is elected to schedule, so the gateway keeps answering when a server stops (#196). |
-| **1.8.1: fine-tuning** | A first-class **single-machine LoRA / QLoRA fine-tune**: pick a base model, upload a dataset, train with sensible defaults and a loss curve, then **deploy the adapter in one click** on vLLM (details below; #41). |
+| **1.8.0: high availability** *(enterprise edition)* | **More than one server:** limits, budgets and the balancer share their state in PostgreSQL (no other service to install), and one server is elected to schedule, so the gateway keeps answering when a server stops (#196). A community server refuses to start next to another one on the same database. |
+| **1.8.1: fine-tuning** | A first-class **single-machine LoRA / QLoRA fine-tune**: pick a base model, upload a dataset, train with sensible defaults and a loss curve, then **deploy the adapter in one click** on vLLM (details below; #41). *Enterprise edition:* team GPU-hour quotas and machine pools for training jobs, approval before a job runs, scheduled jobs, export of training audit events. |
+| **1.8: live alerts** | **Alerts streamed live** to the console and the apps, as they happen (#479). *Enterprise edition:* on-call schedules, escalation when an alert is not acknowledged, per-team alert rules and quiet hours, on top of notification routing. |
+| **1.9.0: dev environments** | **Jupyter or VS Code on a GPU machine**, handed back when you are done, with admin caps and audit entries (#38; planned for 1.7.3 until 2026-12-17). *Enterprise edition:* team quotas and machine pools for environments, per-team policy (idle and lifetime caps, egress allowlist, allowed images), scheduled stops, an admin opening an environment as its owner with a written reason and an audit entry, export of environment audit events. |
 
 Reinforcement learning, robotics and graph learning are not planned as model types: they are
 training and research workloads, and run as plain tasks.
 
 ### 1.8.1: fine-tuning
 
-Fine-tuning already runs today as a one-off task in your own trainer container (Unsloth,
-LLaMA-Factory, axolotl), with only the GPUs it was given. The direction under discussion is a
-first-class **single-machine LoRA / QLoRA fine-tune** flow:
+Forgeyard has no supported way to fine-tune today: one-off tasks were removed in 1.5.3 (#527). 1.8.1
+adds a first-class **single-machine LoRA / QLoRA fine-tune** for **text chat models** served by vLLM,
+on NVIDIA and AMD cards:
 
 1. pick a base model from the catalog;
-2. upload a dataset (checked on upload);
-3. a recipe chooses the trainer and sensible defaults;
+2. upload a dataset, chat JSONL or alpaca (converted to chat), checked on upload;
+3. a recipe chooses the trainer, Forgeyard's own image on TRL and PEFT, and sensible defaults;
 4. a training memory estimate places the job;
 5. a loss curve and logs show progress;
-6. the adapter is saved to the model cache and **deployed in one click** on vLLM with
-   `--enable-lora`, so one card serves many fine-tuned variants.
+6. the adapter is uploaded to the server and **deployed in one click** on any machine with
+   1.7.2's adapter support, so one card serves many fine-tuned variants.
 
-Training holds whole GPUs for hours, so on shared machines it needs priorities against serving
-(preemptible jobs, quiet-hours windows). That is why it comes after 1.5.0 (deployments that free
-their GPUs) and 1.6.4 (alerts). The details are designed then; multi-machine distributed training is
-much later.
+Training holds whole GPUs for hours, so on shared machines serving comes first: a training job is
+preemptible (it saves a checkpoint and resumes later), and a site-wide training window keeps it to
+quiet hours. The console uses `/api/training/*` with field names from OpenAI's fine-tuning API.
+Other model types are separate items in Later; multi-machine distributed training is much later.
 
 ## Later, when there is a need
 
 - **Kubernetes and other larger platforms** (below).
-- **Dev environments.** Jupyter or VS Code on a GPU machine, handed back when you are done (#38; planned for 1.7.3
-  until 2026-12-17).
+- **A desktop app** that connects to a Forgeyard server (#480) and **the console on a phone** as an installable web
+  app (#481). Both free; connected to a community server they have the basic features, and an enterprise licence on
+  the server unlocks more.
 - **On-demand cloud GPUs.** A machine is rented when local capacity runs out and released when
-  idle. The provider is chosen at that time.
+  idle. The provider is chosen at that time (#524).
 - **Files straight from machine to machine.** Model files sent from one agent to another directly, or
   directly when the machines can reach each other and through the server otherwise, instead of always
-  through the server (1.4.1).
-- **Models larger than one machine.** vLLM with Ray across several machines.
+  through the server (1.4.1; #525).
+- **Models larger than one machine.** vLLM with Ray across several machines (#526).
+- **Fine-tuning other model types:** vision-language models (#528), embedding and reranker models (#529),
+  speech recognition (#530), image-generation LoRA (#531).
 - **Prefix-aware routing.** Requests that share a long prompt go to the replica that already has
   it cached.
 
@@ -806,8 +825,8 @@ much later.
 Forgeyard runs today on its own server with an agent per machine. For bigger installations:
 
 - **The server on Kubernetes:** a Helm chart for the published server image, with PostgreSQL and
-  the data volume, behind the cluster's ingress.
-- **A cluster as a pool of machines:** instead of an agent on each machine, Forgeyard places replicas
+  the data volume, behind the cluster's ingress (community edition).
+- **A cluster as a pool of machines** *(enterprise edition)*: instead of an agent on each machine, Forgeyard places replicas
   as pods on an existing Kubernetes cluster (GPUs through the NVIDIA or AMD device plugins), so a
   cluster that is already managed joins as it is, next to plain machines with agents.
 - Other schedulers (Slurm, Nomad) are looked at in the same design.

@@ -6,6 +6,35 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.7.2] — 2026-12-24
+
+LoRA adapters and each replica's own GPU memory. A LoRA adapter from Hugging Face is served on vLLM with its base
+model, under its own model name (#471); the agent reports what each replica holds on its GPUs, shown against the
+estimate, and image-edit estimates on vLLM-Omni are closer (#283). 1.7.2 ships the release candidates 1.7.2rc1 and
+1.7.2rc2 as one release: their entries below cover it, with the changes after them here.
+
+**Upgrade notes.** From 1.7.1: the upgrade notes of 1.7.2rc1 apply (migration 0034, additive; back up the data
+first). **The agent changes:** update the agents to 1.7.2 after the server. From 1.7.2rc1: update the agents too
+(1.7.2rc2 changed the agent). From 1.7.2rc2: no migration, and the agent code is the same. An installed extension
+must be its build for 1.7.2.
+
+### Changed
+
+- Closer memory estimates for image edits on vLLM-Omni (#283). Measured on an A100 with each replica's own GPU memory
+  (3 runs per model, no spread; two images at 1024x1024 per request): Z-Image-Turbo peaked at 24.18 GiB (estimate
+  26.80), SDXL at 11.70 (14.14), and FLUX.2 [klein] 4B with two-input edits at 19.76 (estimate 31.55). The input
+  images now count once per request instead of once per image made, and on vLLM-Omni an edit's VAE encode no longer
+  adds to the decode (PyTorch reuses that memory): FLUX.2 [klein] with those caps is now estimated at about 25.6 GiB.
+  Generation estimates and stable-diffusion.cpp are unchanged (the AMD readings are #516).
+
+### Fixed
+
+- A LoRA adapter's model page said "No engine runs this format and task" and told you to download it before
+  deploying. It now says the adapter runs on its base model's engine (vLLM with LoRA adapters on), and its Deploy
+  button opens the base model's deploy page with the adapter ticked (#471).
+- The estimate's "Input images" line said "per image made"; it now says "per request", which is what it counts.
+- On a phone, a machine's state no longer wraps under the Machine label in a model page's Machines table.
+
 ## [1.7.2rc2] — 2026-12-24
 
 Second release candidate of 1.7.2, with the fix found by running 1.7.2rc1 on real hardware.

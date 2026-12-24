@@ -61,13 +61,14 @@ export function MachineCell({ id, name, status, machines }: { id: number; name: 
   const t = useT();
   const m = machines?.find((x) => x.id === id);
   return (
-    <>
+    // One element: a phone's table cell lays out its label and one content block side by side.
+    <div>
       <Link to={`/machines/${id}`} className="lp-machine">
         {m && <KindMark kind={machineKind(m)} size={24} />}
         <span className="mono">{name}</span>
       </Link>
       <div className={`small muted lp-mstate machine-state-${status}`}>{t.maybe(`fleet.machineStatus.${status}`, status)}</div>
-    </>
+    </div>
   );
 }
 

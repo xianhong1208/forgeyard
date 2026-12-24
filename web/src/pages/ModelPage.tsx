@@ -66,7 +66,11 @@ function ModelView({ p, machines, deployments, reload }: {
   const mine = (deployments ?? []).filter((d) => d.model.id === m.id);
   const cachedOn = p.machines.filter((x) => x.cache.cached).length;
   const est = headlineEstimate(recipe ? p.fits[recipe] : undefined);
-  const deployHref = `/serving/deploy?model=${encodeURIComponent(m.name)}`;
+  // 1.7.2 (#471): an adapter is deployed with its base model, on the base's engine.
+  const deployHref = m.base
+    ? `/serving/deploy?model=${encodeURIComponent(m.base.name)}&adapter=${encodeURIComponent(m.name)}`
+    : `/serving/deploy?model=${encodeURIComponent(m.name)}`;
+  const deployable = m.recipes.length > 0 || !!m.base;
   const canDownload = p.can_deploy && m.kind !== "local";
   // Its downloads to each machine (1.6.2): the one under way, else how the latest ended. The catalog list shows only
   // those under way or just failed, so this is where a finished one is seen.
@@ -107,7 +111,7 @@ function ModelView({ p, machines, deployments, reload }: {
           </div>
         </div>
         <div className="page-actions">
-          {p.can_deploy && m.recipes.length > 0 && <Link className="btn btn-primary" to={deployHref}><IconPlus size={16} aria-hidden="true" /> {t("modelpage.deploy")}</Link>}
+          {p.can_deploy && deployable && <Link className="btn btn-primary" to={deployHref}><IconPlus size={16} aria-hidden="true" /> {m.base ? t("modelpage.deployWithBase", { base: m.base.name }) : t("modelpage.deploy")}</Link>}
           {canDownload && <button type="button" className="btn" onClick={() => setDialog({})}><IconDownload size={16} aria-hidden="true" /> {t("library.downloadTo")}</button>}
           {p.can_manage && (
             <button type="button" className="btn btn-quiet" disabled={m.deployments > 0} title={m.deployments ? t("library.deployedFirst") : undefined}
@@ -150,14 +154,15 @@ function ModelView({ p, machines, deployments, reload }: {
       </Section>
 
       <Section id="deployments" title={t("modelpage.jump.deployments")} count={m.deployments}
-        actions={p.can_deploy && m.recipes.length > 0 ? <Link className="btn btn-small" to={deployHref}><IconPlus size={14} aria-hidden="true" /> {t("modelpage.deploy")}</Link> : undefined}>
-        {deployments === null ? <p className="muted small">{t("common.loading")}</p> : mine.length === 0
+        actions={p.can_deploy && deployable ? <Link className="btn btn-small" to={deployHref}><IconPlus size={14} aria-hidden="true" /> {t("modelpage.deploy")}</Link> : undefined}>
+        {m.base ? <p className="empty-line">{t("modelpage.adapterDeploy", { base: m.base.name })}</p>
+          : deployments === null ? <p className="muted small">{t("common.loading")}</p> : mine.length === 0
           ? <p className="empty-line">{t("modelpage.notDeployedLine")}{canDownload ? t("modelpage.downloadFirst") : ""}</p>
           : <div className="lp-deps">{mine.map((d) => <DeploymentRow key={d.id} d={d} machines={machines ?? []} cloud={[]} />)}</div>}
       </Section>
 
-      <Section id="engines" title={t("modelpage.enginesTitle")} count={p.recipes.length}>
-        <EngineCards list={p.recipes} empty={t("modelpage.noEngine")} />
+      <Section id="engines" title={t("modelpage.enginesTitle")} count={m.base ? undefined : p.recipes.length}>
+        <EngineCards list={p.recipes} empty={m.base ? t("modelpage.adapterEngine", { base: m.base.name }) : t("modelpage.noEngine")} />
       </Section>
 
       <Section id="files" title={t("modelpage.jump.files")} actions={p.files.files.length ? <FoldButton open={filesOpen} setOpen={setFilesOpen} what={t("modelpage.filesWhat")} controls="files-list" /> : undefined}>
