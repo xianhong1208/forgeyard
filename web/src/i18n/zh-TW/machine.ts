@@ -154,6 +154,7 @@ export default {
   "machine.removeExtra": "它的 agent 會中斷連線，憑據也會失效。",
   "machine.removeQuestion": "要從清單移除 {name} 嗎？{extra}這個動作無法復原。",
   "machine.removed": "已移除 {name}。",
+  "machine.removePinned": "這些部署釘選在它上面，之後會自動放到其他機器：{names}。",
   "machine.notFound": "沒有這台機器：可能已經移除了。",
   "machine.revoke": "撤銷",
   "machine.teams.title": "團隊",

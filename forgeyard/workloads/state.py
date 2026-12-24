@@ -347,6 +347,33 @@ def unplace_node(db: DbSession, node_id: int, why: str) -> list[Workload]:
     return touched
 
 
+def unpin_spec(spec: dict) -> dict:
+    """The same spec placed automatically: no machine, and cards named on that machine become a count."""
+    spec = dict(spec, machine_id=None)
+    gpus = (spec.get("resources") or {}).get("gpus")
+    if isinstance(gpus, dict) and gpus.get("indices") is not None:
+        spec["resources"] = dict(spec["resources"], gpus=dict(gpus, indices=None, count=len(gpus["indices"])))
+    return spec
+
+
+def unpin_node(db: DbSession, node_id: int, why: str) -> list[str]:
+    """1.7.3 (#533): a machine is removed, so nothing may stay pinned to it (its edit page could not be saved):
+    each workload pinned there is placed automatically from now on, with its GPU choice dropped."""
+    names = []
+    for w in db.scalars(select(Workload).order_by(Workload.id)).all():
+        if (w.spec or {}).get("machine_id") != node_id:
+            continue
+        w.spec = unpin_spec(w.spec)
+        d = db.scalar(select(Deployment).where(Deployment.workload_id == w.id))
+        if d is not None:
+            d.gpu_keys = []
+        w.updated_at = utcnow()
+        event(db, w, "unpinned", f"{why}: placed automatically from now on.")
+        names.append(w.name)
+    db.flush()
+    return names
+
+
 # 1.3.1: a replica placed on a connected machine whose agent has not reported it for this long is shown
 # as not picked up. An agent gets its work list within a second of a placement (or of connecting) and
 # answers every list with the state of each replica on it, so two minutes of silence is not a slow start.
