@@ -1975,6 +1975,7 @@ listing afterwards (`cache`).
 | 409 | `model_in_use` | A deployment on that machine uses it; `in_use` names them. The agent checks again before it deletes anything |
 | 409 | `cache_busy` | A download of that model (or, for partial downloads, any download) is in progress there |
 | 409 | `machine_offline`, `agent_too_old`, `agent_no_answer` | The agent is not connected, does not support removing (before 1.4), or did not answer within a minute |
+| 409 | `agent_on_other_server` | Several servers (enterprise, 1.8.0): the machine is online, but its agent is connected to another server |
 | 409 | `cache_remove_failed` | The agent could not delete it; the message says why |
 | 404 | `not_in_cache` | The machine does not report that key |
 | 403 | | Not an admin or an operator |
@@ -2185,6 +2186,7 @@ tags).
 | Status | `code` | When |
 |---|---|---|
 | 409 | `machine_offline`, `agent_cannot_load` | The agent is not connected, or has no container engine or is older than 1.4 |
+| 409 | `agent_on_other_server` | Several servers (enterprise, 1.8.0): the machine is online, but its agent is connected to another server |
 | 409 | `upload_busy` | An upload to that machine is under way (429: two in all) |
 | 400 | `upload_short`, `upload_broken` | The body ended early or broke off |
 | 504 | `agent_no_fetch`, `agent_stalled` | The agent did not start fetching within 30 s, or took nothing for 2 minutes |
@@ -2214,6 +2216,7 @@ image}`. The answer is `{ok, bytes, images, source: {id, name}, saved}`, each im
 |---|---|---|
 | 422 | `bad_image`, `same_machine` | The image is not named by its id; the source is the target |
 | 409 | `source_offline`, `source_cannot_save` | The source is not connected, or has no container engine or is older than 1.4.1 |
+| 409 | `agent_on_other_server` | Several servers (enterprise, 1.8.0): the machine is online, but its agent is connected to another server |
 | 409 | `source_busy` | The source is already sending an image |
 | 409 | `machine_offline`, `agent_cannot_load`, `upload_busy` | The target, as for an upload (429: two in all) |
 | 409 | `image_save_failed` | The source could not save it (its words) before sending a byte: not one of its images, or its engine failed |
@@ -2250,6 +2253,7 @@ layers another image shares stay); `free_bytes` / `total_bytes` are the space af
 |---|---|---|
 | 422 | `bad_image` | The image is not named by its id |
 | 409 | `machine_offline`, `agent_too_old` | The agent is not connected, or older than 1.4.2 |
+| 409 | `agent_on_other_server` | Several servers (enterprise, 1.8.0): the machine is online, but its agent is connected to another server |
 | 404 | `image_not_found` | The machine does not list that id (any more) |
 | 409 | `not_an_engine_image` | No recipe names the image: it is not Forgeyard's to remove |
 | 409 | `agent_image` | The agent runs from that image |

@@ -40,6 +40,27 @@ placed automatically from then on (no column changes; back up the data first, as
 - GPU hours with several servers on one database (#196): the GPU time replicas hold (`gpu_ms`, `ram_mib_ms`) is
   counted by the leader only (the leader hook, asked as "gpu hours"), since every server sees every replica; each
   server still counts the busy time of its own requests. One server: no change.
+- Budgets, rate limits, load and settings with several servers on one database (#196). One server behaves as
+  before. For extensions, four hooks (forgeyard/extensions.py):
+  - `budget_store(fn)`: the month's spend and the reservations in flight kept where every server sees them. A
+    reservation is checked and taken in the store at once, so one budget cannot be spent twice on two servers;
+    settling and releasing may be written a moment later (the reservation counts until then). A cloud request's
+    reservation then runs in a worker thread instead of on the event loop; the server writes the store's queued
+    settlements on shutdown before the usage.
+  - `peers(fn)`: what the other servers report. A key's rpm and tpm count this server's window plus the others' last
+    report (approximate: a key can go over its limit by what the other servers admit before their report arrives).
+    Least load counts the requests other servers have in flight on each replica; a replica another server drains
+    takes nothing here; a server's own drain is done only once every other server has seen it with nothing in flight.
+    The autoscaler's load and a deployment's last use and requests under way (sleep when idle) count every server.
+  - `settings_changed(fn)`: the request log's settings, the recorded ids of engine copies' images and a restored
+    copy's hold, changed on one server, are read again on the others (`reload_setting`).
+  - `lock(fn)`: a new batch's count of the key's active batches and its row, under one lock across servers.
+  - The autoscaler and the idle sweeper run on the leader only ("autoscale", "sleep" in `LEADER_WORK`); a server that
+    stops leading ends its drains and forgets its load samples, as a restart does.
+  - A console action that asks an agent something (a log tail, a cache or engine image removal, an image list or
+    copy from it, an upload to it) on a server that does not hold the agent's stream, while the machine is online
+    through another server, is answered 409 `agent_on_other_server` (a log tail shows the kept lines with that
+    reason), not `machine_offline`.
 - Agents with several servers on one database (#196). One server behaves as before.
   - Agent session tokens and the challenges an agent signs to connect are now signed, not kept in one server's
     memory: an HMAC-SHA256 with a key derived from the secret key (one key per purpose), with the same lifetimes (10

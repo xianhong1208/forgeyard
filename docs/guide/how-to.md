@@ -2553,6 +2553,30 @@ agent from 1.8.0 then reconnects its stream (at most every 30 seconds), so its r
 server again; an older agent logs the failed request and keeps its stream. This also happens for a
 moment after a server comes back and the load balancer moves some addresses to it.
 
+What the servers share, and how exactly:
+
+- **Budgets are exact.** Each budget's monthly spend and every server's reservations for requests in
+  flight are rows in the database. A cloud request reserves its estimated cost on all its budgets at
+  once, under a row lock, so two servers never both take the last of a budget. A server that stops
+  or dies frees its reservations after 15 seconds.
+- **Rate limits (rpm, tpm) are approximate.** Each server counts its own requests and tells the
+  others every second. A key can go over its limit by what the other servers admit before their
+  count arrives: about two seconds' worth of requests. With requests spread evenly at the limit
+  that is about limit × 2 / 60 per other server (a test with two servers, a limit of 30 and 8
+  requests a second admitted 34 in each of three runs); a burst that reaches every server in the
+  same second can take up to the limit on each server in that second. One server alone counts
+  exactly, as before.
+- **Load, drains and idle times** count every server: least load sees the requests other servers
+  have in flight on a replica, the autoscaler and *Sleep when idle* (both on the leader only) count
+  every server's requests, and a replica the autoscaler removes stops taking requests on every
+  server before it goes. A deployment's *Concurrent requests* is a limit per server.
+- **Settings kept in memory** (the request log's settings, engine copies' image ids, a restored
+  copy's hold) changed on one server reach the others within about a second.
+- **Console actions that talk to an agent** (live log tail, cache and engine image removal, image
+  list and copy, image upload) work on the server that holds the agent's stream. On another server
+  they answer 409 `agent_on_other_server`, and a log tail shows the lines kept when the replica
+  last ended. The servers do not forward these actions to each other.
+
 ## Upgrade the server and the agents
 
 1. **Back up** the server first ([how](#back-up-and-restore)): **Back up now** on **Backups**, or

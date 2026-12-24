@@ -1385,6 +1385,7 @@ GPU 時數（1.6.1，[GPU 時數](concepts.md#gpu-hours)）：
 | 409 | `model_in_use` | 那台機器上有部署正在使用它；`in_use` 會列出是哪些。agent 在刪除前也會再檢查一次 |
 | 409 | `cache_busy` | 那裡正在下載這個模型（刪除未完成的下載時：正在進行任何下載） |
 | 409 | `machine_offline`、`agent_too_old`、`agent_no_answer` | agent 沒有連線、不支援刪除（1.4 之前），或一分鐘內沒有回應 |
+| 409 | `agent_on_other_server` | 多台伺服器（企業版，1.8.0）：機器在線上，但它的 agent 連在另一台伺服器 |
 | 409 | `cache_remove_failed` | agent 刪不掉；訊息會說明原因 |
 | 404 | `not_in_cache` | 那台機器沒有回報這個 key |
 | 403 | | 不是管理員或操作員 |
@@ -1499,6 +1500,7 @@ agent 遇到 401、403 和 404 會停止（並顯示伺服器的說明），遇�
 | 狀態 | `code` | 何時 |
 |---|---|---|
 | 409 | `machine_offline`、`agent_cannot_load` | agent 沒有連線，或沒有 容器引擎、或比 1.4 舊 |
+| 409 | `agent_on_other_server` | 多台伺服器（企業版，1.8.0）：機器在線上，但它的 agent 連在另一台伺服器 |
 | 409 | `upload_busy` | 那台機器已經有上傳在進行（全部兩個時回 429） |
 | 400 | `upload_short`、`upload_broken` | 內容提早結束或中斷 |
 | 504 | `agent_no_fetch`、`agent_stalled` | agent 30 秒內沒有開始取得，或 2 分鐘都沒有再取 |
@@ -1516,6 +1518,7 @@ agent 遇到 401、403 和 404 會停止（並顯示伺服器的說明），遇�
 |---|---|---|
 | 422 | `bad_image`、`same_machine` | 映像檔不是用 id 指定；來源就是目標 |
 | 409 | `source_offline`、`source_cannot_save` | 來源沒有連線，或沒有 容器引擎、或比 1.4.1 舊 |
+| 409 | `agent_on_other_server` | 多台伺服器（企業版，1.8.0）：機器在線上，但它的 agent 連在另一台伺服器 |
 | 409 | `source_busy` | 來源已經在送一個映像檔 |
 | 409 | `machine_offline`、`agent_cannot_load`、`upload_busy` | 目標機器，同上傳（全部兩個時是 429） |
 | 409 | `image_save_failed` | 來源在送出任何位元組之前就無法儲存（它的說明）：不是它的映像檔，或它的推論引擎失敗 |
@@ -1536,6 +1539,7 @@ agent 遇到 401、403 和 404 會停止（並顯示伺服器的說明），遇�
 |---|---|---|
 | 422 | `bad_image` | 映像檔不是用 id 指定 |
 | 409 | `machine_offline`、`agent_too_old` | agent 沒有連線，或比 1.4.2 舊 |
+| 409 | `agent_on_other_server` | 多台伺服器（企業版，1.8.0）：機器在線上，但它的 agent 連在另一台伺服器 |
 | 404 | `image_not_found` | 那台機器（已經）沒有列出這個 id |
 | 409 | `not_an_engine_image` | 沒有 recipe 指定這個映像檔：它不屬於 Forgeyard，不能刪除 |
 | 409 | `agent_image` | agent 從這個映像檔執行 |

@@ -1270,3 +1270,28 @@ Two images, both built from this repository and published on Docker Hub by
   test fails on one that does not. `check-upgrade` opens the database read-only and lists pending migrations, agents
   behind the server, extensions and the newest archive, exit 0/1/2; the server logs the same before it migrates.
   `UPGRADE_REQUIRE_BACKUP_HOURS` turns "no recent backup" from a warning into a refusal.
+
+## Several servers on one database (1.8.0, #196)
+
+Enterprise edition (`high_availability`); the community holds the hooks (`forgeyard/extensions.py`, "Several servers
+on one database") and behaves as before without them. Decided on #196: PostgreSQL only, no other service.
+
+- **One leader** (a lease row) runs the work that must happen once: liveness moves, trials, batches, videos, alerts,
+  backups, the prunes, GPU hours held, the autoscaler and the idle sweeper (`LEADER_WORK`). Placement takes a
+  transaction-level advisory lock across servers. A machine's desired state reaches its agent on any server through
+  a per-machine revision polled every second (`agent_poke`).
+- **Budgets are exact.** A `budget_store` keeps each scope's monthly spend and every server's reservations in flight.
+  A reservation locks the budgets' counter rows in a fixed order and checks spent + the live servers' holds + this
+  request before it adds its hold; settling adds the cost and removes the hold in one transaction (written a moment
+  later, so it can only refuse sooner). A dead server's holds stop counting after 15 s.
+- **Rate limits are approximate.** Each server counts its own windows (`gateway/limits.py`) and adds the other servers'
+  last report (`peers`, every second). Overshoot: what the other servers admit in about two report intervals.
+- **Load is shared as reports, not locks.** Requests in flight per replica, drains, lines and deployment use come from
+  the same reports: least load and the autoscaler count every server, a drain is done when every live server has seen
+  it with nothing in flight, the concurrency cap stays per server.
+- **Settings kept in memory** (`SHARED_SETTINGS`) are read again on every server when one changes them
+  (`settings_changed`, a revision per setting).
+- **Counts that allow one more row** (a key's active batches) take a lock across servers (`lock`).
+- **Requests to an agent** need the server that holds its stream: the agent's own connections get 409
+  `agent_elsewhere` elsewhere (the load balancer keeps `/agent/v1` on one server by source address), console actions
+  get 409 `agent_on_other_server`.
