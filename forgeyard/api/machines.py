@@ -25,7 +25,7 @@ from forgeyard.config import get_settings
 from forgeyard.db import Accelerator, JoinToken, Node, TeamMember, get_db, new_session, utcnow
 from forgeyard.install import commands as install_commands, update as agent_update
 from forgeyard.machines import cache, engineimages, imagecopy, sight, store, upload
-from forgeyard.machines.hub import hub
+from forgeyard.machines.hub import OTHER_SERVER, hub
 from forgeyard.machines.protocol import CLOSE_REVOKED, FEATURE_IMAGE_REMOVE, FEATURE_TUNNEL, FETCH_VIA, REACH_VIA
 from forgeyard.models import prefetch
 from forgeyard.security import front as tls_front
@@ -602,6 +602,8 @@ async def remove_engine_image(machine_id: int, body: EngineImageRemoveIn, reques
     if wanted is None:
         raise fail(422, "bad_image", "Name the image by its id (sha256:…), as the machine lists it.")
     conn = hub.get(node.id)
+    if conn is None and hub.held_elsewhere(node):   # 1.8.0 (#196)
+        raise fail(409, OTHER_SERVER, hub.other_server_text(node.name))
     if conn is None:
         raise fail(409, "machine_offline", f"{node.name}'s agent is not connected. Try again once it is online.")
     if FEATURE_IMAGE_REMOVE not in conn.features:
