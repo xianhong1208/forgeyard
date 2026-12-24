@@ -40,6 +40,26 @@ placed automatically from then on (no column changes; back up the data first, as
 - GPU hours with several servers on one database (#196): the GPU time replicas hold (`gpu_ms`, `ram_mib_ms`) is
   counted by the leader only (the leader hook, asked as "gpu hours"), since every server sees every replica; each
   server still counts the busy time of its own requests. One server: no change.
+- Agents with several servers on one database (#196). One server behaves as before.
+  - Agent session tokens and the challenges an agent signs to connect are now signed, not kept in one server's
+    memory: an HMAC-SHA256 with a key derived from the secret key (one key per purpose), with the same lifetimes (10
+    minutes, 60 seconds) and checks (constant-time compare, expiry, one use per server for a challenge, the machine
+    checked on every use, so a revoked machine's token stops at once). Any server that shares the secret key accepts
+    them. Tokens from before the upgrade are refused; the server restarts for the upgrade anyway, and every agent
+    reconnects and gets a new one, as after any restart.
+  - A tunnel, image upload, image send or file send that reaches a server which shares its database but does not
+    hold the machine's stream is answered 409 `agent_elsewhere`, with a log line about the load balancer's affinity.
+    **The agent changes:** an agent from 1.8.0 reconnects its stream on that answer (at most every 30 s); an older
+    agent logs the failed request and keeps its stream. A server alone on its database never answers it.
+  - Single sign-on no longer keeps the half-done sign-in in the server's memory: the state is signed and the rest
+    (verifier, nonce, provider, return page) is in the browser's own cookie, encrypted with the secret key, so a
+    sign-in started on one server finishes on another. Same checks as before: 10 minutes, once per server, only in
+    the browser that started it; a changed cookie or state is refused. A sign-in started before the upgrade must be
+    started again.
+  - For extensions: an `agent_poke(fn(node_id))` hook runs on every change to a machine's desired state, so another
+    server that holds the agent can tell it (`hub.poke_here`).
+  - The guide's "Run one server per database" describes several servers behind a load balancer (enterprise edition):
+    a shared `DATA_DIR`, and source-IP affinity for `/agent/v1/*` with HAProxy and nginx examples.
 
 ## [1.7.2] — 2026-12-24
 
