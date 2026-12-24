@@ -97,4 +97,18 @@ describe("each replica's own GPU memory against the estimate (1.7.2, #283)", () 
     await screen.findByTestId("dep-ready");
     expect(screen.queryByTestId("replica-gpu-memory")).toBeNull();
   });
+
+  it("FY-WEB-1353 nvidia-smi inside the container failed (an agent without --pid=host): says so with the agent's words, in both languages", async () => {
+    const reason = "`docker exec fy-x nvidia-smi`: nvidia-smi is not in the replica's image";
+    world([replica(0, [3], { measured: false, code: "nvidia_smi", reason, at })]);
+    mount();
+    let items = Array.from((await screen.findByTestId("replica-gpu-memory")).querySelectorAll("li")).map((li) => li.textContent);
+    expect(items).toEqual([`#0 not measured: nvidia-smi inside the replica's container gave no reading: ${reason}`]);
+    cleanup();
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    world([replica(0, [3], { measured: false, code: "nvidia_smi", reason, at })]);
+    mount();
+    items = Array.from((await screen.findByTestId("replica-gpu-memory")).querySelectorAll("li")).map((li) => li.textContent);
+    expect(items).toEqual([`#0 沒量到：副本容器裡的 nvidia-smi 沒有給出讀數: ${reason}`]);
+  });
 });

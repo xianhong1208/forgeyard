@@ -145,15 +145,17 @@ def test_fy_gmem_004_what_cannot_be_measured_says_why():
              rec("cpu", []), rec("over", [k1], state="exited"), rec("done", [k1], final=True)],
             Pids({"partial": {10, 11}, "refused": {1}, "proc": {20}, "cannot": RuntimeError("`docker top` failed: no such container"),
                   "idle": {77}}))
-    got = read(ReplicaMemory(inv, host_pidns=False), s)
+    got = read(ReplicaMemory(inv, host_pidns=True), s)
     assert set(got) == {"amd", "partial", "refused", "proc", "cannot", "idle"}
+    assert got["proc"]["used"] == GIB
+    del got["proc"]
     assert {rid: g.get("code") for rid, g in got.items()} == {
-        "amd": "not_nvidia", "partial": "no_process_memory", "refused": "nvml", "proc": "pid_namespace",
-        "cannot": "pids", "idle": "not_found"}
+        "amd": "not_nvidia", "partial": "no_process_memory", "refused": "nvml", "cannot": "pids", "idle": "not_found"}
     assert all("used" not in g and g["reason"] for g in got.values())
     assert "Unknown Error" in got["refused"]["reason"] and "docker top" in got["cannot"]["reason"]
-    # The same process replica is measured by an agent that sees the host's pids.
-    assert read(ReplicaMemory(inv, host_pidns=True), s)["proc"]["used"] == GIB
+    # The same process replica cannot be matched by an agent in its own process namespace.
+    own = read(ReplicaMemory(inv, host_pidns=False), s)["proc"]
+    assert own["code"] == "pid_namespace" and own["reason"] and "used" not in own
     # No NVML at all.
     assert read(ReplicaMemory(Inventory([]), host_pidns=True), s)["idle"]["code"] == "nvml"
 
@@ -217,6 +219,136 @@ def test_fy_gmem_007_container_replica_pids_from_the_engines_top(tmp_path):
     broken = ContainerRuntime(store, agent_id="a", run=runner("", 1), info={"ok": True, "engine": "docker", "path": "docker"})
     with pytest.raises(RuntimeError, match="No such container"):
         broken.pids(r)
+
+
+class InContainer(Pids):
+    """A container runtime whose replicas' nvidia-smi says this (str) or fails (an exception); `pids` must not be
+    needed by an agent in its own process namespace."""
+
+    def __init__(self, by_replica: dict, pids: dict | None = None):
+        super().__init__(pids or {})
+        self.smi = by_replica
+        self.asked: list[str] = []
+
+    def gpu_apps(self, rec):
+        self.asked.append(rec.id)
+        got = self.smi[rec.id]
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+
+def uuid(k: str) -> str:
+    return k.split(":", 1)[1]
+
+
+def test_fy_gmem_013_own_namespace_agent_reads_a_container_replica_inside_it():
+    """FY-GMEM-013 (#283): an agent in its own process namespace gets no process from NVML; for a container replica it
+    sums what nvidia-smi inside the container lists, per card (every line is the replica's own), with the same peak
+    rule; NVML not being available to the agent does not matter. An agent that sees the host's pids keeps matching
+    NVML's pids and never runs anything in the container."""
+    inv = nvml({0: [[10, 3 * GIB], [99, 40 * GIB]], 1: [[11, 2 * GIB]]})
+    k0, k1 = key(inv, 0), key(inv, 1)
+    r = rec("c", [k0, k1], state="running", loading=True)
+    rt = InContainer({"c": f"{uuid(k0)}, 5430\n{uuid(k0)}, 100\n\n{uuid(k1)}, 2048\n"},
+                     pids={"c": RuntimeError("`docker top` must not be needed")})
+    s = sup([r], rt)
+    meter = ReplicaMemory(Inventory([]), host_pidns=False)
+    mib = 1024**2
+    assert read(meter, s)["c"] == {"id": "c", "used": 7578 * mib, "peak": None, "gpus": sorted(
+        [{"key": k0, "used": 5530 * mib}, {"key": k1, "used": 2048 * mib}], key=lambda g: g["key"])}
+    r.loading = False
+    assert read(meter, s)["c"]["peak"] == 7578 * mib
+    rt.smi["c"] = f"{uuid(k0)}, 1000\n"
+    assert read(meter, s)["c"] == {"id": "c", "used": 1000 * mib, "peak": 7578 * mib,
+                                   "gpus": [{"key": k0, "used": 1000 * mib}]}
+    # The host's namespace: unchanged, NVML's pids matched with `docker top`'s; nothing run in the container.
+    host = InContainer({"c": RuntimeError("must not exec")}, pids={"c": {10, 11}})
+    got = read(ReplicaMemory(inv, host_pidns=True), sup([rec("c", [k0, k1])], host))["c"]
+    assert got["used"] == 5 * GIB and host.asked == []
+
+
+def test_fy_gmem_014_inside_the_container_what_cannot_be_measured_says_why():
+    """FY-GMEM-014 (#283): for an agent in its own process namespace: nvidia-smi failing in the container (missing,
+    timed out, an error), a line that does not parse or names a card the replica was not given, a runtime that cannot
+    run it: "nvidia_smi" with the step and the path in the reason; [N/A] memory (MIG, vGPU): "no_process_memory";
+    no line: "not_found". Nothing is run for an AMD replica, one without GPUs or a process replica."""
+    inv = nvml({})
+    k0, k1, k2 = key(inv, 0), key(inv, 1), key(inv, 2)
+    rt = InContainer({
+        "missing": RuntimeError("`docker exec fy-c-1 nvidia-smi`: nvidia-smi is not in the replica's image"),
+        "slow": RuntimeError("`docker exec fy-c-1 nvidia-smi` did not answer within 5 s"),
+        "na": f"{uuid(k0)}, [N/A]\n", "junk": "Failed to initialize NVML: Unknown Error\n",
+        "stranger": f"{uuid(k2)}, 512\n", "half": f"{uuid(k0)}, 512\n{uuid(k0)}, lots\n", "idle": "\n",
+    })
+    names = ["missing", "slow", "na", "junk", "stranger", "half", "idle"]
+    s = sup([rec(n, [k0, k1]) for n in names] + [rec("amd", ["amd:0"], vendor="amd"), rec("cpu", []),
+                                                    rec("proc", [k0], runtime="process")], rt)
+    got = read(ReplicaMemory(inv, host_pidns=False), s)
+    assert {rid: g.get("code") for rid, g in got.items()} == {
+        "missing": "nvidia_smi", "slow": "nvidia_smi", "na": "no_process_memory", "junk": "nvidia_smi",
+        "stranger": "nvidia_smi", "half": "nvidia_smi", "idle": "not_found", "amd": "not_nvidia",
+        "proc": "pid_namespace"}
+    assert all("used" not in g and g["reason"] for g in got.values())
+    assert "not in the replica's image" in got["missing"]["reason"] and "5 s" in got["slow"]["reason"]
+    assert "Failed to initialize NVML" in got["junk"]["reason"]
+    for n in names:
+        assert "inside the replica's container" in got[n]["reason"], n
+    assert sorted(rt.asked) == sorted(names)
+    # A runtime that cannot run a command in the replica.
+    plain = read(ReplicaMemory(inv, host_pidns=False), sup([rec("c", [k0])], Pids({"c": {1}})))["c"]
+    assert plain["code"] == "nvidia_smi" and "cannot run nvidia-smi" in plain["reason"]
+    assert "inside the replica's container" in plain["reason"]
+
+
+def test_fy_gmem_015_container_runtime_runs_nvidia_smi_in_the_container(tmp_path):
+    """FY-GMEM-015 (#283): `docker|podman exec <container> nvidia-smi --query-compute-apps=gpu_uuid,used_memory
+    --format=csv,noheader,nounits`, bounded in time; each failure raises naming the step: nvidia-smi missing from the
+    image (exit 127, or the engine saying so), another exit code with the engine's words, a timeout, an engine that cannot start. End to end
+    through the meter, its lines become the replica's reading."""
+    calls = []
+
+    def runner(answer="", code=0, err="", raises=None):
+        def run(argv, timeout=30.0):
+            calls.append((argv, timeout))
+            if raises is not None:
+                raise raises
+            return subprocess.CompletedProcess(argv, code, stdout=answer, stderr=err)
+        return run
+
+    def runtime(engine="docker", **kw):
+        return ContainerRuntime(RecordStore(tmp_path), agent_id="a", run=runner(**kw),
+                                info={"ok": True, "engine": engine, "path": engine})
+
+    r = rec("c", ["nvidia:GPU-aa"], container="fy-c-1")
+    assert runtime(answer="GPU-aa, 5430\n").gpu_apps(r) == "GPU-aa, 5430\n"
+    argv, timeout = calls[-1]
+    assert argv == ["docker", "exec", "fy-c-1", "nvidia-smi", "--query-compute-apps=gpu_uuid,used_memory",
+                    "--format=csv,noheader,nounits"]
+    assert timeout <= 10   # timing: a hung exec must not hold the heartbeat's reading for long
+    runtime("podman", answer="").gpu_apps(r)
+    assert calls[-1][0][:3] == ["podman", "exec", "fy-c-1"]
+    failures = [
+        # Older engines answer 126 or 125 instead of 127, with these words.
+        (dict(code=126, err='OCI runtime exec failed: exec: "nvidia-smi": executable file not found in $PATH'),
+         "nvidia-smi is not in the replica's image"),
+        (dict(code=127), "nvidia-smi is not in the replica's image"),
+        (dict(code=125, err="Error: crun: executable file `nvidia-smi` not found in $PATH: No such file or directory"),
+         "nvidia-smi is not in the replica's image"),
+        (dict(code=1, err="Error response from daemon: container fy-c-1 is not running"), "exited with 1: Error response"),
+        (dict(raises=subprocess.TimeoutExpired(["docker"], 5)), "did not answer within"),
+        (dict(raises=FileNotFoundError(2, "No such file or directory")), "could not be started"),
+    ]
+    for kw, words in failures:
+        with pytest.raises(RuntimeError, match=words) as e:
+            runtime(**kw).gpu_apps(r)
+        assert "`docker exec fy-c-1 nvidia-smi`" in str(e.value)
+    with pytest.raises(RuntimeError, match="no container"):
+        runtime().gpu_apps(rec("c", ["nvidia:GPU-aa"]))
+    meter = ReplicaMemory(Inventory([]), host_pidns=False)
+    got = read(meter, sup([r], runtime(answer="GPU-aa, 5430\n")))["c"]
+    assert got == {"id": "c", "used": 5430 * 1024**2, "peak": 5430 * 1024**2,
+                   "gpus": [{"key": "nvidia:GPU-aa", "used": 5430 * 1024**2}]}
 
 
 def test_fy_gmem_008_the_heartbeat_carries_the_readings():

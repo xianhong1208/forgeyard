@@ -6,6 +6,25 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.7.2rc2] — 2026-12-24
+
+Second release candidate of 1.7.2, with the fix found by running 1.7.2rc1 on real hardware.
+
+**Upgrade notes.** No migration since 1.7.2rc1 (from 1.7.1, the 1.7.2rc1 notes apply: migration 0034). **The agent
+changes:** update the agents to 1.7.2rc2 to see each replica's GPU memory where the agent runs in a container. An
+extension must be its build for 1.7.2rc2.
+
+### Fixed
+
+- Each replica's own GPU memory (#283) for an agent that runs in a container without `--pid=host`, the usual way the
+  agent container runs. The NVIDIA driver lists only the processes of the caller's process namespace, so NVML in such
+  an agent sees none, and 1.7.2rc1 reported every container replica there as "not measured: none of its processes
+  holds GPU memory". Such an agent now runs `nvidia-smi --query-compute-apps=gpu_uuid,used_memory` inside the
+  replica's container (bounded to 5 s, once per GPU container replica per heartbeat) and sums its lines per card.
+  When that fails the replica shows the new code `nvidia_smi`, with a reason that says which step failed (nvidia-smi
+  not in the image, a timeout, an error, output it could not read). An agent on the host or with `--pid=host` reads
+  as before. **The agent changes:** update the agents to 1.7.2rc2.
+
 ## [1.7.2rc1] — 2026-12-24
 
 First release candidate of 1.7.2: serve existing LoRA adapters on vLLM, each under its own model name (#471), and

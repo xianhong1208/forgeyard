@@ -31,7 +31,8 @@ Health (1.6.9, #191), read with each heartbeat:
 Each replica's own memory (1.7.2, #283), read with each heartbeat by agent/gpu_memory.py:
   nvmlDeviceGetComputeRunningProcesses_v3(h) (else _v2, else the unversioned call)
                                             -> [{pid, usedGpuMemory, ...}]: the processes with a CUDA context on
-                                               the card, by their pid in the host's process namespace; usedGpuMemory
+                                               the card, by their pid; only those in the caller's process namespace
+                                               (an agent in a container without --pid=host gets none); usedGpuMemory
                                                None when the driver does not say (no permission, MIG, vGPU)
 """
 
