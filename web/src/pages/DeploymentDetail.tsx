@@ -406,9 +406,10 @@ const NOT_MEASURED = {
   not_reported: "deployment.mem.not.not_reported", no_reading: "deployment.mem.not.no_reading",
   not_nvidia: "deployment.mem.not.not_nvidia", nvml: "deployment.mem.not.nvml",
   pid_namespace: "deployment.mem.not.pid_namespace", pids: "deployment.mem.not.pids",
+  nvidia_smi: "deployment.mem.not.nvidia_smi",
   no_process_memory: "deployment.mem.not.no_process_memory", not_found: "deployment.mem.not.not_found",
 } as const;
-const WITH_DETAIL = new Set(["nvml", "pids"]);
+const WITH_DETAIL = new Set(["nvml", "pids", "nvidia_smi"]);
 
 function Measured({ d }: { d: Deployment }) {
   const t = useT();

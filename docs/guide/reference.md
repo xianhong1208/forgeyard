@@ -1704,11 +1704,13 @@ decided it, such as *cpu-01 could not reach huggingface.co; placed on cpu-02 ins
 ([A machine cannot reach Hugging Face](troubleshooting.md#a-machine-cannot-reach-hugging-face)). The
 deployment's `workload` (as in `GET /api/workloads/{id}`) names it back: `deployment: {id, name}`. Each replica that
 holds a GPU (1.7.2, #283) has `gpu_memory`: what its own processes hold there, as its agent reads it per process
-through NVML with every heartbeat: `{measured: true, used, peak, at, gpus: [{key, index, used}]}` (bytes; `peak` is the
+with every heartbeat (through NVML; an agent in a container without `--pid=host` runs `nvidia-smi` inside a container
+replica instead): `{measured: true, used, peak, at, gpus: [{key, index, used}]}` (bytes; `peak` is the
 highest reading since the replica became ready, `null` before; a spike shorter than a heartbeat can be missed), or
 `{measured: false, code, reason}`: `not_reported` (its agent is older than 1.7.2), `no_reading`, `not_nvidia` (only
 NVIDIA cards report each process's memory), `nvml`, `pid_namespace` (a process replica of an agent in a container
-without `--pid=host`), `pids`, `no_process_memory` (the driver does not give it: no permission, MIG, vGPU) or
+without `--pid=host`), `pids`, `nvidia_smi` (`nvidia-smi` inside the replica's container failed: not in the image,
+timed out, an error, or output it could not read; the reason says which), `no_process_memory` (the driver does not give it: no permission, MIG, vGPU) or
 `not_found` (none of its processes holds GPU memory yet). It is never the card's used memory, which on a shared card
 moves with other work. `null` for a replica without a GPU or not running. In
 `placement`, each machine and each placed replica lists `needs` (what it would download there:

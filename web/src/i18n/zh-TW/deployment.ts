@@ -124,6 +124,7 @@ export default {
   "deployment.mem.not.nvml": "NVML 無法列出 GPU 上的行程",
   "deployment.mem.not.pid_namespace": "agent 在沒有 --pid=host 的容器裡執行，對不上副本的行程",
   "deployment.mem.not.pids": "無法列出副本的行程",
+  "deployment.mem.not.nvidia_smi": "副本容器裡的 nvidia-smi 沒有給出讀數",
   "deployment.mem.not.no_process_memory": "這裡的 NVIDIA 驅動程式不提供每個行程的記憶體（沒有權限，或是 MIG、vGPU 卡）",
   "deployment.mem.not.not_found": "它的行程還沒有占用 GPU 記憶體",
   "deployment.try.phChat": "用一句話說明：什麼是 GPU？",

@@ -64,6 +64,9 @@ ENGINES = ("docker", "podman")
 CDI_DIRS = ("/etc/cdi", "/var/run/cdi")
 # `run` of an image that is local (the agent pulled it first): creating and starting the container.
 RUN_TIMEOUT = 600.0
+# timing: `nvidia-smi` inside a replica answers in well under a second; once per GPU replica per heartbeat, so a hung
+# exec must not hold the heartbeat's reading for long.
+GPU_APPS_TIMEOUT = 5.0
 # A pull fails when nothing moved for this long (FORGEYARD_PULL_STALL_MINUTES).
 PULL_STALL = 300.0
 DOCKER_SOCKET = "/var/run/docker.sock"
@@ -1066,6 +1069,29 @@ class ContainerRuntime:
         if r.returncode != 0:
             raise RuntimeError(f"`{Path(self.engine).name} top` failed: {(r.stderr or r.stdout or '').strip()[:200]}")
         return {int(w) for line in (r.stdout or "").splitlines()[1:] for w in line.split()[:1] if w.isdigit()}
+
+    def gpu_apps(self, rec: Record) -> str:
+        """1.7.2 (#283): what `nvidia-smi --query-compute-apps=gpu_uuid,used_memory` says inside the replica's
+        container (lines "GPU-<uuid>, <MiB>"), for an agent that does not see the host's pids: the driver lists only
+        the processes of the caller's process namespace, so inside the container every line is the replica's own.
+        Raises RuntimeError, saying which step failed."""
+        if not rec.container:
+            raise RuntimeError("the replica has no container")
+        engine = Path(self.engine).name
+        what = f"`{engine} exec {rec.container} nvidia-smi`"
+        try:
+            r = self._cli("exec", rec.container, "nvidia-smi", "--query-compute-apps=gpu_uuid,used_memory",
+                          "--format=csv,noheader,nounits", timeout=GPU_APPS_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(f"{what} did not answer within {GPU_APPS_TIMEOUT:g} s") from None
+        except OSError as e:
+            raise RuntimeError(f"{what} could not be started: {e}") from None
+        said = (r.stderr or r.stdout or "").strip()
+        if r.returncode != 0:
+            if r.returncode == 127 or "not found in $PATH" in said:
+                raise RuntimeError(f"{what}: nvidia-smi is not in the replica's image")
+            raise RuntimeError(f"{what} exited with {r.returncode}: {said[:200]}")
+        return r.stdout or ""
 
     def owned(self) -> dict[str, dict]:
         """Containers this agent started: {replica id: {name, generation, ports, isolated}}. `isolated` (1.7, #461): on

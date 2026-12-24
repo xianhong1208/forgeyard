@@ -2,14 +2,16 @@
 
 On a card that other work shares, the card's used memory says nothing about one replica: it moves with every other
 tenant. What a replica holds is the sum of what its own processes hold, which NVML reports per process
-(`nvmlDeviceGetComputeRunningProcesses`, by the pid in the host's process namespace). The agent matches those pids
-with the replica's:
+(`nvmlDeviceGetComputeRunningProcesses`). The driver lists only the processes of the caller's process namespace, so
+how the agent finds a replica's share depends on where the agent runs:
 
-- a process replica: its process group and everything started below it (runtime `pids`, from /proc). That needs the
-  agent to see the host's pids: an agent in a container with its own process namespace (no `--pid=host`) cannot
-  match them, and says so;
-- a container replica: the container's processes as the engine lists them (`docker top` / `podman top … hpid`), host
-  pids already.
+- an agent that sees the host's pids (on the host, or a container with `--pid=host`) matches NVML's pids with the
+  replica's: a process replica's process group and everything started below it (runtime `pids`, from /proc); a
+  container replica's processes as the engine lists them (`docker top` / `podman top … hpid`), host pids already;
+- an agent in its own process namespace (a container without `--pid=host`) gets no process at all from NVML. For a
+  container replica it runs `nvidia-smi --query-compute-apps=gpu_uuid,used_memory` inside the replica's container
+  (runtime `gpu_apps`): there the driver lists the replica's own processes only, so it sums every line per card, with
+  no pid matching. A process replica it cannot match, and says so.
 
 The heartbeat then carries, for each live replica with GPUs, `{id, used, peak, gpus: [{key, used}]}` in bytes, summed
 over the cards its processes are on, or `{id, code, reason}` when it cannot be measured. `peak` is the highest `used`
@@ -34,6 +36,8 @@ READY = ("running", "healthy", "unhealthy")
 # PROC_PID_INIT_INO: the inode of the kernel's first process namespace, the host's.
 INIT_PID_NS = 0xEFFFFFFC
 REASON_MAX = 300
+MIB = 1024**2
+IN_CONTAINER = "read inside the replica's container, as the agent does not see the host's pids"
 
 
 def host_pid_namespace(path: str = "/proc/self/ns/pid") -> Optional[bool]:
@@ -86,6 +90,8 @@ class ReplicaMemory:
         rec = t.rec
         if any(g.get("vendor") != "nvidia" for g in rec.gpus):
             return _not_measured(rec.id, "not_nvidia", "only NVIDIA cards report each process's memory (through NVML)")
+        if rec.runtime == "container" and self.host_pidns is False:
+            return self._in_container(t)
         if procs is None:
             return _not_measured(rec.id, "nvml", problem or "NVML is not available here")
         bad = [errors[g.get("key")] for g in rec.gpus if g.get("key") in errors]
@@ -114,6 +120,41 @@ class ReplicaMemory:
                 per[key] = per.get(key, 0) + used
         if not per:
             return _not_measured(rec.id, "not_found", "none of its processes holds memory on a GPU")
+        return self._reading(t, per)
+
+    def _in_container(self, t: Target) -> dict:
+        """A container replica, for an agent in its own process namespace: nvidia-smi inside the container lists the
+        replica's own processes only; each line is "GPU-<uuid>, <MiB>"."""
+        rec = t.rec
+        reader = getattr(t.runtime, "gpu_apps", None)
+        if reader is None:
+            return _not_measured(rec.id, "nvidia_smi", f"the {rec.runtime} runtime cannot run nvidia-smi in the "
+                                                       f"replica ({IN_CONTAINER})")
+        try:
+            out = reader(rec)
+        except Exception as e:
+            return _not_measured(rec.id, "nvidia_smi", f"{str(e) or type(e).__name__} ({IN_CONTAINER})")
+        keys = {g.get("key") for g in rec.gpus}
+        per: dict[str, int] = {}
+        for line in out.splitlines():
+            if not line.strip():
+                continue
+            uuid, _, mib = (part.strip() for part in line.partition(","))
+            if mib.startswith("["):   # [N/A], [Not Supported], [Insufficient Permissions]
+                return _not_measured(rec.id, "no_process_memory",
+                                     "the NVIDIA driver does not give its processes' memory here (no permission, or "
+                                     f"a MIG or vGPU card; {IN_CONTAINER})")
+            key = f"nvidia:{uuid}"
+            if not mib.isdigit() or key not in keys:
+                return _not_measured(rec.id, "nvidia_smi", f"nvidia-smi in the replica said {line.strip()[:80]!r}, "
+                                                           f"not a memory amount on one of its GPUs ({IN_CONTAINER})")
+            per[key] = per.get(key, 0) + int(mib) * MIB
+        if not per:
+            return _not_measured(rec.id, "not_found", f"none of its processes holds memory on a GPU ({IN_CONTAINER})")
+        return self._reading(t, per)
+
+    def _reading(self, t: Target, per: dict[str, int]) -> dict:
+        rec = t.rec
         used_total = sum(per.values())
         mark = (rec.generation, rec.started_at)
         old = self._peaks.get(rec.id)
