@@ -33,6 +33,13 @@ placed automatically from then on (no column changes; back up the data first, as
   change. Behind a connection pooler, use session mode or connect straight to PostgreSQL. For extensions: a
   `several_servers(fn() -> bool)` hook lets servers share the database (the lock in shared mode; a sharing server and
   a lone one still refuse each other), and a `stopping(fn())` hook runs at the shutdown before the lock is given back.
+- A server whose database lock connection ends while it runs (PostgreSQL restarted, `idle_session_timeout`, the
+  backend terminated) no longer keeps running without the lock, which let a second server start next to it (#542).
+  It checks the lock every 5 s and takes it again on a new connection; when another server took the database
+  meanwhile, it logs why and stops, and `forgeyard serve` exits 2.
+- GPU hours with several servers on one database (#196): the GPU time replicas hold (`gpu_ms`, `ram_mib_ms`) is
+  counted by the leader only (the leader hook, asked as "gpu hours"), since every server sees every replica; each
+  server still counts the busy time of its own requests. One server: no change.
 
 ## [1.7.2] — 2026-12-24
 

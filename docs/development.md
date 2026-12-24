@@ -93,7 +93,10 @@ names the one Forgeyard version it was built for, and the server refuses to star
   `startup_offline(fn(db))` replaces marking every machine offline at the start. On PostgreSQL a server holds the
   database's server lock (`forgeyard/serverlock.py`) and refuses to start next to another server, unless every
   `several_servers(fn() -> bool)` hook answers True (shared mode); `stopping(fn())` runs at the shutdown before the
-  lock is given back (hand over a leader lease). Without an extension
+  lock is given back (hand over a leader lease). A running server checks its lock every 5 s and takes it again
+  when its connection ended; if another server took the database meanwhile, it stops (#542). The usage writer asks
+  the leader hook as "gpu hours": only the leader adds the GPU time replicas hold, every server its own busy time.
+  Without an extension
   every hook gives the community default, `GET /api/info` says `"edition": "community"` and nothing else changes. A
   hook that raises is logged and allows: an extension's bug never stops models from serving (except the leader hook,
   which then skips the tick, and the placement lock, which then stops the placement: running either twice could do

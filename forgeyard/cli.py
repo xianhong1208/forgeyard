@@ -94,7 +94,7 @@ def _serve() -> int:
         log.info("HTTPS with %s.%s", "Forgeyard's own CA" if material.mode == "forgeyard-ca" else material.cert_file,
                  f" CA fingerprint {tls.fingerprint(anchor)}" if anchor else "")
     uvicorn.Server(config).run()
-    return 0
+    return 2 if lock.lost else 0   # #542: stopped because another server took the database
 
 
 def _labels(values: list[str]) -> dict:

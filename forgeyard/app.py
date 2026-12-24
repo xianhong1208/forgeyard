@@ -93,6 +93,7 @@ async def lifespan(_app: FastAPI):
     # 1.8.0 (#196): on PostgreSQL, one server per database unless an extension shares it (forgeyard/serverlock.py);
     # before the migrations, so two servers never migrate one database at once. Held until the server stops.
     serverlock.lock.claim()
+    serverlock.lock.watch()   # #542: a lock connection that ends while the server runs is noticed, the lock taken again
     upgrade()
     check_secret_key()
     db = new_session()
