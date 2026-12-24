@@ -150,7 +150,7 @@ async def lifespan(_app: FastAPI):
     # 1.7.0 (#195): the backup schedule (nothing runs until an admin sets a backup passphrase)
     backups = asyncio.create_task(backup_runs.run_forever())
     # 1.6.3 (#40): an extension's jobs (exporters, checkpoints); none without one
-    jobs = [asyncio.create_task(extensions.run_background(fn, seconds))
+    jobs = [asyncio.create_task(extensions.run_background(fn, seconds, fn in extensions.registry.leader_only_jobs))
             for fn, seconds in extensions.registry.background_jobs]
     # 1.6.4 PR 3: the outbound heartbeat pings an admin's URL every 60 s only while every loop above still runs and
     # the alert evaluator and the sender keep finishing rounds (forgeyard/notify/heartbeat.py). No URL: nothing sent.

@@ -69,6 +69,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import FileResponse
 
+from forgeyard import extensions
 from forgeyard.config import get_settings
 from forgeyard.db import Batch, BatchFile, ServerSetting, as_utc, new_session, utcnow
 from forgeyard.gateway import multipart
@@ -717,7 +718,8 @@ async def prune_forever() -> None:
     await asyncio.sleep(PRUNE_FIRST)
     while True:
         try:
-            await asyncio.to_thread(prune)
+            if extensions.registry.is_leader("batch files prune"):   # 1.8.0 (#196): one server of several
+                await asyncio.to_thread(prune)
         except Exception:
             log.exception("Pruning batch files failed")
         await asyncio.sleep(PRUNE_SECONDS)

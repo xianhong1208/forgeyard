@@ -338,7 +338,7 @@ def sweep_once(now: Optional[datetime] = None) -> list[str]:
         ids = db.scalars(select(Deployment.id).join(Workload, Deployment.workload_id == Workload.id)
                          .where(Workload.desired_state == "running", trials.not_trial())).all()
         for dep_id in ids:
-            with placement._lock:   # not while a placement pass places its replicas
+            with placement.locked(db):   # not while a placement pass places its replicas
                 db.expire_all()
                 d = db.scalar(select(Deployment).where(Deployment.id == dep_id).options(
                     selectinload(Deployment.workload).selectinload(Workload.replicas).selectinload(Replica.node)))

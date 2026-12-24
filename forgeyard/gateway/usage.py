@@ -29,11 +29,11 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable, Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session as DbSession
 
 from forgeyard import extensions
-from forgeyard.db import ApiKey, Provider, ProviderModel, Team, UsageDaily, new_session
+from forgeyard.db import ApiKey, Provider, ProviderModel, Team, UsageDaily, add_to_row, new_session
 from forgeyard.gateway import pricing
 from forgeyard.workloads import gpu_hours
 
@@ -208,38 +208,31 @@ class Recorder:
                     micros = pricing.micros_of(picos)
                     if picos != micros * pricing.PICOS_PER_MICRO:
                         carry[slot] = picos - micros * pricing.PICOS_PER_MICRO
-                    row = db.scalar(select(UsageDaily).where(
-                        UsageDaily.day == day, UsageDaily.source == source, UsageDaily.key_id == key_id,
-                        UsageDaily.user_id == user_id, UsageDaily.model == model, UsageDaily.target == target,
-                        func.coalesce(UsageDaily.deployment_id, 0) == (deployment_id or 0)))
-                    if row is None:
-                        row = UsageDaily(day=day, source=source, key_id=key_id, user_id=user_id, username=username,
-                                         model=model, target=target, deployment_id=deployment_id,
-                                         team_id=teams.get(key_id, 0) if source in KEY_SOURCES else 0, requests=0, errors=0, limited=0, prompt_tokens=0,
-                                         completion_tokens=0, cached_tokens=0, reasoning_tokens=0, spilled=0,
-                                         cost_micros=0, unpriced=0, cost_reported=0, cost_estimated=0,
-                                         **{name: 0 for name in UNITS}, latency_ms_sum=0,
-                                         latency_buckets=[0] * (len(BUCKETS_MS) + 1))
-                        db.add(row)
-                    row.username = username or row.username
-                    row.requests += c.requests
-                    row.errors += c.errors
-                    row.limited += c.limited
-                    row.prompt_tokens += c.prompt_tokens
-                    row.completion_tokens += c.completion_tokens
-                    row.cached_tokens = (row.cached_tokens or 0) + c.cached_tokens
-                    row.reasoning_tokens = (row.reasoning_tokens or 0) + c.reasoning_tokens
-                    row.spilled = (row.spilled or 0) + c.spilled
-                    row.cost_micros = (row.cost_micros or 0) + micros
-                    row.unpriced = (row.unpriced or 0) + c.unpriced
-                    row.cost_reported = (row.cost_reported or 0) + c.cost_reported
-                    row.cost_estimated = (row.cost_estimated or 0) + c.cost_estimated
-                    for name in UNITS:
-                        setattr(row, name, (getattr(row, name) or 0) + getattr(c, name))
-                    row.latency_ms_sum += c.latency_ms_sum
-                    merged = list(row.latency_buckets or [])
-                    merged += [0] * (len(c.buckets) - len(merged))
-                    row.latency_buckets = [a + b for a, b in zip(merged, c.buckets)]
+                    where = [UsageDaily.day == day, UsageDaily.source == source, UsageDaily.key_id == key_id,
+                             UsageDaily.user_id == user_id, UsageDaily.model == model, UsageDaily.target == target,
+                             func.coalesce(UsageDaily.deployment_id, 0) == (deployment_id or 0)]
+                    deltas = {"requests": c.requests, "errors": c.errors, "limited": c.limited,
+                              "prompt_tokens": c.prompt_tokens, "completion_tokens": c.completion_tokens,
+                              "cached_tokens": c.cached_tokens, "reasoning_tokens": c.reasoning_tokens,
+                              "spilled": c.spilled, "cost_micros": micros, "unpriced": c.unpriced,
+                              "cost_reported": c.cost_reported, "cost_estimated": c.cost_estimated,
+                              "latency_ms_sum": c.latency_ms_sum, **{name: getattr(c, name) for name in UNITS}}
+                    row = UsageDaily(day=day, source=source, key_id=key_id, user_id=user_id, username=username,
+                                     model=model, target=target, deployment_id=deployment_id,
+                                     team_id=teams.get(key_id, 0) if source in KEY_SOURCES else 0,
+                                     latency_buckets=list(c.buckets), **deltas)
+                    # #196: added in the database (col = col + n), never loaded, added to and written back: a second
+                    # writer (another server on the same database) loses none of its counts.
+                    if not add_to_row(db, UsageDaily, where, deltas, row,
+                                      also={"username": username} if username else None):
+                        # The latency histogram is a JSON list, which SQL cannot add to everywhere: read and written
+                        # back after the UPDATE above, which holds the row's lock until the commit (PostgreSQL; SQLite
+                        # has one writer at a time), so no other write lands in between.
+                        have = db.scalar(select(UsageDaily.latency_buckets).where(*where)) or []
+                        merged = list(have) + [0] * (len(c.buckets) - len(have))
+                        db.execute(update(UsageDaily).where(*where).values(
+                            latency_buckets=[a + b for a, b in zip(merged, c.buckets)])
+                            .execution_options(synchronize_session=False))
                 self.gpu.collect(db, self.clock())
                 db.commit()
                 self.gpu.committed()

@@ -24,7 +24,7 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `features(names)` | GET /api/info `features`: which pages the console shows | [] |
 | `audit_actions(prefixes)` | GET /api/info `audit_actions`: the audit page's action filter | [] |
 | `switch_policy(fn(db, deployment, recipe) -> None or (code, text))` | changing a deployment's engine version | allowed |
-| `background(fn(db), seconds)` (1.6.3) | the app's lifespan: one task per job, every `seconds` (the first run `seconds` after the start), each run in a worker thread with its own session (committed when `fn` returns, rolled back when it raises); a run that raises is logged and the job runs again next time | no job |
+| `background(fn(db), seconds, leader_only=False)` (1.6.3; `leader_only` 1.8.0) | the app's lifespan: one task per job, every `seconds` (the first run `seconds` after the start), each run in a worker thread with its own session (committed when `fn` returns, rolled back when it raises); a run that raises is logged and the job runs again next time; a `leader_only` job skips a run while `is_leader("extension:<its name>")` says no | no job |
 | `retention_floor(fn(db, stream) -> None or int)` (1.6.3) | the request log's hourly prune (`stream` "requests"): rows with an id at or above the lowest floor are kept until they are HARD_CAP_DAYS past the retention | prune by age only |
 | `notify_defaults(dict)` (1.6.4) | the notification kinds (forgeyard/notify/kinds.py): {finding id: {"on", "severity", "repeat_hours", "resolve", "templates", "label", "description"}} makes each of the extension's Setup health findings a kind of its own | its findings follow `setup.error` / `setup.warning` |
 | `notify_route(fn(db, alert, channels) -> channels)` (1.6.4) | the alert evaluator, before a message is queued: the channels (NotifyChannel rows) this alert goes to | the channels that take its kind |
@@ -48,6 +48,9 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `backup_retention(fn(paths) -> paths to delete)` (1.7.0) | after each archive: which of the archives (newest first) to remove | the oldest beyond the schedule's `keep` |
 | `start_check(fn(settings) -> None or text)` (1.7.0) | every start, after the secret key's check and before anything is made: a text refuses the start (a piece of the data that is missing) | allowed |
 | `restored(fn(db, info))` (1.7.0) | the first start after `forgeyard restore`, in the transaction that ends every session: `info` is the restore marker (archive, created_at, server_version, copy) | — |
+| `leader(fn(name) -> bool)` (1.8.0, #196) | each tick of the leader-only work (`LEADER_WORK` below) and of a `leader_only` background job: False skips that tick on this server. Every hook must answer True; one that raises counts as False | always True |
+| `placement_lock(fn(db) -> context manager)` (1.8.0, #196) | `forgeyard.workloads.placement.locked(db)`, inside the process-wide placement lock: every placement pass (`place_pending`), and the autoscaler, the idle sweeper, a wake and a trial's placement preview while they hold it. `db` is the caller's session; a transaction-level lock taken there lasts until that session's transaction ends (`place_pending` commits inside it). A hook that raises stops that placement (fails closed) | the process-wide lock only |
+| `startup_offline(fn(db))` (1.8.0, #196) | the server's start, instead of marking every machine offline: the hook marks offline the machines no running server holds (the caller commits). A hook that raises stops the start | every machine is marked offline |
 
 Also part of the interface (1.7.0): `forgeyard.backup.state.outbound_held()` is True on a restored copy (`restore --copy`)
 until an admin clears it; an extension that sends anything out of the server (an exporter) checks it and sends nothing.
@@ -174,12 +177,26 @@ provider outside your network).
   client went away). `feed` and `end` must not block (hand writing to a worker thread). It fails open: a hook or a
   tap that raises is logged and dropped, and the answer is never held up.
 
+**Several servers on one database** (1.8.0, #196). The hooks above let the enterprise package run more than one server
+on one PostgreSQL database; without them a server behaves as it always has. The leader hook is asked by name, once per
+tick, by the work that must run on one server only (`LEADER_WORK`): "liveness moves" (replicas moved off a machine
+offline for 10 minutes; the offline marking itself runs on every server), "trials" (engine trials, and ending the
+trials left running at a start), "batches" (the batch dispatcher; a server that stops leading reads the batches again
+before its next round as leader), "videos" (the video job sweeper), "alerts" (the alert evaluator; a skipped tick still
+counts as a round for the heartbeat), "backups" (the backup schedule), "request log prune", "batch files prune" and
+"notifications prune". A `leader_only` background job is asked as "extension:<its name>". Everything else runs on
+every server: the usage and request-log writers (usage rows are added to in the database, `forgeyard.db.add_to_row`,
+so two writers lose nothing), the TLS renewer, replica reachability and the notification sender (rows are claimed one
+server at a time). The idle sweeper, the autoscaler and the heartbeat ping read this server's own traffic and are not
+asked yet.
+
 Community code never checks a licence; it only asks the registry.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 from dataclasses import dataclass, field
@@ -194,6 +211,9 @@ log = logging.getLogger("forgeyard")
 GROUP = "forgeyard.extensions"
 COMMUNITY = "community"
 COMMUNITY_PROVIDERS = 1   # identity providers without an extension (identity_provider_limit)
+# 1.8.0 (#196): the names the leader hook is asked with (the module docstring says what each one is)
+LEADER_WORK = ("liveness moves", "trials", "batches", "videos", "alerts", "backups", "request log prune",
+               "batch files prune", "notifications prune")
 
 
 @dataclass(frozen=True)
@@ -313,6 +333,7 @@ class Registry:
     audit_prefixes: list[str] = field(default_factory=list)
     switch_policies: list[Callable] = field(default_factory=list)
     background_jobs: list[tuple[Callable, float]] = field(default_factory=list)
+    leader_only_jobs: list[Callable] = field(default_factory=list)   # 1.8.0 (#196): of background_jobs, the leader's
     retention_floors: list[Callable] = field(default_factory=list)
     notify_default_specs: dict = field(default_factory=dict)
     notify_routes: list[Callable] = field(default_factory=list)
@@ -336,6 +357,9 @@ class Registry:
     backup_retention_hooks: list[Callable] = field(default_factory=list)
     start_checks: list[Callable] = field(default_factory=list)
     restored_hooks: list[Callable] = field(default_factory=list)
+    leaders: list[Callable] = field(default_factory=list)
+    placement_locks: list[Callable] = field(default_factory=list)
+    startup_offline_hooks: list[Callable] = field(default_factory=list)
     hook_logged: dict = field(default_factory=dict)   # a failing cloud hook's name -> when its traceback was logged
 
     def reset(self) -> None:
@@ -375,8 +399,10 @@ class Registry:
     def switch_policy(self, fn: Callable) -> None:
         self.switch_policies.append(fn)
 
-    def background(self, fn: Callable, seconds: float) -> None:
+    def background(self, fn: Callable, seconds: float, leader_only: bool = False) -> None:
         self.background_jobs.append((fn, float(seconds)))
+        if leader_only:
+            self.leader_only_jobs.append(fn)
 
     def retention_floor(self, fn: Callable) -> None:
         self.retention_floors.append(fn)
@@ -457,7 +483,51 @@ class Registry:
     def restored(self, fn: Callable) -> None:
         self.restored_hooks.append(fn)
 
+    def leader(self, fn: Callable) -> None:
+        self.leaders.append(fn)
+
+    def placement_lock(self, fn: Callable) -> None:
+        self.placement_locks.append(fn)
+
+    def startup_offline(self, fn: Callable) -> None:
+        self.startup_offline_hooks.append(fn)
+
     # ---------------------------------------------------------------- what community code asks
+    def is_leader(self, name: str) -> bool:
+        """1.8.0 (#196): may this server run the work `name` (a leader-only loop's tick) now? True without a hook; with
+        hooks, only when every one says so. A hook that raises counts as False (logged at most once a minute): two
+        servers both running the work would place, send or prune twice."""
+        for fn in self.leaders:
+            try:
+                if not fn(name):
+                    return False
+            except Exception:
+                key = f"leader:{_name(fn)}"
+                now = time.monotonic()
+                last = self.hook_logged.get(key)
+                if last is None or now - last >= LOG_EVERY_S:
+                    self.hook_logged[key] = now
+                    log.exception("Extension leader hook %s failed; %s is skipped on this server", _name(fn), name)
+                return False
+        return True
+
+    @contextlib.contextmanager
+    def placement_mutex(self, db):
+        """1.8.0 (#196): every placement_lock hook's context manager, entered in turn with the caller's session (held
+        inside the process-wide placement lock: forgeyard.workloads.placement.locked). A hook that raises stops the
+        placement: placing without the lock could give one card to two replicas."""
+        with contextlib.ExitStack() as stack:
+            for fn in self.placement_locks:
+                stack.enter_context(fn(db))
+            yield
+
+    def offline_at_start(self, db) -> bool:
+        """1.8.0 (#196): run the startup_offline hooks, which mark the machines whose agents are not connected to any
+        server offline themselves; False when none is registered (the caller marks every machine offline)."""
+        for fn in self.startup_offline_hooks:
+            fn(db)
+        return bool(self.startup_offline_hooks)
+
     def allowed_nodes(self, db, ctx, nodes: list) -> list:
         for fn in self.placement_filters:
             try:
@@ -740,10 +810,13 @@ def _run_once(fn: Callable) -> None:
         db.close()
 
 
-async def run_background(fn: Callable, seconds: float) -> None:
-    """One extension job, every `seconds`, in a worker thread with its own session, until the server stops."""
+async def run_background(fn: Callable, seconds: float, leader_only: bool = False) -> None:
+    """One extension job, every `seconds`, in a worker thread with its own session, until the server stops. A
+    leader-only job (1.8.0, #196) skips a run while `registry.is_leader(<its name>)` says no."""
     while True:
         await asyncio.sleep(seconds)
+        if leader_only and not registry.is_leader(f"extension:{_name(fn)}"):
+            continue
         try:
             await asyncio.to_thread(_run_once, fn)
         except Exception:

@@ -41,7 +41,7 @@ from typing import Callable, Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
-from forgeyard.db import Accelerator, Deployment, GpuUsageDaily, Node, Replica, Team, Workload
+from forgeyard.db import Accelerator, Deployment, GpuUsageDaily, Node, Replica, Team, Workload, add_to_row
 
 log = logging.getLogger("forgeyard")
 
@@ -188,10 +188,6 @@ class Meter:
             self._staged = None
         if not taken:
             return 0
-        days = {k[0] for k in taken}
-        deps = {k[1] for k in taken}
-        have = {(r.day, r.deployment_id, r.team_id, r.node_id, r.gpu_model): r for r in db.scalars(
-            select(GpuUsageDaily).where(GpuUsageDaily.day.in_(days), GpuUsageDaily.deployment_id.in_(deps))).all()}
         left: dict[tuple, _Add] = {}
         seconds: dict[tuple[str, str], float] = {}
         touched = 0
@@ -201,16 +197,14 @@ class Meter:
             if not (gpu or ram or busy):
                 continue   # less than a millisecond so far: carried to the next write
             touched += 1
-            row = have.get(key)
-            if row is None:
-                day, did, team, node, model = key
-                row = GpuUsageDaily(day=day, deployment_id=did, team_id=team, node_id=node, vendor=add.vendor,
-                                    gpu_model=model, gpu_ms=0, ram_mib_ms=0, busy_ms=0)
-                db.add(row)
-                have[key] = row
-            row.gpu_ms = (row.gpu_ms or 0) + gpu
-            row.ram_mib_ms = (row.ram_mib_ms or 0) + ram
-            row.busy_ms = (row.busy_ms or 0) + busy
+            day, did, team, node, model = key
+            # #196: added in the database (col = col + n), so a second writer on the same database loses nothing.
+            add_to_row(db, GpuUsageDaily,
+                       [GpuUsageDaily.day == day, GpuUsageDaily.deployment_id == did, GpuUsageDaily.team_id == team,
+                        GpuUsageDaily.node_id == node, GpuUsageDaily.gpu_model == model],
+                       {"gpu_ms": gpu, "ram_mib_ms": ram, "busy_ms": busy},
+                       GpuUsageDaily(day=day, deployment_id=did, team_id=team, node_id=node, vendor=add.vendor,
+                                     gpu_model=model, gpu_ms=gpu, ram_mib_ms=ram, busy_ms=busy))
             if gpu:
                 label = (self._names.get(key[1], f"#{key[1]}"), key[4])
                 seconds[label] = seconds.get(label, 0.0) + gpu / 1000.0

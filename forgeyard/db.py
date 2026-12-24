@@ -1276,6 +1276,30 @@ def new_session():
     return _SessionLocal()
 
 
+def add_to_row(db, model, where: list, deltas: dict, row, also: Optional[dict] = None) -> bool:
+    """Add `deltas` ({column: amount}) to the one row of `model` that `where` selects, in the database itself
+    (`SET col = coalesce(col, 0) + :amount`), so two writers (two threads, or two servers on one database, #196) never
+    lose each other's counts the way loading the row, adding and writing the total back would. `also` ({column: value})
+    is set as given. When no row matches, `row` (a new object with the same amounts) is inserted in a savepoint; if another writer inserted the same
+    row first (the table's unique index on the row's key refuses ours), the amounts are added to that row instead.
+    The caller commits. Returns True when this call inserted the row."""
+    from sqlalchemy import update
+    from sqlalchemy.exc import IntegrityError
+
+    values = {name: func.coalesce(getattr(model, name), 0) + amount for name, amount in deltas.items()}
+    values.update(also or {})
+    stmt = update(model).where(*where).values(**values).execution_options(synchronize_session=False)
+    if db.execute(stmt).rowcount:
+        return False
+    try:
+        with db.begin_nested():
+            db.add(row)
+        return True
+    except IntegrityError:
+        db.execute(stmt)
+        return False
+
+
 def as_utc(value: Optional[datetime]) -> Optional[datetime]:
     """SQLite returns naive datetimes even for timezone=True columns: treat them as UTC."""
     if value is None or value.tzinfo is not None:
