@@ -633,7 +633,7 @@ limits = "rlimit"
 
 ## 伺服器無法啟動：這個資料庫上已經有另一台伺服器
 
-`forgeyard serve` 以 2 結束，訊息是 *Another Forgeyard server is running on this database*：使用 PostgreSQL 的伺服器會獨自使用它的資料庫（1.8.0），而另一台伺服器（常是舊的容器或服務）還占著它。停掉那一台，或讓這台伺服器用自己的資料庫。如果這台伺服器是靠企業版的 `high_availability` 授權共用資料庫，訊息會改成 *A Forgeyard server that runs alone is already using this database*：資料庫上的每台伺服器都要有這個授權。詳見[一個資料庫只跑一台伺服器](how-to.md#一個資料庫只跑一台伺服器)，PostgreSQL 前面有連線池時也請看這一節。
+`forgeyard serve` 以 2 結束，訊息是 *Another Forgeyard server is running on this database*：使用 PostgreSQL 的伺服器會獨自使用它的資料庫（1.8.0），而另一台伺服器（常是舊的容器或服務）還占著它。停掉那一台，或讓這台伺服器用自己的資料庫。如果這台伺服器是靠企業版的 `high_availability` 授權共用資料庫，訊息會改成 *A Forgeyard server that runs alone is already using this database*：資料庫上的每台伺服器都要有這個授權。詳見[一個資料庫只跑一台伺服器](how-to.md#run-one-server-per-database)，PostgreSQL 前面有連線池時也請看這一節。
 
 ## 伺服器拒絕某個設定，或對它發出警告
 
