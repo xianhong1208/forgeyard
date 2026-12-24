@@ -14,6 +14,7 @@ import time
 from typing import Optional, Union
 
 import httpx
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
 
 from forgeyard import extensions as ext   # not `extensions`: _send_cloud has httpx's request extensions
@@ -208,7 +209,11 @@ class CloudSending:
         return next((f for _, f in reversed(failures) if f.reason != "budget"), failures[-1][1])
 
     async def send_cloud(self, c: CloudTarget, again: bool = False) -> Union[Response, Failed]:
-        blocked = self.reserve(c)
+        if budgets.shared() is not None:
+            # 1.8.0 (#196): the budget store reserves in the database, off the event loop
+            blocked = await run_in_threadpool(self.reserve, c)
+        else:
+            blocked = self.reserve(c)
         if blocked is not None:
             return blocked
         result = await self._send_cloud(c, again)

@@ -16,6 +16,13 @@ Batch lines (1.6.6, #192; forgeyard/gateway/batches.py) take slots here too, mar
 (`try_acquire(..., batch=True)`, `release(..., batch=True)`): they count in `inflight` like any request (a live
 request sees the replica as busy as it is), and `live_in_flight` leaves them out, for the autoscaler's load.
 
+Several servers on one database (1.8.0, #196, enterprise): an extension's `peers` view adds the requests the other
+servers have in flight on each replica (their last report, about every second) to the least-load order, and says which
+replicas another server drains (its autoscaler): those take nothing new here either (`try_acquire` refuses them, `order`
+puts them last). This server's own drain counts as `drained` only once every other server has seen it and has nothing
+in flight on the replica. A deployment's concurrency cap stays per server. `report()` is what a server reports.
+Without such an extension nothing here changes.
+
 Provider targets (1.2) are counted the same way, keyed "pm:<provider model id>", and one that
 failed (429, 5xx, no connection) cools down for longer (`PROVIDER_COOLDOWN`, or the provider's
 Retry-After when that is longer, up to `PROVIDER_COOLDOWN_MAX`).
@@ -27,6 +34,8 @@ import threading
 import time
 from dataclasses import dataclass
 from typing import Callable, Optional
+
+from forgeyard import extensions
 
 PENALTY = 15.0
 PROVIDER_COOLDOWN = 30.0        # seconds a failed provider target is tried last
@@ -89,6 +98,8 @@ class Balancer:
         """Every target, best first: not being drained, not recently failed, fewest in flight, then in turn."""
         if not targets:
             return []
+        peers = extensions.registry.peer_view()   # 1.8.0 (#196): the other servers' counts and drains
+        elsewhere = {t.uid: (peers.draining(t.uid), peers.in_flight(t.uid)) for t in targets}
         now = self._clock()
         with self._lock:
             turn = self._turn.get(route, 0)
@@ -99,7 +110,9 @@ class Balancer:
                 i, t = item
                 until, at = self._failed.get(t.uid, (0.0, 0.0))
                 failed = until > now and at >= t.ready_since  # not if it became ready again after failing
-                return (t.uid in self._draining, failed, self.inflight.get(t.uid, 0), (i - turn) % n)
+                drained_there, there = elsewhere[t.uid]
+                return (t.uid in self._draining or drained_there, failed, self.inflight.get(t.uid, 0) + there,
+                        (i - turn) % n)
 
             return [t for _, t in sorted(enumerate(targets), key=key)]
 
@@ -117,7 +130,10 @@ class Balancer:
     def try_acquire(self, uid: str, cap: Optional[int], batch: bool = False) -> bool:
         """Take a slot only while the replica has fewer than `cap` requests in flight (its deployment's
         concurrency): the check and the count happen together, so two requests cannot both take the
-        last slot. No cap: always. Never on a replica being drained (1.5.0). `batch` (1.6.6): a batch line's slot."""
+        last slot. No cap: always. Never on a replica being drained (1.5.0), here or by another server (1.8.0).
+        `batch` (1.6.6): a batch line's slot."""
+        if extensions.registry.peer_view().draining(uid):
+            return False
         with self._lock:
             if uid in self._draining:
                 return False
@@ -143,9 +159,12 @@ class Balancer:
 
     def drained(self, uid: str) -> bool:
         """Being drained, and nothing in flight on it any more: checked under the same lock as try_acquire, so no
-        request can take a slot on it in between."""
+        request can take a slot on it in between. With other servers (1.8.0), also nothing in flight there, and each of
+        them has seen the drain."""
         with self._lock:
-            return uid in self._draining and not self.inflight.get(uid, 0)
+            if not (uid in self._draining and not self.inflight.get(uid, 0)):
+                return False
+        return extensions.registry.peer_view().drained(uid)
 
     def listen(self, fn: Callable[[str], None]) -> None:
         """Call fn(uid) whenever a slot is released (the gateway's waiting line, forgeyard/gateway/waiting.py)."""
@@ -209,6 +228,14 @@ class Balancer:
     def snapshot(self, uid: str) -> dict:
         with self._lock:
             return {"in_flight": self.inflight.get(uid, 0), "served": self.served.get(uid, 0)}
+
+    def report(self) -> tuple[dict[str, tuple[int, int]], list[str]]:
+        """1.8.0 (#196): what this server reports to the others: {replica uid: (requests in flight, of those not batch
+        lines)} (replicas only, not provider targets) and the replicas this server drains."""
+        with self._lock:
+            flight = {uid: (n, n - self.batch.get(uid, 0)) for uid, n in self.inflight.items()
+                      if n and not uid.startswith("pm:")}
+            return flight, sorted(self._draining)
 
     def live_in_flight(self, uid: str) -> int:
         """Requests in flight on the replica that are not batch lines (1.6.6): what the autoscaler counts."""

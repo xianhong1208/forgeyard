@@ -45,7 +45,8 @@ events (forgeyard/exports.py); `export_row(row)` is the one serialiser of a row,
 
 **Settings** (`server_settings` rows, {"value": …}): `request_log.enabled` (on by default), `request_log.retention_days`,
 `request_log.ip` (off by default). The gateway reads a copy kept in memory, refreshed on every write and when an admin
-changes them, never the database on a request.
+changes them, never the database on a request. With several servers on one database (1.8.0, #196), a change made on
+another server is read here too once an extension's settings_changed hook says so (forgeyard.extensions.reload_setting).
 """
 
 from __future__ import annotations

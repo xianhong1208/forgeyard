@@ -41,6 +41,15 @@ def load_at_start() -> None:
         db.close()
 
 
+def changed(db: DbSession) -> None:
+    """After a committed change to the rows: load them here, and (1.8.0, #196) tell the other servers on the database,
+    which load them again (forgeyard.extensions.reload_setting)."""
+    from forgeyard import extensions
+
+    refresh(db)
+    extensions.registry.setting_changed("image pins")
+
+
 def reset() -> None:
     """Forget the loaded rows (tests: one server's memory)."""
     images.set_pinned({})

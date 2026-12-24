@@ -34,7 +34,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session as DbSession
 
-from forgeyard import audit, teams as tm
+from forgeyard import audit, extensions, teams as tm
 from forgeyard.api.deps import Caller, current, fail, require_admin
 from forgeyard.api.keys import _usage_team, _usage_teams
 from forgeyard.machines import sight
@@ -283,6 +283,7 @@ def set_settings(body: SettingsIn, caller: Caller = Depends(require_admin), db: 
         audit.record(db, "request_log.settings_changed", actor=caller.user, ip=caller.ip, before=before.out(),
                      after=after.out())
         db.commit()
+        extensions.registry.setting_changed("request log")   # 1.8.0 (#196): the other servers read it again
     requestlog.current.refresh(db)
     return {"settings": requestlog.current.value.out(), "max_retention_days": requestlog.MAX_RETENTION_DAYS}
 

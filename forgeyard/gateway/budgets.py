@@ -27,6 +27,13 @@ The ledger lives in this one server process, under a lock, so concurrent request
 the same money twice. It is seeded once per month from `usage_daily.cost_micros` (after writing what
 the usage recorder still holds), and settling a request and counting its usage happen under the
 same lock, so a request is counted exactly once whether it finished before or after the seeding.
+
+**Several servers on one database** (1.8.0, #196, enterprise): an extension's `budget_store` hook may answer a store
+(the `BudgetStore` protocol below) that keeps the month's spend and the reservations in flight where every server
+sees them; the ledger then asks it instead of its own dicts (`shared()`). A reservation is checked and taken in the
+store at once (so two servers cannot reserve the same money); settling and releasing may be written a moment later
+(the reservation counts until then, which only refuses sooner, never later). Alerts work as above, from the spend the
+store answers. Without such a hook nothing here changes.
 """
 
 from __future__ import annotations
@@ -37,13 +44,13 @@ import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Protocol
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 
-from forgeyard import audit
+from forgeyard import audit, extensions
 from forgeyard.db import ApiKey, BudgetAlert, ProviderModel, ServerSetting, UsageDaily, new_session, utcnow
 from forgeyard.gateway import pricing
 from forgeyard.gateway.errors import GatewayError
@@ -152,6 +159,7 @@ class Hold:
     picos: int
     limits: list[Limit]
     done: bool = False
+    shared: bool = False      # 1.8.0 (#196): reserved in the budget store
 
 
 @dataclass
@@ -188,6 +196,45 @@ class Blocked:
                             "request_micros": None if self.unpriced else pricing.micros_of(self.need_picos or 0),
                             "month": self.month, "resets_at": reset.isoformat().replace("+00:00", "Z")}}
         return GatewayError(STATUS, code, message, headers={HEADER: lim.token}, extra=extra)
+
+
+# ------------------------------------------------------------------ several servers (1.8.0, #196)
+Slot = tuple[str, int]
+
+
+class BudgetStore(Protocol):
+    """Where the month's spend and the reservations in flight live when several servers share the database (an
+    extension's `budget_store` hook). Amounts are pico-USD; a slot is (scope, id); `month` is "YYYY-MM" (UTC)."""
+
+    def reserve(self, month: str, asks: list[tuple[str, int, int]],
+                picos: Optional[int]) -> tuple[Optional[int], list[tuple[int, int]]]:
+        """`asks`: (scope, id, budget) per budget, in order. Reserve `picos` against every one, in one step, when
+        spent + reserved + picos fits each budget. Returns (the index of the first that cannot cover it, None when it
+        was reserved; [(spent, reserved)] per ask as read, before this reservation). `picos` None (no price):
+        reserves nothing and answers index 0."""
+
+    def release(self, slots: list[Slot], picos: int) -> None:
+        """A reservation is free again (may be written a moment later)."""
+
+    def settle(self, month: str, held: list[Slot], held_picos: int, spent: list[Slot], picos: int,
+               done: Callable[[dict], None]) -> None:
+        """Free `held_picos` on the slots `held`, add `picos` to the month's spend of the slots `spent`, in one step
+        (may be written a moment later), then call `done({slot: spent this month})`."""
+
+    def spend(self, month: str) -> tuple[dict, dict]:
+        """({slot: spent this month}, {slot: reserved now})."""
+
+    def flush(self) -> None:
+        """Write what is waiting to be written (the server's shutdown, before the usage)."""
+
+
+def seed_spend(db: DbSession, month: str) -> dict[Slot, int]:
+    """This month's spend per slot as the database holds it: the usage rows plus what was counted at a reservation
+    (ESTIMATED_SETTING). Where a budget store starts a month from."""
+    spent = Ledger._read(db, month)
+    for slot, picos in Ledger._read_estimated(db, month).items():
+        spent[slot] = spent.get(slot, 0) + picos
+    return spent
 
 
 # ------------------------------------------------------------------ the ledger
@@ -235,7 +282,10 @@ class Ledger:
 
     # -------------------------------------------------------------- seeding
     def ensure(self) -> None:
-        """Read this month's spend if it was not read yet (a thread may block on the database)."""
+        """Read this month's spend if it was not read yet (a thread may block on the database). Nothing to read with
+        a budget store: it reads the month itself."""
+        if shared() is not None:
+            return
         with self._lock:
             self._ensure()
 
@@ -306,6 +356,9 @@ class Ledger:
     # -------------------------------------------------------------- requests
     def reserve(self, limits: list[Limit], picos: Optional[int], model: str = ""):
         """A Hold, or Blocked by the first budget that cannot cover it."""
+        store = shared()
+        if store is not None:
+            return self._reserve_shared(store, limits, picos, model)
         with self._lock:
             self._ensure()
             for lim in limits:
@@ -318,6 +371,20 @@ class Ledger:
             for lim in limits:
                 self._held[lim.slot] = self._held.get(lim.slot, 0) + picos
             return Hold(picos, list(limits))
+
+    def _reserve_shared(self, store: BudgetStore, limits: list[Limit], picos: Optional[int], model: str):
+        """reserve() through the budget store (several servers): the same checks and alerts, on the numbers it read."""
+        month = month_of(self.clock())
+        blocked, seen = store.reserve(month, [(lim.scope, lim.id, lim.micros * PICOS) for lim in limits], picos)
+        with self._lock:
+            for i, lim in enumerate(limits):
+                spent, held = seen[i]
+                self._check(lim, spent=spent, month=month)
+                if i == blocked:
+                    if spent + held >= lim.micros * PICOS * 80 // 100:
+                        self._check(lim, refused=True, spent=spent, month=month)
+                    return Blocked(lim, month, spent, held, picos, model)
+        return Hold(picos or 0, list(limits), shared=True)
 
     def _free(self, hold: Optional[Hold]) -> None:
         if hold is None or hold.done:
@@ -334,6 +401,11 @@ class Ledger:
         """The request was not sent, failed or was refused: its reservation is free again."""
         if hold is None:
             return
+        if hold.shared:
+            if not hold.done:
+                hold.done = True
+                shared().release([lim.slot for lim in hold.limits], hold.picos)
+            return
         with self._lock:
             self._free(hold)
 
@@ -343,6 +415,13 @@ class Ledger:
         """A finished cloud request: free its reservation, add what it cost, and (under the same lock)
         count its usage with `then`, so seeding sees it exactly once. `estimated`: its cost is unknown and
         `picos` is its reservation, which no usage row holds; it is kept for ESTIMATED_SETTING."""
+        store = shared()
+        if store is not None:
+            self._settle_shared(store, hold, key_id=key_id, user_id=user_id, provider_id=provider_id, picos=picos,
+                                estimated=estimated, team_id=team_id)
+            if then is not None:
+                then()
+            return
         with self._lock:
             self._free(hold)
             if picos > 0 and estimated and self._month is None:
@@ -361,20 +440,62 @@ class Ledger:
             if then is not None:
                 then()
 
-    def _check(self, lim: Limit, refused: bool = False) -> None:
-        spent = self._spent.get(lim.slot, 0)
+    def _settle_shared(self, store: BudgetStore, hold: Optional[Hold], *, key_id: int, user_id: int,
+                       provider_id: Optional[int], picos: int, estimated: bool, team_id: int) -> None:
+        """settle() through the budget store: the reservation freed and the cost added there (written a moment later),
+        the alerts checked on the spend it answers. The usage is counted at once by the caller: the store's month
+        reading only adds what no row of it holds yet, so a request counted in both is counted at most once more,
+        never less (a budget refuses sooner, not later)."""
+        month = month_of(self.clock())
+        held: list[Slot] = []
+        held_picos = 0
+        if hold is not None and hold.shared and not hold.done:
+            hold.done = True
+            held, held_picos = [lim.slot for lim in hold.limits], hold.picos
+        slots: list[Slot] = []
+        if picos > 0:
+            slots = [s for s in (("key", key_id), ("person", user_id), ("provider", provider_id), ("team", team_id))
+                     if s[1]]
+            if estimated:
+                with self._lock:
+                    if self._estimated_month != month:
+                        self._estimated, self._estimated_month = {}, month
+                    for slot in slots:
+                        self._estimated[slot] = self._estimated.get(slot, 0) + picos
+                    self._estimated_dirty = True
+        limits = list(hold.limits) if hold is not None else []
+
+        def done(spent: dict) -> None:
+            with self._lock:
+                for lim in limits:
+                    self._check(lim, spent=spent.get(lim.slot, 0), month=month)
+
+        if held or slots:
+            store.settle(month, held, held_picos, slots, max(0, picos), done)
+
+    def _check(self, lim: Limit, refused: bool = False, spent: Optional[int] = None,
+               month: Optional[str] = None) -> None:
+        """Note the alerts `lim` reached (the lock is held). `spent`, `month`: the budget store's (1.8.0), else this
+        ledger's."""
+        spent = self._spent.get(lim.slot, 0) if spent is None else spent
+        month = (self._month or "") if month is None else month
         budget = lim.micros * PICOS
         for t in THRESHOLDS:
             reached = (spent > 0 and spent * 100 >= budget * t) or (refused and t == 100)
-            mark = (lim.scope, lim.id, self._month or "", t)
+            mark = (lim.scope, lim.id, month, t)
             if reached and mark not in self._alerted:
                 self._alerted.add(mark)
-                self._pending.append(_Alert(lim, self._month or "", t, pricing.micros_of(spent),
-                                            refused and spent < budget))
+                self._pending.append(_Alert(lim, month, t, pricing.micros_of(spent), refused and spent < budget))
 
     # -------------------------------------------------------------- reading
     def snapshot(self) -> Spend:
         """This month's spend and reservations per (scope, id), in micro-USD."""
+        store = shared()
+        if store is not None:
+            month = month_of(self.clock())
+            spent, held = store.spend(month)
+            return Spend(month, {k: pricing.micros_of(v) for k, v in spent.items()},
+                         {k: pricing.micros_of(v) for k, v in held.items() if v > 0})
         with self._lock:
             self._ensure()
             return Spend(self._month or "", {k: pricing.micros_of(v) for k, v in self._spent.items()},
@@ -461,6 +582,18 @@ class Ledger:
                 await asyncio.to_thread(self.write_alerts)
             except Exception:
                 log.exception("Writing budget alerts failed; trying again")
+
+
+def shared() -> Optional[BudgetStore]:
+    """1.8.0 (#196): the budget store several servers share (an extension's budget_store hook), or None."""
+    return extensions.registry.shared_budgets()
+
+
+def flush_shared() -> None:
+    """Write what the budget store still holds to write (the server's shutdown, before the usage)."""
+    store = shared()
+    if store is not None:
+        store.flush()
 
 
 def _revoked(db: DbSession, key_id: int) -> bool:

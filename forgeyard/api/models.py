@@ -766,7 +766,7 @@ def change_recipe(name: str, body: RecipeIn, caller: Caller = Depends(require_ad
     db.flush()
     pins.prune(db)   # 1.5.2: an image the edit no longer names loses its recorded ids (when no other copy names it)
     db.commit()
-    pins.refresh(db)
+    pins.changed(db)   # 1.8.0 (#196): and on the other servers
     return {"recipe": recipe_out(r, body.yaml)}
 
 
@@ -794,7 +794,7 @@ def remove_recipe(name: str, caller: Caller = Depends(require_admin), db: DbSess
     db.flush()
     pins.prune(db)   # 1.5.2: a copy's images lose their recorded ids once no other copy names them
     db.commit()
-    pins.refresh(db)
+    pins.changed(db)   # 1.8.0 (#196): and on the other servers
     for node_id in set(told):
         hub.poke(node_id)
     return {"ok": True}
