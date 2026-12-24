@@ -1,13 +1,14 @@
 """What a replica's own processes hold on its GPUs (1.7.2, #283), as the deployment page and the API show it.
 
-The agent reads it per process through NVML with every heartbeat (agent/gpu_memory.py); the server keeps the last
+The agent reads it per process with every heartbeat (agent/gpu_memory.py: NVML, or nvidia-smi inside a container
+replica when the agent does not see the host's pids); the server keeps the last
 heartbeat's readings in `nodes.runtime_info["replica_memory"]` ({at, replicas: {replica uid: reading}}; no migration:
 it is replaced every 10 s and a reconnect drops it until the next heartbeat). A replica is never shown the card's
 used memory instead, nor 0: what cannot be measured says why.
 
 Codes when not measured: `not_reported` (the machine's agent sends no readings: before 1.7.2), `no_reading` (none for
 this replica in the last heartbeat yet), and the agent's own: `not_nvidia`, `nvml`, `pid_namespace`, `pids`,
-`no_process_memory`, `not_found`.
+`nvidia_smi` (1.7.2rc2), `no_process_memory`, `not_found`.
 """
 
 from __future__ import annotations

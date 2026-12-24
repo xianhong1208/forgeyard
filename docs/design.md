@@ -504,10 +504,16 @@ page shows that name, its usage, each replica and a small **Try it** that checks
   Wan2.2-TI2V-5B with the defaults. The activation and VAE terms are first estimates, to be calibrated
   on the A100 (`scripts/accept_video.py` reads the replica's own memory, below).
 - **Measured per replica** (1.7.2, #283): on a shared card the card's used memory moves with every other tenant, so
-  it cannot check an estimate. The agent reads what each replica's own processes hold through NVML
-  (`nvmlDeviceGetComputeRunningProcesses`, by host pid) with every heartbeat and matches the pids with the replica's:
-  a process replica's process group and everything below it (from /proc; an agent in a container without
-  `--pid=host` sees other pids and says so), a container's processes from the engine's `top`. The heartbeat carries
+  it cannot check an estimate. The agent reads what each replica's own processes hold with every heartbeat. The
+  driver lists only the processes of the caller's process namespace, so the path depends on where the agent runs. An
+  agent that sees the host's pids (on the host, or a container with `--pid=host`) reads NVML
+  (`nvmlDeviceGetComputeRunningProcesses`) and matches the pids with the replica's: a process replica's process group
+  and everything below it (from /proc), a container's processes from the engine's `top`. An agent in a container
+  without `--pid=host` gets no process from NVML (1.7.2rc1 reported every container replica as `not_found` there);
+  for a container replica it runs `nvidia-smi --query-compute-apps=gpu_uuid,used_memory` inside the replica's
+  container (`docker|podman exec`, 5 s bound) and sums every line per card, since inside the container every process
+  is the replica's own; when that fails the code is `nvidia_smi` and the reason names the step. A process replica it
+  cannot match, and says so (`pid_namespace`). The heartbeat carries
   `{id, used, peak, gpus}` per live replica with GPUs, or `{id, code, reason}`; the server keeps the last one in
   `nodes.runtime_info["replica_memory"]` (no migration; a reconnect drops it) and the deployment page shows it against
   the estimate. `peak` is sampled, so a spike between two heartbeats can be missed. What cannot be measured (an older

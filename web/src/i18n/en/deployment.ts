@@ -131,6 +131,7 @@ export default {
   "deployment.mem.not.nvml": "NVML could not list the GPU's processes",
   "deployment.mem.not.pid_namespace": "the agent runs in a container without --pid=host, so the replica's processes cannot be matched",
   "deployment.mem.not.pids": "the replica's processes could not be listed",
+  "deployment.mem.not.nvidia_smi": "nvidia-smi inside the replica's container gave no reading",
   "deployment.mem.not.no_process_memory": "the NVIDIA driver does not give each process's memory here (no permission, or a MIG or vGPU card)",
   "deployment.mem.not.not_found": "none of its processes holds GPU memory yet",
   "deployment.try.phChat": "In one short sentence: what is a GPU?",
