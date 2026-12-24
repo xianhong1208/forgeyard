@@ -67,7 +67,9 @@ Forgeyard 版本建置的，伺服器遇到其他版本就拒絕啟動。
   1.8.0（#196）起有三個 hook 為多台伺服器共用一個資料庫做準備：`leader(fn(name))` 決定哪一台伺服器執行只能由一台執行的工作
   （`LEADER_WORK`：把副本移出離線的機器、引擎試跑、批次派送、影片工作、警示判斷、備份與各種清理；以 `leader_only=True` 註冊的背景工作也是），
   `placement_lock(fn(db))` 在放置鎖裡面再加上跨伺服器的鎖（`forgeyard.workloads.placement.locked`），
-  `startup_offline(fn(db))` 取代啟動時把所有機器標成離線的動作。
+  `startup_offline(fn(db))` 取代啟動時把所有機器標成離線的動作。使用 PostgreSQL 時，伺服器會持有資料庫的伺服器鎖（`forgeyard/serverlock.py`），
+  旁邊已有另一台伺服器時拒絕啟動；除非每個 `several_servers(fn() -> bool)` hook 都回答 True（共用模式）。`stopping(fn())` 在關機時、
+  交還鎖之前執行（交出 leader 租約）。
   沒有擴充功能時，每個 hook 都回傳社群版的預設值，`GET /api/info` 回答 `"edition": "community"`，其他一切照舊。hook 拋出例外時會記錄下來並放行：
   擴充功能的錯誤絕不會讓模型停止服務（leader hook 例外，這時跳過這一輪；放置鎖也例外，這時停止這次放置：重複執行可能把工作做兩次，或把同一張卡給兩個副本）。
 - **主控台**（`web/src/ext/index.ts`）：頁面、選單連結、用量分頁、團隊頁區塊、設定健檢卡片，以及（1.6.4 起）通知頁分頁的空清單，

@@ -1559,6 +1559,19 @@ sudo systemctl enable --now forgeyard
 
 伺服器會從它的工作目錄讀取 `.env`，資料存在該目錄下的 `data/`，紀錄寫到 journal：`journalctl -u forgeyard -f`。
 
+## 一個資料庫只跑一台伺服器
+
+一台 Forgeyard 伺服器獨自使用它的資料庫。兩台伺服器共用一個資料庫時，兩邊都會安排副本，可能把同一張卡分給兩個副本。所以從 1.8.0 起，使用 PostgreSQL 的伺服器從啟動到停止都會鎖住它的資料庫；第二台指向同一個 `DATABASE_URL` 的伺服器會拒絕啟動（`forgeyard serve` 以 2 結束）：
+
+```text
+Another Forgeyard server is running on this database. A community server runs alone on its database: stop the other server, or give this one its own database (DATABASE_URL). …
+```
+
+- **舊的容器或服務還在跑。** 先停掉它，再啟動新的。被強制結束的伺服器（當機、`docker kill`、斷電）不會留下鎖：PostgreSQL 會隨著伺服器的連線一起釋放它。
+- **多台伺服器共用一個資料庫**（高可用性）需要企業版，而且每台伺服器都要有含 `high_availability` 的授權。沒有授權的伺服器和有授權的伺服器會互相拒絕。
+- **SQLite**（沒有設定 `DATABASE_URL`）：沒有任何改變；資料庫是 `DATA_DIR` 裡的一個檔案，只給一台伺服器用。
+- **PostgreSQL 前面有連線池**：這個鎖在伺服器整個執行期間都放在同一條資料庫連線上。請讓 `DATABASE_URL` 直接指向 PostgreSQL，或指向 session 模式的連線池（PgBouncer `pool_mode = session`）。transaction 模式的連線池沒辦法讓鎖跟著伺服器。
+
 ## 升級伺服器和 agent
 
 1. 先**備份**伺服器（[做法](#back-up-and-restore)）：在 **備份** 頁面按 **立即備份**，或執行 `python -m forgeyard backup`。1.6.5 起，用 SQLite 的伺服器在啟動要變更資料庫之前，也會自己先複製一份資料庫（[回到前一個版本](#go-back-to-the-previous-version)）；用 PostgreSQL 的話，請現在先執行 `pg_dump`。設定 `UPGRADE_REQUIRE_BACKUP_HOURS` 後，沒有近期封存檔時，會遷移資料庫的啟動會被拒絕。

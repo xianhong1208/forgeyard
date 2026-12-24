@@ -81,6 +81,13 @@ def _serve() -> int:
     except ExtensionError as e:   # 1.6.1 (#190): one built for another version, or broken
         log.error("%s", e)
         return 2
+    from forgeyard.serverlock import ServerRunning, lock
+
+    try:
+        lock.claim()   # 1.8.0 (#196): here, so a second server exits like the refusals above (the start keeps it)
+    except ServerRunning as e:
+        log.error("%s", e)
+        return 2
     material = tls.live.material
     if material is not None and material.mode != "off":
         anchor = tls.trust_anchor_pem()

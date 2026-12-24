@@ -28,6 +28,7 @@ from forgeyard import migrate
 from forgeyard.config import get_settings
 from forgeyard.db import ServerSetting, get_engine, new_session, reset_engine, utcnow
 from forgeyard.security import crypto
+from forgeyard.serverlock import lock as server_lock
 
 # How the app starts of this session got their schema (printed at the end of the run).
 stats = {"template": 0, "migrations": 0}
@@ -99,9 +100,15 @@ def _copy_template() -> None:
         shutil.copyfile(_template, path)
         path.chmod(0o600)  # as a new server makes its database (forgeyard/security/datadir.py); copyfile follows umask
     else:
+        # The server's start took the database's server lock (forgeyard/serverlock.py) on a connection that dropping
+        # the database ends: give it back first and take it again on the copy, as the start would have.
+        held = server_lock.held
+        server_lock.release()
         with _admin(url.render_as_string(hide_password=False)) as conn:
             conn.exec_driver_sql(f'DROP DATABASE "{url.database}" WITH (FORCE)')
             conn.exec_driver_sql(f'CREATE DATABASE "{url.database}" TEMPLATE "{_template}"')
+        if held:
+            server_lock.claim()
 
 
 class _admin:

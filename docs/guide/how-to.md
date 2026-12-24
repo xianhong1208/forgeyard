@@ -2439,6 +2439,30 @@ sudo systemctl enable --now forgeyard
 The server reads `.env` from its working directory, keeps its data in `data/` there, and logs to
 the journal: `journalctl -u forgeyard -f`.
 
+## Run one server per database
+
+A Forgeyard server runs alone on its database. Two servers on one database would both place
+replicas, and could give one card to two of them. So from 1.8.0 a server on PostgreSQL holds a lock
+on its database from its start until it stops, and a second server pointed at the same
+`DATABASE_URL` refuses to start (`forgeyard serve` exits 2):
+
+```text
+Another Forgeyard server is running on this database. A community server runs alone on its database: stop the other server, or give this one its own database (DATABASE_URL). …
+```
+
+- **An old container or service still runs.** Stop it, then start the new one. A server that was
+  killed (a crash, `docker kill`, a power cut) leaves no lock behind: PostgreSQL drops it with the
+  server's connection.
+- **Several servers on one database** (high availability) need the enterprise edition with a
+  `high_availability` licence on every server. A server without the licence and one with it
+  refuse each other.
+- **SQLite** (no `DATABASE_URL`): nothing changes; the database is one file in `DATA_DIR`, used by
+  one server.
+- **A connection pooler** in front of PostgreSQL: the lock lives on one database connection for the
+  server's whole run. Point `DATABASE_URL` straight at PostgreSQL, or at a pooler in session mode
+  (PgBouncer `pool_mode = session`). A pooler in transaction mode cannot keep the lock with the
+  server.
+
 ## Upgrade the server and the agents
 
 1. **Back up** the server first ([how](#back-up-and-restore)): **Back up now** on **Backups**, or

@@ -1020,6 +1020,16 @@ limits = "rlimit"
 or `--limits rlimit`, or `FORGEYARD_LIMITS=rlimit` (the agent's Docker image sets this already).
 Processes then get resource limits, and their CPU is counted, not capped.
 
+## The server does not start: another server is running on this database
+
+`forgeyard serve` exits 2 with *Another Forgeyard server is running on this database*: a server on
+PostgreSQL runs alone on its database (1.8.0), and another one, often an old container or service,
+still holds it. Stop that one, or give this server its own database. A server that only shares the
+database under the enterprise edition's `high_availability` licence says *A Forgeyard server that
+runs alone is already using this database* instead: every server on the database needs that
+licence. See [Run one server per database](how-to.md#run-one-server-per-database), also for a
+connection pooler in front of PostgreSQL.
+
 ## The server refuses a setting, or warns about one
 
 **It does not start** and the log says `Setting COOKIE_SECURE: …` (or another name): that value

@@ -26,6 +26,13 @@ placed automatically from then on (no column changes; back up the data first, as
   evaluator, backups, the prunes), background jobs take `leader_only=True`, a `placement_lock(fn(db))` hook adds a
   lock across servers to every placement, and a `startup_offline(fn(db))` hook replaces marking every machine offline
   at the start.
+- One server per PostgreSQL database (#196). Two servers on one database both placed replicas and could give one
+  card to two of them. A server on PostgreSQL now holds a lock on its database (a session-level advisory lock on a
+  connection of its own) from its start until it stops; a second server on the same database refuses to start with a
+  message that says what to do, and `forgeyard serve` exits 2. A killed server leaves no lock behind. SQLite: no
+  change. Behind a connection pooler, use session mode or connect straight to PostgreSQL. For extensions: a
+  `several_servers(fn() -> bool)` hook lets servers share the database (the lock in shared mode; a sharing server and
+  a lone one still refuse each other), and a `stopping(fn())` hook runs at the shutdown before the lock is given back.
 
 ## [1.7.2] — 2026-12-24
 

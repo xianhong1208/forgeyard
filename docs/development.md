@@ -90,7 +90,10 @@ names the one Forgeyard version it was built for, and the server refuses to star
   (`LEADER_WORK`: moving replicas off offline machines, engine trials, the batch dispatcher, video jobs, the alert
   evaluator, backups and the prunes; a background job registered with `leader_only=True` too), `placement_lock(fn(db))`
   adds a lock across servers inside the placement lock (`forgeyard.workloads.placement.locked`), and
-  `startup_offline(fn(db))` replaces marking every machine offline at the start. Without an extension
+  `startup_offline(fn(db))` replaces marking every machine offline at the start. On PostgreSQL a server holds the
+  database's server lock (`forgeyard/serverlock.py`) and refuses to start next to another server, unless every
+  `several_servers(fn() -> bool)` hook answers True (shared mode); `stopping(fn())` runs at the shutdown before the
+  lock is given back (hand over a leader lease). Without an extension
   every hook gives the community default, `GET /api/info` says `"edition": "community"` and nothing else changes. A
   hook that raises is logged and allows: an extension's bug never stops models from serving (except the leader hook,
   which then skips the tick, and the placement lock, which then stops the placement: running either twice could do
