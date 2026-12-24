@@ -1,12 +1,21 @@
 """Single sign-on (1.6.0, #39, PR 3): the half-done sign-ins and what a provider's ID token means for accounts.
 
-Half-done sign-ins. `POST /api/auth/sso/start` makes a random `state`, a PKCE verifier and a nonce, and keeps them
-here, in the server's memory, found by sha256(state), for 10 minutes and once only. Why memory and not a table
-(one of the two options in the approved design): Forgeyard runs one server process, there is no account yet for
-login_challenges' user_id on someone's first sign-in, and the trade-off is small: a server restart in the middle of a
-sign-in only means signing in again. 1.8 (HA, several server processes) will need a table for this. The browser that started gets a random token
-in its own cookie (HttpOnly, SameSite=Strict, only for /api/auth/sso); `finish` must come with it, so a sign-in
-someone else started (a link with their code and state) cannot sign this browser in as them.
+Half-done sign-ins. `POST /api/auth/sso/start` makes a `state`, a PKCE verifier and a nonce. Since 1.8.0 (#196: several
+servers behind one load balancer, where the provider's callback may reach another server than the start) none of
+it is kept on the server:
+- the state is signed: `s1.<random>.<issued at>.<mac>`, an HMAC-SHA256 with a key derived from the server's secret
+  key (security/crypto.py, Box.derive), so any server with that key knows a state it or another server issued, and
+  for how long it is good (PENDING_SECONDS);
+- the rest (verifier, nonce, provider, redirect URI, who started a link or re-authentication, the page to return to,
+  the state's sha256) is in the browser's own cookie, encrypted and authenticated with the secret key (AES-256-GCM,
+  bound to its purpose): HttpOnly, SameSite=Strict, only for /api/auth/sso, for PENDING_SECONDS. `finish` must come
+  with it, so a sign-in someone else started (a link with their code and state) cannot sign this browser in as them,
+  and a browser cannot change what it holds.
+A state is used once on each server (`used`, kept in memory until it expires; the answer to `finish` also deletes
+the cookie). Another server would take it once more within PENDING_SECONDS only with the browser's HttpOnly cookie
+and a code the provider has not taken yet: an authorization code is good for one exchange (RFC 6749, 4.1.2), so a
+replayed callback fails there. Before 1.8.0 the half-done sign-in was kept in one server's memory: a sign-in started
+before the upgrade fails ("took too long"), and the person starts again.
 
 Why the provider's redirect does not finish the sign-in itself: the session cookie is SameSite=Strict, and the
 redirect back from the provider is a cross-site navigation, so a cookie set or read during it is not used. The
@@ -21,12 +30,16 @@ account is linked only by its owner, signed in, in My account.
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import hmac
+import json
 import re
 import secrets
 import threading
 import time
-from dataclasses import dataclass, field
+from collections import OrderedDict
+from dataclasses import asdict, dataclass
 from typing import Optional
 
 from sqlalchemy import select
@@ -35,7 +48,11 @@ from sqlalchemy.orm import Session as DbSession
 from forgeyard.db import IdentityProvider, User, UserIdentity
 
 PENDING_SECONDS = 600
-MAX_PENDING = 1000
+MAX_USED = 10_000            # states remembered as used on this server; the oldest go first
+CLOCK_SKEW = 5               # seconds a state's issue time may be ahead of this server's clock (another server)
+STATE_PREFIX = "s1."
+STATE_PURPOSE = "sso-state/1"     # the state's HMAC key (crypto.derive)
+PENDING_PURPOSE = "sso.pending"   # the cookie's associated data (crypto.seal)
 BROWSER_COOKIE = "forgeyard_sso"
 COOKIE_PATH = "/api/auth/sso"
 PURPOSES = ("login", "link", "reauth")
@@ -55,48 +72,91 @@ class Pending:
     provider_id: int
     verifier: str
     nonce: str
-    browser: str                    # sha256 of the browser cookie
     redirect_uri: str
     user_id: Optional[int] = None   # link and reauth: who started it
     provider_key: tuple = ()        # (issuer, client id): the provider changed in between, the sign-in cannot finish
     next: str = "/"
-    created: float = field(default_factory=time.monotonic)
 
 
-class PendingStore:
+def _state_mac(body: str) -> str:
+    from forgeyard.security import crypto
+
+    return base64.urlsafe_b64encode(hmac.new(crypto.derive(STATE_PURPOSE), body.encode(), hashlib.sha256)
+                                    .digest()).rstrip(b"=").decode()
+
+
+def new_state(now: Optional[float] = None) -> str:
+    body = f"{STATE_PREFIX}{secrets.token_urlsafe(32)}.{int(time.time() if now is None else now)}"
+    return f"{body}.{_state_mac(body)}"
+
+
+class UsedStates:
     def __init__(self):
         self._lock = threading.Lock()
-        self._items: dict[str, Pending] = {}
+        self._items: "OrderedDict[str, int]" = OrderedDict()   # sha256(state) -> issued at
 
-    def put(self, state: str, item: Pending) -> None:
+    def take(self, state: Optional[str], now: Optional[float] = None) -> bool:
+        """True once (on this server) for a state a server with this secret key issued less than PENDING_SECONDS
+        ago; False for anything else: made up, changed, too old or used."""
+        body, dot, mac = (state or "").rpartition(".")
+        if not dot or not body.startswith(STATE_PREFIX) or not hmac.compare_digest(mac.encode(),
+                                                                                   _state_mac(body).encode()):
+            return False
+        issued = body.rpartition(".")[2]
+        now = time.time() if now is None else now
+        if not issued.isdigit() or not (int(issued) - CLOCK_SKEW <= now < int(issued) + PENDING_SECONDS):
+            return False
+        key = digest(state)
         with self._lock:
-            now = time.monotonic()
-            for k in [k for k, v in self._items.items() if now - v.created >= PENDING_SECONDS]:
-                del self._items[k]
-            while len(self._items) >= MAX_PENDING:  # the oldest go first
-                del self._items[next(iter(self._items))]
-            self._items[digest(state)] = item
-
-    def take(self, state: Optional[str]) -> Optional[Pending]:
-        """The sign-in `state` belongs to, used up; None when unknown, used or too old."""
-        if not state:
-            return None
-        with self._lock:
-            item = self._items.pop(digest(state), None)
-        if item is None or time.monotonic() - item.created >= PENDING_SECONDS:
-            return None
-        return item
+            while self._items:
+                first, at = next(iter(self._items.items()))
+                if now < at + PENDING_SECONDS and len(self._items) < MAX_USED:
+                    break
+                del self._items[first]
+            if key in self._items:
+                return False
+            self._items[key] = int(issued)
+        return True
 
     def reset(self) -> None:
         with self._lock:
             self._items.clear()
 
 
-pending = PendingStore()
+used = UsedStates()
+
+
+def take(state: Optional[str]) -> bool:
+    """The state of a finish: genuine, not too old, and now used (UsedStates.take)."""
+    return used.take(state)
+
+
+def seal_pending(state: str, item: Pending) -> str:
+    """The browser cookie's value for a sign-in that has `state`."""
+    from forgeyard.security import crypto
+
+    return crypto.seal(json.dumps({**asdict(item), "state": digest(state)}, separators=(",", ":")), PENDING_PURPOSE)
+
+
+def open_pending(cookie: Optional[str], state: str) -> Optional[Pending]:
+    """What the browser's cookie holds for the sign-in that has `state`; None when it has no cookie, or one this
+    server's key did not seal, or one for another sign-in."""
+    from forgeyard.security import crypto
+
+    if not cookie:
+        return None
+    try:
+        data = json.loads(crypto.unseal(cookie, PENDING_PURPOSE))
+        if not hmac.compare_digest(str(data.pop("state")).encode(), digest(state).encode()):
+            return None
+        data["provider_key"] = tuple(data.get("provider_key") or ())
+        return Pending(**data)
+    except (crypto.SecretError, ValueError, TypeError, KeyError, AttributeError):
+        return None
 
 
 def reset() -> None:
-    pending.reset()
+    used.reset()
 
 
 def new_secret() -> str:

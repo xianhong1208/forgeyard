@@ -338,10 +338,10 @@ def test_fy_sso_008_state_is_single_use_short_lived_and_bound_to_the_browser(own
     assert code_of(finish(b, state, code)) == "sso_state_invalid"
     assert code_of(finish(b, "made-up-state", "code-x")) == "sso_state_invalid"
     state, code = idp.authorize(start(b), "sub-a")
-    real = time.monotonic
-    monkeypatch.setattr(sso.time, "monotonic", lambda: real() + sso.PENDING_SECONDS + 1)
+    real = time.time
+    monkeypatch.setattr(sso.time, "time", lambda: real() + sso.PENDING_SECONDS + 1)
     assert code_of(finish(b, state, code)) == "sso_state_invalid"
-    monkeypatch.setattr(sso.time, "monotonic", real)
+    monkeypatch.setattr(sso.time, "time", real)
     assert b.get("/api/auth/state").json()["user"] is None and other.get("/api/auth/state").json()["user"] is None
     state, code = idp.authorize(start(b), "sub-a")
     assert finish(b, state, code).status_code == 200

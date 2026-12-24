@@ -233,8 +233,8 @@ def test_fy_mkp_009_session_tokens_serve_the_relay_and_never_the_stream(owner, m
                                                    headers={"Authorization": f"Bearer {token}"}):
             pass
     assert e.value.status_code == 404
-    later = time.monotonic() + agentkey.SESSION_TTL + 1
-    monkeypatch.setattr(agentkey.time, "monotonic", lambda: later)
+    later = time.time() + agentkey.SESSION_TTL + 1
+    monkeypatch.setattr(agentkey.time, "time", lambda: later)
     assert relay_status(owner, token) == 401
     monkeypatch.undo()
     assert relay_status(owner, token) != 401

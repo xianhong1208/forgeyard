@@ -32,7 +32,7 @@ import httpx
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from starlette.concurrency import run_in_threadpool
 
-from forgeyard.machines.hub import hub
+from forgeyard.machines.hub import ELSEWHERE, ELSEWHERE_TEXT, hub
 from forgeyard.machines.protocol import FEATURE_TUNNEL, PROTOCOL_VERSION, TUNNEL_PATH
 
 log = logging.getLogger("forgeyard.machines")
@@ -155,6 +155,9 @@ async def stream(ws: WebSocket, tid: str):
         return
     fut = tunnels.claim(tid, node_id)
     if fut is None:
+        if hub.elsewhere(node_id, "tunnel"):   # 1.8.0 (#196): another server asked for it
+            await deny(ws, 409, ELSEWHERE, ELSEWHERE_TEXT)
+            return
         await deny(ws, 404, "no_such_tunnel", "No tunnel with this id is wanted from this machine.")
         return
     await ws.accept()
