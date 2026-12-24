@@ -102,13 +102,15 @@ def _copy_template() -> None:
     else:
         # The server's start took the database's server lock (forgeyard/serverlock.py) on a connection that dropping
         # the database ends: give it back first and take it again on the copy, as the start would have.
-        held = server_lock.held
+        held, watching = server_lock.held, server_lock._thread is not None
         server_lock.release()
         with _admin(url.render_as_string(hide_password=False)) as conn:
             conn.exec_driver_sql(f'DROP DATABASE "{url.database}" WITH (FORCE)')
             conn.exec_driver_sql(f'CREATE DATABASE "{url.database}" TEMPLATE "{_template}"')
         if held:
             server_lock.claim()
+            if watching:
+                server_lock.watch()   # #542: and checks it again, as the start had
 
 
 class _admin:

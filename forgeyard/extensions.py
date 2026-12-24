@@ -49,7 +49,7 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `start_check(fn(settings) -> None or text)` (1.7.0) | every start, after the secret key's check and before anything is made: a text refuses the start (a piece of the data that is missing) | allowed |
 | `restored(fn(db, info))` (1.7.0) | the first start after `forgeyard restore`, in the transaction that ends every session: `info` is the restore marker (archive, created_at, server_version, copy) | — |
 | `leader(fn(name) -> bool)` (1.8.0, #196) | each tick of the leader-only work (`LEADER_WORK` below) and of a `leader_only` background job: False skips that tick on this server. Every hook must answer True; one that raises counts as False | always True |
-| `placement_lock(fn(db) -> context manager)` (1.8.0, #196) | `forgeyard.workloads.placement.locked(db)`, inside the process-wide placement lock: every placement pass (`place_pending`), and the autoscaler, the idle sweeper, a wake and a trial's placement preview while they hold it. `db` is the caller's session; a transaction-level lock taken there lasts until that session's transaction ends (`place_pending` commits inside it). A hook that raises stops that placement (fails closed) | the process-wide lock only |
+| `placement_lock(fn(db) -> context manager)` (1.8.0, #196) | `forgeyard.workloads.placement.locked(db)`, inside the process-wide placement lock: every placement pass (`place_pending`), and the autoscaler, the idle sweeper, a wake and a trial's placement preview while they hold it. `db` is the caller's session; a transaction-level lock taken there lasts until that session's transaction ends (`place_pending` commits inside it), which can be after the block (the idle sweeper's skipped deployments, a trial's preview), when the process-wide lock is already free: take the lock on a connection of the hook's own and give it back when the block ends. A hook that raises stops that placement (fails closed) | the process-wide lock only |
 | `startup_offline(fn(db))` (1.8.0, #196) | the server's start, instead of marking every machine offline: the hook marks offline the machines no running server holds (the caller commits). A hook that raises stops the start | every machine is marked offline |
 | `several_servers(fn() -> bool)` (1.8.0, #196) | once, at the server's start on PostgreSQL, before the migrations (forgeyard/serverlock.py): True from every hook lets this server share its database with other servers that answer True (it takes the server lock in shared mode); otherwise it holds the database alone and refuses to start next to any other server. A hook that raises counts as False | the server runs alone on its database |
 | `stopping(fn())` (1.8.0, #196) | the server's shutdown, after its loops have stopped and its counts were written, before it gives the server lock back: hand over what this server holds (a leader lease). A hook that raises is logged and the next one runs | nothing |
@@ -186,14 +186,17 @@ offline for 10 minutes; the offline marking itself runs on every server), "trial
 trials left running at a start), "batches" (the batch dispatcher; a server that stops leading reads the batches again
 before its next round as leader), "videos" (the video job sweeper), "alerts" (the alert evaluator; a skipped tick still
 counts as a round for the heartbeat), "backups" (the backup schedule), "request log prune", "batch files prune" and
-"notifications prune". A `leader_only` background job is asked as "extension:<its name>". Everything else runs on
-every server: the usage and request-log writers (usage rows are added to in the database, `forgeyard.db.add_to_row`,
+"notifications prune". The usage writer, which runs on every server, asks "gpu hours" at each write: the GPU time
+replicas hold (`gpu_ms`, `ram_mib_ms`) is added by the leader only, since every server's meter sees every replica,
+while each server adds the busy time of its own requests (forgeyard/workloads/gpu_hours.py). A `leader_only`
+background job is asked as "extension:<its name>". Everything else runs on every server: the usage and request-log writers (usage rows are added to in the database, `forgeyard.db.add_to_row`,
 so two writers lose nothing), the TLS renewer, replica reachability and the notification sender (rows are claimed one
 server at a time). The idle sweeper, the autoscaler and the heartbeat ping read this server's own traffic and are not
 asked yet. On PostgreSQL a server holds the database's server lock from its start (forgeyard/serverlock.py): alone,
 so a second server refuses to start, unless every `several_servers` hook answers True; then it holds the lock in
-shared mode next to other such servers, and still refuses to start next to a server that holds it alone. At the
-shutdown the `stopping` hooks run (hand the leader lease over) before the lock is given back.
+shared mode next to other such servers, and still refuses to start next to a server that holds it alone. A running
+server checks its lock every few seconds and takes it again when its connection ended (#542); when another server took
+the database meanwhile, it stops. At the shutdown the `stopping` hooks run (hand the leader lease over) before the lock is given back.
 
 Community code never checks a licence; it only asks the registry.
 """

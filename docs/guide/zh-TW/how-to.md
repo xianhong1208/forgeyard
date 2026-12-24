@@ -1568,6 +1568,7 @@ Another Forgeyard server is running on this database. A community server runs al
 ```
 
 - **舊的容器或服務還在跑。** 先停掉它，再啟動新的。被強制結束的伺服器（當機、`docker kill`、斷電）不會留下鎖：PostgreSQL 會隨著伺服器的連線一起釋放它。
+- **伺服器執行中，鎖所在的連線斷了**（PostgreSQL 重新啟動、`idle_session_timeout`、後端被終止）：伺服器會在 5 秒內發現，重新取得鎖。如果這段期間另一台伺服器已經占用這個資料庫，這台會在紀錄裡寫明原因並停止（`forgeyard serve` 以 2 結束），只留一台繼續跑。
 - **多台伺服器共用一個資料庫**（高可用性）需要企業版，而且每台伺服器都要有含 `high_availability` 的授權。沒有授權的伺服器和有授權的伺服器會互相拒絕。
 - **SQLite**（沒有設定 `DATABASE_URL`）：沒有任何改變；資料庫是 `DATA_DIR` 裡的一個檔案，只給一台伺服器用。
 - **PostgreSQL 前面有連線池**：這個鎖在伺服器整個執行期間都放在同一條資料庫連線上。請讓 `DATABASE_URL` 直接指向 PostgreSQL，或指向 session 模式的連線池（PgBouncer `pool_mode = session`）。transaction 模式的連線池沒辦法讓鎖跟著伺服器。

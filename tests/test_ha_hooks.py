@@ -643,3 +643,267 @@ def test_fy_ha_018_several_servers_and_stopping_hooks(monkeypatch, caplog):
         assert seen == []
     assert seen == ["failing", ("handover", bool(PG_URL))]
     assert not serverlock.lock.held
+
+
+# ------------------------------------------------------------------ the server lock while the server runs (#542)
+def _lock_pid(lock) -> int:
+    from sqlalchemy import text
+
+    pid = lock.conn.execute(text("SELECT pg_backend_pid()")).scalar()
+    lock.conn.commit()
+    return pid
+
+
+def _terminate(pid: int) -> None:
+    """End a backend from outside, as PostgreSQL does at a restart or an idle_session_timeout."""
+    from sqlalchemy import create_engine, text
+
+    admin = create_engine(PG_URL)
+    try:
+        with admin.begin() as conn:
+            assert conn.execute(text("SELECT pg_terminate_backend(:p)"), {"p": pid}).scalar()
+        wait_until(lambda: not _pid_alive(admin, pid), "the terminated session to end")   # timing: poll 10 ms
+    finally:
+        admin.dispose()
+
+
+def _holders() -> list[tuple[int, str]]:
+    """(pid, mode) of every session that holds the server lock, from pg_locks."""
+    from sqlalchemy import text
+
+    from forgeyard import serverlock
+
+    with get_engine().connect() as conn:
+        return [tuple(r) for r in conn.execute(text(
+            "SELECT pid, mode FROM pg_locks WHERE locktype = 'advisory' AND granted AND objsubid = 1 "
+            "AND classid::bigint = :hi AND objid::bigint = :lo"), {"hi": serverlock.KEY >> 32,
+                                                                 "lo": serverlock.KEY & 0xFFFFFFFF}).all()]
+
+
+@pg_only
+@pytest.mark.parametrize("shared", [False, True])
+def test_fy_ha_019_a_running_server_takes_its_lock_again_when_its_connection_ends(monkeypatch, caplog, shared):
+    """FY-HA-019: the backend that holds a running server's lock is terminated: within a check the server holds the
+    lock again, in the same mode, on a new connection, says so in its log, and a server it cannot share with is
+    refused again. A sharing server takes it again next to another sharing server. Before the fix nothing checked:
+    a second server started."""
+    import logging
+
+    from forgeyard import serverlock
+    from tests.conftest import make_client
+
+    monkeypatch.setattr(serverlock, "CHECK_S", 0.05)
+    mode = "ShareLock" if shared else "ExclusiveLock"
+    with contextlib.ExitStack() as stack:
+        if shared:
+            from types import SimpleNamespace
+
+            class Ext:
+                name, version, requires = "ha-share", "0.0.1", extensions.__version__
+
+                def register(self, reg):
+                    reg.several_servers(lambda: True)
+
+            monkeypatch.setattr(extensions, "discover",
+                                lambda: [SimpleNamespace(name="ha-share", value="tests", load=Ext)])
+        stack.enter_context(make_client())
+        if shared:   # after the start: the test's start puts a fresh copy of the database in place
+            peer = stack.enter_context(other_server(shared=True))
+        stack.enter_context(caplog.at_level(logging.INFO, logger="forgeyard"))
+        saved = list(extensions.registry.several_servers_hooks)
+        extensions.registry.several_servers_hooks[:] = []   # the ServerLock claimed below runs alone
+        lock = serverlock.lock
+        others = {_lock_pid(peer)} if shared else set()
+        [old] = [p for p, m in _holders() if p not in others]   # (not through lock.conn: the check thread uses it)
+
+        def taken_again() -> bool:
+            mine = [(p, m) for p, m in _holders() if p not in others]
+            return bool(mine) and mine[0][0] != old
+
+        _terminate(old)
+        # timing: one check every 50 ms here (CHECK_S); 10 s only bounds a slow CI database
+        wait_until(taken_again, "the lock taken again", timeout=10)
+        [(pid, got)] = [(p, m) for p, m in _holders() if p not in others]
+        assert got == mode and lock.held and lock.shared is shared and not lock.lost
+        with pytest.raises(serverlock.ServerRunning):
+            serverlock.ServerLock().claim()
+        extensions.registry.several_servers_hooks[:] = saved
+    assert any("taking the lock again" in m for m in caplog.messages)
+    assert any(f"holds the database's server lock again ({'shared' if shared else 'alone'})" in m
+               for m in caplog.messages)
+    assert _holders() == []   # given back at the stop (the other sharing server's too)
+
+
+@pg_only
+@pytest.mark.parametrize("shared", [False, True])
+def test_fy_ha_020_a_server_whose_lock_another_server_took_stops(monkeypatch, caplog, shared):
+    """FY-HA-020: while a server's lock connection was gone, a server that cannot share the database with it took the
+    lock: the next check stops this server (once, with a log line that says why and what to do), keeps no lock and
+    checks no more; the other server keeps the database. In both modes (alone next to a sharing server, sharing next
+    to a lone one)."""
+    import logging
+
+    from forgeyard import serverlock
+
+    stops = []
+    monkeypatch.setattr(serverlock, "stop_server", lambda: stops.append(1))
+    extensions.registry.several_servers_hooks[:] = [lambda: shared]
+    lock = serverlock.lock
+    lock.claim()
+    extensions.registry.several_servers_hooks[:] = []
+    assert lock.shared is shared
+    _terminate(_lock_pid(lock))
+    with other_server(shared=not shared) as other, caplog.at_level(logging.WARNING, logger="forgeyard"):
+        assert lock.check() is False
+        assert stops == [1] and lock.lost and not lock.held
+        assert serverlock.lost_message(shared) in caplog.messages
+        assert lock.check() is False and stops == [1]   # stopped once; nothing more is checked
+        assert [p for p, _ in _holders()] == [_lock_pid(other)]
+
+
+@pg_only
+def test_fy_ha_021_while_the_database_cannot_be_reached_the_server_keeps_trying(monkeypatch, caplog):
+    """FY-HA-021: the lock connection ended and the database cannot be reached for a while (PostgreSQL restarting):
+    each check tries again and the server does not stop; once the database answers, the lock is taken again."""
+    import logging
+
+    from sqlalchemy.exc import OperationalError
+
+    from forgeyard import db as fdb, serverlock
+
+    stops = []
+    monkeypatch.setattr(serverlock, "stop_server", lambda: stops.append(1))
+    lock = serverlock.lock
+    lock.claim()
+    _terminate(_lock_pid(lock))
+    real = fdb.get_engine
+    down = {"on": True}
+
+    class Down:
+        def connect(self):
+            raise OperationalError("connect", {}, Exception("the database system is starting up"))
+
+    monkeypatch.setattr(fdb, "get_engine", lambda: Down() if down["on"] else real())
+    with caplog.at_level(logging.WARNING, logger="forgeyard"):
+        for _ in range(3):
+            assert lock.check() is True and not lock.held
+    assert stops == [] and not lock.lost
+    assert sum("cannot be reached" in m for m in caplog.messages) == 3
+    down["on"] = False
+    assert lock.check() is True and lock.held and lock.shared is False
+    assert [p for p, _ in _holders()] == [_lock_pid(lock)]
+    with pytest.raises(serverlock.ServerRunning):
+        serverlock.ServerLock().claim()
+
+
+@pg_only
+def test_fy_ha_022_serve_exits_2_after_stopping_for_another_server(monkeypatch):
+    """FY-HA-022: `forgeyard serve` whose server stopped because another server took the database exits 2, like a
+    second server refused at its start; a server stopped normally exits 0."""
+    from forgeyard import cli, serverlock
+
+    monkeypatch.setattr(serverlock, "stop_server", lambda: None)
+    holder = {}
+
+    def lost_while_running(self):
+        _terminate(_lock_pid(serverlock.lock))
+        holder["other"] = other = serverlock.ServerLock()
+        other.claim()
+        assert serverlock.lock.check() is False
+
+    monkeypatch.setattr("uvicorn.Server.run", lost_while_running)
+    try:
+        assert cli._serve() == 2
+    finally:
+        holder["other"].release()
+    serverlock.lock.reset()
+    monkeypatch.setattr("uvicorn.Server.run", lambda self: None)
+    assert cli._serve() == 0
+
+
+# ------------------------------------------------------------------ GPU hours with several servers (#196)
+def test_fy_ha_023_gpu_time_held_is_counted_by_the_leader_busy_time_by_every_server(chat):  # noqa: F811
+    """FY-HA-023: two servers' meters see the same replica for 60 s, busy 20 s through each server: the GPU time held is
+    counted once (the leader's, 60,000 ms), the busy time twice over (each server's own 20,000 ms). A meter on a server
+    that does not lead adds no held time, also for a CPU replica's RAM × time; without a hook, a meter counts both (one
+    server, as before)."""
+    from tests.test_gpu_hours import hold, rows
+
+    uid = hold("chat", cards=[4], share="exclusive")
+    other_server_thread = threading.local()   # set while the other server's meter samples, in this thread only
+    extensions.registry.leader(lambda name: name != "gpu hours" or not getattr(other_server_thread, "on", False))
+    other_busy = {"ms": 0.0}
+
+    def other_take(u):
+        got, other_busy["ms"] = other_busy["ms"], 0.0
+        return got if u == uid else 0.0
+
+    other = gpu_hours.Meter(clock=lambda: chat.clock.t[0], busy=other_take)
+
+    def flush_other():
+        other_server_thread.on = True      # the other server does not lead
+        db = new_session()
+        try:
+            other.collect(db)
+            db.commit()
+            other.committed()
+        finally:
+            db.close()
+            other_server_thread.on = False
+
+    recorder.flush()
+    flush_other()                # both meters see the replica from here
+    assert rows() == []          # nothing held yet: counting starts at the next writes
+    b = chat.clock.busy
+    b.acquire(uid)
+    chat.clock.t[0] += 20
+    b.release(uid)               # 20 s busy through the leader
+    other_busy["ms"] = 20.0      # and 20 s through the other server
+    chat.clock.t[0] += 40
+    recorder.flush()
+    flush_other()
+    [row] = rows()
+    assert row.gpu_ms == 60_000
+    assert row.busy_ms == 2 * 20_000
+
+    # A meter that does not lead: no held time, also no RAM × time; busy time still counted.
+    from forgeyard.db import Replica
+
+    db = new_session()
+    try:
+        r = db.scalar(select(Replica).where(Replica.uid == uid))
+        add_cpu = gpu_hours.Meter()
+        add_cpu._add_replica(r, 1, 0, "2026-01-01", 10.0, 0.5, {}, {}, False)
+        r.gpus = []
+        r.vram = 2 * 1024**3
+        add_cpu._add_replica(r, 1, 0, "2026-01-01", 10.0, 0.5, {}, {}, False)
+        db.rollback()
+    finally:
+        db.close()
+    slots = list(add_cpu._pending.values())
+    assert [(a.gpu_ms, a.ram_mib_ms, a.busy_ms) for a in slots] == [(0.0, 0.0, 5_000.0), (0.0, 0.0, 5_000.0)]
+
+    extensions.registry.reset()   # no hook: one server counts both
+    chat.clock.t[0] += 10
+    recorder.flush()
+    assert rows()[0].gpu_ms - row.gpu_ms == 10_000
+
+
+@pg_only
+def test_fy_ha_024_a_lock_connection_that_answers_without_the_lock_counts_as_gone(monkeypatch):
+    """FY-HA-024: the lock connection still answers but its session no longer holds the lock (a pooler in
+    transaction mode handed the connection another backend): the check takes the lock again, as for a connection that
+    ended."""
+    from sqlalchemy import func, select
+
+    from forgeyard import serverlock
+
+    lock = serverlock.lock
+    lock.claim()
+    pid = _lock_pid(lock)
+    assert lock.conn.execute(select(func.pg_advisory_unlock(serverlock.KEY))).scalar() is True
+    lock.conn.commit()
+    assert _holders() == []
+    assert lock.check() is True
+    [(holder, mode)] = _holders()
+    assert holder != pid and mode == "ExclusiveLock" and lock.held

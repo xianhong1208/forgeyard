@@ -2453,6 +2453,10 @@ Another Forgeyard server is running on this database. A community server runs al
 - **An old container or service still runs.** Stop it, then start the new one. A server that was
   killed (a crash, `docker kill`, a power cut) leaves no lock behind: PostgreSQL drops it with the
   server's connection.
+- **The lock's connection ends while the server runs** (PostgreSQL restarts, `idle_session_timeout`,
+  a terminated backend): the server notices within 5 seconds and takes the lock again. If another
+  server took the database in the meantime, this one logs why and stops (`forgeyard serve` exits 2),
+  so only one of them keeps running.
 - **Several servers on one database** (high availability) need the enterprise edition with a
   `high_availability` licence on every server. A server without the licence and one with it
   refuse each other.
