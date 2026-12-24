@@ -761,7 +761,7 @@ the rest one release at a time.
 
 | Version | What you get |
 |---|---|
-| **1.7.2: LoRA adapters** | **Serve existing LoRA adapters** on vLLM, each under its own model name, so one card serves many fine-tuned variants (#471); closer memory estimates for image and video models (#283). Released as 1.7.2rc1 (adapters; each replica's own GPU memory). |
+| **1.7.2: LoRA adapters** | **Serve existing LoRA adapters** on vLLM, each under its own model name, so one card serves many fine-tuned variants (#471); closer memory estimates for image and video models (#283). Released as 1.7.2rc2 (adapters; each replica's own GPU memory). |
 | **1.8.0: high availability** *(enterprise edition)* | **More than one server:** limits, budgets and the balancer share their state (for example in Redis), and one server is elected to schedule, so the gateway keeps answering when a server stops (#196). |
 | **1.8.1: fine-tuning** | A first-class **single-machine LoRA / QLoRA fine-tune**: pick a base model, upload a dataset, train with sensible defaults and a loss curve, then **deploy the adapter in one click** on vLLM (details below; #41). |
 
