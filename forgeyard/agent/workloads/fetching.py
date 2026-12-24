@@ -84,6 +84,12 @@ class Fetching:
                 rec.paths = await asyncio.to_thread(self.models.ensure_model, rec.model, token=self.tokens.get(rec.id),
                                                     progress=progress, cancel=cancel, relay=relays.get("model"),
                                                     via=via)
+                # 1.7.2 (#471): its LoRA adapters beside it, directly from Hugging Face (never through the relay).
+                found = []
+                for a in rec.model.get("adapters") or []:
+                    found.append(await asyncio.to_thread(self.models.ensure_model, a, token=self.tokens.get(rec.id),
+                                                         progress=progress, cancel=cancel))
+                rec.adapter_paths = found or None
         except Cancelled:
             rec.state, rec.reason, rec.download = "pending", self.cancelled.get(rec.id, "cancelled"), None
             return False

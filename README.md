@@ -87,6 +87,10 @@ them where they fit, and every program calls them at `/v1` with an API key.
   jobs (1.5.5: also from a start image, `input_reference`, with Wan2.2-TI2V-5B), and
   vision models: object detection (1.4.4: also detectors that find what you name), segmentation, depth and
   (1.4.4) image classification at `/v1/vision/…`, deployed like any other model.
+- **LoRA adapters (1.7.2).** Add a PEFT LoRA adapter from Hugging Face to the catalog for the model it was
+  trained on (checked against its `adapter_config.json`), then choose it when you deploy that model with vLLM. Each
+  adapter answers under its own model name on the same replicas, with its own key allowlists and usage rows; the
+  estimate adds vLLM's adapter slots.
 - **Search images by text, classify without training (1.5.4).** Forgeyard's own transformers engine runs on any
   CPU: image embeddings with CLIP, SigLIP 2 or DINOv2 at `/v1/embeddings` (images beside texts, a text finds
   pictures; images never go to a cloud provider), and text classifiers with fixed labels or zero-shot ones that
@@ -120,6 +124,11 @@ them where they fit, and every program calls them at `/v1` with an API key.
   any other image, a process workload, or an uploaded image file whose digest is not listed. The machine page shows
   the limits, and deployments skip a machine that would refuse them
   ([how](docs/guide/how-to.md#limit-what-a-machine-runs)).
+- **Each replica's own GPU memory (1.7.2).** The agent reads what a replica's own processes hold on its GPUs (NVIDIA,
+  through NVML, with every heartbeat), and the deployment page shows it, with its peak, against the estimate. On a
+  card shared with other work this is the number to trust; the card's used memory moves with the other tenants. An
+  agent before 1.7.2 or a card that cannot report it shows "not measured" and why
+  ([reference](docs/guide/reference.md#change-a-deployment-through-the-api)).
 - **GPU hours (1.6.1).** How much GPU time each deployment, team, machine and GPU model held, counted from the
   moment an engine starts until its cards are free again (not while it downloads or sleeps), with the busy share
   beside it. A shared card counts the reservation's share of it. On **Usage** → **GPU hours**, on a deployment's page
@@ -333,8 +342,8 @@ The server and an agent for the same Linux host, joined automatically (CPU, NVID
 
 ```bash
 mkdir forgeyard && cd forgeyard
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.1/compose/compose.yaml
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.1/compose/install.sh
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.2rc1/compose/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.2rc1/compose/install.sh
 sudo sh install.sh
 ```
 

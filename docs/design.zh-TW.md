@@ -305,7 +305,8 @@ Cloud、Playground、API keys、Usage、Users、Audit log，各頁編號 01 到 
   **兩階段語音引擎（1.3）：** vLLM-Omni 把 Qwen3-TTS 跑成 talker（語言模型，依它的 `talker_config` 像一般 safetensors 模型估算）與音訊解碼器（code2wav）兩段，放在同一張卡上，兩段各是一個 vLLM 引擎，各自檢查自己那份卡總量的 `gpu_memory_utilization`。估算加上配方的 `codec_overhead`（4.5 GiB：解碼器那段，vLLM-Omni 在 A100 40GB 上量到 3.8 GiB，再含它的 CUDA context），產生參數時再把保留量拆開：解碼器拿自己那份當它的比例，其餘給 talker（`--stage-overrides`）。speaches 的 TTS 模型和 Whisper 一樣是模型檔加 overhead。
   **圖片（1.3，method `diffusers`）：** 每個元件的權重（vLLM-Omni 以 16 bit 載入 pipeline，所以 float32 檔案算一半；stable-diffusion.cpp 照檔案原本的格式載入），加上部署允許的最大請求所需的量：引擎一次一起產生請求中所有圖片時（vLLM-Omni）為 `activation_per_mp` × *Largest side* 下的百萬像素 × *Images per request*，一張接一張產生時（stable-diffusion.cpp）則 × 1；再加一次 `vae_per_mp` × 百萬像素、overhead 與 CUDA context。開啟 *Offload to host memory* 時只算最大的元件。vLLM-Omni 的 diffusion pipeline 只有在 paged 模式才讀 `--gpu-memory-utilization`，所以沒有任何東西保留固定的比例：限制記憶體的是上限，由 gateway 強制執行，也在引擎重複設定（`--max-generated-image-size`）。stable-diffusion.cpp 依保留量拿到 `--max-vram`。在 CPU 上量測（stable-diffusion.cpp）：Stable Diffusion 1.5 與 Z-Image-Turbo 都隨圖片大小線性成長，權重之外每百萬像素約 6.3 GiB（它的 VAE 以 32 bit 解碼）。
 
-  **影片（1.3，method `diffusers`，task 為 `video` 的配方）：** 各元件以 16 bit 計的權重，加上部署允許的最長、最大的影片：`activation_per_ktoken`（96 MiB）× 千個 token 數，其中 token 數 = 潛在影格數 × (W / 16) × (H / 16)（Wan2.1；Wan2.2-5B 為 / 32），潛在影格數 = (影格數 − 1) / 4 + 1（16 fps、832x480 的 5 秒：81 格、21 個潛在影格、32,760 個 token），再加上 `vae_per_mp`（8 GiB）× 一格的百萬像素（Wan 的 VAE 一次解碼幾格）、overhead（1.5 GiB）與 CUDA context：預設值下 Wan2.1-1.3B 約 21.6 GiB，Wan2.2-TI2V-5B 約 32.8 GiB。activation 與 VAE 兩項是初步估計，要在 A100 上校正（`scripts/accept_video.py` 會讀取卡的記憶體）。
+  **影片（1.3，method `diffusers`，task 為 `video` 的配方）：** 各元件以 16 bit 計的權重，加上部署允許的最長、最大的影片：`activation_per_ktoken`（96 MiB）× 千個 token 數，其中 token 數 = 潛在影格數 × (W / 16) × (H / 16)（Wan2.1；Wan2.2-5B 為 / 32），潛在影格數 = (影格數 − 1) / 4 + 1（16 fps、832x480 的 5 秒：81 格、21 個潛在影格、32,760 個 token），再加上 `vae_per_mp`（8 GiB）× 一格的百萬像素（Wan 的 VAE 一次解碼幾格）、overhead（1.5 GiB）與 CUDA context：預設值下 Wan2.1-1.3B 約 21.6 GiB，Wan2.2-TI2V-5B 約 32.8 GiB。activation 與 VAE 兩項是初步估計，要在 A100 上校正（`scripts/accept_video.py` 讀取副本自己的記憶體，見下一項）。
+- **每個副本的實測**（1.7.2，#283）：在共用的卡上，整張卡的已用記憶體會跟著其他工作變動，無法拿來驗證估算。agent 在每次心跳時透過 NVML（`nvmlDeviceGetComputeRunningProcesses`，以主機上的 pid）讀取每個副本自己的行程占用的量，並把 pid 對到副本：行程副本是它的行程群組和底下啟動的所有行程（從 /proc 讀；在沒有 `--pid=host` 的容器裡執行的 agent 看到的是另一組 pid，會說明原因），容器副本是容器引擎 `top` 列出的行程。心跳為每個占用 GPU 的執行中副本帶上 `{id, used, peak, gpus}`，或 `{id, code, reason}`；伺服器把最後一次的讀數存在 `nodes.runtime_info["replica_memory"]`（不需要 migration；重新連線時會清掉），部署頁面拿它和估算對照。`peak` 是取樣得到的，兩次心跳之間的尖峰可能漏掉。量不到的情況（較舊的 agent、AMD 顯示卡、驅動程式不提供行程記憶體）會說明原因：絕不是 0，也絕不是整張卡的差值。圖片與影片的驗收拿副本的峰值和估算比較，並印出來。
 - **排程**：先過濾（有對應硬體與 driver 的 variant、runtime、GPU allowlist、記憶體夠），再評分：**binpack**（剛好塞得下的那張卡優先，
   讓整張空著的卡留給大模型），同分時**已經快取該模型**的機器優先。記憶體是 agent 回報的卡上**空閒**量（卡可能被 Forgeyard 以外的工作佔用），
   減掉 Forgeyard 已保留但還沒反映在空閒量裡的部分，再減 `VRAM_HEADROOM_MIB`（512）；絕不用卡的總量。放不下時拒絕部署，
@@ -327,6 +328,17 @@ Cloud、Playground、API keys、Usage、Users、Audit log，各頁編號 01 到 
 - **權限**：admin 管目錄、配方與模型來源；admin 與 operator 部署；所有登入的人都能看部署並試用。
 
 真機檢查：`scripts/accept_m3.py`。
+
+### LoRA adapter（1.7.2，#471）
+
+Forgeyard 提供已經存在的 LoRA adapter（不負責訓練）。2026-12-23 與 Tony 決定：adapter 是目錄中自己的一個項目，基礎模型的部署選擇要提供哪些 adapter，每個 adapter 有自己的模型名稱與路由，adapter 有變動時副本會重新啟動。
+
+- **目錄。** adapter 是 task 為 `adapter`、帶有 `base_model_id`（它執行時用的目錄模型）的模型。加入時讀它的 `adapter_config.json`，拒絕 vLLM 啟動時會拒絕的東西（`peft_helper`：不是 LoRA、DoRA、`modules_to_save`、訓練過的 bias、層複製、aLoRA、QALoRA、其他初始化方式、rank 超過 512）。基礎模型必須是 adapter 所指 Hugging Face 儲存庫（`base_model_name_or_path`，不分大小寫）的 safetensors 對話模型：同一個儲存庫不同 revision 的兩個目錄項目都會列出。有 adapter 的基礎模型、有部署在提供的 adapter 都不能刪除；task 不會改成 `adapter`，也不會從 `adapter` 改掉。
+- **路由。** `gateway_routes.deployment_id` 維持唯一，仍代表「部署自己的路由」。adapter 的路由改用 `adapter_deployment_id` 和 `adapter_id`，並有一個本機目標：那個部署，`upstream_model` 是 adapter 的模型名稱。閘道用這個名稱把請求送到部署的副本，vLLM 依名稱選 adapter。金鑰、`/v1/models`、用量和備援層級都和其他路由一樣；用量算在部署上。刪除部署時會先刪除這些路由；外鍵沒有 ON DELETE（SQLite 不會從欄位自己的 REFERENCES 子句讀出 ON DELETE，而 0034 正是這樣在不重建資料表的情況下加入外鍵）。
+- **推論引擎。** 配方有 `lora_args` 才提供 adapter（只有 vLLM）。副本的參數會加上 `--enable-lora --max-loras N --max-lora-rank R --lora-modules name=${ADAPTER_PATH_i}…`：N 是 adapter 數，R 是 vLLM 接受、又能容納最大 rank 的最小值（1、8、16、32、64、128、256、320、512）。adapter 在啟動時載入（任何一個載入失敗，`init_static_loras` 就讓啟動失敗），所以不需要執行期載入的端點。
+- **估算。** vLLM 會為每個可調整的層預先配置 `max_loras × rank × (in + out)` 個值（`create_lora_weights`），不管 adapter 實際改了哪些層。Forgeyard 加上 `N × R × layers × (7h + 2q + 2kv + 3i) × dtype 位元組`（h 是 hidden size，q 和 kv 是 attention 寬度，i 是 MLP 寬度），不分攤到多張 GPU。MoE 的 expert 沒有算進去；還沒在 GPU 上量過。
+- **Agent。** 副本的模型區塊列出 `adapters`（只限 Hugging Face，各有名稱）。agent 用模型的權杖把每個 adapter 下載到模型快取，不經過 relay，再以唯讀方式掛在 `/models/adapters/<i>`（行程則拿到主機路徑），並填入 `${ADAPTER_PATH_i}`。1.7.2 的 agent 會在 hello 裡說明（`runtime_info.adapters`，功能 `adapters`）；agent 沒有這個功能的機器不會接下有 adapter 的部署，部署頁面會寫出原因。
+- **之後：** 不重新啟動就載入與卸載 adapter（vLLM 的執行期 LoRA 端點）、其他推論引擎上的 adapter、從 URL 或本機資料夾來的 adapter，以及訓練。
 
 ## Gateway 與 API key
 

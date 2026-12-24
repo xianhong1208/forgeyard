@@ -107,6 +107,8 @@ class Context:
     team_id: Optional[int] = None
     # 1.7.0 (#433): the cards of the chosen machine it may use (accelerator keys); empty: Automatic.
     gpu_keys: tuple[str, ...] = ()
+    # 1.7.2 (#471): the LoRA adapters it serves (forgeyard/models/adapters.py: Served), in order.
+    adapters: tuple = ()
 
     @property
     def amount(self) -> int:
@@ -129,6 +131,15 @@ def model_block(model: CatalogModel, endpoint: Optional[str] = None) -> dict:
                                                  for f in meta.get("files") or []])
     else:
         block.update(path=meta.get("path"))
+    return block
+
+
+def replica_model(ctx: Context) -> dict:
+    """The model block a replica is sent: the model's, and (1.7.2, #471) each LoRA adapter's with the name the engine
+    serves it under, which the agent fetches beside it (machines/protocol.py: FEATURE_ADAPTERS)."""
+    block = model_block(ctx.model)
+    if ctx.adapters:
+        block["adapters"] = [{"name": a.name, **model_block(a.model)} for a in ctx.adapters]
     return block
 
 
@@ -156,9 +167,12 @@ def current_estimate(db: DbSession, dep: Deployment, recipe: Recipe) -> Estimate
     stored = estimate_from_dict(dep.estimate)
     # A parameter the recipe gained since takes its default, as the next edit would give it.
     params = {k: p.default for k, p in recipe.params.items() if k not in (dep.params or {})} | dict(dep.params or {})
+    from forgeyard.models import adapters
+
     try:
         fresh = estimate(dep.model.meta or {}, recipe, params, device=stored.device,
-                         gpu_context=scheduler.gpu_context(), task=dep.model.task)
+                         gpu_context=scheduler.gpu_context(), task=dep.model.task,
+                         adapter_ranks=[adapters.rank_of(a.model) for a in adapters.served_by(db, dep.id)])
     except (EstimateError, KeyError, TypeError, ValueError):  # (EstimateError is a ValueError)
         return stored
     if fresh.as_dict() == dep.estimate:
@@ -180,9 +194,11 @@ def context_for(db: DbSession, dep: Deployment) -> Optional[Context]:
     est = current_estimate(db, dep, recipe)
     params = dict(dep.params or {})
     spec = dep.workload.spec or {}
+    from forgeyard.models import adapters
+
     return Context(dep, dep.model, recipe, params, est, est.device, params.get("share") or recipe.share,
                    est.gpus, spec.get("machine_id"), int(spec.get("replicas") or 1), dep.team_id,
-                   tuple(dep.gpu_keys or ()))
+                   tuple(dep.gpu_keys or ()), tuple(adapters.served_by(db, dep.id)))
 
 
 def deployment_of(db: DbSession, workload_id: int) -> Optional[Deployment]:

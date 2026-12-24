@@ -53,6 +53,7 @@ from urllib.parse import quote, urlsplit
 from forgeyard.agent import relay as relay_client
 from forgeyard.agent.watchdog import Watchdog
 from forgeyard.models import cache_keys, fetch, sources
+from forgeyard.machines.protocol import ADAPTER_NAME_RE, MAX_ADAPTERS
 
 log = logging.getLogger("forgeyard.agent")
 
@@ -206,6 +207,24 @@ def validate_model(model: dict, local_dirs: list[str]) -> dict:
             out["file"] = sources.safe_relpath(str(model["file"]))
     else:
         raise CacheError(f"unknown model source {kind!r}")
+    if model.get("adapters") is not None:
+        out["adapters"] = _adapters(model["adapters"], local_dirs)
+    return out
+
+
+def _adapters(items, local_dirs: list[str]) -> list[dict]:
+    """1.7.2 (#471): the LoRA adapters the model block names, checked like the model: Hugging Face only, each with the
+    name the engine serves it under (it goes into the engine's arguments as `<name>=<path>`)."""
+    if not isinstance(items, list) or len(items) > MAX_ADAPTERS:
+        raise CacheError("bad adapter list")
+    out = []
+    for a in items:
+        if not isinstance(a, dict) or a.get("kind") != "hf" or a.get("adapters") is not None:
+            raise CacheError("an adapter comes from Hugging Face")
+        name = str(a.get("name") or "")
+        if not ADAPTER_NAME_RE.match(name):
+            raise CacheError(f"bad adapter name {name[:40]!r}")
+        out.append({"name": name, **validate_model({k: v for k, v in a.items() if k != "name"}, local_dirs)})
     return out
 
 

@@ -18,7 +18,10 @@ agent -> server
              processes?}): what the machine's own agent settings let it run (workloads/imagerules.py); older
              servers drop it. A replica the agent refuses for it reports `code` image_not_allowed or
              process_not_allowed in its status (older servers ignore the field)
-  heartbeat  every 10 s: only the values that change (free/used memory, utilisation, temperature)
+  heartbeat  every 10 s: only the values that change (free/used memory, utilisation, temperature). (1.7.2, #283)
+             `replicas`: each live replica with GPUs and the memory its own processes hold there
+             ({id, used, peak, gpus: [{key, used}]}, bytes; or {id, code, reason} when it cannot be measured; see
+             agent/gpu_memory.py); older servers ignore it, older agents leave it out
   inventory  the full inventory again, sent when the hardware changed
 
   status     (M2) replica states: after every desired, and whenever one changes. `full` lists
@@ -337,6 +340,20 @@ ENGINE_CACHE_PREFIX_RE = re.compile(r"^[0-9]{1,12}-[0-9a-f]{1,16}$")
 FEATURE_TUNNEL = "tunnel"
 TUNNEL_PATH = "/agent/v1/tunnel"
 TUNNEL_IDLE_SECONDS = 90.0
+# 1.7.2 (#471): LoRA adapters. A desired model replica's `model` block may carry `adapters: [{name, kind, repo,
+# revision, ref, endpoint, files}]`: Hugging Face models the agent fetches into its model cache beside the model (the
+# same code, locks, checks and progress; never through the server's relay), then gives the engine as ${ADAPTER_PATH_<i>}
+# in its arguments (the i-th adapter's directory: its own read-only mount at /models/adapters/<i> in a container, the
+# cache directory for a process). The engine is not started until every adapter is there. The agent declares it as
+# hello's `runtime_info.adapters: true` (its `features` stay at the 16 servers up to 1.4.0 accept); the server
+# (messages.HelloIn) then treats it as the feature "adapters", and places a deployment with adapters only on machines
+# that have it, so an older agent never starts the engine without them. Older servers drop the key and never send
+# adapters.
+FEATURE_ADAPTERS = "adapters"
+MAX_ADAPTERS = 16
+ADAPTER_PATH_VAR = "ADAPTER_PATH_{}"
+# The name an engine serves an adapter under: a served name (api/deployments.py SERVED_NAME_RE): never `=` or a space.
+ADAPTER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 SERVER_FEATURES = (FEATURE_WORKLOADS, FEATURE_MODELS, FEATURE_REPLICA_KEYS, FEATURE_PULL_PROGRESS,
                    FEATURE_CACHE_ADMIN, FEATURE_PREFETCH, FEATURE_RELAY, FEATURE_RELAY_IMAGES, FEATURE_IMAGE_LOAD,
                    FEATURE_RELAY_SOURCE, FEATURE_IMAGE_SAVE, FEATURE_IMAGE_REMOVE, FEATURE_GUARD_TLS,

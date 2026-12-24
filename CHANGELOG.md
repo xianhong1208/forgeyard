@@ -6,6 +6,45 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.7.2rc1] — 2026-12-24
+
+First release candidate of 1.7.2: serve existing LoRA adapters on vLLM, each under its own model name (#471), and
+the agent reports each replica's own GPU memory, shown against the estimate (#283, step 1).
+
+**Upgrade notes.** Migration 0034 is additive (`models.base_model_id`, and `adapter_deployment_id` and `adapter_id` on
+`gateway_routes`; every existing row gets NULL and works as before); back up the data first, as for every migration.
+**The agent changes:** update the agents to 1.7.2rc1. Older agents keep working for everything else; a deployment
+with adapters is not placed on a machine with an older agent, and its replicas' GPU memory shows "not measured". An
+extension must be its build for 1.7.2rc1.
+
+### Added
+
+- LoRA adapters (#471). An adapter from Hugging Face (PEFT, `adapter_model.safetensors`) is added to the catalog as a
+  model of its own, for the catalog model it was trained on: its `adapter_config.json` must name that model's
+  repository, and what vLLM refuses (DoRA, `modules_to_save`, trained biases, a rank over 512) is refused with a code.
+  A vLLM deployment of the base lists the adapters it serves; each answers under its own model name through its own
+  route (key allowlists, `/v1/models`, usage rows), and the base still answers under its name. vLLM starts with
+  `--enable-lora --max-loras --max-lora-rank --lora-modules`, and the estimate adds the adapter slots vLLM
+  preallocates. Changing the adapters (Edit) restarts the replicas; the preview says so. The agent downloads each
+  adapter into the model cache and mounts it read-only. Other engines refuse adapters (`adapters_not_supported`), a
+  base with adapters in the catalog cannot be deleted (`base_has_adapters`), nor an adapter a deployment serves
+  (`model_in_use`). See "Serve LoRA adapters" in the how-to guide.
+- Each replica's own GPU memory (#283, step 1). The agent reads what a replica's own processes hold on its GPUs
+  through NVML per process (a process replica's process group and what it started, a container's processes from the
+  engine's `top`) and sends it with every heartbeat; the server keeps the last reading. The deployment page shows,
+  per replica, the memory now and the peak since it became ready against the estimate, and the API gives it as
+  `gpu_memory`. On a shared card the card's used memory moves with other work and cannot check an estimate; this
+  can. What cannot be measured says why instead of a number: an agent before 1.7.2, an AMD card, a driver that does
+  not give per-process memory (no permission, MIG, vGPU), a process replica of an agent in a container without
+  `--pid=host`. The peak is sampled every heartbeat, so a shorter spike can be missed. `scripts/accept_img.py` and
+  `scripts/accept_video.py` compare the replica's peak with the estimate and print it (with each GPU's part) instead
+  of the card's delta; not measured is a SKIP with the reason.
+
+### Fixed
+
+- The catalog on a phone kept a cell's parts together: an engine list, an adapter's base and the architecture's
+  second line no longer fall into the label column.
+
 ## [1.7.1] — 2026-12-23
 
 Separation between teams and security. Machines belong to teams and `operator` becomes a team role; an agent proves

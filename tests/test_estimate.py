@@ -30,7 +30,7 @@ def test_fy_ins_001_qwen3_4b_from_its_real_headers(hf):
     meta = inspect.inspect_hf("Qwen/Qwen3-4B", "main", None, endpoint=hf.url, policy=LOCAL)
     assert meta["revision"] == QWEN4B_REV and meta["format"] == "safetensors" and meta["task_hint"] == "chat"
     assert meta["config"] == {"architectures": ["Qwen3ForCausalLM"], "model_type": "qwen3", "layers": 36, "heads": 32,
-                              "kv_heads": 8, "head_dim": 128, "hidden_size": 2560, "vocab": 151936,
+                              "kv_heads": 8, "head_dim": 128, "hidden_size": 2560, "intermediate_size": 9728, "vocab": 151936,
                               "max_context": 40960, "dtype": "bfloat16", "quantization": None}
     w = meta["weights"]
     assert w["params"] == {"BF16": 4022468096} and w["bytes"] == 8044936192

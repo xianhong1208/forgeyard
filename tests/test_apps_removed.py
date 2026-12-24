@@ -43,7 +43,10 @@ LATER_COLUMNS = (("sessions", "mfa_at", "TIMESTAMP"), ("sessions", "auth_method"
                  # 1.7.1, 0032: the operators of the shared pool (#465).
                  ("users", "pool_operator", "BOOLEAN NOT NULL DEFAULT false"),
                  # 1.7.1, 0033: the machine's public key (#466).
-                 ("nodes", "public_key", "VARCHAR(64)"))
+                 ("nodes", "public_key", "VARCHAR(64)"),
+                 # 1.7.2, 0034: LoRA adapters (#471).
+                 ("models", "base_model_id", "INTEGER"), ("gateway_routes", "adapter_deployment_id", "INTEGER"),
+                 ("gateway_routes", "adapter_id", "INTEGER"))
 
 
 def down_to_1_5_2() -> None:

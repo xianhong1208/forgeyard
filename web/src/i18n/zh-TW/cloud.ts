@@ -333,6 +333,7 @@ export default {
   "cloud.route.save": "儲存",
   "cloud.route.cancel": "取消",
   "cloud.route.delete": "刪除",
+  "cloud.route.adapterRoute": "這個名稱提供 LoRA adapter {name}：要移除它，請<link>從部署中移除這個 adapter</link>。",
   "cloud.route.fallback": "分流與備援",
   "cloud.route.fallbackLead":
     "這個部署忙碌或停擺時，請求可以依序交給後面的層：另一個本機部署或雲端模型。同一層裡的目標一起分攤請求。能不能使用雲端，由 API 金鑰決定。",

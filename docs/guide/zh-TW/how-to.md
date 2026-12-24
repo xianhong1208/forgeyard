@@ -984,6 +984,31 @@ print(sum(a * b for a, b in zip(text, cats)), sum(a * b for a, b in zip(text, st
 
 用戶端照樣送第一個部署的模型名稱；回應上的 `X-Forgeyard-Target` 會標明是哪個部署回答的。第二個部署也仍然用它自己的名稱回應。本機的層不需要金鑰的雲端設定：每把金鑰都可以使用。如果想改用一個新名稱讓兩個部署分攤，請在 **雲端 → 雲端模型** 建立一個，把兩者都放進它的第一層。
 
+## 提供 LoRA adapter
+
+LoRA adapter 是在某個模型上訓練出來的一小組權重（用 Hugging Face 的 PEFT）。Forgeyard 用 vLLM 把你已經有的 adapter 和它的基礎模型一起提供：基礎模型的一個部署用自己的模型名稱回答，每個 adapter 也各有一個模型名稱。管理員：
+
+1. 照平常的方式把基礎模型加入目錄（Hugging Face 上的 safetensors 對話模型，例如 `Qwen/Qwen3-0.6B`）。
+2. **模型 → 加入模型**，填 adapter 的儲存庫（例如 `vllm/self_cognition_Alice`）。Forgeyard 會讀它的 `adapter_config.json`：種類（LoRA）、rank、它改動的層，以及它訓練時的基礎模型。選擇 **基礎模型**：只會列出 adapter 所指儲存庫的目錄模型（不分大小寫）。選 **加入目錄**。
+3. **部署它**（或用 **服務 → 部署模型** 選基礎模型）：在 **LoRA adapter** 底下勾選要提供的 adapter。每個 adapter 用它在目錄中的名稱回答，或用你填的 **模型名稱**。然後部署。
+
+用戶端像要其他模型一樣，用模型名稱指定 adapter：
+
+```bash
+curl https://forgeyard.example/v1/chat/completions -H "Authorization: Bearer $KEY" \
+  -d '{"model": "alice", "messages": [{"role": "user", "content": "Who are you?"}]}'
+```
+
+基礎模型仍然用部署自己的模型名稱回答。`/v1/models` 列出金鑰能用的每個名稱；限制模型的金鑰把 adapter 當成模型一樣列出；用量每個 adapter 名稱各有一列，也算在部署上。
+
+- 要加入、移除或改名 adapter：在部署頁面選 **編輯**，**LoRA adapter**。預覽會說副本會重新啟動：vLLM 在啟動時載入 adapter。
+- 估算會多一個 **LoRA adapters** 項目：vLLM 為每個 adapter 保留一個位置（`--max-loras`），大小是其中最大的 rank，往上取到 vLLM 接受的值（`--max-lora-rank`：1、8、16、32、64、128、256、320 或 512），每個可調整的層都有。
+- 提供 adapter 的機器需要 1.7.2 以上的 agent：舊的 agent 不會下載 adapter，所以有 adapter 的部署不會放到它的機器上（部署頁面會逐台說明原因）。
+- 機器自己從 Hugging Face 下載每個 adapter，使用部署的權杖，不經過伺服器的 relay：不能上網的機器目前還無法提供 adapter。
+- 有部署在提供某個 adapter 時，不能刪除它在目錄中的項目；目錄裡還有某個基礎模型的 adapter 時，也不能刪除那個基礎模型。刪除部署會一併移除 adapter 的模型名稱。
+
+只接受 Hugging Face 上附 `adapter_model.safetensors` 的 LoRA adapter，而且不能含 vLLM 拒絕的東西（DoRA、`modules_to_save`、訓練過的 bias）。只有 vLLM 推論引擎能提供 adapter；其他推論引擎會拒絕有 adapter 的部署。請見[透過 API 使用 LoRA adapter](reference.md#lora-adapters-through-the-api)。
+
 ## 加入雲端供應商
 
 管理員：打開 **雲端 → 供應商**，選 **新增供應商**，挑選 OpenAI、Anthropic、Google Gemini、Azure OpenAI、OpenRouter 或 *OpenAI-compatible server*，貼上金鑰，再按 **測試連線**。加入你要的模型，然後使用其中一個：打開一個部署，在 **分流與備援** 按 **新增一層**，放入雲端模型，再按 **儲存分流與備援**；或用 **雲端 → 雲端模型 → 新增雲端模型** 以自己的名稱提供它。在 **API 金鑰** 把可以使用它的金鑰的雲端設定改成 **永不** 以外的值，或選一個[雲端政策](#choose-the-cloud-policy-for-keys)。各供應商的步驟，以及各自端點做不到的事，請見[雲端供應商](cloud-providers.md#add-a-provider)。

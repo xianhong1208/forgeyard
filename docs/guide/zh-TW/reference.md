@@ -1188,6 +1188,7 @@ docker run --rm -v forgeyard-data:/data tonyhuang1101/forgeyard:1.5.3 python -m 
 | `gpu_keys` | （1.7.0）它可以使用那台機器上的哪些卡，以金鑰表示；`null` 或 `[]`：自動（[選擇部署使用的 GPU](#choose-the-gpus-of-a-deployment)）。不送時維持原值，但 `machine_id` 改變時會回到自動 |
 | `wait` | `true`：即使目前放不下也儲存；重新啟動的副本會等到有空間 |
 | `dry_run` | `true`：只檢查。回應內容相同，但沒有 `deployment`，也不會儲存任何東西 |
+| `adapters` | （1.7.2）它從現在起提供的所有 LoRA adapter：`[{model, served_name}]`，`[]` 代表沒有（[透過 API 使用 LoRA adapter](#lora-adapters-through-the-api)）。沒給：維持不變。修改會重新啟動副本 |
 | `recipe` | （1.5.2）它的推論引擎的其他版本：它執行的、或被複製來源的內建配方，或是那個內建配方的複本（`based_on`），而且要用同樣的協定提供這個模型。名稱、對外的模型名稱、金鑰和路由都不變；會用它重新估算；它不接受的參數會被拿掉（`dropped`） |
 
 模型、名稱和對外的模型名稱都不能改（422）。回應：
@@ -1196,7 +1197,7 @@ docker run --rm -v forgeyard-data:/data tonyhuang1101/forgeyard:1.5.3 python -m 
 |---|---|
 | `estimate` | 新的估算 |
 | `placement` | 每個副本會放在哪裡，和部署時一樣；`previous` 標示留在原機器上的副本；獨占的模型只需要它那張卡一半以下的記憶體時，會有 `share_hint` |
-| `changes` | 每個會改變的參數、`replicas`、`machine_id` 和（1.7.0）`gpu_keys`：`{name: {before, after}}`；沒有任何改變時是 `{}` |
+| `changes` | 每個會改變的參數、`replicas`、`machine_id`、（1.7.0）`gpu_keys` 和（1.7.2）`adapters`（它們的模型名稱）：`{name: {before, after}}`；沒有任何改變時是 `{}` |
 | `restart` | `rolling`（一次一個副本）、`all`（唯一的副本重新啟動）、`none`、`on_start`（已停止：啟動時才套用），或（1.5.0）`on_wake`（休眠中：喚醒時才套用） |
 | `restart_text` | 用一句話說明同一件事 |
 | `recipe` | （1.5.2）它會執行的推論引擎 |
@@ -1214,7 +1215,7 @@ docker run --rm -v forgeyard-data:/data tonyhuang1101/forgeyard:1.5.3 python -m 
 | 404 | `not_found`、`machine_not_found`、`recipe_not_found` | 沒有這個部署、沒有 `machine_id` 指定的機器，或沒有 `recipe` 指定的推論引擎 |
 | 403 | | 不是管理員或操作員 |
 
-每次儲存的修改都會以 `deployment.changed` 記入稽核紀錄，包含改了什麼和重新啟動的方式（1.5.2：換了推論引擎時，還有 `recipe: {from, to}`、`engine_versions: {from, to}` 和 `dropped`）。`GET /api/deployments/{id}` 另外提供（1.5.2）`engine`（`{name, title, version, builtin, based_on}`）和 `engines`（它可以換過去的版本，含 `current`）、 `pinned`（選定的機器，或 `null`）、`rollout`（副本重新啟動期間：`{generation, updated, total, next}`），以及每個副本的 `not_picked_up`：副本被放到一台已連線的機器上，而它的 agent 超過 2 分鐘都沒有回報這個副本時才會有（[副本一直停在 pending](troubleshooting.md#a-replica-stays-pending)），和（1.4）`placement_note`：當一台無法取得所需檔案的機器影響了副本的放置位置時，說明副本為什麼在這台機器上，例如 *cpu-01 could not reach huggingface.co; placed on cpu-02 instead*（[機器連不到 Hugging Face](troubleshooting.md#a-machine-cannot-reach-hugging-face)）。部署的 `workload`（與 `GET /api/workloads/{id}` 相同）會反過來指出它：`deployment: {id, name}`。在 `placement` 裡，每台機器和每個已放置的副本會列出 `needs`（在那裡要下載的東西：`model`、`engine`、`image`），如果那台機器在過去一小時內連不到其中某個來源，還會有 `unreachable`。
+每次儲存的修改都會以 `deployment.changed` 記入稽核紀錄，包含改了什麼和重新啟動的方式（1.5.2：換了推論引擎時，還有 `recipe: {from, to}`、`engine_versions: {from, to}` 和 `dropped`）。`GET /api/deployments/{id}` 另外提供（1.5.2）`engine`（`{name, title, version, builtin, based_on}`）和 `engines`（它可以換過去的版本，含 `current`）、 `pinned`（選定的機器，或 `null`）、`rollout`（副本重新啟動期間：`{generation, updated, total, next}`），以及每個副本的 `not_picked_up`：副本被放到一台已連線的機器上，而它的 agent 超過 2 分鐘都沒有回報這個副本時才會有（[副本一直停在 pending](troubleshooting.md#a-replica-stays-pending)），和（1.4）`placement_note`：當一台無法取得所需檔案的機器影響了副本的放置位置時，說明副本為什麼在這台機器上，例如 *cpu-01 could not reach huggingface.co; placed on cpu-02 instead*（[機器連不到 Hugging Face](troubleshooting.md#a-machine-cannot-reach-hugging-face)）。部署的 `workload`（與 `GET /api/workloads/{id}` 相同）會反過來指出它：`deployment: {id, name}`。占用 GPU 的副本（1.7.2，#283）有 `gpu_memory`：它自己的行程在 GPU 上占用的量，由 agent 在每次心跳時透過 NVML 逐一讀取每個行程：`{measured: true, used, peak, at, gpus: [{key, index, used}]}`（單位 byte；`peak` 是副本就緒後最高的讀數，就緒前是 `null`；比一次心跳還短的尖峰可能漏掉），或 `{measured: false, code, reason}`：`not_reported`（它的 agent 早於 1.7.2）、`no_reading`、`not_nvidia`（只有 NVIDIA 顯示卡能回報每個行程的記憶體）、`nvml`、`pid_namespace`（在沒有 `--pid=host` 的容器裡執行的 agent 的行程副本）、`pids`、`no_process_memory`（驅動程式不提供：沒有權限、MIG、vGPU）或 `not_found`（它的行程還沒有占用 GPU 記憶體）。它絕不會是整張卡的已用記憶體，那個數字在共用的卡上會跟著其他工作變動。沒有 GPU 或沒有在執行的副本是 `null`。在 `placement` 裡，每台機器和每個已放置的副本會列出 `needs`（在那裡要下載的東西：`model`、`engine`、`image`），如果那台機器在過去一小時內連不到其中某個來源，還會有 `unreachable`。
 
 ### 選擇部署使用的 GPU
 
@@ -1294,6 +1295,35 @@ docker run --rm -v forgeyard-data:/data tonyhuang1101/forgeyard:1.5.3 python -m 
 | `last` | 這台伺服器做的最後一個決定 `{at, text}`，或 `null` |
 
 每個決定都是部署的一個事件（kind `scaled`）：*Scaled up to N: …*、*Wants N replicas, room for M: …*（放不下期間只記一次）、*Draining replica N: …*、*Kept replica N: …*、*Removed replica N after draining for … s*、*Asleep with N replicas (its minimum)*。它們不記入稽核紀錄。負載樣本、排空和決定都記在伺服器的記憶體裡：重新啟動後時間窗重新開始，進行中的排空不會移除任何副本。
+
+## 透過 API 使用 LoRA adapter
+
+（1.7.2）LoRA adapter 是 `task` 為 `adapter`、並有 `base` 的目錄模型：`base` 是它執行時用的目錄模型（[提供 LoRA adapter](how-to.md#serve-lora-adapters)）。請求和主控台相同，限管理員（部署：管理員和 operator），使用主控台的工作階段，寫入時加上 `X-Forgeyard: 1` 標頭。
+
+用 adapter 的儲存庫呼叫 `POST /api/models/inspect`，回應會有 `meta.adapter`（`{peft_type, rank, alpha,
+target_modules, base_model}`，來自它的 `adapter_config.json`）、`suggestion: null` 和 `bases`：可以替它加入的目錄模型名稱。`POST /api/models` 加上 `"base": "<目錄模型>"`（名稱或 id）就能加入；`task` 可以不給，或給 `adapter`。adapter 的 `adapter` 和 `base`（`{id, name}`）有值，其他模型則是 `null`。
+
+`POST /api/deployments` 和 `POST /api/deployments/estimate` 接受 `adapters`：最多 16 個 `{model, served_name}`，`model` 是這個部署的模型的 adapter（名稱或 id），`served_name` 是它回答時用的模型名稱（預設：它在目錄中的名稱）。`GET /api/deployments/{id}` 會列出 `adapters: [{served_name, model: {id, name, title, source}, rank}]`。每個 adapter 在 `GET /api/routes` 都有一條路由，帶有 `adapter: {id, name, deployment_id}`；它的層級可以像其他路由一樣修改，刪除部署或把 adapter 從部署移除時它就會消失。
+
+vLLM 啟動時會加上 `--enable-lora --max-loras <adapter 數> --max-lora-rank <rank> --lora-modules <name>=<path>…`。配方的 `lora_args` 欄位決定怎麼加；沒有這個欄位的配方不提供 adapter。
+
+| 狀態 | `code` | 時機 |
+|---|---|---|
+| 422 | `not_an_adapter` | 加入時給了 `base`，但儲存庫不是 LoRA adapter；或部署指定的模型不是 adapter |
+| 422 | `is_an_adapter` | 加入時給了 `adapter` 以外的 `task` |
+| 422 | `adapter_base_required` | 加入 adapter 時沒給 `base` |
+| 422 | `adapter_base_mismatch` | `base` 不是 adapter 所指儲存庫的 safetensors 對話模型；或部署指定了其他模型的 adapter |
+| 422 | `adapter_not_lora`、`adapter_not_supported`、`adapter_rank` | adapter 不是 LoRA；用了 vLLM 拒絕的東西（DoRA、`modules_to_save`、訓練過的 bias、層複製、其他初始化方式）；或 rank 超過 512 |
+| 422 | `adapters_not_supported` | 部署的推論引擎不提供 adapter（只有 vLLM 提供） |
+| 422 | `duplicate_adapter`、`bad_served_name` | 同一個 adapter 列了兩次；模型名稱不是英文字母、數字和 `. _ : / -`（最多 128 個字元） |
+| 422 | `bad_task` | 把 `task` 改成 `adapter`，或從 `adapter` 改成別的 |
+| 409 | `served_name_taken` | adapter 的模型名稱和部署的、另一個 adapter 的或另一條路由的名稱相同 |
+| 409 | `model_in_use` | 刪除有部署在提供的 adapter |
+| 409 | `base_has_adapters` | 刪除目錄裡還有其 adapter 的模型 |
+| 409 | `adapter_route` | 單獨刪除 adapter 的路由（`DELETE /api/routes/{id}`） |
+| 404 | `base_not_found`、`model_not_found` | `base` 指定的目錄模型不存在，或部署的 adapter 不存在 |
+
+只有 agent 能下載 adapter（1.7.2 以上）的機器才會接下有 adapter 的部署；否則它的 `reason` 會說明。
 
 ## 透過 API 管理團隊
 

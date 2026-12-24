@@ -55,6 +55,12 @@ hardware variant. Adding an engine is adding a recipe, not changing Forgeyard's 
                                      directory per replica on its machine, which the agent mounts
                                      writable into the container and names in `env`. Off unless
                                      enabled (container variants only)
+    lora_args: [--enable-lora, --max-loras, "{max_loras}", --max-lora-rank, "{max_lora_rank}", --lora-modules]
+                                     1.7.2: the engine serves LoRA adapters of the model it runs. A deployment with
+                                     adapters adds these arguments, then one `<name>=<path>` argument per adapter;
+                                     {max_loras} is how many it serves, {max_lora_rank} the smallest rank vLLM takes
+                                     that holds the largest of them (forgeyard/models/adapters.py). None: the engine
+                                     serves no adapters, and a deployment that names any is refused
     tools_arg: --tool-call-parser    1.6.7: the engine refuses chat requests with `tools` unless started
                                      with this flag; the gateway keeps such requests to deployments
                                      whose arguments name it (none: every deployment gets them)
@@ -141,6 +147,8 @@ BUILTIN_PLACEHOLDERS = {"model_path", "model_file", "model_hub", "served_name", 
                         "concurrency", "kv_tokens", "gpus", "gpu_util", "gpu_layers", "threads", "dtype", "repo",
                         "mmproj_file", "image_max_pixels", "gpu_util_main", "gpu_util_codec", "width", "height",
                         "max_pixels", "gpu_budget_gib", "keep_seconds", "task", "batch_tokens"} | {f"{c}_file" for c in ("vae", "llm", "clip_l", "clip_g", "t5xxl")}
+# 1.7.2 (#471): placeholders of `lora_args` only.
+LORA_PLACEHOLDERS = {"max_loras", "max_lora_rank"}
 MEDIA_KINDS = ("image", "audio", "video")
 # mmproj: a GGUF projector file; image_pixels: image tokens scale with the resolution (vision_tile_px).
 # Image models (1.3): image_single (one checkpoint file with everything: -m), image_split (a diffusion
@@ -556,6 +564,9 @@ class Recipe(_M):
     # 1.6.7 (#378): the flag without which the engine refuses chat requests with `tools` (vLLM: --tool-call-parser).
     # The gateway sends such requests only to deployments whose arguments name it (forgeyard/gateway/fit.py).
     tools_arg: Optional[str] = Field(default=None, pattern=r"^--[a-z0-9][a-z0-9-]*$")
+    # 1.7.2 (#471): the arguments that serve LoRA adapters ({max_loras}, {max_lora_rank}); each adapter follows as one
+    # `<name>=<path>` argument. None: the engine serves no adapters.
+    lora_args: Optional[list[Annotated[str, Field(max_length=256)]]] = Field(default=None, min_length=1, max_length=16)
     variants: list[Variant] = Field(min_length=1, max_length=16)
     # 1.5.2 (#95): a custom recipe copied from a built-in one (same engine), and what the copy did.
     based_on: Optional[str] = Field(default=None, max_length=40)
@@ -600,6 +611,10 @@ class Recipe(_M):
             for ph in PLACEHOLDER_RE.findall(text):
                 if ph not in known:
                     raise ValueError(f"unknown placeholder {{{ph}}}")
+        for text in self.lora_args or []:
+            for ph in PLACEHOLDER_RE.findall(text):
+                if ph not in known | LORA_PLACEHOLDERS:
+                    raise ValueError(f"lora_args: unknown placeholder {{{ph}}}")
         envs = dict(self.env)
         for v in self.variants:
             envs.update(v.env)

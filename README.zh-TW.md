@@ -33,12 +33,14 @@
 - **只在需要時使用 GPU（1.5.0）。** 沒人呼叫的部署可以休眠，把記憶體還回來；下一個請求會喚醒它並等待回應（金鑰允許時，等待期間改由雲端服務），無法喚醒的模型會立刻說明原因。
 - **不只是對話。** 對話中的圖片、音訊與影片、embedding 與 rerank、`/v1/classify` 的文字分類（1.4.4）、語音轉文字、文字轉語音、圖片生成、`/v1/images/edits` 的圖片編輯（1.5.5：FLUX.2 [klein]、Qwen-Image-Edit；輸入圖片由閘道檢查與下載），以及以非同步工作產生的影片（1.5.5：也能以 Wan2.2-TI2V-5B 從一張起始圖片 `input_reference` 產生）。
 - **視覺模型（1.4）。** 物件偵測（1.4.4 起也有找你說的東西的偵測模型）、影像分割、深度估計與（1.4.4）圖片分類在 `/v1/vision/…`，像其他模型一樣部署。
+- **LoRA adapter（1.7.2）。** 把 Hugging Face 上的 PEFT LoRA adapter 加入目錄，對應到它訓練時用的模型（依它的 `adapter_config.json` 檢查），用 vLLM 部署那個模型時勾選它。每個 adapter 在同一批副本上用自己的模型名稱回答，金鑰的模型限制與用量也各自分開；估算會加上 vLLM 為 adapter 保留的空間。
 - **用文字搜尋圖片、不用訓練就能分類（1.5.4）。** Forgeyard 自己的 transformers 推論引擎在任何 CPU 上都能執行：在 `/v1/embeddings` 用 CLIP、SigLIP 2 或 DINOv2 產生圖片嵌入（圖片和文字一起送，文字能找到圖片；圖片絕不送往雲端供應商），文字分類則有固定標籤的模型，也有從每個請求指定的標籤中挑選的零樣本模型，中文也行。試用區會顯示相似度表格，標籤以標籤塊呈現；每個模型的頁面都會列出它能讀的語言。
 - **開箱即用的 HTTPS。** 伺服器自己建立憑證授權單位（CA），agent 加入時釘選它的指紋，儲存的機密都經過加密。管理員可以從主控台把金鑰和 CA 下載成一個用通關密語加密的備份檔（1.4.2）。1.4.5 起，閘道也以 TLS 連每個副本，憑證由這個 CA 替那台機器簽發（金鑰絕不離開那台機器）。
 - **雙重驗證（1.6.0）。** 每個人都可以在「我的帳號」加入驗證器 App（Google Authenticator、Microsoft Authenticator、1Password、Aegis 等），之後登入時還要輸入它顯示的 6 位數驗證碼；手機遺失時可以用 10 組只能用一次的備用碼。管理員可以要求管理員或所有人都必須開啟，並給一段寬限期，過了之後就只能先加入驗證器；API 金鑰照常運作。管理員看得到誰開啟了，設定健康檢查會列出還沒開啟的管理員，對方的手機和備用碼都不見時，管理員也可以替他重設；擁有者則可以在伺服器主機上用 `forgeyard users reset-mfa`（忘記密碼時用 `forgeyard users password-link`）找回登入的路。
 - **單一登入（1.6.0）。** 除了密碼之外，大家也可以透過你的 OpenID Connect 身分提供者（Keycloak、Authentik、Microsoft Entra ID、Google）登入。帳號是依身分提供者的簽發者和主體找到的，絕不依電子郵件；新的人會等管理員核准，或來自允許網域時直接拿到帳號；現有的帳號由本人連結；可以用一個宣告決定角色。雙重驗證由身分提供者負責。API 金鑰會一直有效，直到管理員停用該帳號。
 - **團隊（1.6.1）。** 團隊共用 API 金鑰、部署和每月的雲端預算。團隊金鑰屬於團隊：它的請求算在團隊上，建立它的人離開後仍然可以使用。團隊的管理者不必是操作員，也可以加入成員、建立團隊的金鑰、查看團隊的用量，並停止、啟動和變更團隊的部署。沒有團隊時，金鑰和部署都和以前一樣運作（[做法](docs/guide/zh-TW/how-to.md#share-models-with-a-team)）。
 - **機器屬於團隊（1.7.1）。** 管理員把機器分給團隊。操作員改成團隊角色：團隊的操作員看得到團隊的機器和共用機器（不屬於任何團隊的機器），可以部署、停止、啟動、變更和刪除團隊的部署；團隊有機器之後，它的部署只會放在自己的機器上。只有管理員看得到機器的位址；不是操作員的人看不到任何機器。
+- **每個副本自己的 GPU 記憶體（1.7.2）。** agent 在每次心跳時讀取副本自己的行程在 GPU 上占用的量（NVIDIA，透過 NVML），部署頁面顯示目前的量與峰值，並和估算對照。在和其他工作共用的卡上，該看的是這個數字；整張卡的已用記憶體會跟著其他工作變動。早於 1.7.2 的 agent 或無法回報的卡會顯示「沒量到」和原因（[參考](docs/guide/zh-TW/reference.md#change-a-deployment-through-the-api)）。
 - **機器只執行它允許的映像檔（1.7.1）。** 機器可以在自己的 agent 設定裡列出它執行的映像檔（`allowed_images`：`docker.io/vllm/*`、`sha256:…`）；伺服器改不了這份清單，agent 會拒絕其他映像檔、行程 workload，以及 digest 不在清單上的上傳映像檔。機器頁面會顯示這些限制，部署也會避開會拒絕它的機器（[做法](docs/guide/how-to.md#limit-what-a-machine-runs)）。
 - **GPU 時數（1.6.1）。** 每個部署、團隊、機器和 GPU 型號占用了多少 GPU 時間，從推論引擎啟動起算，到釋出顯示卡為止（下載和休眠期間不計算），旁邊附上忙碌比例。共用的顯示卡依保留量占該卡的比例計算。可以在 **用量** → **GPU 時數**、部署的頁面和 `/metrics` 查看（[做法](docs/guide/zh-TW/how-to.md#see-who-holds-the-gpus)）。
 - **請求紀錄（1.6.3）。** 每個閘道請求一列，保留 7 天：哪把金鑰、哪個團隊和哪個人、哪個模型、由哪台機器和副本或哪個供應商回答、哪一層以及為什麼溢出、狀態碼和 Forgeyard 自己的錯誤代碼、token 數和時間。`/v1` 的每個回應都帶有能找到那一列的 `X-Request-Id`。只記錄中繼資料：絕不記錄提示、輸出、標頭或錯誤的文字，用戶端的位址也只有在管理員開啟時才記錄。誰看得到哪些列和用量相同，請求也絕不會等它。**用量 → 請求紀錄** 可以用 ID 找出某一個請求，依金鑰、模型、部署、機器或錯誤篩選，並把紀錄下載成 CSV 或 JSON Lines（[會記錄什麼](docs/guide/zh-TW/concepts.md#the-request-log)、[找出某一個請求](docs/guide/zh-TW/how-to.md#find-a-request)）。
@@ -117,8 +119,8 @@ API 已標為淘汰（1.5.3 移除）。1.4.1 讓這種機器可以從另一台�
 
 ```bash
 mkdir forgeyard && cd forgeyard
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.1/compose/compose.yaml
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.1/compose/install.sh
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.2rc1/compose/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.7.2rc1/compose/install.sh
 sudo sh install.sh
 ```
 

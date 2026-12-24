@@ -286,7 +286,7 @@ def gguf_kv_detail(layout: dict, kinds: str, tokens: int, seqs: int, kv_label: s
     return "; ".join(texts) + f" x {kv_label}"
 
 
-def _safetensors(meta: dict, recipe: Recipe, params: dict, gpus: int, ctx: int) -> Estimate:
+def _safetensors(meta: dict, recipe: Recipe, params: dict, gpus: int, ctx: int, adapter_ranks=()) -> Estimate:
     cfg = meta.get("config") or {}
     weights = meta.get("weights") or {}
     if not cfg.get("layers") or not cfg.get("kv_heads") or not cfg.get("head_dim"):
@@ -332,6 +332,8 @@ def _safetensors(meta: dict, recipe: Recipe, params: dict, gpus: int, ctx: int) 
     ]
     if state:
         est.parts.append(Part(STATE_LABEL, state, state_text))
+    if adapter_ranks:
+        est.parts.append(_adapter_slots(meta, list(adapter_ranks), kv_dtype, gpus))
     est.parts += [
         Part("Engine overhead", recipe.estimate.overhead, "activations, CUDA graphs, workspaces (recipe)"),
         Part("CUDA context", ctx, "per process (measured on an A100)"),
@@ -343,6 +345,20 @@ def _safetensors(meta: dict, recipe: Recipe, params: dict, gpus: int, ctx: int) 
     est.per_gpu = sum(p.bytes for p in est.parts)
     _media_note(est, meta, "safetensors", params)
     return est
+
+
+def _adapter_slots(meta: dict, ranks: list[int], dtype_bytes: int, gpus: int) -> Part:
+    """1.7.2 (#471): the LoRA slots vLLM reserves for the deployment's adapters (forgeyard/models/adapters.py): one per
+    adapter at the rank that holds the largest. Not split over GPUs: a slot's A or B matrix is whole on every GPU for
+    half of the layers, so the whole is an upper bound."""
+    from forgeyard.models import adapters
+
+    rank = adapters.vllm_rank(ranks)
+    n = len(ranks)
+    total = n * adapters.slot_bytes(meta, rank, dtype_bytes)
+    return Part(adapters.LABEL, total, f"{n} slot{'s' if n > 1 else ''} at rank {rank} (vLLM's --max-loras "
+                                       f"{n} --max-lora-rank {rank}) in every layer, {dtype_bytes} B a value"
+                + (", not split over the GPUs" if gpus > 1 else ""))
 
 
 def _media(meta: dict, fmt: str, params: dict) -> tuple[bool, bool]:
@@ -753,9 +769,10 @@ def _video_rest(est: Estimate, meta: dict, recipe: Recipe, params: dict, gpus: i
 
 
 def estimate(meta: dict, recipe: Recipe, params: dict, *, device: str, gpu_context: int,
-             task: Optional[str] = None) -> Estimate:
+             task: Optional[str] = None, adapter_ranks=()) -> Estimate:
     """The memory one replica needs on each device. `params` are validated already; `task` is the
-    model's (a tts model on llama.cpp adds its speech pipeline)."""
+    model's (a tts model on llama.cpp adds its speech pipeline); `adapter_ranks` (1.7.2): the rank of each LoRA
+    adapter the deployment serves (vLLM)."""
     gpus = int(params.get("gpus") or 0) if device == "gpu" else 0
     if device == "gpu" and gpus < 1:
         raise EstimateError("a GPU replica needs at least one GPU")
@@ -774,7 +791,7 @@ def estimate(meta: dict, recipe: Recipe, params: dict, *, device: str, gpu_conte
     if method == "safetensors-kv":
         if device != "gpu":
             raise EstimateError(f"{recipe.name} runs on GPUs only")
-        return _safetensors(meta, recipe, params, gpus, gpu_context)
+        return _safetensors(meta, recipe, params, gpus, gpu_context, adapter_ranks)
     if method == "gguf":
         return _gguf(meta, recipe, params, gpus, gpu_context, device, task)
     if method == "files":
