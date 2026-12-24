@@ -399,6 +399,16 @@ def test_fy_ha_034_a_changed_foreign_or_replayed_sign_in_is_refused(owner, idp, 
         m.setattr(crypto, "derive", lambda purpose: b"\x00" * 32)
         forged = sso.new_state()
     assert code_of(finish(b, forged, code)) == "sso_state_invalid" and reason() == "state_invalid"
+    # Too old: the state's own time, whatever the browser does with its cookie (sent here as it was).
+    late = browser(owner)
+    state0, code0 = idp.authorize(start(late), "sub-late")
+    sealed = late.cookies.get(sso.BROWSER_COOKIE)
+    with monkeypatch.context() as m:
+        real = time.time
+        m.setattr(sso.time, "time", lambda: real() + sso.PENDING_SECONDS + 1)
+        r = browser(owner).post("/api/auth/sso/finish", json={"state": state0, "code": code0},
+                                headers={"Cookie": f"{sso.BROWSER_COOKIE}={sealed}"})
+    assert code_of(r) == "sso_state_invalid" and reason() == "state_invalid"
     # The cookie changed: one character in the middle of its sealed value.
     cookie = b.cookies.get(sso.BROWSER_COOKIE)
     mid = len(cookie) // 2
@@ -411,6 +421,9 @@ def test_fy_ha_034_a_changed_foreign_or_replayed_sign_in_is_refused(owner, idp, 
     put_cookie(b, other.cookies.get(sso.BROWSER_COOKIE))
     assert code_of(finish(b, state3, code3)) == "sso_state_invalid" and reason() == "browser_mismatch"
     # A good finish, then the same state and cookie again: on this server, and on another one.
+    from forgeyard.security.ratelimit import limiter
+
+    limiter.reset()   # the six failures above are this address's back-off (FY-SSO-028), not what is tested here
     d = browser(owner)
     state4, code4 = idp.authorize(start(d), "sub-d")
     kept = d.cookies.get(sso.BROWSER_COOKIE)
