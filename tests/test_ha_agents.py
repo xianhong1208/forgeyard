@@ -322,16 +322,16 @@ def test_fy_ha_032_the_agent_reconnects_its_stream_on_agent_elsewhere(monkeypatc
         async def scenario():
             run = asyncio.create_task(agent.run())
             try:
-                assert await asyncio.to_thread(wait_until, lambda: agent.sessions == 1, 10)
+                assert await asyncio.to_thread(wait_until, lambda: agent.sessions == 1, "the first welcome")
                 await asyncio.to_thread(fetch_upload)            # 404: the stream is here, the ticket unknown
-                await asyncio.sleep(0.3)
+                await asyncio.sleep(0.3)   # timing: a reconnect would take one backoff step (0.05 s); none may come
                 assert agent.sessions == 1
                 stream_here["on"] = False
                 await asyncio.to_thread(fetch_upload)            # 409 agent_elsewhere
                 # timing: the reconnect is one close and one backoff step (0.05 s here) away; 10 s is slack
-                assert await asyncio.to_thread(wait_until, lambda: agent.sessions == 2, 10)
+                assert await asyncio.to_thread(wait_until, lambda: agent.sessions == 2, "the agent to reconnect")
                 await asyncio.to_thread(fetch_upload)            # again within ELSEWHERE_EVERY: no second reconnect
-                await asyncio.sleep(0.5)
+                await asyncio.sleep(0.5)   # timing: a second reconnect would take 0.05 s; none may come
                 assert agent.sessions == 2
                 told: list = []
                 tunnels = TunnelClient(server, None, j["credential"], None, on_elsewhere=lambda: told.append(1))
@@ -436,3 +436,65 @@ def test_fy_ha_034_a_changed_foreign_or_replayed_sign_in_is_refused(owner, idp, 
     assert r.status_code == 502 and code_of(r) == "sso_token_failed" and reason() == "token_refused"
     assert replay.get("/api/auth/state").json()["user"] is None
     assert idp.token_calls[-1]["form"]["code"] == code4 and code4 not in idp.codes   # the provider was asked, said no
+
+
+def test_fy_ha_035_a_refused_challenge_says_so_and_a_wrong_key_says_credential_refused(owner):
+    """FY-HA-035: a signed challenge the server does not take (here one issued by a server with another secret key;
+    also an expired or used one) is answered 401 challenge_refused, not credential_refused: the machine is fine, the
+    nonce is not. A wrong key still gets credential_refused (an agent stops on that, as before)."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    j, key = key_joined(owner)
+    foreign = json.loads(other_server("challenge", env={"FORGEYARD_SECRET_KEY": another_key()}))
+    used = challenge(owner)
+    with open_signed(owner, signed(key, j["node_id"], used)) as ws:
+        online(ws)
+    for c, k, code in ((foreign, key, "challenge_refused"), (used, key, "challenge_refused"),
+                       (challenge(owner), Ed25519PrivateKey.generate(), "credential_refused")):
+        with pytest.raises(WebSocketDenialResponse) as e:
+            with open_signed(owner, signed(k, j["node_id"], c)):
+                pass
+        assert e.value.status_code == 401 and e.value.json()["detail"]["code"] == code
+
+
+def test_fy_ha_036_an_agent_retries_a_refused_challenge_instead_of_stopping(monkeypatch, tmp_path):
+    """FY-HA-036: a real agent from 1.8.0 whose first challenge came from a server with another secret key gets 401
+    challenge_refused, fetches a new challenge and connects; it does not stop as for a revoked machine."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from forgeyard.agent import identity as agent_identity
+    from forgeyard.agent.backoff import Backoff
+    from forgeyard.agent.client import Agent
+    from forgeyard.agent.identity import Identity
+    from forgeyard.agent.inventory import SIMULATION_ENV, SimulatedInventory
+    from tests.test_agent_keypair import Live
+
+    monkeypatch.setenv(SIMULATION_ENV, "1")
+    with Live() as live:
+        foreign = json.loads(other_server("challenge", env={"FORGEYARD_SECRET_KEY": another_key()}))
+        new_key = Ed25519PrivateKey.generate()
+        joined_live = live.http("POST", "/agent/v1/join", {"join_token": live.token(), "protocol": 1, "name": "keyed",
+                                                           "public_key": agent_identity.public_key_of(new_key)})[0]
+        me = Identity(tmp_path, {"node_id": joined_live["node_id"], "identity": "key"}, new_key)
+        real = agent_identity.challenge
+        fetched = []
+
+        def first_from_elsewhere(server, ssl_context, timeout=10.0):
+            fetched.append(server)
+            return foreign if len(fetched) == 1 else real(server, ssl_context, timeout)
+
+        monkeypatch.setattr(agent_identity, "challenge", first_from_elsewhere)
+
+        async def scenario():
+            agent = Agent(live.url, None, SimulatedInventory("nvidia-a100x8"), backoff=Backoff(base=0.05, cap=0.2),
+                          identity=me)
+            run = asyncio.create_task(agent.run())
+            try:
+                # timing: one refusal, one backoff step (0.05 s) and a connection to a local server; 10 s is slack
+                assert await asyncio.to_thread(wait_until, lambda: agent.sessions >= 1, "the agent to connect")
+                assert not run.done() and len(fetched) >= 2
+            finally:
+                agent.stop()
+                assert await asyncio.wait_for(run, 10) == 0
+
+        asyncio.run(scenario())

@@ -47,6 +47,10 @@ placed automatically from then on (no column changes; back up the data first, as
     checked on every use, so a revoked machine's token stops at once). Any server that shares the secret key accepts
     them. Tokens from before the upgrade are refused; the server restarts for the upgrade anyway, and every agent
     reconnects and gets a new one, as after any restart.
+  - A signed challenge the server does not take (expired, used, issued by a server with another secret key, or by
+    this server before a restart) is answered 401 `challenge_refused` instead of `credential_refused`. An agent from
+    1.8.0 fetches a new challenge and tries again; an older agent stops on it as it did before (a key agent that
+    fetched its challenge just before a server restart could stop this way in 1.7.1 and 1.7.2 too).
   - A tunnel, image upload, image send or file send that reaches a server which shares its database but does not
     hold the machine's stream is answered 409 `agent_elsewhere`, with a log line about the load balancer's affinity.
     **The agent changes:** an agent from 1.8.0 reconnects its stream on that answer (at most every 30 s); an older

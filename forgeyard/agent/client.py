@@ -333,7 +333,12 @@ class Agent:
                     self._try_key = True
                     self._bearer_refused = b"bearer_refused" in body
                     continue
-                if status == 401:
+                if status == 401 and b"challenge_refused" in body and self._try_key:
+                    # 1.8.0 (#196): the nonce, not the machine (it expired on the way, or the server that issued it
+                    # restarted or has another secret key): a new challenge at the next try.
+                    log.warning("The server refused this machine's signed challenge (%s); trying again with a new "
+                                "one.", _detail(body))
+                elif status == 401:
                     if b"host_mismatch" in body:
                         log.error("The server refused this machine's key: %s", _detail(body))
                     elif b"bearer_refused" in body or self._bearer_refused:

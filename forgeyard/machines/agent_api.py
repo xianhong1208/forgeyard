@@ -167,10 +167,10 @@ def _auth(db: DbSession, credential: Optional[str]) -> Optional[int]:
     return node.id if node else None
 
 
-def _stream_auth(db: DbSession, header: str, host: str) -> tuple[Optional[int], str, Optional[str]]:
-    """(machine id or None, how, why not): how is "key" for a signed challenge (1.7.1, #466), "bearer" for a machine
-    credential; why not, for a refused signed challenge (agentkey.check_proof). A session token never opens a
-    stream."""
+def _stream_auth(db: DbSession, header: str, host: str) -> tuple[Optional[int], str, Optional[str], Optional[str]]:
+    """(machine id or None, how, why not, reason): how is "key" for a signed challenge (1.7.1, #466), "bearer" for a
+    machine credential; why not, for a refused signed challenge whose host does not match; reason, agentkey.check_proof's
+    reason for a refused signed challenge. A session token never opens a stream."""
     fields = agentkey.parse_authorization(header)
     if fields is not None:
         node, reason = store.authenticate_key(db, fields, host)
@@ -178,12 +178,12 @@ def _stream_auth(db: DbSession, header: str, host: str) -> tuple[Optional[int], 
             log.warning("Machine %s signed in with its key for another host. %s", fields["node"],
                         agentkey.host_mismatch_text(host, fields.get("host")))
         return (node.id if node else None), "key", (agentkey.host_mismatch_text(host, fields.get("host"))
-                                                     if reason == agentkey.HOST_MISMATCH else None)
+                                                     if reason == agentkey.HOST_MISMATCH else None), reason
     scheme, _, value = header.partition(" ")
     if scheme.lower() != "bearer":
-        return None, "bearer", None
+        return None, "bearer", None, None
     node = store.authenticate_bearer(db, value.strip())
-    return (node.id if node else None), "bearer", None
+    return (node.id if node else None), "bearer", None, None
 
 
 def _live_node(db: DbSession, node_id: int) -> Optional[Node]:
@@ -394,10 +394,18 @@ async def stream(ws: WebSocket):
         await deny(ws, 403, "browser_refused", "This endpoint is for Forgeyard agents, not browsers.")
         return
     host = ws.headers.get("host", "")
-    node_id, how, why = await run_in_threadpool(_db_call, _stream_auth, ws.headers.get("authorization", ""), host)
+    node_id, how, why, reason = await run_in_threadpool(_db_call, _stream_auth, ws.headers.get("authorization", ""),
+                                                        host)
     if node_id is None:
         if why is not None:
             await deny(ws, 401, agentkey.HOST_MISMATCH, why)
+        elif reason == agentkey.CHALLENGE_REFUSED:
+            # 1.8.0 (#196): the nonce, not the machine: expired, used, or issued by a server with another secret key
+            # (or before this server's start). An agent from 1.8.0 fetches a new one and tries again; an older one
+            # stops, as it did on credential_refused.
+            await deny(ws, 401, agentkey.CHALLENGE_REFUSED,
+                       "The challenge was refused (expired, already used, or issued by a server with another secret "
+                       "key): fetch a new one. Several servers must share one secret key and keep their clocks in step.")
         elif how == "bearer" and get_settings().agent_key_required:
             await deny(ws, 401, "bearer_refused",
                        "This server accepts only agents that hold a key pair (AGENT_KEY_REQUIRED). Update the agent "

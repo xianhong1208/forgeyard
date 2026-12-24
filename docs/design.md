@@ -98,7 +98,9 @@ The protocol:
   without a default port) and opens the stream with `Authorization: Forgeyard-Key node=…, nonce=…, ts=…, sig=…`. The
   server uses the nonce up first, then checks its time, the Host header of the handshake against the signed host
   (a server that forwards another server's challenge gets a signature for its own name), and the signature against
-  that machine's public key. Any failure is the same 401 as an unknown credential, except a signature that is valid
+  that machine's public key. A nonce that is not taken (expired, used, or signed with another secret key) gets 401
+  `challenge_refused` (1.8.0), on which an agent from 1.8.0 fetches a new one. Any other failure is the same 401 as an
+  unknown credential, except a signature that is valid
   for the host the agent says it dialled (`host=…`) but not for the Host header received: 401 `host_mismatch`,
   naming both, since only a proxy that rewrites the Host header causes it.
 - **Relay, upload and tunnel requests** (`/agent/v1/relay…`, `image-upload`, `relay-send`, `image-send`, `tunnel`)
