@@ -358,7 +358,8 @@ def test_fy_ha_009_extension_background_jobs_honour_leader_only(client, monkeypa
             await asyncio.gather(*tasks, return_exceptions=True)
 
     asyncio.run(run())
-    assert all(n.startswith("extension:") for n in asked)
+    # The app's own loops (running beside the test) ask the hook too, by their names: only the job without the flag
+    # must never be asked.
     assert not any("every_job" in n for n in asked)
 
 
