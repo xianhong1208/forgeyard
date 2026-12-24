@@ -6,6 +6,15 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Changed
+
+- Closer memory estimates for image edits on vLLM-Omni (#283). Measured on an A100 with each replica's own GPU memory
+  (3 runs per model, no spread; two images at 1024x1024 per request): Z-Image-Turbo peaked at 24.18 GiB (estimate
+  26.80), SDXL at 11.70 (14.14), and FLUX.2 [klein] 4B with two-input edits at 19.76 (estimate 31.55). The input
+  images now count once per request instead of once per image made, and on vLLM-Omni an edit's VAE encode no longer
+  adds to the decode (PyTorch reuses that memory): FLUX.2 [klein] with those caps is now estimated at about 25.6 GiB.
+  Generation estimates and stable-diffusion.cpp are unchanged (the AMD readings are #516).
+
 ## [1.7.2rc2] — 2026-12-24
 
 Second release candidate of 1.7.2, with the fix found by running 1.7.2rc1 on real hardware.
