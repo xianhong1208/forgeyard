@@ -12,7 +12,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from forgeyard import __version__, extensions, settings_check, webbuild
+from forgeyard import __version__, extensions, serverlock, settings_check, webbuild
 from forgeyard.api import (
     advisor as advisor_api,
     audit_log,
@@ -90,6 +90,9 @@ def check_pieces() -> None:
 async def lifespan(_app: FastAPI):
     check_secret_key()  # before migrations: never make a new key for a database that names one
     check_pieces()      # 1.7.0 (#195): nor a new CA for a database that names one
+    # 1.8.0 (#196): on PostgreSQL, one server per database unless an extension shares it (forgeyard/serverlock.py);
+    # before the migrations, so two servers never migrate one database at once. Held until the server stops.
+    serverlock.lock.claim()
     upgrade()
     check_secret_key()
     db = new_session()
@@ -189,6 +192,8 @@ async def lifespan(_app: FastAPI):
             await asyncio.to_thread(gateway_budgets.ledger.write_alerts)
         except Exception:
             log.exception("Writing budget alerts on shutdown failed")
+        extensions.registry.server_stopping()   # 1.8.0 (#196): an extension hands over what it holds (a lease)
+        serverlock.lock.release()
 
 
 def create_app() -> FastAPI:

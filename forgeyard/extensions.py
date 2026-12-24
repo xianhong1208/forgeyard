@@ -51,6 +51,8 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `leader(fn(name) -> bool)` (1.8.0, #196) | each tick of the leader-only work (`LEADER_WORK` below) and of a `leader_only` background job: False skips that tick on this server. Every hook must answer True; one that raises counts as False | always True |
 | `placement_lock(fn(db) -> context manager)` (1.8.0, #196) | `forgeyard.workloads.placement.locked(db)`, inside the process-wide placement lock: every placement pass (`place_pending`), and the autoscaler, the idle sweeper, a wake and a trial's placement preview while they hold it. `db` is the caller's session; a transaction-level lock taken there lasts until that session's transaction ends (`place_pending` commits inside it). A hook that raises stops that placement (fails closed) | the process-wide lock only |
 | `startup_offline(fn(db))` (1.8.0, #196) | the server's start, instead of marking every machine offline: the hook marks offline the machines no running server holds (the caller commits). A hook that raises stops the start | every machine is marked offline |
+| `several_servers(fn() -> bool)` (1.8.0, #196) | once, at the server's start on PostgreSQL, before the migrations (forgeyard/serverlock.py): True from every hook lets this server share its database with other servers that answer True (it takes the server lock in shared mode); otherwise it holds the database alone and refuses to start next to any other server. A hook that raises counts as False | the server runs alone on its database |
+| `stopping(fn())` (1.8.0, #196) | the server's shutdown, after its loops have stopped and its counts were written, before it gives the server lock back: hand over what this server holds (a leader lease). A hook that raises is logged and the next one runs | nothing |
 
 Also part of the interface (1.7.0): `forgeyard.backup.state.outbound_held()` is True on a restored copy (`restore --copy`)
 until an admin clears it; an extension that sends anything out of the server (an exporter) checks it and sends nothing.
@@ -188,7 +190,10 @@ counts as a round for the heartbeat), "backups" (the backup schedule), "request 
 every server: the usage and request-log writers (usage rows are added to in the database, `forgeyard.db.add_to_row`,
 so two writers lose nothing), the TLS renewer, replica reachability and the notification sender (rows are claimed one
 server at a time). The idle sweeper, the autoscaler and the heartbeat ping read this server's own traffic and are not
-asked yet.
+asked yet. On PostgreSQL a server holds the database's server lock from its start (forgeyard/serverlock.py): alone,
+so a second server refuses to start, unless every `several_servers` hook answers True; then it holds the lock in
+shared mode next to other such servers, and still refuses to start next to a server that holds it alone. At the
+shutdown the `stopping` hooks run (hand the leader lease over) before the lock is given back.
 
 Community code never checks a licence; it only asks the registry.
 """
@@ -360,6 +365,8 @@ class Registry:
     leaders: list[Callable] = field(default_factory=list)
     placement_locks: list[Callable] = field(default_factory=list)
     startup_offline_hooks: list[Callable] = field(default_factory=list)
+    several_servers_hooks: list[Callable] = field(default_factory=list)
+    stopping_hooks: list[Callable] = field(default_factory=list)
     hook_logged: dict = field(default_factory=dict)   # a failing cloud hook's name -> when its traceback was logged
 
     def reset(self) -> None:
@@ -492,6 +499,12 @@ class Registry:
     def startup_offline(self, fn: Callable) -> None:
         self.startup_offline_hooks.append(fn)
 
+    def several_servers(self, fn: Callable) -> None:
+        self.several_servers_hooks.append(fn)
+
+    def stopping(self, fn: Callable) -> None:
+        self.stopping_hooks.append(fn)
+
     # ---------------------------------------------------------------- what community code asks
     def is_leader(self, name: str) -> bool:
         """1.8.0 (#196): may this server run the work `name` (a leader-only loop's tick) now? True without a hook; with
@@ -527,6 +540,30 @@ class Registry:
         for fn in self.startup_offline_hooks:
             fn(db)
         return bool(self.startup_offline_hooks)
+
+    def shares_database(self) -> bool:
+        """1.8.0 (#196): may this server share its PostgreSQL database with other servers? Only when a several_servers
+        hook is registered and every one says so; a hook that raises counts as False (the server then runs alone,
+        which refuses a second server rather than letting two servers place on one database)."""
+        if not self.several_servers_hooks:
+            return False
+        for fn in self.several_servers_hooks:
+            try:
+                if not fn():
+                    return False
+            except Exception:
+                log.exception("Extension several_servers hook %s failed; this server runs alone on its database",
+                              _name(fn))
+                return False
+        return True
+
+    def server_stopping(self) -> None:
+        """1.8.0 (#196): run the stopping hooks at the server's shutdown; one that raises is logged."""
+        for fn in self.stopping_hooks:
+            try:
+                fn()
+            except Exception:
+                log.exception("Extension stopping hook %s failed", _name(fn))
 
     def allowed_nodes(self, db, ctx, nodes: list) -> list:
         for fn in self.placement_filters:

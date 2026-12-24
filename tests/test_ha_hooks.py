@@ -24,9 +24,10 @@ from forgeyard.machines import liveness
 from forgeyard.models import trials
 from forgeyard.notify import events as notify_events, outbox
 from forgeyard.workloads import gpu_hours, offline, placement
+from tests.conftest import PG_URL
 from tests.test_gpu_hours import chat, clock, gpu_ms  # noqa: F401 (the fixtures)
 from tests.test_scheduler import deploy, fleet  # noqa: F401 (the fixture)
-from tests.waits import until
+from tests.waits import until, wait_until
 from tests.workload_helpers import make_node
 
 DAY0 = 1_762_732_800.0   # 2025-11-10 00:00 UTC
@@ -452,3 +453,193 @@ def test_fy_ha_012_the_app_wires_an_installed_extensions_hooks_at_its_start(monk
         assert calls["offline"] == 1
         wait_until(lambda: calls["every_job"] >= 3, "three runs of the job for every server")   # timing: every 10 ms
         assert calls["leader_job"] == 0
+
+
+# ---------------------------------------------------------------- one server per database (1.8.0, #196 PR b)
+
+pg_only = pytest.mark.skipif(not PG_URL, reason="PostgreSQL only (TEST_DATABASE_URL): the advisory lock")
+
+
+@contextlib.contextmanager
+def other_server(shared: bool = False):
+    """Another server's hold on the database's server lock: its own connection, as another process would have."""
+    from forgeyard import serverlock
+
+    other = serverlock.ServerLock()
+    saved = list(extensions.registry.several_servers_hooks)
+    extensions.registry.several_servers_hooks[:] = [lambda: shared]
+    try:
+        other.claim()
+    finally:
+        extensions.registry.several_servers_hooks[:] = saved
+    try:
+        yield other
+    finally:
+        other.release()
+
+
+@pg_only
+def test_fy_ha_013_a_second_server_on_one_database_refuses_to_start(monkeypatch, caplog):
+    """FY-HA-013: on PostgreSQL a server that finds another one on its database does not start: the app's start
+    raises ServerRunning with a message that says what to do, and `forgeyard serve` exits 2 before it listens. Once
+    the other server is gone, the start goes on."""
+    import logging
+
+    from forgeyard import cli, serverlock
+    from tests.conftest import make_client
+
+    with other_server():
+        with pytest.raises(serverlock.ServerRunning) as e:
+            with make_client():
+                pass
+        assert str(e.value) == serverlock.alone_message()
+        assert "high_availability" in str(e.value) and "DATABASE_URL" in str(e.value)
+        assert not serverlock.lock.held
+        monkeypatch.setattr("uvicorn.Server.run", lambda self: pytest.fail("the second server must not start"))
+        with caplog.at_level(logging.ERROR, logger="forgeyard"):
+            assert cli._serve() == 2
+        assert serverlock.alone_message() in caplog.messages
+    with make_client() as c:
+        assert c.get("/api/health").status_code == 200
+        assert serverlock.lock.held and serverlock.lock.shared is False
+
+
+@pg_only
+def test_fy_ha_014_a_running_server_holds_the_database_until_it_stops():
+    """FY-HA-014: the first server holds the database from its start: another one cannot start next to it, also one
+    that would share it; when the first server stops, the lock is given back and the next one starts."""
+    from forgeyard import serverlock
+    from tests.conftest import make_client
+
+    with make_client():
+        assert serverlock.lock.held
+        for shared in (False, True):
+            other = serverlock.ServerLock()
+            extensions.registry.several_servers_hooks[:] = [lambda shared=shared: shared]
+            with pytest.raises(serverlock.ServerRunning) as e:
+                other.claim()
+            assert str(e.value) == (serverlock.shared_message() if shared else serverlock.alone_message())
+            assert not other.held
+        extensions.registry.several_servers_hooks[:] = []
+    assert not serverlock.lock.held
+    with other_server() as other:
+        assert other.held
+
+
+@pg_only
+def test_fy_ha_015_servers_that_share_the_database_start_side_by_side_but_never_next_to_a_lone_one():
+    """FY-HA-015: servers whose several_servers hooks all answer True share the lock with each other; a server that
+    runs alone and a sharing one refuse each other, whichever starts first."""
+    from forgeyard import serverlock
+
+    with other_server(shared=True):
+        extensions.registry.several_servers(lambda: True)
+        serverlock.lock.claim()
+        assert serverlock.lock.held and serverlock.lock.shared is True
+        serverlock.lock.release()
+        extensions.registry.reset()
+        with pytest.raises(serverlock.ServerRunning, match="Another Forgeyard server is running"):
+            serverlock.lock.claim()
+    with other_server(shared=False):
+        extensions.registry.several_servers(lambda: True)
+        with pytest.raises(serverlock.ServerRunning) as e:
+            serverlock.lock.claim()
+        assert str(e.value) == serverlock.shared_message()
+
+
+@pg_only
+def test_fy_ha_016_a_killed_server_leaves_no_lock_behind():
+    """FY-HA-016: PostgreSQL drops the lock with the connection that held it, so a server that died without a
+    shutdown (its connection ended by the database) does not stop the next start."""
+    from sqlalchemy import create_engine, text
+
+    from forgeyard import serverlock
+
+    held = serverlock.ServerLock()
+    held.claim()
+    pid = held.conn.execute(text("SELECT pg_backend_pid()")).scalar()
+    held.conn.commit()
+    with pytest.raises(serverlock.ServerRunning):
+        serverlock.lock.claim()
+    admin = create_engine(PG_URL)
+    try:
+        with admin.begin() as conn:
+            assert conn.execute(text("SELECT pg_terminate_backend(:p)"), {"p": pid}).scalar()
+        wait_until(lambda: not _pid_alive(admin, pid), "the killed server's session to end")   # timing: poll 10 ms
+    finally:
+        admin.dispose()
+    serverlock.lock.claim()
+    assert serverlock.lock.held
+    with contextlib.suppress(Exception):
+        held.release()
+
+
+def _pid_alive(engine, pid: int) -> bool:
+    from sqlalchemy import text
+
+    with engine.connect() as conn:
+        return bool(conn.execute(text("SELECT count(*) FROM pg_stat_activity WHERE pid = :p"), {"p": pid}).scalar())
+
+
+@pytest.mark.skipif(bool(PG_URL), reason="SQLite only: one file, one server")
+def test_fy_ha_017_sqlite_takes_no_lock():
+    """FY-HA-017: on SQLite nothing changes: no lock is taken and a second start is not refused here."""
+    from forgeyard import serverlock
+    from tests.conftest import make_client
+
+    with make_client() as c:
+        assert c.get("/api/health").status_code == 200
+        assert not serverlock.lock.held
+        other = serverlock.ServerLock()
+        other.claim()
+        assert not other.held
+
+
+def test_fy_ha_018_several_servers_and_stopping_hooks(monkeypatch, caplog):
+    """FY-HA-018: the server shares its database only when a several_servers hook is installed and every one says
+    True; one that raises counts as False. The stopping hooks run once at the shutdown, after the loops stopped and
+    before the lock is given back; one that raises does not stop the next."""
+    import logging
+    from types import SimpleNamespace
+
+    from forgeyard import serverlock
+    from tests.conftest import make_client
+
+    reg = extensions.registry
+    assert reg.shares_database() is False
+    reg.several_servers(lambda: True)
+    assert reg.shares_database() is True
+    reg.several_servers(lambda: False)
+    assert reg.shares_database() is False
+    reg.reset()
+
+    def boom():
+        raise RuntimeError("no database")
+
+    reg.several_servers(boom)
+    with caplog.at_level(logging.ERROR, logger="forgeyard"):
+        assert reg.shares_database() is False
+    assert any("several_servers hook" in m for m in caplog.messages)
+    reg.reset()
+
+    seen = []
+
+    def failing():
+        seen.append("failing")
+        raise RuntimeError("lease table gone")
+
+    def handover():
+        seen.append(("handover", serverlock.lock.held))
+
+    class Ext:
+        name, version, requires = "ha-stop", "0.0.1", extensions.__version__
+
+        def register(self, reg):
+            reg.stopping(failing)
+            reg.stopping(handover)
+
+    monkeypatch.setattr(extensions, "discover", lambda: [SimpleNamespace(name="ha-stop", value="tests", load=Ext)])
+    with make_client():
+        assert seen == []
+    assert seen == ["failing", ("handover", bool(PG_URL))]
+    assert not serverlock.lock.held
