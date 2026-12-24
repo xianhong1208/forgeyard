@@ -465,8 +465,9 @@ def test_fy_iedt_011_nothing_of_an_edit_is_kept(ed, caplog):
 
 # ------------------------------------------------------------------ recipes and the estimate
 def test_fy_iedt_012_the_estimate_counts_input_images():
-    """FY-IEDT-012: a model that edits adds its input images (activations for each input per image made) and one VAE
-    encode; vLLM-Omni's pipelines resize inputs to about a megapixel (input_mp), so Largest input does not raise it,
+    """FY-IEDT-012: a model that edits adds its input images (activations for each input, once per request) and, where
+    the engine does not reuse the decode's memory for it (stable-diffusion.cpp), one VAE encode; vLLM-Omni's pipelines
+    resize inputs to about a megapixel (input_mp), so Largest input does not raise it,
     stable-diffusion.cpp's grows with it; more Input images raise it, up to what the model edits; a model that edits
     nothing is estimated as before (no input parts)."""
     b = {n: r for n, (r, _) in recipes.builtin_recipes().items()}
@@ -476,7 +477,7 @@ def test_fy_iedt_012_the_estimate_counts_input_images():
     e = estimate(klein, omni, base, device="gpu", gpu_context=0)
     parts = {p.label: p.bytes for p in e.parts}
     assert parts["Input images"] == int(omni.estimate.activation_per_mp * 1.0)
-    assert parts["VAE encode"] == int(omni.estimate.vae_per_mp * 1.0)
+    assert "VAE encode" not in parts                                    # 1.7.2 (#283): within the decode
     assert estimate(klein, omni, {**base, "max_input_side": 4096}, device="gpu", gpu_context=0).per_gpu == e.per_gpu
     two = estimate(klein, omni, {**base, "max_input_images": 2}, device="gpu", gpu_context=0)
     assert two.per_gpu - e.per_gpu == int(omni.estimate.activation_per_mp * 1.0)
@@ -493,6 +494,32 @@ def test_fy_iedt_012_the_estimate_counts_input_images():
     assert large.ram > small.ram
     sd_plain = estimate(sd15_meta(), sd, {"gpus": 0, "max_images": 1, "max_side": 0}, device="cpu", gpu_context=0)
     assert "Input images" not in {p.label for p in sd_plain.parts}
+
+
+def test_fy_iedt_019_edit_estimate_matches_the_measured_peak():
+    """FY-IEDT-019 (1.7.2, #283): FLUX.2 [klein] 4B on vLLM-Omni with two input images and two 1024x1024 images per
+    request was estimated at 31.55 GiB and peaked at 19.76 GiB on an A100 (the replica's own processes, 3 runs, no
+    spread). Its estimate now stays above that reading with less than a third to spare; the inputs count once per
+    request (two images made do not double them), and stable-diffusion.cpp still counts its VAE encode."""
+    GIB = 1024 ** 3
+    b = {n: r for n, (r, _) in recipes.builtin_recipes().items()}
+    omni, sd = b["vllm-omni-image"], b["sd-cpp"]
+    # The model's components as the lab catalog holds them (bfloat16): text encoder 7.49, transformer 7.22, VAE 0.16 GiB.
+    klein = diffusers_meta("black-forest-labs/FLUX.2-klein-4B", "Flux2KleinPipeline", edit=4, generate=True)
+    p = {"gpus": 1, "max_images": 2, "max_side": 1024, "max_input_images": 2, "max_input_side": 2048}
+    e = estimate(klein, omni, p, device="gpu", gpu_context=int(0.39 * GIB))
+    parts = {x.label: x.bytes for x in e.parts}
+    weights = sum(x.bytes for x in e.parts if x.label not in
+                  {"Image activations", "VAE decode", "Input images", "VAE encode", "Engine overhead", "CUDA context"})
+    beyond = e.per_gpu - weights
+    lab_weights, measured = 14.87 * GIB, 19.76 * GIB     # the lab model's weights and the replica's peak
+    assert lab_weights + beyond > measured                # never below what was measured
+    assert lab_weights + beyond < 1.35 * measured         # was 31.55 GiB (1.6x) before 1.7.2
+    one = estimate(klein, omni, {**p, "max_images": 1}, device="gpu", gpu_context=0)
+    assert {x.label: x.bytes for x in one.parts}["Input images"] == parts["Input images"]
+    sd_e = estimate(klein_gguf_meta(), sd, {"gpus": 0, "max_images": 1, "max_side": 0, "max_input_images": 1,
+                                            "max_input_side": 1024}, device="cpu", gpu_context=0)
+    assert "VAE encode" in {x.label for x in sd_e.parts}
 
 
 def test_fy_iedt_013_try_it_edits_with_an_edit_only_model(ed):

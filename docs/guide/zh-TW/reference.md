@@ -453,7 +453,8 @@ LongCat-Image-Edit、FLUX.1 Kontext。模型頁面會標示模型能不能編輯
 不檢查圖片的內容或提示要求什麼；編輯模型能把真實照片改得很逼真，所以開放給別人使用的部署，需要在前面加上過濾機制，
 並由營運者訂定使用規則。
 
-部署預留的記憶體也會計入輸入圖片（*Input images* 乘以每張需要的量，加上一次 VAE 編碼）：vLLM-Omni 的編輯 pipeline
+部署預留的記憶體也會計入輸入圖片：*Input images* 乘以每張需要的量，每個請求算一次（1.7.2 起不再依產生的張數重複計算）；
+在 stable-diffusion.cpp 上再加一次 VAE 編碼（vLLM-Omni 的編碼會重複使用解碼的記憶體）。vLLM-Omni 的編輯 pipeline
 會把每張輸入縮放到約一百萬像素，stable-diffusion.cpp 則以原尺寸處理，所以在 stable-diffusion.cpp 上，*Largest input*
 調高時，估計值會隨它的平方增加。
 

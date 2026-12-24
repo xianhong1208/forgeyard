@@ -366,6 +366,9 @@ class Estimate(_M):
     activation_per_mp: int = 0
     vae_per_mp: int = 0
     parallel: bool = True
+    # 1.7.2 (#283), edits: the input images' VAE encode runs before the denoiser and its memory is reused by the
+    # decode (PyTorch's caching allocator), so it adds nothing beyond the decode. False: counted on top.
+    encode_in_decode: bool = False
     # Weights the engine holds in 16 bits whatever the file stores (vLLM-Omni casts float32 to bfloat16);
     # False: the files' own size (stable-diffusion.cpp keeps a GGUF's quantisation).
     cast_16bit: bool = False
