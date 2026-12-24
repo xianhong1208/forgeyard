@@ -1510,7 +1510,7 @@ detection, segmentation, depth and image classification models deployed from **M
 
 ### What answers 410
 
-These addresses answer **410 Gone** in 1.5.3 and later, 1.7.1 included, so a script or program that still calls them
+These addresses answer **410 Gone** in 1.5.3 and later, 1.7.2 included, so a script or program that still calls them
 learns why. A later release makes them ordinary 404s; its release notes will say so.
 
 | Address | Was |

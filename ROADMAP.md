@@ -729,6 +729,18 @@ Two migrations: `0032` adds machine teams and turns install-wide operators into 
 their teams; `0033` adds the machines' public keys. Update the agents to 1.7.1 after the server; a reverse proxy in
 front of the server must keep the `Host` header.
 
+## Shipped: 1.7.2 (2026-12-24), LoRA adapters
+
+1. ✅ **Serve existing LoRA adapters** (#471): an adapter from Hugging Face is added to the catalog for the model it
+   was trained on and deployed with that base model on vLLM, so one card serves many fine-tuned variants; each answers
+   under its own model name, with its own key allowlists and usage rows.
+2. ✅ **Each replica's own GPU memory** (#283): the agent reports what each replica's processes hold on its GPUs, and
+   the deployment page shows it against the estimate, also on a card shared with other work. Image edits on
+   vLLM-Omni are estimated closer to what they use. AMD cards are not measured yet (#516).
+
+One migration: `0034` adds the adapter's base model and the adapter routes (every existing row gets NULL). Update
+the agents to 1.7.2 after the server.
+
 ## Community and enterprise editions
 
 Forgeyard is open source under the Apache License 2.0, and this repository is its **community edition**.
@@ -764,7 +776,6 @@ the rest one release at a time.
 
 | Version | What you get |
 |---|---|
-| **1.7.2: LoRA adapters** | **Serve existing LoRA adapters** on vLLM, each under its own model name, so one card serves many fine-tuned variants (#471); closer memory estimates for image and video models (#283). Released as 1.7.2rc2 (adapters; each replica's own GPU memory). |
 | **1.8.0: high availability** *(enterprise edition)* | **More than one server:** limits, budgets and the balancer share their state in PostgreSQL (no other service to install), and one server is elected to schedule, so the gateway keeps answering when a server stops (#196). A community server refuses to start next to another one on the same database. |
 | **1.8.1: fine-tuning** | A first-class **single-machine LoRA / QLoRA fine-tune**: pick a base model, upload a dataset, train with sensible defaults and a loss curve, then **deploy the adapter in one click** on vLLM (details below; #41). *Enterprise edition:* team GPU-hour quotas and machine pools for training jobs, approval before a job runs, scheduled jobs, export of training audit events. |
 | **1.8: live alerts** | **Alerts streamed live** to the console and the apps, as they happen (#479). *Enterprise edition:* on-call schedules, escalation when an alert is not acknowledged, per-team alert rules and quiet hours, on top of notification routing. |
