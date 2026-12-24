@@ -15,6 +15,14 @@ version until 1.0.
   adds to the decode (PyTorch reuses that memory): FLUX.2 [klein] with those caps is now estimated at about 25.6 GiB.
   Generation estimates and stable-diffusion.cpp are unchanged (the AMD readings are #516).
 
+### Fixed
+
+- A LoRA adapter's model page said "No engine runs this format and task" and told you to download it before
+  deploying. It now says the adapter runs on its base model's engine (vLLM with LoRA adapters on), and its Deploy
+  button opens the base model's deploy page with the adapter ticked (#471).
+- The estimate's "Input images" line said "per image made"; it now says "per request", which is what it counts.
+- On a phone, a machine's state no longer wraps under the Machine label in a model page's Machines table.
+
 ## [1.7.2rc2] — 2026-12-24
 
 Second release candidate of 1.7.2, with the fix found by running 1.7.2rc1 on real hardware.

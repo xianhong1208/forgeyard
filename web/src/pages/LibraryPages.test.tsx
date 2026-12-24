@@ -404,3 +404,26 @@ describe("model and engine pages (1.4.3, #140)", () => {
   });
 });
 
+
+describe("a LoRA adapter's page (1.7.2, #471)", () => {
+  it("FY-WEB-1354 an adapter's page sends to its base model's deploy page with the adapter ticked, says it runs on the base's engine (not 'no engine'), and a machine cell is one block", async () => {
+    const alice: CatalogModel = { ...MODEL, id: 77, name: "alice", task: "adapter", recipes: [], deployments: 0,
+      base: { id: 5, name: "qwen3-0.6b" },
+      adapter: { peft_type: "LORA", rank: 8, alpha: 16, target_modules: ["q_proj"], base_model: "Qwen/Qwen3-0.6B" } };
+    server((url) => url === "/api/models/alice" ? { status: 200, body: modelPage({ model: alice, recipes: [], fits: {} }) } : undefined);
+    mount("/models/alice");
+    await screen.findByRole("heading", { level: 1, name: "alice" });
+    const deploy = screen.getByRole("link", { name: "Deploy with qwen3-0.6b" });
+    expect(deploy.getAttribute("href")).toBe("/serving/deploy?model=qwen3-0.6b&adapter=alice");
+    const deps = document.getElementById("deployments")!;
+    expect(deps.textContent).toContain("deploy qwen3-0.6b with this adapter ticked");
+    expect(deps.textContent).not.toContain("Download it to machines first");
+    const engines = document.getElementById("engines")!;
+    expect(engines.querySelector("h2")!.textContent).toBe("Engines that run it");
+    expect(engines.textContent).toContain("vLLM, with LoRA adapters on");
+    expect(engines.textContent).not.toContain("No engine runs");
+    // A phone lays a cell out as its label beside one block: the machine's name and its state are that one block.
+    const cell = document.querySelector('#machines td[data-label="Machine"]')!;
+    expect(cell.children.length).toBe(1);
+  });
+});
