@@ -6,10 +6,16 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.7.2rc1] — 2026-12-24
+
+First release candidate of 1.7.2: serve existing LoRA adapters on vLLM, each under its own model name (#471), and
+the agent reports each replica's own GPU memory, shown against the estimate (#283, step 1).
+
 **Upgrade notes.** Migration 0034 is additive (`models.base_model_id`, and `adapter_deployment_id` and `adapter_id` on
-`gateway_routes`; every existing row gets NULL and works as before). Serving LoRA adapters needs agent 1.7.2 on the
-machines that run them: a deployment with adapters is not placed on a machine with an older agent, which keeps
-everything else working.
+`gateway_routes`; every existing row gets NULL and works as before); back up the data first, as for every migration.
+**The agent changes:** update the agents to 1.7.2rc1. Older agents keep working for everything else; a deployment
+with adapters is not placed on a machine with an older agent, and its replicas' GPU memory shows "not measured". An
+extension must be its build for 1.7.2rc1.
 
 ### Added
 
@@ -23,8 +29,6 @@ everything else working.
   adapter into the model cache and mounts it read-only. Other engines refuse adapters (`adapters_not_supported`), a
   base with adapters in the catalog cannot be deleted (`base_has_adapters`), nor an adapter a deployment serves
   (`model_in_use`). See "Serve LoRA adapters" in the how-to guide.
-### Added
-
 - Each replica's own GPU memory (#283, step 1). The agent reads what a replica's own processes hold on its GPUs
   through NVML per process (a process replica's process group and what it started, a container's processes from the
   engine's `top`) and sends it with every heartbeat; the server keeps the last reading. The deployment page shows,
@@ -36,8 +40,10 @@ everything else working.
   `scripts/accept_video.py` compare the replica's peak with the estimate and print it (with each GPU's part) instead
   of the card's delta; not measured is a SKIP with the reason.
 
-  **Upgrade note:** the agent changes; update the agents to see the readings (older agents keep working and show
-  "not measured"). No migration: the readings live in the machine's `runtime_info`.
+### Fixed
+
+- The catalog on a phone kept a cell's parts together: an engine list, an adapter's base and the architecture's
+  second line no longer fall into the label column.
 
 ## [1.7.1] — 2026-12-23
 
