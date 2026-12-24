@@ -90,19 +90,29 @@ The protocol:
   The `cryptography` package is already one of the agent's requirements (the replica TLS key, 1.4.5).
 - **Join:** the agent makes a new key pair and sends `public_key` with the join token. A 1.7.1 server stores it and
   answers `credential: null`; an older server ignores the field and sends a credential, which the agent keeps.
-- **Connect:** `POST /agent/v1/challenge` returns `{nonce, issued_at}` (32 random bytes, valid 60 s, one use; kept in
-  the server's memory, which already holds the agents' connections). The agent signs
+- **Connect:** `POST /agent/v1/challenge` returns `{nonce, issued_at}` (valid 60 s, one use). Since 1.8.0 (#196) the
+  nonce is signed, not stored: `c1.<16 random bytes>.<HMAC-SHA256 of it and issued_at>`, with a key derived from the
+  secret key, so any server that shares the secret key takes a nonce another one issued; each server remembers the
+  nonces used on it until they expire (before 1.8.0 the nonces were kept in the server's memory). The agent signs
   `forgeyard-agent-auth/1 \n machine id \n host \n nonce \n issued_at` (`protocol.auth_message`; the host lower case,
   without a default port) and opens the stream with `Authorization: Forgeyard-Key node=…, nonce=…, ts=…, sig=…`. The
   server uses the nonce up first, then checks its time, the Host header of the handshake against the signed host
   (a server that forwards another server's challenge gets a signature for its own name), and the signature against
-  that machine's public key. Any failure is the same 401 as an unknown credential, except a signature that is valid
+  that machine's public key. A nonce that is not taken (expired, used, or signed with another secret key) gets 401
+  `challenge_refused` (1.8.0), on which an agent from 1.8.0 fetches a new one. Any other failure is the same 401 as an
+  unknown credential, except a signature that is valid
   for the host the agent says it dialled (`host=…`) but not for the Host header received: 401 `host_mismatch`,
   naming both, since only a proxy that rewrites the Host header causes it.
 - **Relay, upload and tunnel requests** (`/agent/v1/relay…`, `image-upload`, `relay-send`, `image-send`, `tunnel`)
   carry a **session token** (`fys_…`, 10 minutes) as their bearer. The welcome hands out the first one and the
-  server sends `session_token` with a new one every 5 minutes; only the hash is kept, in memory, and a revoke drops
-  the machine's tokens. A session token never opens a stream, so one taken from such a request cannot get the next.
+  server sends `session_token` with a new one every 5 minutes. Since 1.8.0 (#196) the token is signed, not stored
+  (`fys_2.<machine id>.<expiry>.<random>.<HMAC-SHA256>`, with a key derived from the secret key for this purpose
+  only), so it is good on every server that shares the secret key; the machine is checked on every use, so a revoked
+  machine's tokens stop at once. Before 1.8.0 its hash was kept in one server's memory: a token from before the
+  upgrade is refused (the server restarted anyway, and the agent's new connection gets a new token). A session token
+  never opens a stream, so one taken from such a request cannot get the next. With several servers, a tunnel,
+  upload or send request that reaches a server without the machine's stream is answered 409 `agent_elsewhere`; an
+  agent from 1.8.0 then reconnects its stream (at most every 30 s), an older one logs the failed request.
 - **Upgrade:** a 1.7.1 agent with a bearer credential makes a key pair, connects with the credential and sends
   `agent_key: {public_key, nonce, issued_at, signature, host}` in its hello: a challenge signed exactly as for a key
   sign-in. The server checks it with the same code as a key sign-in, against the Host header of the handshake that

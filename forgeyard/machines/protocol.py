@@ -149,6 +149,9 @@ KEY_SCHEME = "forgeyard-key"
 # A short-lived token the server hands a key-holding agent over its stream (welcome, then `session_token`), sent as
 # `Authorization: Bearer` on the relay, upload and tunnel requests instead of a long-lived credential.
 SESSION_PREFIX = "fys_"
+# 1.8.0 (#196): the code of a 409 on the tunnel, upload and send requests when they reach a server that does not hold
+# the machine's stream (several servers behind a load balancer): the agent reconnects its stream.
+ELSEWHERE = "agent_elsewhere"
 
 CLOSE_REVOKED = 4001
 CLOSE_PROTOCOL = 4002

@@ -34,6 +34,7 @@ from typing import Optional
 from urllib.parse import urlsplit
 
 from forgeyard import __version__
+from forgeyard.machines.protocol import ELSEWHERE
 from forgeyard.models import fetch
 
 PATH_RE = re.compile(r"^/agent/v1/relay/(replica|download)/[A-Za-z0-9_-]{1,64}/(model|engine)$")
@@ -108,6 +109,13 @@ class RelayClient:
         self.timeout = timeout
         self._lock = threading.Lock()
         self._unreachable: dict[str, float] = {}   # source host -> when a direct fetch could not reach it
+        # 1.8.0 (#196): called (from any thread) when a server answered 409 agent_elsewhere: it does not hold this
+        # agent's stream, which the agent then reconnects (Agent.reconnect_elsewhere).
+        self.on_elsewhere = None
+
+    def _said(self, status: int, detail) -> None:
+        if status == 409 and isinstance(detail, dict) and detail.get("code") == ELSEWHERE and self.on_elsewhere:
+            self.on_elsewhere()
 
     # ------------------------------------------------------------------ hosts a direct fetch could not reach
     def unreachable(self, host: str) -> bool:
@@ -164,8 +172,11 @@ class RelayClient:
                 resp = conn.getresponse()
                 body = resp.read(16 * 1024)
             except (OSError, http.client.HTTPException) as e:
-                raise fetch.FetchError(f"the server ({self.host}): {getattr(e, 'strerror', None) or e or type(e).__name__}") \
-                    from None
+                early = _early_answer(conn)
+                if early is None:
+                    raise fetch.FetchError(f"the server ({self.host}): "
+                                           f"{getattr(e, 'strerror', None) or e or type(e).__name__}") from None
+                resp, body = early
             try:
                 answer = json.loads(body or b"{}")
             except ValueError:
@@ -173,6 +184,7 @@ class RelayClient:
             if resp.status == 200:
                 return answer if isinstance(answer, dict) else {}
             detail = answer.get("detail") if isinstance(answer, dict) else None
+            self._said(resp.status, detail)
             said = detail.get("message") if isinstance(detail, dict) else None
             raise RelayRefused(str(said or "")[:300] or f"HTTP {resp.status}")
         finally:
@@ -201,6 +213,7 @@ class RelayClient:
             detail = {}
         finally:
             out.close()
+        self._said(resp.status, detail)
         said = detail.get("message") if isinstance(detail, dict) else None
         message = str(said or "")[:300] or f"HTTP {resp.status}"
         if resp.status == 429:
@@ -212,3 +225,13 @@ class RelayClient:
         if resp.status in (401, 403, 404):
             raise RelayRefused(message)
         raise fetch.FetchError(message, resp.status)
+
+
+def _early_answer(conn: http.client.HTTPConnection):
+    """(response, body) when the server answered before the whole body was sent and closed the connection (a refused
+    send: our write then failed), else None."""
+    try:
+        resp = conn.getresponse()
+        return resp, resp.read(16 * 1024)
+    except (OSError, http.client.HTTPException, ValueError):
+        return None

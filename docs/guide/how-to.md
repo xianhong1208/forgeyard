@@ -2467,6 +2467,92 @@ Another Forgeyard server is running on this database. A community server runs al
   (PgBouncer `pool_mode = session`). A pooler in transaction mode cannot keep the lock with the
   server.
 
+### Several servers behind a load balancer (enterprise edition)
+
+With a `high_availability` licence on every server (enterprise edition, 1.8.0), several servers
+share one PostgreSQL database behind a load balancer; when one stops, the others keep serving.
+Every server needs:
+
+- **The same `DATABASE_URL`** (PostgreSQL) and the same settings in `.env`.
+- **One shared `DATA_DIR`**, on a volume every server mounts (NFS, or a ReadWriteMany volume in
+  Kubernetes). Batch input and output files, backup archives and the audit-integrity checkpoint
+  tail file live there: a batch file uploaded through one server is read by another, and a
+  backup made by the leader is listed by every server. The secret key (`secret.key`) and the
+  server's CA are in it too, so every server encrypts, signs and verifies with the same keys:
+  agent session tokens and single sign-on work whichever server a request reaches.
+- **The load balancer in front** terminates HTTPS as a [reverse proxy](#use-your-own-certificate-or-a-reverse-proxy)
+  does: `TLS=off` on the servers, `PUBLIC_URL` the load balancer's address, `TRUSTED_PROXIES` the
+  load balancer's address (the server reads the agent's address from `X-Forwarded-For`).
+- **Source-IP affinity for `/agent/v1/*`.** An agent keeps one WebSocket to one server and opens
+  its tunnels, image uploads and file sends next to it; those need the server that holds its
+  stream. Send every `/agent/v1/` request of one address to one server. The console and `/v1`
+  need no affinity.
+
+HAProxy:
+
+```haproxy
+frontend forgeyard
+    mode http
+    bind :443 ssl crt /etc/haproxy/forge.example.com.pem
+    option forwardfor
+    timeout client 600s
+    acl agent path_beg /agent/v1/
+    use_backend agents if agent
+    default_backend servers
+
+backend agents
+    mode http
+    balance source
+    hash-type consistent
+    timeout server 600s
+    timeout tunnel 1h
+    option httpchk GET /api/health
+    server a 192.0.2.11:7860 check
+    server b 192.0.2.12:7860 check
+
+backend servers
+    mode http
+    balance roundrobin
+    timeout server 600s
+    option httpchk GET /api/health
+    server a 192.0.2.11:7860 check
+    server b 192.0.2.12:7860 check
+```
+
+nginx (the `server` block of the [reverse proxy](#use-your-own-certificate-or-a-reverse-proxy),
+with two upstreams):
+
+```nginx
+upstream forgeyard_agents {
+    hash $remote_addr consistent;
+    server 192.0.2.11:7860;
+    server 192.0.2.12:7860;
+}
+
+upstream forgeyard {
+    server 192.0.2.11:7860;
+    server 192.0.2.12:7860;
+}
+
+server {
+    # listen, server_name, certificates, client_max_body_size as above
+    location /agent/v1/ {
+        proxy_pass http://forgeyard_agents;
+        # the same proxy_* lines as in location / above
+    }
+    location / {
+        proxy_pass http://forgeyard;
+        # the same proxy_* lines as above
+    }
+}
+```
+
+A tunnel, upload or send request that reaches a server without the agent's stream is answered
+409 `agent_elsewhere`, and the server logs a line that names the load balancer's affinity. An
+agent from 1.8.0 then reconnects its stream (at most every 30 seconds), so its requests reach one
+server again; an older agent logs the failed request and keeps its stream. This also happens for a
+moment after a server comes back and the load balancer moves some addresses to it.
+
 ## Upgrade the server and the agents
 
 1. **Back up** the server first ([how](#back-up-and-restore)): **Back up now** on **Backups**, or

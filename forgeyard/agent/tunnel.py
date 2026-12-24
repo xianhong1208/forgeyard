@@ -29,10 +29,10 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 import h11
 from websockets.asyncio.client import connect
-from websockets.exceptions import ConnectionClosed
+from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from forgeyard import __version__
-from forgeyard.machines.protocol import TUNNEL_IDLE_SECONDS, TUNNEL_PATH
+from forgeyard.machines.protocol import ELSEWHERE, TUNNEL_IDLE_SECONDS, TUNNEL_PATH
 
 log = logging.getLogger("forgeyard.agent")
 
@@ -59,7 +59,7 @@ class GuardError(Exception):
 
 class TunnelClient:
     def __init__(self, server: str, ssl_context: Optional[ssl.SSLContext], credential, supervisor,
-                 connector: Callable = connect):
+                 connector: Callable = connect, on_elsewhere: Optional[Callable] = None):
         self.server = server
         self.ssl_context = ssl_context
         # The bearer token, or (1.7.1) a function that returns the one to send now (agent/identity.py).
@@ -72,6 +72,8 @@ class TunnelClient:
         self._guard_tls.check_hostname = False
         self._guard_tls.verify_mode = ssl.CERT_NONE
         self.served = 0   # exchanges answered (tests, logs)
+        # 1.8.0 (#196): called when the server answers 409 agent_elsewhere (it does not hold this agent's stream).
+        self.on_elsewhere = on_elsewhere
 
     async def aclose(self) -> None:
         pass
@@ -107,6 +109,11 @@ class TunnelClient:
                         return
         except ConnectionClosed:
             pass
+        except InvalidStatus as e:
+            log.warning("A tunnel to the server failed: %s", str(e) or type(e).__name__)
+            if (e.response.status_code == 409 and ELSEWHERE.encode() in (e.response.body or b"")
+                    and self.on_elsewhere is not None):
+                self.on_elsewhere()
         except Exception as e:  # never take the agent down
             log.warning("A tunnel to the server failed: %s", str(e) or type(e).__name__)
 

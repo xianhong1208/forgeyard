@@ -53,6 +53,7 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `startup_offline(fn(db))` (1.8.0, #196) | the server's start, instead of marking every machine offline: the hook marks offline the machines no running server holds (the caller commits). A hook that raises stops the start | every machine is marked offline |
 | `several_servers(fn() -> bool)` (1.8.0, #196) | once, at the server's start on PostgreSQL, before the migrations (forgeyard/serverlock.py): True from every hook lets this server share its database with other servers that answer True (it takes the server lock in shared mode); otherwise it holds the database alone and refuses to start next to any other server. A hook that raises counts as False | the server runs alone on its database |
 | `stopping(fn())` (1.8.0, #196) | the server's shutdown, after its loops have stopped and its counts were written, before it gives the server lock back: hand over what this server holds (a leader lease). A hook that raises is logged and the next one runs | nothing |
+| `agent_poke(fn(node_id))` (1.8.0, #196) | `forgeyard.machines.hub.Hub.poke`, after a change to a machine's desired state was committed (a placement, a stop, a deleted deployment, a cancelled download ...), whether or not its agent is connected to this server, after this server poked its own connection: tell the servers that hold the agent, which call `hub.poke_here(node_id)`. Called from any thread, also on the event loop: do not wait on the database there. A hook that raises is logged (at most once a minute) and the next one runs | only an agent connected to this server is told |
 
 Also part of the interface (1.7.0): `forgeyard.backup.state.outbound_held()` is True on a restored copy (`restore --copy`)
 until an admin clears it; an extension that sends anything out of the server (an exporter) checks it and sends nothing.
@@ -197,6 +198,12 @@ so a second server refuses to start, unless every `several_servers` hook answers
 shared mode next to other such servers, and still refuses to start next to a server that holds it alone. A running
 server checks its lock every few seconds and takes it again when its connection ended (#542); when another server took
 the database meanwhile, it stops. At the shutdown the `stopping` hooks run (hand the leader lease over) before the lock is given back.
+An agent is connected to one server: a change to its machine made on another server reaches it through the
+`agent_poke` hook. Agent session tokens and challenges are signed with a key derived from the secret key
+(machines/agentkey.py), so any server takes them; the agent's other connections (tunnel, uploads, image and file
+sends) need the server that holds its stream, and another one answers them 409 `agent_elsewhere` (hub.elsewhere).
+A single sign-on started on one server finishes on any other (security/sso.py: the half-done sign-in is in the
+browser's cookie, encrypted).
 
 Community code never checks a licence; it only asks the registry.
 """
@@ -370,6 +377,7 @@ class Registry:
     startup_offline_hooks: list[Callable] = field(default_factory=list)
     several_servers_hooks: list[Callable] = field(default_factory=list)
     stopping_hooks: list[Callable] = field(default_factory=list)
+    agent_poke_hooks: list[Callable] = field(default_factory=list)
     hook_logged: dict = field(default_factory=dict)   # a failing cloud hook's name -> when its traceback was logged
 
     def reset(self) -> None:
@@ -508,6 +516,9 @@ class Registry:
     def stopping(self, fn: Callable) -> None:
         self.stopping_hooks.append(fn)
 
+    def agent_poke(self, fn: Callable) -> None:
+        self.agent_poke_hooks.append(fn)
+
     # ---------------------------------------------------------------- what community code asks
     def is_leader(self, name: str) -> bool:
         """1.8.0 (#196): may this server run the work `name` (a leader-only loop's tick) now? True without a hook; with
@@ -559,6 +570,21 @@ class Registry:
                               _name(fn))
                 return False
         return True
+
+    def agent_poked(self, node_id: int) -> None:
+        """1.8.0 (#196): run the agent_poke hooks for a machine whose desired state changed. One that raises is logged
+        at most once a minute; the change is committed already, and this server poked its own connection."""
+        for fn in self.agent_poke_hooks:
+            try:
+                fn(node_id)
+            except Exception:
+                key = f"agent_poke:{_name(fn)}"
+                now = time.monotonic()
+                last = self.hook_logged.get(key)
+                if last is None or now - last >= LOG_EVERY_S:
+                    self.hook_logged[key] = now
+                    log.exception("Extension agent_poke hook %s failed: machine %s's agent may hear of its change "
+                                  "only at its next one", _name(fn), node_id)
 
     def server_stopping(self) -> None:
         """1.8.0 (#196): run the stopping hooks at the server's shutdown; one that raises is logged."""

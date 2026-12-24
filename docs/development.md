@@ -96,6 +96,9 @@ names the one Forgeyard version it was built for, and the server refuses to star
   lock is given back (hand over a leader lease). A running server checks its lock every 5 s and takes it again
   when its connection ended; if another server took the database meanwhile, it stops (#542). The usage writer asks
   the leader hook as "gpu hours": only the leader adds the GPU time replicas hold, every server its own busy time.
+  `agent_poke(fn(node_id))` runs on every change to a machine's desired state (`hub.poke`), so the server that holds
+  the agent pokes it with `hub.poke_here`; agent session tokens, agent challenges and single sign-on states are
+  signed with keys derived from the secret key (`crypto.derive`), so any server takes them.
   Without an extension
   every hook gives the community default, `GET /api/info` says `"edition": "community"` and nothing else changes. A
   hook that raises is logged and allows: an extension's bug never stops models from serving (except the leader hook,
