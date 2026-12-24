@@ -6,6 +6,18 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.7.2] — 2026-12-24
+
+LoRA adapters and each replica's own GPU memory. A LoRA adapter from Hugging Face is served on vLLM with its base
+model, under its own model name (#471); the agent reports what each replica holds on its GPUs, shown against the
+estimate, and image-edit estimates on vLLM-Omni are closer (#283). 1.7.2 ships the release candidates 1.7.2rc1 and
+1.7.2rc2 as one release: their entries below cover it, with the changes after them here.
+
+**Upgrade notes.** From 1.7.1: the upgrade notes of 1.7.2rc1 apply (migration 0034, additive; back up the data
+first). **The agent changes:** update the agents to 1.7.2 after the server. From 1.7.2rc1: update the agents too
+(1.7.2rc2 changed the agent). From 1.7.2rc2: no migration, and the agent code is the same. An installed extension
+must be its build for 1.7.2.
+
 ### Changed
 
 - Closer memory estimates for image edits on vLLM-Omni (#283). Measured on an A100 with each replica's own GPU memory
