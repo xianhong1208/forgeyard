@@ -1,14 +1,24 @@
 """The server's side of the machine key pair (1.7.1, issue #466; design.md "Machine identity").
 
-- Challenges: `POST CHALLENGE_PATH` hands out a random nonce, valid CHALLENGE_TTL seconds and good for one use. The
-  agent signs protocol.auth_message (its machine id, the server's host, the nonce and when it was issued) with its
-  Ed25519 key and opens the stream with `Authorization: Forgeyard-Key node=…, nonce=…, ts=…, sig=…`.
+- Challenges: `POST CHALLENGE_PATH` hands out a nonce, valid CHALLENGE_TTL seconds and good for one use. The agent
+  signs protocol.auth_message (its machine id, the server's host, the nonce and when it was issued) with its Ed25519
+  key and opens the stream with `Authorization: Forgeyard-Key node=…, nonce=…, ts=…, sig=…`.
 - Session tokens: a key-holding agent gets a short-lived token over its authenticated stream, which it sends as a
   bearer token on the relay, upload and tunnel requests. Never accepted on the stream itself, so a token taken from
   one of those requests cannot open a connection that would be given the next token.
 
-Both live in this process's memory only (the hub that holds the agents' connections is in memory too): a server
-restart drops them, and every agent reconnects and gets new ones.
+Both are signed, not stored (1.8.0, #196): with several servers on one database an agent may fetch its challenge
+from one server and open its stream on another, and its stream's server is not always the one its relay requests
+reach. A nonce is `c1.<random>.<mac>` and a session token `fys_2.<machine id>.<expiry>.<random>.<mac>`, each mac an
+HMAC-SHA256 with a key of its own derived from the server's secret key (security/crypto.py, Box.derive), so every
+server that shares the secret key accepts what another one issued, and nothing else does. Compared in constant time;
+expiry by the clock (servers keep their clocks in step, as for TLS), with CLOCK_SKEW of slack for an issue time
+ahead of this server's clock. What stays in memory: the nonces already used here, so a nonce opens one stream on this
+server; with several servers, another server would take it once more within CHALLENGE_TTL (a replayed Authorization
+header, which travels only inside the agent's TLS connection; the signature still binds the machine, the host and the
+time). Nothing stays in memory for tokens. A token says nothing about revocation:
+store.authenticate checks the machine on every use, as before. Changing the secret key ends every token and nonce
+(the agents reconnect and get new ones, as after a restart).
 """
 
 from __future__ import annotations
@@ -16,6 +26,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import hmac
 import secrets
 import threading
 import time
@@ -25,10 +36,9 @@ from typing import Optional
 from forgeyard.machines.protocol import KEY_SCHEME, SESSION_PREFIX, auth_host, auth_message
 
 CHALLENGE_TTL = 60.0        # seconds a nonce may be used in
-MAX_CHALLENGES = 10_000     # outstanding nonces kept; the oldest go first
+MAX_CHALLENGES = 10_000     # unexpired nonces used on this server, at most
 SESSION_TTL = 600.0         # seconds a session token is valid
 SESSION_RENEW = SESSION_TTL / 2   # a connected agent gets a new one this often
-MAX_SESSIONS = 20_000
 PUBLIC_KEY_CHARS = 43       # 32 bytes, base64url without padding
 
 
@@ -65,69 +75,87 @@ def verify(public_key: str, message: bytes, signature: str) -> bool:
         return False
 
 
+CHALLENGE_PREFIX = "c1."
+SESSION_FORMAT = "2."       # after SESSION_PREFIX: the version of the token's format
+CLOCK_SKEW = 5              # seconds an issue time may be ahead of this server's clock (another server issued it)
+_CHALLENGE_PURPOSE = "agent-challenge/1"
+_SESSION_PURPOSE = "agent-session/1"
+
+
+def _mac(purpose: str, text: str) -> str:
+    from forgeyard.security import crypto
+
+    return b64encode(hmac.new(crypto.derive(purpose), text.encode(), hashlib.sha256).digest())
+
+
 class _Challenges:
     def __init__(self):
         self._lock = threading.Lock()
-        self._items: "OrderedDict[str, int]" = OrderedDict()   # nonce -> issued_at (unix seconds)
+        self._used: "OrderedDict[str, int]" = OrderedDict()   # nonces used on this server -> issued_at
 
     def issue(self, now: Optional[float] = None) -> tuple[str, int]:
         now = time.time() if now is None else now
-        nonce = secrets.token_urlsafe(32)
-        with self._lock:
-            self._prune(now)
-            while len(self._items) >= MAX_CHALLENGES:
-                self._items.popitem(last=False)
-            self._items[nonce] = int(now)
-        return nonce, int(now)
+        issued = int(now)
+        body = f"{CHALLENGE_PREFIX}{secrets.token_urlsafe(16)}"
+        return f"{body}.{_mac(_CHALLENGE_PURPOSE, f'{body}.{issued}')}", issued
 
     def take(self, nonce: str, issued_at: int, now: Optional[float] = None) -> bool:
-        """True once for a nonce this server issued at `issued_at` and that has not expired; it is gone after."""
+        """True once (on this server) for a nonce a server with this secret key issued at `issued_at` and that has not
+        expired. Refused while MAX_CHALLENGES unexpired nonces were used here: a flood of challenges then fails sign-ins
+        for at most CHALLENGE_TTL, but never lets a used nonce through again."""
         now = time.time() if now is None else now
+        body, dot, mac = (nonce or "").rpartition(".")
+        if not dot or not body.startswith(CHALLENGE_PREFIX) or not isinstance(issued_at, int):
+            return False
+        if not hmac.compare_digest(mac.encode(), _mac(_CHALLENGE_PURPOSE, f"{body}.{issued_at}").encode()):
+            return False
+        if not (issued_at - CLOCK_SKEW <= now and now - issued_at <= CHALLENGE_TTL):
+            return False
         with self._lock:
-            at = self._items.pop(nonce, None)
-        return at is not None and at == issued_at and now - at <= CHALLENGE_TTL
+            self._prune(now)
+            if nonce in self._used or len(self._used) >= MAX_CHALLENGES:
+                return False
+            self._used[nonce] = issued_at
+        return True
 
     def _prune(self, now: float) -> None:
-        while self._items:
-            nonce, at = next(iter(self._items.items()))
+        while self._used:
+            nonce, at = next(iter(self._used.items()))
             if now - at <= CHALLENGE_TTL:
                 break
-            self._items.popitem(last=False)
+            self._used.popitem(last=False)
 
     def clear(self) -> None:
         with self._lock:
-            self._items.clear()
+            self._used.clear()
 
 
 class _Sessions:
-    def __init__(self):
-        self._lock = threading.Lock()
-        self._items: "OrderedDict[str, tuple[int, float]]" = OrderedDict()   # sha256(token) -> (node id, expires)
-
     def issue(self, node_id: int, now: Optional[float] = None) -> tuple[str, int]:
-        now = time.monotonic() if now is None else now
-        token = SESSION_PREFIX + secrets.token_urlsafe(32)
-        with self._lock:
-            for key in [k for k, (_, exp) in self._items.items() if exp <= now]:
-                del self._items[key]
-            while len(self._items) >= MAX_SESSIONS:
-                self._items.popitem(last=False)
-            self._items[hashlib.sha256(token.encode()).hexdigest()] = (int(node_id), now + SESSION_TTL)
-        return token, int(SESSION_TTL)
+        now = time.time() if now is None else now
+        body = f"{SESSION_PREFIX}{SESSION_FORMAT}{int(node_id)}.{int(now + SESSION_TTL)}.{secrets.token_urlsafe(8)}"
+        return f"{body}.{_mac(_SESSION_PURPOSE, body)}", int(SESSION_TTL)
 
     def node_of(self, token: Optional[str], now: Optional[float] = None) -> Optional[int]:
-        if not token or not token.startswith(SESSION_PREFIX):
+        """The machine a token was issued to, while it has not expired; None for anything else (a token made before
+        1.8.0, which was kept in one server's memory, included)."""
+        token = (token or "").strip()
+        if not token.startswith(SESSION_PREFIX + SESSION_FORMAT) or len(token) > 200:
             return None
-        now = time.monotonic() if now is None else now
-        with self._lock:
-            item = self._items.get(hashlib.sha256(token.strip().encode()).hexdigest())
-        if item is None or item[1] <= now:
+        body, dot, mac = token.rpartition(".")
+        if not dot or not hmac.compare_digest(mac.encode(), _mac(_SESSION_PURPOSE, body).encode()):
             return None
-        return item[0]
+        node, _, rest = body[len(SESSION_PREFIX + SESSION_FORMAT):].partition(".")
+        expires = rest.partition(".")[0]
+        if not (node.isdigit() and expires.isdigit()):
+            return None
+        now = time.time() if now is None else now
+        if not (now < int(expires) <= now + SESSION_TTL + CLOCK_SKEW):
+            return None
+        return int(node)
 
     def clear(self) -> None:
-        with self._lock:
-            self._items.clear()
+        pass
 
 
 challenges = _Challenges()
@@ -153,7 +181,7 @@ def parse_authorization(header: str) -> Optional[dict]:
 
 
 # Why a signed challenge was refused (check_proof), as the server says it to the agent and Setup health.
-CHALLENGE_REFUSED = "challenge_refused"   # a nonce this server did not issue, used, or expired
+CHALLENGE_REFUSED = "challenge_refused"   # a nonce no server with this secret key issued, used, or expired
 HOST_MISMATCH = "host_mismatch"           # signed for the host the agent dialled, which is not the Host received
 BAD_SIGNATURE = "bad_signature"
 NO_PROOF = "no_proof"                     # a key offered without a signed challenge

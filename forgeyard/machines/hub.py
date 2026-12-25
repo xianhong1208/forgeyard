@@ -8,6 +8,15 @@ while each connection's handler waits on its own event loop.
 The desired state itself is never queued: `poke()` only marks it stale, and the connection's
 handler reads it from the database and sends it. Pokes from many threads therefore collapse
 into one message, and the agent always gets the latest state in order.
+
+Several servers on one database (1.8.0, #196): a machine's agent is connected to one of them, and a change made on
+another must still reach it. `Hub.poke` therefore also runs the extensions' `agent_poke` hooks (forgeyard/extensions.py),
+which tell the other servers; a server that hears of a change pokes its own connection with `poke_here`. A request
+to an agent (`get(...).request`) still reaches only an agent connected to this server: a console action that needs
+one answers 409 OTHER_SERVER on another server (`held_elsewhere`); what the pages say about the machine counts an
+agent connected to any server (`connected_anywhere`, #546). Without a hook nothing changes. `elsewhere()` says when an agent's other connections (tunnel, upload, image and file sends) reached a server
+that does not hold its stream: they are answered 409 ELSEWHERE, so the agent reconnects its stream (the load
+balancer sends it to one server again).
 """
 
 from __future__ import annotations
@@ -15,10 +24,23 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import itertools
+import logging
 import threading
+import time
 from typing import Optional
 
+from forgeyard.machines.protocol import ELSEWHERE
+
+log = logging.getLogger("forgeyard.machines")
 _request_ids = itertools.count(1)
+
+ELSEWHERE_TEXT = ("This server does not hold this machine's stream (several servers behind a load balancer): "
+                  "reconnect the stream. The load balancer must send every /agent/v1 request of one machine to one "
+                  "server (source-IP affinity).")
+# 1.8.0 (#196): a console action that asks an agent something (a log tail, a removal, an image list, copy or upload),
+# on a server that does not hold the agent's stream while another one does.
+OTHER_SERVER = "agent_on_other_server"
+ELSEWHERE_LOG_EVERY = 60.0      # seconds between two log lines about one machine's agent_elsewhere answers
 
 
 class Connection:
@@ -102,6 +124,7 @@ class Hub:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._conns: dict[int, Connection] = {}
+        self._elsewhere_logged: dict[int, float] = {}
 
     def attach(self, conn: Connection) -> Optional[Connection]:
         """Register a connection; returns the one it replaced (the caller closes it)."""
@@ -130,13 +153,72 @@ class Hub:
         with self._lock:
             return self._conns.get(node_id)
 
+    def node_ids(self) -> list[int]:
+        """The machines whose agents are connected to this server."""
+        with self._lock:
+            return list(self._conns)
+
     def poke(self, node_id: int) -> bool:
-        """Tell this machine's agent (if connected) that its desired state changed."""
+        """Tell this machine's agent that its desired state changed: here if it is connected to this server (True),
+        and through the extensions' agent_poke hooks wherever it is connected (several servers on one database)."""
+        from forgeyard import extensions
+
+        here = self.poke_here(node_id)
+        extensions.registry.agent_poked(node_id)
+        return here
+
+    def poke_here(self, node_id: int) -> bool:
+        """Poke the agent only if it is connected to this server: what a hook calls when another server changed the
+        machine's desired state."""
         conn = self.get(node_id)
         if conn is None:
             return False
         conn.poke()
         return True
+
+    def elsewhere(self, node_id: int, what: str) -> bool:
+        """1.8.0 (#196): True when this server shares its database with other servers and does not hold this
+        machine's stream, so its agent's `what` (its tunnel, an upload ...), which needs the server that holds the
+        stream, cannot be served here. Logged once a minute per machine: a load balancer without source-IP affinity
+        for /agent/v1 shows up here. Never on a server that runs alone on its database."""
+        from forgeyard import serverlock
+
+        if serverlock.lock.shared is not True or self.connected(node_id):
+            return False
+        now = time.monotonic()
+        with self._lock:
+            last = self._elsewhere_logged.get(node_id)
+            if last is None or now - last >= ELSEWHERE_LOG_EVERY:
+                self._elsewhere_logged[node_id] = now
+            else:
+                return True
+        log.warning("Machine %s's agent sent its %s to this server, but its stream is connected to another server: "
+                    "the load balancer in front of the servers must send every /agent/v1 request of one machine to "
+                    "one server (source-IP affinity). Answered %s, so the agent reconnects its stream.",
+                    node_id, what, ELSEWHERE)
+        return True
+
+    def held_elsewhere(self, node) -> bool:
+        """1.8.0 (#196): True when this server shares its database with other servers, does not hold this machine's
+        stream, and the machine is online (its agent's heartbeats reach the database through another server). Never
+        on a server that runs alone on its database."""
+        from forgeyard import serverlock
+
+        return serverlock.lock.shared is True and node.status == "online" and not self.connected(node.id)
+
+    def connected_anywhere(self, node) -> bool:
+        """1.8.0 (#546): the agent is connected to this server, or (several servers on one database) to another one
+        (`held_elsewhere`): what a page says about the machine (`connected`, a stop's or a download's reason, a replica
+        not picked up), since the machine's desired state reaches its agent on any server (`poke`). A console action
+        that asks the agent something still needs this server (`get`). On a server that runs alone on its database,
+        the same as `connected`."""
+        return self.connected(node.id) or self.held_elsewhere(node)
+
+    @staticmethod
+    def other_server_text(name: str) -> str:
+        """What a console action that needs the agent says when `held_elsewhere`."""
+        return (f"{name}'s agent is connected to another Forgeyard server behind the load balancer, and this action "
+                "reaches only an agent connected to the server that answers it.")
 
     def close(self, node_id: int, code: int, reason: str) -> bool:
         with self._lock:
@@ -156,6 +238,7 @@ class Hub:
     def reset(self) -> None:
         with self._lock:
             self._conns.clear()
+            self._elsewhere_logged.clear()
 
 
 hub = Hub()

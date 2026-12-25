@@ -105,16 +105,16 @@ def test_fy_wl_008_logs_fall_back_to_the_stored_tail(owner):
     assert owner.get(f"/api/workloads/{wid}/replicas/0/logs?lines=0").status_code == 422
 
 
-def test_fy_wl_009_removing_a_machine_sends_its_replicas_back_to_pending(owner):
-    """FY-WL-009"""
+def test_fy_wl_009_removing_a_machine_places_its_replicas_elsewhere(owner):
+    """FY-WL-009: the replicas of a removed machine are placed again on another one, also those of a workload
+    pinned to it (1.7.3, #533: the removal unpins it; before, it waited for the removed machine for ever)."""
     nid = make_node("box")
     make_node("other")
     wid = create_workload(owner, task(machine_id=nid))["workload"]["id"]
     any_id = create_workload(owner, task("anywhere"))["workload"]["id"]
     owner.delete(f"/api/machines/{nid}")
     pinned = owner.get(f"/api/workloads/{wid}").json()["workload"]["replica_list"][0]
-    assert pinned["machine"] is None and pinned["state"] == "pending"
-    assert "no longer exists" in pinned["reason"]
+    assert pinned["machine"]["name"] == "other"
     moved = owner.get(f"/api/workloads/{any_id}").json()["workload"]["replica_list"][0]
     assert moved["machine"]["name"] == "other"
 

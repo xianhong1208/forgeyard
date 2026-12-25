@@ -28,6 +28,7 @@ from forgeyard.machines.protocol import CLOSE_TIMEOUT
 log = logging.getLogger("forgeyard.machines")
 
 SWEEP_SECONDS = 2.0
+LEADER_MOVES = "liveness moves"   # 1.8.0 (#196): the name the leader hook is asked with
 
 
 def is_stale(last_heartbeat: Optional[datetime], now: datetime, offline_after: int) -> bool:
@@ -51,14 +52,18 @@ def sweep(db: DbSession, now: Optional[datetime] = None) -> list[int]:
 
 def mark_all_offline(db: DbSession) -> None:
     """At startup no agent is connected yet, whatever the database says."""
+    from forgeyard import extensions
     from forgeyard.workloads import offline
 
-    db.execute(update(Node).where(Node.status == "online").values(status="offline"))
+    # 1.8.0 (#196): an extension that runs several servers on one database marks only the machines no server holds.
+    if not extensions.registry.offline_at_start(db):
+        db.execute(update(Node).where(Node.status == "online").values(status="offline"))
     db.commit()
     offline.server_started()  # 1.4.5 (#164): offline time, for moving replicas, counts from here at the earliest
 
 
 def _sweep_once() -> None:
+    from forgeyard import extensions
     from forgeyard.workloads import offline
     from forgeyard.workloads.placement import place_and_poke
 
@@ -66,8 +71,9 @@ def _sweep_once() -> None:
     try:
         sweep(db)
         # 1.4.5 (#164): a machine offline for AGENT_OFFLINE_MOVE_SECONDS: its unpinned replicas are taken off it,
-        # and placed elsewhere just below.
-        offline.move_off(db)
+        # and placed elsewhere just below. 1.8.0 (#196): by the leader only, when several servers share a database.
+        if extensions.registry.is_leader(LEADER_MOVES):
+            offline.move_off(db)
         # Replicas waiting for room (a machine coming online, a card freed) are placed here
         # too, so nothing depends on one event having been seen.
         place_and_poke(db)

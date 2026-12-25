@@ -4,7 +4,109 @@ All notable changes are recorded here, in the [Keep a Changelog](https://keepach
 format. Versions follow [Semantic Versioning](https://semver.org/); each milestone is one minor
 version until 1.0.
 
-## [Unreleased]
+## [1.8.0rc1] — 2026-12-25
+
+First release candidate of 1.8.0: several servers on one PostgreSQL database behind a load balancer (enterprise
+edition, #196). In the community code this release makes agent session tokens, agent challenges and single sign-on
+work on any server that shares the secret key; one server alone works as before.
+
+**Upgrade notes.** Migration 0035 rewrites data only: a deployment still pinned to a machine that was removed is
+placed automatically from then on (no column changes; back up the data first, as for every migration). **The agent
+changes:** update the agents to 1.8.0rc1. An agent from 1.8.0 reconnects its stream when a load balancer sends one of
+its connections to another server (409 `agent_elsewhere`) and fetches a new challenge when one is refused
+(401 `challenge_refused`); older agents keep working against one server. Agent session tokens and challenges made
+before the upgrade are refused once: the agents sign in again by themselves, as after any restart. A single sign-on
+started before the upgrade fails once ("took too long"); start it again. An extension must be its build for
+1.8.0rc1.
+
+### Fixed
+
+- Several servers on one database (enterprise, #546): every server now shows what all servers know. A deployment's
+  automatic replicas (load, wanted, drain, last decision) showed only on the leader and read as idle elsewhere; the
+  leader now reports them and the other servers show its numbers. A machine whose agent is connected to another
+  server read as not connected: Stop wrote "the machine is offline; it stops when the agent reconnects", the download
+  dialog said it was offline, a download under way was "waiting for it to come online" and a replica it had not taken
+  was never flagged. It now counts as connected, and its page says *agent connected to another server*. For
+  extensions: `Peers.scaling(dep_id)` and `Autoscaler.report()`, `hub.connected_anywhere(node)`; the machines API has
+  `on_other_server`. One server: no change.
+- Removing a machine no longer leaves the deployments pinned to it naming a machine that does not exist: they
+  waited for it forever and their edit page answered "No such machine." on every change, with Save disabled (#533).
+  The removal now unpins them (Automatic, GPU choice dropped), the remove question names them first, and each one's
+  events and the `machine.removed` audit record (`unpinned`) say so. Migration 0035 does the same for deployments
+  left pinned by an earlier removal.
+
+### Changed
+- Guide: with several servers (enterprise), replicas reached only through the agent's tunnel answer only on the
+  server that holds the agent's stream (a request through another server gets 502 `upstream_unreachable`); the
+  how-to says to give the gateway a direct path to every machine until forwarding between servers comes in 1.8.1
+  (#547).
+
+- Groundwork for running several servers on one database (#196); one server behaves as before. Usage and GPU-hour
+  counts are now added in the database (`SET col = col + n`) instead of being read, added to and written back, so two
+  writers no longer lose each other's counts. For extensions: a `leader(fn(name))` hook decides which server runs the
+  leader-only work (moving replicas off offline machines, engine trials, the batch dispatcher, video jobs, the alert
+  evaluator, backups, the prunes), background jobs take `leader_only=True`, a `placement_lock(fn(db))` hook adds a
+  lock across servers to every placement, and a `startup_offline(fn(db))` hook replaces marking every machine offline
+  at the start.
+- One server per PostgreSQL database (#196). Two servers on one database both placed replicas and could give one
+  card to two of them. A server on PostgreSQL now holds a lock on its database (a session-level advisory lock on a
+  connection of its own) from its start until it stops; a second server on the same database refuses to start with a
+  message that says what to do, and `forgeyard serve` exits 2. A killed server leaves no lock behind. SQLite: no
+  change. Behind a connection pooler, use session mode or connect straight to PostgreSQL. For extensions: a
+  `several_servers(fn() -> bool)` hook lets servers share the database (the lock in shared mode; a sharing server and
+  a lone one still refuse each other), and a `stopping(fn())` hook runs at the shutdown before the lock is given back.
+- A server whose database lock connection ends while it runs (PostgreSQL restarted, `idle_session_timeout`, the
+  backend terminated) no longer keeps running without the lock, which let a second server start next to it (#542).
+  It checks the lock every 5 s and takes it again on a new connection; when another server took the database
+  meanwhile, it logs why and stops, and `forgeyard serve` exits 2.
+- GPU hours with several servers on one database (#196): the GPU time replicas hold (`gpu_ms`, `ram_mib_ms`) is
+  counted by the leader only (the leader hook, asked as "gpu hours"), since every server sees every replica; each
+  server still counts the busy time of its own requests. One server: no change.
+- Budgets, rate limits, load and settings with several servers on one database (#196). One server behaves as
+  before. For extensions, four hooks (forgeyard/extensions.py):
+  - `budget_store(fn)`: the month's spend and the reservations in flight kept where every server sees them. A
+    reservation is checked and taken in the store at once, so one budget cannot be spent twice on two servers;
+    settling and releasing may be written a moment later (the reservation counts until then). A cloud request's
+    reservation then runs in a worker thread instead of on the event loop; the server writes the store's queued
+    settlements on shutdown before the usage.
+  - `peers(fn)`: what the other servers report. A key's rpm and tpm count this server's window plus the others' last
+    report (approximate: a key can go over its limit by what the other servers admit before their report arrives).
+    Least load counts the requests other servers have in flight on each replica; a replica another server drains
+    takes nothing here; a server's own drain is done only once every other server has seen it with nothing in flight.
+    The autoscaler's load and a deployment's last use and requests under way (sleep when idle) count every server.
+  - `settings_changed(fn)`: the request log's settings, the recorded ids of engine copies' images and a restored
+    copy's hold, changed on one server, are read again on the others (`reload_setting`).
+  - `lock(fn)`: a new batch's count of the key's active batches and its row, under one lock across servers.
+  - The autoscaler and the idle sweeper run on the leader only ("autoscale", "sleep" in `LEADER_WORK`); a server that
+    stops leading ends its drains and forgets its load samples, as a restart does.
+  - A console action that asks an agent something (a log tail, a cache or engine image removal, an image list or
+    copy from it, an upload to it) on a server that does not hold the agent's stream, while the machine is online
+    through another server, is answered 409 `agent_on_other_server` (a log tail shows the kept lines with that
+    reason), not `machine_offline`.
+- Agents with several servers on one database (#196). One server behaves as before.
+  - Agent session tokens and the challenges an agent signs to connect are now signed, not kept in one server's
+    memory: an HMAC-SHA256 with a key derived from the secret key (one key per purpose), with the same lifetimes (10
+    minutes, 60 seconds) and checks (constant-time compare, expiry, one use per server for a challenge, the machine
+    checked on every use, so a revoked machine's token stops at once). Any server that shares the secret key accepts
+    them. Tokens from before the upgrade are refused; the server restarts for the upgrade anyway, and every agent
+    reconnects and gets a new one, as after any restart.
+  - A signed challenge the server does not take (expired, used, issued by a server with another secret key, or by
+    this server before a restart) is answered 401 `challenge_refused` instead of `credential_refused`. An agent from
+    1.8.0 fetches a new challenge and tries again; an older agent stops on it as it did before (a key agent that
+    fetched its challenge just before a server restart could stop this way in 1.7.1 and 1.7.2 too).
+  - A tunnel, image upload, image send or file send that reaches a server which shares its database but does not
+    hold the machine's stream is answered 409 `agent_elsewhere`, with a log line about the load balancer's affinity.
+    **The agent changes:** an agent from 1.8.0 reconnects its stream on that answer (at most every 30 s); an older
+    agent logs the failed request and keeps its stream. A server alone on its database never answers it.
+  - Single sign-on no longer keeps the half-done sign-in in the server's memory: the state is signed and the rest
+    (verifier, nonce, provider, return page) is in the browser's own cookie, encrypted with the secret key, so a
+    sign-in started on one server finishes on another. Same checks as before: 10 minutes, once per server, only in
+    the browser that started it; a changed cookie or state is refused. A sign-in started before the upgrade must be
+    started again.
+  - For extensions: an `agent_poke(fn(node_id))` hook runs on every change to a machine's desired state, so another
+    server that holds the agent can tell it (`hub.poke_here`).
+  - The guide's "Run one server per database" describes several servers behind a load balancer (enterprise edition):
+    a shared `DATA_DIR`, and source-IP affinity for `/agent/v1/*` with HAProxy and nginx examples.
 
 ## [1.7.2] — 2026-12-24
 

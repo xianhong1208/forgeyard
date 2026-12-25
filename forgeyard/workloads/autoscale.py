@@ -34,6 +34,15 @@
 
 Load samples, drains and decisions live in this server's memory: a restart starts the windows over and keeps every
 replica (a drain under way is simply not finished; the next decision starts again).
+
+**Several servers on one database** (1.8.0, #196, enterprise): the autoscaler runs on the leader only
+(`extensions.registry.is_leader("autoscale")`), and its load counts the requests every server has in flight and
+waiting (the `peers` view: the other servers' last reports, about every second). Its drain reaches the other servers
+through the same view, and a drained replica goes once none of them has a request on it. A server that stops leading
+ends its drains and forgets its samples, as a restart does; the new leader starts its windows over. The deployment
+page's load, wanted replicas, drain and last decision come from the leader on every server (#546): the leader reports
+them (`report()`, about every second, through the enterprise package) and a server that does not lead reads them from
+the `peers` view (`Peers.scaling`).
 """
 
 from __future__ import annotations
@@ -166,13 +175,12 @@ class GatewaySignals:
     def in_flight(self, uid: str) -> int:
         from forgeyard.gateway.balancer import balancer
 
-        return balancer.live_in_flight(uid)   # 1.6.6 (#192): batch lines do not drive autoscaling
+        # 1.6.6 (#192): batch lines do not drive autoscaling; 1.8.0 (#196): the other servers' requests count too
+        return balancer.live_in_flight(uid) + extensions.registry.peer_view().live_in_flight(uid)
 
     def waiting(self) -> dict[str, int]:
-        from forgeyard.gateway import imagegen, waiting
-
-        out = dict(waiting.lengths())
-        for key, n in imagegen.lengths().items():
+        out = local_waiting()
+        for key, n in extensions.registry.peer_view().waiting().items():   # 1.8.0 (#196)
             out[key] = out.get(key, 0) + n
         return out
 
@@ -190,6 +198,17 @@ class GatewaySignals:
         from forgeyard.gateway.balancer import balancer
 
         return balancer.drained(uid)
+
+
+def local_waiting() -> dict[str, int]:
+    """Requests waiting in this server's fair lines and image queues, per "<served name>#<tier>" (what a server
+    reports to the others, 1.8.0)."""
+    from forgeyard.gateway import imagegen, waiting
+
+    out = dict(waiting.lengths())
+    for key, n in imagegen.lengths().items():
+        out[key] = out.get(key, 0) + n
+    return out
 
 
 # ------------------------------------------------------------------ the autoscaler
@@ -215,6 +234,7 @@ class Watch:
     paused: Optional[str] = None
     wanted: Optional[int] = None
     last: Optional[dict] = None                    # {"at", "text"} of the last decision
+    up_seconds: float = UP_DEFAULT                 # the setting's window at the last sample (report())
 
 
 def capacity(params: Optional[dict]) -> int:
@@ -259,6 +279,15 @@ class Autoscaler:
         with self._lock:
             self._watch.clear()
 
+    def step_down(self) -> None:
+        """1.8.0 (#196): this server no longer leads: end its drains (the replicas take requests again) and forget its
+        samples and decisions, as a restart does. The new leader starts from nothing."""
+        with self._lock:
+            watches, self._watch = self._watch, {}
+        for watch in watches.values():
+            if watch.drain is not None:
+                self.signals.undrain(watch.drain.uid)
+
     # -------------------------------------------------------------- reading
     def status(self, d: Deployment) -> dict:
         """The setting and where it stands, for the API (the deployment page shows it)."""
@@ -271,7 +300,13 @@ class Autoscaler:
                    "scale_down_minutes": s.down_minutes, "capacity": capacity(d.params), "replicas": len(live),
                    "ready": sum(1 for r in live if _ready(r, w)), "load": None, "per_replica": None, "wanted": None,
                    "draining": None, "room": None, "paused": None, "last": None}
-            if not s.on or watch is None:
+            if not s.on:
+                return out
+            if watch is None:
+                # 1.8.0 (#546): this server does not lead (several servers): the leader's last report, if any.
+                seen = extensions.registry.peer_view().scaling(d.id)
+                if seen:
+                    out.update(self._reported(seen, live, w))
                 return out
             now = self._clock()
             draining = watch.drain.uid if watch.drain is not None else None
@@ -284,6 +319,47 @@ class Autoscaler:
                 out["draining"] = {"replica": watch.drain.ordinal, "since": watch.drain.at,
                                    "in_flight": self.signals.in_flight(watch.drain.uid)}
             return out
+
+    def _reported(self, seen: dict, live: list, w: Workload) -> dict:
+        """`status`'s moving parts from another server's report (`report()`): the ready replicas and the requests
+        in flight on a drained one are read here, from the database and the balancers (this one and the peers')."""
+        drain = seen.get("draining") or None
+        uid = drain.get("uid") if drain else None
+        load = seen.get("load")
+        ready = sum(1 for r in live if _ready(r, w) and r.uid != uid)
+        out = {"load": load, "per_replica": None if load is None or not ready else round(load / ready, 2),
+               "wanted": seen.get("wanted"), "room": seen.get("room"), "paused": seen.get("paused"), "last": None,
+               "draining": None}
+        last = seen.get("last")
+        if last:
+            out["last"] = {"at": _when(last.get("at")), "text": last.get("text")}
+        if drain:
+            out["draining"] = {"replica": drain.get("replica"), "since": _when(drain.get("since")),
+                               "in_flight": self.signals.in_flight(uid) if uid else 0}
+        return out
+
+    def report(self) -> dict[str, dict]:
+        """1.8.0 (#546): where this server's autoscaler stands on each deployment it watches, JSON values (deployment
+        id as text -> load, wanted, room, paused, last, draining): what the leader reports to the servers that do not
+        lead, which show it on the deployment page (`Peers.scaling`). Empty on a server that does not lead. The load is
+        over the replicas of the last sample, without the one being drained, as `status` counts it."""
+        now = self._clock()
+        out: dict[str, dict] = {}
+        with self._lock:
+            for dep, watch in self._watch.items():
+                if not watch.samples:
+                    continue
+                drain = watch.drain
+                staying = set(watch.samples[-1][2]) - ({drain.uid} if drain is not None else set())
+                load = _average(watch.samples, now, watch.up_seconds, staying)
+                out[str(dep)] = {
+                    "load": None if load is None else round(load, 2), "wanted": watch.wanted, "room": watch.room,
+                    "paused": watch.paused,
+                    "last": None if watch.last is None else {"at": as_utc(watch.last["at"]).isoformat(),
+                                                             "text": watch.last["text"]},
+                    "draining": None if drain is None else {"replica": drain.ordinal, "uid": drain.uid,
+                                                            "since": as_utc(drain.at).isoformat()}}
+        return out
 
     def draining(self) -> dict[int, int]:
         """Deployment id -> the ordinal of the replica it drains (for /metrics)."""
@@ -319,7 +395,7 @@ class Autoscaler:
             shares = self._shares(db, self.signals.waiting()) if ids else {}
             seen: set[int] = set()
             for dep_id in ids:
-                with placement._lock:   # not while a placement pass places replicas
+                with placement.locked(db):   # not while a placement pass places replicas
                     db.expire_all()
                     d = db.scalar(select(Deployment).where(Deployment.id == dep_id).options(
                         selectinload(Deployment.workload).selectinload(Workload.replicas).selectinload(Replica.node)))
@@ -397,6 +473,7 @@ class Autoscaler:
             if watch is None:
                 watch = self._watch[d.id] = Watch(since=now, changed=now)
             watch.samples.append((now, waiting, per))
+            watch.up_seconds = s.up_seconds
             while watch.samples and watch.samples[0][0] < now - KEEP_SAMPLES:
                 watch.samples.popleft()
         cap = capacity(d.params) * s.target / 100
@@ -627,6 +704,16 @@ def _load(sample, only: Optional[set] = None) -> float:
     return waiting + sum(n for uid, n in per.items() if only is None or uid in only)
 
 
+def _when(text) -> Optional[datetime]:
+    """A time from another server's report (ISO text), as the page's other times are."""
+    if not text:
+        return None
+    try:
+        return as_utc(datetime.fromisoformat(text))
+    except (TypeError, ValueError):
+        return None
+
+
 def _average(samples, now: float, seconds: float, only: Optional[set] = None) -> Optional[float]:
     xs = [_load(x, only) for x in samples if x[0] > now - seconds - 1e-9]
     return sum(xs) / len(xs) if xs else None
@@ -644,7 +731,10 @@ autoscaler = Autoscaler()
 async def run_forever(interval: float = SAMPLE_SECONDS) -> None:
     while True:
         try:
-            await asyncio.to_thread(autoscaler.tick)
+            if extensions.registry.is_leader("autoscale"):   # 1.8.0 (#196): one server of several scales
+                await asyncio.to_thread(autoscaler.tick)
+            else:
+                autoscaler.step_down()
         except Exception:  # keep scaling whatever one round hit (a locked database, say)
             log.exception("Autoscaling pass failed")
         await asyncio.sleep(interval)

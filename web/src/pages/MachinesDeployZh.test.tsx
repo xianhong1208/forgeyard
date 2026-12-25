@@ -69,8 +69,9 @@ const TARGETS: DownloadTargets = {
     variant: "cpu-process", engine: { kind: "archive", name: "llama.cpp-1.0.0", cached: false }, engine_note: null, download: null, note: null }],
 } as unknown as DownloadTargets;
 
-function machineServer(allOnline = false, features = ["workloads", "models", "cache_admin", "prefetch", "image_load", "image_save", "image_remove"]) {
-  const machines = { ...fixture, machines: fixture.machines.map((m) => ({ ...m, ...(allOnline ? { status: "online" } : {}), features, fetch_via: "auto", image_upload_max_bytes: 64 * GIB,
+function machineServer(allOnline = false, features = ["workloads", "models", "cache_admin", "prefetch", "image_load", "image_save", "image_remove"],
+  extra: Record<string, unknown> = {}) {
+  const machines = { ...fixture, machines: fixture.machines.map((m) => ({ ...m, ...(allOnline ? { status: "online" } : {}), features, fetch_via: "auto", image_upload_max_bytes: 64 * GIB, ...extra,
     runtime_info: { process: { ok: true, user: "forgeyard-run", limits: "rlimit" }, container: { ok: true, engine: "docker", version: "27.1" } } })) };
   return server((url) => {
     if (url === "/api/machines") return { status: 200, body: machines };
@@ -128,6 +129,32 @@ describe("a machine's page in zh-TW", () => {
     expect(await screen.findByText("1 other image is in this machine's engine. No recipe names it, so it is not Forgeyard's and is not listed here.")).toBeTruthy();
     expect((await screen.findByText(/^Partial downloads:/)).textContent).toBe(" Partial downloads: 300 MiB in 2 files");
     expect(screen.getByText("heartbeat 4 s ago")).toBeTruthy();
+  });
+
+  it("FY-WEB-1357 several servers: a machine whose agent is on another server says so in the facts line, in both languages (#546)", async () => {
+    machineServer(false, undefined, { on_other_server: true });
+    const { unmount } = mount("/machines/1");
+    const zh = await screen.findByText("agent 連在另一台伺服器上");
+    expect(zh.closest("span")?.parentElement?.textContent).toBe(" 線上 · 心跳 4 秒前 · agent 連在另一台伺服器上");
+    expect(zh.getAttribute("title")).toBe("這個資料庫由多台伺服器共用。這個頁面來自 agent 沒有連線的那台伺服器：變更一樣會送到 agent，但即時輸出和上傳映像檔只能在它連線的那台伺服器上操作。");
+    unmount();
+    mount("/machines/1", "en");
+    const en = await screen.findByText("agent connected to another server");
+    expect(en.closest("span")?.parentElement?.textContent).toBe(" online · heartbeat 4 s ago · agent connected to another server");
+    expect(en.getAttribute("title")).toBe("Several servers share this database. This page comes from a server the agent is not connected to: changes reach the agent, but live output and image uploads work only on the server it is connected to.");
+  });
+
+  it("FY-WEB-1358 one server (no on_other_server, or false): the facts line has nothing about another server (#546)", async () => {
+    machineServer(false, undefined, { on_other_server: false });
+    const { unmount } = mount("/machines/1", "en");
+    const hb = await screen.findByText("heartbeat 4 s ago");
+    expect(hb.closest("span")?.parentElement?.textContent).toBe(" online · heartbeat 4 s ago");
+    unmount();
+    machineServer();
+    mount("/machines/1", "en");
+    const again = await screen.findByText("heartbeat 4 s ago");
+    expect(again.closest("span")?.parentElement?.textContent).toBe(" online · heartbeat 4 s ago");
+    expect(screen.queryByText(/another server/)).toBeNull();
   });
 
   it("FY-WEB-711 changing GPU access asks and answers in Chinese", async () => {

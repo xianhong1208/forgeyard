@@ -105,13 +105,13 @@ def start(body: StartIn, request: Request, response: Response, db: DbSession = D
         meta = oidc.discover(p.issuer)
     except oidc.OidcError as e:
         raise _oidc_fail(e) from None
-    state, nonce, verifier, browser = sso.new_secret(), sso.new_secret(), sso.new_verifier(), sso.new_secret()
+    state, nonce, verifier = sso.new_state(), sso.new_secret(), sso.new_verifier()
     uri = redirect_uri(request)
-    sso.pending.put(state, sso.Pending(purpose=body.purpose, provider_id=p.id, verifier=verifier, nonce=nonce,
-                                       browser=sso.digest(browser), redirect_uri=uri, user_id=user_id,
-                                       provider_key=(p.issuer, p.client_id),
-                                       next=_safe_next(body.next)))
-    response.set_cookie(sso.BROWSER_COOKIE, browser, max_age=sso.PENDING_SECONDS, httponly=True, samesite="strict",
+    # 1.8.0 (#196): the half-done sign-in goes in this browser's cookie, encrypted (security/sso.py), not in memory.
+    pending = sso.seal_pending(state, sso.Pending(purpose=body.purpose, provider_id=p.id, verifier=verifier,
+                                                  nonce=nonce, redirect_uri=uri, user_id=user_id,
+                                                  provider_key=(p.issuer, p.client_id), next=_safe_next(body.next)))
+    response.set_cookie(sso.BROWSER_COOKIE, pending, max_age=sso.PENDING_SECONDS, httponly=True, samesite="strict",
                         secure=cookie_secure(request), path=sso.COOKIE_PATH)
     url = oidc.authorization_url(meta, client_id=p.client_id, redirect_uri=uri, scopes=sso.scopes_of(p.scopes),
                                  state=state, nonce=nonce, verifier=verifier, fresh=body.purpose != "login")
@@ -147,13 +147,13 @@ def finish(body: FinishIn, request: Request, response: Response, db: DbSession =
                    retry_after=retry_after(attempt.wait))
     response.delete_cookie(sso.BROWSER_COOKIE, path=sso.COOKIE_PATH, httponly=True, samesite="strict",
                            secure=cookie_secure(request))
-    item = sso.pending.take(body.state)
+    item = None
     try:
-        if item is None:
+        if not sso.take(body.state):
             raise _Refused(400, "sso_state_invalid", "This sign-in took too long or was already used. Start again.",
                            "state_invalid")
-        browser = request.cookies.get(sso.BROWSER_COOKIE)
-        if not browser or sso.digest(browser) != item.browser:
+        item = sso.open_pending(request.cookies.get(sso.BROWSER_COOKIE), body.state)
+        if item is None:
             raise _Refused(400, "sso_state_invalid", "This sign-in was started in another browser. Start again here.",
                            "browser_mismatch")
         if body.error or not body.code:

@@ -38,7 +38,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from forgeyard.db import Node, new_session
 from forgeyard.machines import store
-from forgeyard.machines.hub import hub
+from forgeyard.machines.hub import ELSEWHERE, ELSEWHERE_TEXT, OTHER_SERVER, hub
 from forgeyard.machines.protocol import FEATURE_IMAGE_LOAD, IMAGE_UPLOAD_PATH, PROTOCOL_VERSION
 from forgeyard.workloads import images
 
@@ -112,6 +112,8 @@ def recipe_matches(db: DbSession, item: dict) -> list[dict]:
 def precheck(node: Node) -> None:
     """Whether this machine can take an upload now (before a byte is read). Raises UploadFailed."""
     conn = hub.get(node.id)
+    if conn is None and hub.held_elsewhere(node):   # 1.8.0 (#196)
+        raise UploadFailed(409, OTHER_SERVER, hub.other_server_text(node.name))
     if conn is None:
         raise UploadFailed(409, "machine_offline", f"{node.name}'s agent is not connected. Try again once it is "
                                                    "online.")
@@ -244,6 +246,8 @@ async def upload_stream(ticket: str, request: Request):
         return JSONResponse({"detail": {"code": "credential_refused", "message": "This machine credential is "
                                         "unknown or was revoked."}}, status_code=401)
     up = _uploads.get(ticket)
+    if (up is None or up.node_id != found[0]) and hub.elsewhere(found[0], "image upload"):   # 1.8.0 (#196)
+        return JSONResponse({"detail": {"code": ELSEWHERE, "message": ELSEWHERE_TEXT}}, status_code=409)
     if up is None or up.node_id != found[0]:
         return JSONResponse({"detail": {"code": "upload_not_found", "message": "No upload to this machine with "
                                         "that ticket is under way."}}, status_code=404)

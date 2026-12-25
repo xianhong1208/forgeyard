@@ -30,7 +30,7 @@ are fine for almost everyone.
 | `PORT` | `7860` | The port, for the web UI, the API, `/v1` and the agents |
 | `PUBLIC_URL` | — | The address people and agents use, e.g. `https://192.168.1.20:7860`. Join commands, set-password links and the gateway address use it; its host is always accepted and is in the certificate. Empty: the address each browser opened Forgeyard with, which other machines cannot use when that was `127.0.0.1` |
 | `DATA_DIR` | `data` | The database (SQLite), `secret.key`, `tls/` and the setup token. A relative path is relative to the folder the server starts in |
-| `DATABASE_URL` | — | Empty: SQLite in `DATA_DIR`. PostgreSQL: `postgresql+psycopg://user:password@host:5432/forgeyard` (after `uv sync --extra server --extra postgres`) |
+| `DATABASE_URL` | — | Empty: SQLite in `DATA_DIR`. PostgreSQL: `postgresql+psycopg://user:password@host:5432/forgeyard` (after `uv sync --extra server --extra postgres`). One server per database: a second server on the same database refuses to start ([how-to](how-to.md#run-one-server-per-database)) |
 | `TLS` | `on` | `on`: HTTPS with Forgeyard's own CA (made in `data/tls/`) or your certificate. `off`: plain HTTP, only behind a proxy that handles HTTPS |
 | `TLS_CERT_FILE`, `TLS_KEY_FILE` | — | Your own certificate and key: both or neither (one alone stops the start). Checked every 12 hours and reloaded when they changed. Ignored with `TLS=off` |
 | `TLS_CA_FILE` | — | With your own certificate: the CA that issued it. Agents pin it and **Trust this server** offers it. Ignored without your own certificate |
@@ -1835,7 +1835,11 @@ move on to the normal path, where they count.
 | `draining` | The replica being drained: `{replica, since, in_flight}`, or `null` |
 | `room` | Why the one more it wants does not fit now (*Wants 3 replicas, room for 2: …*), or `null` |
 | `paused` | Why it does not scale right now (*an edit is restarting its replicas*, *a replica's machine is offline*, *it was started, woken or changed less than 2 minutes ago*), or `null` |
-| `last` | The last decision `{at, text}` this server made, or `null` |
+| `last` | The last decision `{at, text}` the autoscaler made, or `null` |
+
+With several servers on one database (enterprise, 1.8.0) the autoscaler runs on the leader, and every server shows
+the leader's `load`, `wanted`, `draining`, `room`, `paused` and `last` (reported about every second; `per_replica`,
+`ready` and `in_flight` are counted where the page is answered).
 
 Every decision is an event of the deployment (kind `scaled`): *Scaled up to N: …*, *Wants N replicas, room for
 M: …* (once while it does not fit), *Draining replica N: …*, *Kept replica N: …*, *Removed replica N after
@@ -1975,6 +1979,7 @@ listing afterwards (`cache`).
 | 409 | `model_in_use` | A deployment on that machine uses it; `in_use` names them. The agent checks again before it deletes anything |
 | 409 | `cache_busy` | A download of that model (or, for partial downloads, any download) is in progress there |
 | 409 | `machine_offline`, `agent_too_old`, `agent_no_answer` | The agent is not connected, does not support removing (before 1.4), or did not answer within a minute |
+| 409 | `agent_on_other_server` | Several servers (enterprise, 1.8.0): the machine is online, but its agent is connected to another server |
 | 409 | `cache_remove_failed` | The agent could not delete it; the message says why |
 | 404 | `not_in_cache` | The machine does not report that key |
 | 403 | | Not an admin or an operator |
@@ -2007,7 +2012,7 @@ when no variant of the recipe runs there; and `via`, how the model would come (`
 `server`), with `from_machine` (1.4.1) naming the machine that would send it through the server, or null. The variant is the one the machine would run: a GPU variant
 when it has an allowed card that the variant supports, else a CPU one, and one its runtime can run.
 
-A download has `id`, `model` (null for an engine alone), `engine_only` (1.5.2), `machine` (with `connected`), `file`, `recipe` (null: the model only),
+A download has `id`, `model` (null for an engine alone), `engine_only` (1.5.2), `machine` (with `connected`: its agent is connected to a server; 1.8.0, with several servers, to any of them), `file`, `recipe` (null: the model only),
 `state` (`queued`, `downloading`, `done`, `failed` or `cancelled`), `download` (the progress, the same
 shape as a deployment replica's, with `via: "server"` while the bytes come through the server),
 `reason`, `via` (`direct`, `server` once it came through the server, or `machine` once the model came from
@@ -2185,6 +2190,7 @@ tags).
 | Status | `code` | When |
 |---|---|---|
 | 409 | `machine_offline`, `agent_cannot_load` | The agent is not connected, or has no container engine or is older than 1.4 |
+| 409 | `agent_on_other_server` | Several servers (enterprise, 1.8.0): the machine is online, but its agent is connected to another server |
 | 409 | `upload_busy` | An upload to that machine is under way (429: two in all) |
 | 400 | `upload_short`, `upload_broken` | The body ended early or broke off |
 | 504 | `agent_no_fetch`, `agent_stalled` | The agent did not start fetching within 30 s, or took nothing for 2 minutes |
@@ -2214,6 +2220,7 @@ image}`. The answer is `{ok, bytes, images, source: {id, name}, saved}`, each im
 |---|---|---|
 | 422 | `bad_image`, `same_machine` | The image is not named by its id; the source is the target |
 | 409 | `source_offline`, `source_cannot_save` | The source is not connected, or has no container engine or is older than 1.4.1 |
+| 409 | `agent_on_other_server` | Several servers (enterprise, 1.8.0): the machine is online, but its agent is connected to another server |
 | 409 | `source_busy` | The source is already sending an image |
 | 409 | `machine_offline`, `agent_cannot_load`, `upload_busy` | The target, as for an upload (429: two in all) |
 | 409 | `image_save_failed` | The source could not save it (its words) before sending a byte: not one of its images, or its engine failed |
@@ -2250,6 +2257,7 @@ layers another image shares stay); `free_bytes` / `total_bytes` are the space af
 |---|---|---|
 | 422 | `bad_image` | The image is not named by its id |
 | 409 | `machine_offline`, `agent_too_old` | The agent is not connected, or older than 1.4.2 |
+| 409 | `agent_on_other_server` | Several servers (enterprise, 1.8.0): the machine is online, but its agent is connected to another server |
 | 404 | `image_not_found` | The machine does not list that id (any more) |
 | 409 | `not_an_engine_image` | No recipe names the image: it is not Forgeyard's to remove |
 | 409 | `agent_image` | The agent runs from that image |

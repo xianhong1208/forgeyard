@@ -81,13 +81,20 @@ def _serve() -> int:
     except ExtensionError as e:   # 1.6.1 (#190): one built for another version, or broken
         log.error("%s", e)
         return 2
+    from forgeyard.serverlock import ServerRunning, lock
+
+    try:
+        lock.claim()   # 1.8.0 (#196): here, so a second server exits like the refusals above (the start keeps it)
+    except ServerRunning as e:
+        log.error("%s", e)
+        return 2
     material = tls.live.material
     if material is not None and material.mode != "off":
         anchor = tls.trust_anchor_pem()
         log.info("HTTPS with %s.%s", "Forgeyard's own CA" if material.mode == "forgeyard-ca" else material.cert_file,
                  f" CA fingerprint {tls.fingerprint(anchor)}" if anchor else "")
     uvicorn.Server(config).run()
-    return 0
+    return 2 if lock.lost else 0   # #542: stopped because another server took the database
 
 
 def _labels(values: list[str]) -> dict:

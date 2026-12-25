@@ -50,6 +50,7 @@ from typing import Any, Optional
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession, selectinload
 
+from forgeyard import extensions
 from forgeyard.db import (Accelerator, CatalogModel, Deployment, EngineTrial, Node, Replica, Workload, WorkloadEvent,
                           as_utc, new_session, utcnow)
 from forgeyard.models.recipes import Recipe
@@ -186,7 +187,7 @@ def start(db: DbSession, *, recipe: Recipe, m: CatalogModel, node: Node, raw: Op
         served_name = m.name
 
     ctx.deployment = _Dep()  # type: ignore[assignment]
-    with placement._lock:
+    with placement.locked(db):
         pv = scheduler.preview(db, ctx)
     if not pv["fits"]:
         raise TrialError(409, scheduler.refusal_code(pv), pv["summary"], machines=pv["machines"],
@@ -977,7 +978,7 @@ async def run_forever(interval: float = TICK_SECONDS) -> None:
     tasks: dict[int, asyncio.Task] = {}
     while True:
         await asyncio.sleep(interval)
-        if not runner.enabled:
+        if not runner.enabled or not extensions.registry.is_leader("trials"):   # 1.8.0 (#196): the leader's
             continue
         try:
             for trial_id in await asyncio.to_thread(running_ids):
@@ -993,7 +994,10 @@ async def run_forever(interval: float = TICK_SECONDS) -> None:
 def sweep_at_start() -> int:
     """The server just started: a trial that was running is over (its steps were in the old process); its temporary
     deployment is removed and it is marked failed. Also removes a trial deployment left behind by a finished trial.
-    Returns how many trials it ended."""
+    Returns how many trials it ended. 1.8.0 (#196): only on the leader, when several servers share a database (another
+    one may be running them)."""
+    if not extensions.registry.is_leader("trials"):
+        return 0
     db = new_session()
     ended = 0
     try:

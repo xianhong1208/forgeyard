@@ -59,6 +59,7 @@ log = logging.getLogger("forgeyard.agent")
 # A full inventory is re-read every this many heartbeats (60 s) and sent when it changed.
 INVENTORY_EVERY = 6
 WELCOME_TIMEOUT = 15.0
+ELSEWHERE_EVERY = 30.0   # seconds between two stream reconnects for agent_elsewhere (1.8.0, #196)
 
 EXIT_OK = 0
 EXIT_USAGE = 2
@@ -188,13 +189,19 @@ class Agent:
         # uploads ("image_load"), with this credential and the same TLS trust as the connection.
         token = identity.request_token if identity is not None else credential
         self.relay_client = RelayClient(server, self.ssl_context, token)
+        self.relay_client.on_elsewhere = self.reconnect_elsewhere
+        # 1.8.0 (#196): a server answered agent_elsewhere (it does not hold this stream): reconnect the stream.
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._elsewhere = asyncio.Event()
+        self._elsewhere_at: Optional[float] = None
         models = getattr(supervisor, "models", None) if supervisor is not None else None
         if models is not None:
             models.relay_client = self.relay_client
         self.server_features: set[str] = set()
         self._answers: set[asyncio.Task] = set()
         # 1.7.0 (#194): requests from the server to this agent's replicas over connections the agent opens.
-        self.tunnels = TunnelClient(server, self.ssl_context, token, supervisor) if supervisor is not None else None
+        self.tunnels = (TunnelClient(server, self.ssl_context, token, supervisor, on_elsewhere=self.reconnect_elsewhere)
+                        if supervisor is not None else None)
         # 1.4.5 (#163): the binding name and CA the server gave in its welcome, and a wake-up for the certificate loop.
         self._tls_want: Optional[dict] = None
         self._tls_wake = asyncio.Event()
@@ -216,6 +223,17 @@ class Agent:
 
     def stop(self) -> None:
         self._stop.set()
+
+    def reconnect_elsewhere(self) -> None:
+        """1.8.0 (#196): a server answered one of this agent's tunnel, upload or send requests with agent_elsewhere: it
+        shares its database with other servers and does not hold this agent's stream (a load balancer that sent the
+        request to another server than the stream). Reconnect the stream, so the load balancer places it again; at most
+        once per ELSEWHERE_EVERY. Thread-safe (the relay client calls it from a worker thread)."""
+        now = time.monotonic()
+        if self._loop is None or (self._elsewhere_at is not None and now - self._elsewhere_at < ELSEWHERE_EVERY):
+            return
+        self._elsewhere_at = now
+        self._loop.call_soon_threadsafe(self._elsewhere.set)
 
     def hello(self, inventory: dict, local: Optional[tuple] = None) -> dict:
         """The first message. `local`: this connection's own (address, port), which (1.4.5, #171) the server
@@ -298,6 +316,7 @@ class Agent:
 
     async def _run(self) -> int:
         url = stream_url(self.server)
+        self._loop = asyncio.get_running_loop()
         while not self._stop.is_set():
             try:
                 await self._session(url)
@@ -314,7 +333,12 @@ class Agent:
                     self._try_key = True
                     self._bearer_refused = b"bearer_refused" in body
                     continue
-                if status == 401:
+                if status == 401 and b"challenge_refused" in body and self._try_key:
+                    # 1.8.0 (#196): the nonce, not the machine (it expired on the way, or the server that issued it
+                    # restarted or has another secret key): a new challenge at the next try.
+                    log.warning("The server refused this machine's signed challenge (%s); trying again with a new "
+                                "one.", _detail(body))
+                elif status == 401:
                     if b"host_mismatch" in body:
                         log.error("The server refused this machine's key: %s", _detail(body))
                     elif b"bearer_refused" in body or self._bearer_refused:
@@ -429,8 +453,10 @@ class Agent:
             interval = float(welcome.get("heartbeat_interval") or self.heartbeat)
             log.info("Connected to %s as %r (%d accelerators; heartbeat every %.0f s).", self.server, self.name,
                      len(inventory["accelerators"]), interval)
+            self._elsewhere.clear()
+            elsewhere = asyncio.create_task(self._elsewhere.wait())
             tasks = {asyncio.create_task(self._send_loop(ws, interval)), asyncio.create_task(self._receive_loop(ws)),
-                     asyncio.create_task(self._stop.wait())}
+                     asyncio.create_task(self._stop.wait()), elsewhere}
             if self.workloads:
                 self.supervisor.new_connection(self.server_features)
                 tasks.add(asyncio.create_task(self._status_loop(ws)))
@@ -454,6 +480,12 @@ class Agent:
             if self._stop.is_set():
                 await ws.close(1000, "agent stopping")
                 return
+            if elsewhere in done:
+                log.warning("The server %s does not hold this machine's stream for its other requests (several "
+                            "servers behind a load balancer without source-IP affinity for /agent/v1?): reconnecting "
+                            "the stream.", self.server)
+                await ws.close(1000, "agent reconnects")
+                raise ConnectionError("reconnecting to the server that answers this machine's requests")
             for t in done:
                 if not t.cancelled() and t.exception() is not None:
                     exc = t.exception()

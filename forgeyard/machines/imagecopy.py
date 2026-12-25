@@ -37,7 +37,7 @@ from fastapi.responses import JSONResponse
 
 from forgeyard.db import Node, new_session
 from forgeyard.machines import store, upload
-from forgeyard.machines.hub import hub
+from forgeyard.machines.hub import ELSEWHERE, ELSEWHERE_TEXT, OTHER_SERVER, hub
 from forgeyard.machines.protocol import FEATURE_IMAGE_SAVE, IMAGE_SEND_PATH, PROTOCOL_VERSION
 from forgeyard.workloads import images
 
@@ -86,6 +86,8 @@ def sending(node_id: int) -> bool:
 
 def _source_conn(node: Node):
     conn = hub.get(node.id)
+    if conn is None and hub.held_elsewhere(node):   # 1.8.0 (#196)
+        raise CopyFailed(409, OTHER_SERVER, hub.other_server_text(node.name))
     if conn is None:
         raise CopyFailed(409, "source_offline", f"{node.name}'s agent is not connected.")
     if FEATURE_IMAGE_SAVE not in conn.features:
@@ -282,6 +284,8 @@ async def image_send(ticket: str, request: Request):
     if node_id is None:
         return _refuse(401, "credential_refused", "This machine credential is unknown or was revoked.")
     send = _sends.get(ticket) if _TICKET.match(ticket or "") else None
+    if (send is None or send.source_id != node_id) and hub.elsewhere(node_id, "image send"):   # 1.8.0 (#196)
+        return _refuse(409, ELSEWHERE, ELSEWHERE_TEXT)
     if send is None or send.source_id != node_id:
         return _refuse(404, "send_not_found", "No image send from this machine with that ticket is under way.")
     if send.claimed:

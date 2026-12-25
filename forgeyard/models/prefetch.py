@@ -137,7 +137,7 @@ def target(db: DbSession, node: Node, model: CatalogModel, recipe: Optional[Reci
     from forgeyard.machines.hub import hub
 
     feats = node.features or []
-    connected = hub.connected(node.id)
+    connected = hub.connected_anywhere(node)   # 1.8.0 (#546): a download reaches its agent on any server
     mc = node.model_cache or {}
     cached = model_cached(node, model)
     eng = engine_of(node, recipe)
@@ -228,7 +228,7 @@ def engine_target(db: DbSession, node: Node, recipe: Recipe, active: Optional[Mo
     from forgeyard.machines.hub import hub
 
     feats = node.features or []
-    connected = hub.connected(node.id)
+    connected = hub.connected_anywhere(node)   # 1.8.0 (#546): a download reaches its agent on any server
     mc = node.model_cache or {}
     eng = engine_of(node, recipe)
     out = {"machine_id": node.id, "name": node.name, "status": node.status, "connected": connected,
@@ -536,7 +536,7 @@ def row_out(row: ModelDownload, connected: Optional[bool] = None) -> dict:
     from forgeyard.machines.hub import hub
 
     node, model = row.node, row.model
-    online = hub.connected(row.node_id) if connected is None else connected
+    online = (node is not None and hub.connected_anywhere(node)) if connected is None else connected
     out = {"id": row.id, "model": {"id": model.id, "name": model.name, "title": model.title} if model else None,
            # 1.5.2 (#95): the engine alone (its recipe), no model.
            "engine_only": row.model_id is None,

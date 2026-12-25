@@ -70,8 +70,19 @@ export function MachineDetailPage() {
     if (!window.confirm(t("machine.revokeQuestion", { name: x.name }))) return;
     void run(() => api(`/machines/${x.id}/revoke`, { method: "POST" }), t("machine.revoked", { name: x.name }));
   };
-  const remove = (x: Machine) => {
-    const extra = x.status === "revoked" ? "" : t("machine.removeExtra");
+  // 1.7.3 (#533): removing a machine unpins the deployments pinned to it; the question names them first.
+  const remove = async (x: Machine) => {
+    setMessage(null);
+    let pinned: string[];
+    try {
+      const list = await api<{ deployments: { name: string; pinned: { id: number | null } | null }[] }>("/deployments");
+      pinned = list.deployments.filter((d) => d.pinned?.id === x.id).map((d) => d.name);
+    } catch (e) {
+      setMessage({ tone: "error", text: errorText(e) });
+      return;
+    }
+    const extra = (x.status === "revoked" ? "" : t("machine.removeExtra"))
+      + (pinned.length ? t("machine.removePinned", { names: pinned.join(", ") }) : "");
     if (!window.confirm(t("machine.removeQuestion", { name: x.name, extra }))) return;
     void run(() => api(`/machines/${x.id}`, { method: "DELETE" }), t("machine.removed", { name: x.name }), () => navigate("/machines", { replace: true }));
   };
@@ -84,7 +95,7 @@ export function MachineDetailPage() {
       {!data && !error && <p className="muted">{t("common.loading")}</p>}
       {m && data && (
         <MachineView m={m} machines={data.machines} serverTime={data.server_time} p={p} canManage={canManage} message={message}
-          onRevoke={revoke} onRemove={remove}
+          onRevoke={revoke} onRemove={(x) => void remove(x)}
           onChanged={(text) => { setMessage({ tone: "ok", text }); reload(); }}
           onError={(text) => setMessage({ tone: "error", text })} />
       )}
@@ -133,7 +144,8 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
       <AdvisorBanner pages={[`machine:${m.id}`]} />
       {message && <Notice tone={message.tone}>{message.text}</Notice>}
       <p className="mk-facts">
-        <span><StatusDot status={m.status} /> <strong className={`machine-state-${m.status}`}>{t.maybe(`common.status.${m.status}`, m.status)}</strong> · <span title={exact(m.last_heartbeat_at)}>{heartbeatDetail(m, serverTime)}</span></span>
+        <span><StatusDot status={m.status} /> <strong className={`machine-state-${m.status}`}>{t.maybe(`common.status.${m.status}`, m.status)}</strong> · <span title={exact(m.last_heartbeat_at)}>{heartbeatDetail(m, serverTime)}</span>
+          {m.on_other_server && <> · <span title={t("machine.onOtherServerTitle")}>{t("machine.onOtherServer")}</span></>}</span>
         <span><strong>{cardLine(m)}</strong></span>
         {(kind === "nvidia" || kind === "amd-gpu") && ram ? (
           <span>{t.rich("machine.facts.gpuRam", { gpuFree: <strong>{bytes(mem.free)}</strong>, gpuTotal: bytes(mem.total),

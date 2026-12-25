@@ -12,7 +12,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from forgeyard import __version__, extensions, settings_check, webbuild
+from forgeyard import __version__, extensions, serverlock, settings_check, webbuild
 from forgeyard.api import (
     advisor as advisor_api,
     audit_log,
@@ -90,6 +90,10 @@ def check_pieces() -> None:
 async def lifespan(_app: FastAPI):
     check_secret_key()  # before migrations: never make a new key for a database that names one
     check_pieces()      # 1.7.0 (#195): nor a new CA for a database that names one
+    # 1.8.0 (#196): on PostgreSQL, one server per database unless an extension shares it (forgeyard/serverlock.py);
+    # before the migrations, so two servers never migrate one database at once. Held until the server stops.
+    serverlock.lock.claim()
+    serverlock.lock.watch()   # #542: a lock connection that ends while the server runs is noticed, the lock taken again
     upgrade()
     check_secret_key()
     db = new_session()
@@ -150,7 +154,7 @@ async def lifespan(_app: FastAPI):
     # 1.7.0 (#195): the backup schedule (nothing runs until an admin sets a backup passphrase)
     backups = asyncio.create_task(backup_runs.run_forever())
     # 1.6.3 (#40): an extension's jobs (exporters, checkpoints); none without one
-    jobs = [asyncio.create_task(extensions.run_background(fn, seconds))
+    jobs = [asyncio.create_task(extensions.run_background(fn, seconds, fn in extensions.registry.leader_only_jobs))
             for fn, seconds in extensions.registry.background_jobs]
     # 1.6.4 PR 3: the outbound heartbeat pings an admin's URL every 60 s only while every loop above still runs and
     # the alert evaluator and the sender keep finishing rounds (forgeyard/notify/heartbeat.py). No URL: nothing sent.
@@ -174,6 +178,10 @@ async def lifespan(_app: FastAPI):
         await gateway_proxy.close_client()
         await gateway_egress.close_client()
         try:
+            await asyncio.to_thread(gateway_budgets.flush_shared)  # 1.8.0 (#196): settlements a budget store holds
+        except Exception:
+            log.exception("Writing the budget store's settlements on shutdown failed")
+        try:
             await asyncio.to_thread(usage_recorder.flush)  # what was counted since the last write
         except Exception:
             log.exception("Writing gateway usage on shutdown failed")
@@ -189,6 +197,8 @@ async def lifespan(_app: FastAPI):
             await asyncio.to_thread(gateway_budgets.ledger.write_alerts)
         except Exception:
             log.exception("Writing budget alerts on shutdown failed")
+        extensions.registry.server_stopping()   # 1.8.0 (#196): an extension hands over what it holds (a lease)
+        serverlock.lock.release()
 
 
 def create_app() -> FastAPI:

@@ -85,9 +85,25 @@ names the one Forgeyard version it was built for, and the server refuses to star
   single sign-on, a check of password sign-in, the two-factor step and self-registration, and which accounts a
   directory manages (`managed_by` in the users API; their e-mail and deletion are refused there), and how many
   identity providers admins may set up (`identity_provider_limit`; 1 without an extension). A directory sync
-  changes an account's status with `forgeyard.accounts.set_status`, as the users API does. Without an extension
+  changes an account's status with `forgeyard.accounts.set_status`, as the users API does. Since 1.8.0 (#196) three
+  hooks prepare several servers on one database: `leader(fn(name))` decides which server runs the leader-only work
+  (`LEADER_WORK`: moving replicas off offline machines, engine trials, the batch dispatcher, video jobs, the alert
+  evaluator, backups and the prunes; a background job registered with `leader_only=True` too), `placement_lock(fn(db))`
+  adds a lock across servers inside the placement lock (`forgeyard.workloads.placement.locked`), and
+  `startup_offline(fn(db))` replaces marking every machine offline at the start. On PostgreSQL a server holds the
+  database's server lock (`forgeyard/serverlock.py`) and refuses to start next to another server, unless every
+  `several_servers(fn() -> bool)` hook answers True (shared mode); `stopping(fn())` runs at the shutdown before the
+  lock is given back (hand over a leader lease). A running server checks its lock every 5 s and takes it again
+  when its connection ended; if another server took the database meanwhile, it stops (#542). The usage writer asks
+  the leader hook as "gpu hours": only the leader adds the GPU time replicas hold, every server its own busy time.
+  `agent_poke(fn(node_id))` runs on every change to a machine's desired state (`hub.poke`), so the server that holds
+  the agent pokes it with `hub.poke_here`; agent session tokens, agent challenges and single sign-on states are
+  signed with keys derived from the secret key (`crypto.derive`), so any server takes them.
+  Without an extension
   every hook gives the community default, `GET /api/info` says `"edition": "community"` and nothing else changes. A
-  hook that raises is logged and allows: an extension's bug never stops models from serving.
+  hook that raises is logged and allows: an extension's bug never stops models from serving (except the leader hook,
+  which then skips the tick, and the placement lock, which then stops the placement: running either twice could do
+  the work twice or give one card to two replicas).
 - **Console** (`web/src/ext/index.ts`): empty lists of pages, menu links, Usage tabs, team page sections, Setup
   health cards and (1.6.4) Notifications tabs, which the community pages render. A Notifications tab
   (`notifyTabs`: `{ id, feature, admin?, label: (t) => string, render: () => ReactNode }`, like a Usage tab) comes

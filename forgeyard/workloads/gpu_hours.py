@@ -24,6 +24,13 @@ between two writes loses the time since the last one: at most one interval (5 s)
 counts nothing** (the replicas may keep running): after a start, counting begins at the first write; a gap longer than
 MAX_GAP (a server that was suspended, or could not write for a while) counts only MAX_GAP.
 
+**Several servers on one database** (1.8.0, #196): every server's meter sees every replica, so the allocation
+(`gpu_ms`, `ram_mib_ms`) is counted by the leader only (`extensions.registry.is_leader("gpu hours")`, asked once per
+sample; always True without an extension), while `busy_ms` stays on every server: each one adds the time its own
+requests kept a replica busy. A server that does not lead still follows every replica, so a server that starts to
+lead counts from its next sample; the moments between two leaders (a leader that died: up to its lease) are not
+counted.
+
 **Reading.** `summary` (the Usage page), `month_total` (a deployment's page; and what an extension that enforces
 GPU-hour quotas reads: `month_total(db, team_id=…)`, from the database, at most one write behind).
 """
@@ -41,7 +48,7 @@ from typing import Callable, Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
-from forgeyard.db import Accelerator, Deployment, GpuUsageDaily, Node, Replica, Team, Workload
+from forgeyard.db import Accelerator, Deployment, GpuUsageDaily, Node, Replica, Team, Workload, add_to_row
 
 log = logging.getLogger("forgeyard")
 
@@ -125,6 +132,9 @@ class Meter:
                 cards[(a.node_id, a.key)] = a
                 if a.vendor == "cpu":
                     cpus[a.node_id] = a
+        from forgeyard import extensions
+
+        held = extensions.registry.is_leader("gpu hours")   # #196: the allocation is counted on one server
         with self._lock:
             seen = set()
             for r in live:
@@ -144,15 +154,16 @@ class Meter:
                 self._names[did] = name
                 busy_part = min(max(0.0, busy), elapsed) / elapsed
                 for day, secs in by_day(now - elapsed, now):
-                    self._add_replica(r, did, team or 0, day, secs, busy_part, cards, cpus)
+                    self._add_replica(r, did, team or 0, day, secs, busy_part, cards, cpus, held)
             for uid in [u for u in self._last if u not in seen]:   # stopped, asleep, fetching or gone
                 self._last.pop(uid, None)
                 self._take_busy(uid)
             return len(seen)
 
     def _add_replica(self, r: Replica, did: int, team: int, day: str, secs: float, busy_part: float,
-                     cards: dict, cpus: dict) -> None:
+                     cards: dict, cpus: dict, held: bool = True) -> None:
         ms = secs * 1000.0
+        alloc = ms if held else 0.0   # the time held: the leader's to count (#196); busy time: every server's
         if r.gpus:
             from forgeyard.workloads.placement import replica_spec
 
@@ -164,12 +175,12 @@ class Meter:
                 model = (a.model if a is not None else None) or g.get("model") or "unknown GPU"
                 vendor = (a.vendor if a is not None else None) or g.get("vendor") or "gpu"
                 add = self._slot(day, did, team, r.node_id, model[:160], vendor)
-                add.gpu_ms += weight * ms
+                add.gpu_ms += weight * alloc
                 add.busy_ms += weight * ms * busy_part
         else:
             a = cpus.get(r.node_id)
             add = self._slot(day, did, team, r.node_id, ((a.model if a is not None else None) or "CPU")[:160], "cpu")
-            add.ram_mib_ms += (r.vram or 0) / MIB * ms
+            add.ram_mib_ms += (r.vram or 0) / MIB * alloc
             add.busy_ms += ms * busy_part
 
     def _slot(self, day: str, did: int, team: int, node: int, model: str, vendor: str) -> _Add:
@@ -188,10 +199,6 @@ class Meter:
             self._staged = None
         if not taken:
             return 0
-        days = {k[0] for k in taken}
-        deps = {k[1] for k in taken}
-        have = {(r.day, r.deployment_id, r.team_id, r.node_id, r.gpu_model): r for r in db.scalars(
-            select(GpuUsageDaily).where(GpuUsageDaily.day.in_(days), GpuUsageDaily.deployment_id.in_(deps))).all()}
         left: dict[tuple, _Add] = {}
         seconds: dict[tuple[str, str], float] = {}
         touched = 0
@@ -201,16 +208,14 @@ class Meter:
             if not (gpu or ram or busy):
                 continue   # less than a millisecond so far: carried to the next write
             touched += 1
-            row = have.get(key)
-            if row is None:
-                day, did, team, node, model = key
-                row = GpuUsageDaily(day=day, deployment_id=did, team_id=team, node_id=node, vendor=add.vendor,
-                                    gpu_model=model, gpu_ms=0, ram_mib_ms=0, busy_ms=0)
-                db.add(row)
-                have[key] = row
-            row.gpu_ms = (row.gpu_ms or 0) + gpu
-            row.ram_mib_ms = (row.ram_mib_ms or 0) + ram
-            row.busy_ms = (row.busy_ms or 0) + busy
+            day, did, team, node, model = key
+            # #196: added in the database (col = col + n), so a second writer on the same database loses nothing.
+            add_to_row(db, GpuUsageDaily,
+                       [GpuUsageDaily.day == day, GpuUsageDaily.deployment_id == did, GpuUsageDaily.team_id == team,
+                        GpuUsageDaily.node_id == node, GpuUsageDaily.gpu_model == model],
+                       {"gpu_ms": gpu, "ram_mib_ms": ram, "busy_ms": busy},
+                       GpuUsageDaily(day=day, deployment_id=did, team_id=team, node_id=node, vendor=add.vendor,
+                                     gpu_model=model, gpu_ms=gpu, ram_mib_ms=ram, busy_ms=busy))
             if gpu:
                 label = (self._names.get(key[1], f"#{key[1]}"), key[4])
                 seconds[label] = seconds.get(label, 0.0) + gpu / 1000.0

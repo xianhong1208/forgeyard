@@ -90,19 +90,29 @@ The protocol:
   The `cryptography` package is already one of the agent's requirements (the replica TLS key, 1.4.5).
 - **Join:** the agent makes a new key pair and sends `public_key` with the join token. A 1.7.1 server stores it and
   answers `credential: null`; an older server ignores the field and sends a credential, which the agent keeps.
-- **Connect:** `POST /agent/v1/challenge` returns `{nonce, issued_at}` (32 random bytes, valid 60 s, one use; kept in
-  the server's memory, which already holds the agents' connections). The agent signs
+- **Connect:** `POST /agent/v1/challenge` returns `{nonce, issued_at}` (valid 60 s, one use). Since 1.8.0 (#196) the
+  nonce is signed, not stored: `c1.<16 random bytes>.<HMAC-SHA256 of it and issued_at>`, with a key derived from the
+  secret key, so any server that shares the secret key takes a nonce another one issued; each server remembers the
+  nonces used on it until they expire (before 1.8.0 the nonces were kept in the server's memory). The agent signs
   `forgeyard-agent-auth/1 \n machine id \n host \n nonce \n issued_at` (`protocol.auth_message`; the host lower case,
   without a default port) and opens the stream with `Authorization: Forgeyard-Key node=…, nonce=…, ts=…, sig=…`. The
   server uses the nonce up first, then checks its time, the Host header of the handshake against the signed host
   (a server that forwards another server's challenge gets a signature for its own name), and the signature against
-  that machine's public key. Any failure is the same 401 as an unknown credential, except a signature that is valid
+  that machine's public key. A nonce that is not taken (expired, used, or signed with another secret key) gets 401
+  `challenge_refused` (1.8.0), on which an agent from 1.8.0 fetches a new one. Any other failure is the same 401 as an
+  unknown credential, except a signature that is valid
   for the host the agent says it dialled (`host=…`) but not for the Host header received: 401 `host_mismatch`,
   naming both, since only a proxy that rewrites the Host header causes it.
 - **Relay, upload and tunnel requests** (`/agent/v1/relay…`, `image-upload`, `relay-send`, `image-send`, `tunnel`)
   carry a **session token** (`fys_…`, 10 minutes) as their bearer. The welcome hands out the first one and the
-  server sends `session_token` with a new one every 5 minutes; only the hash is kept, in memory, and a revoke drops
-  the machine's tokens. A session token never opens a stream, so one taken from such a request cannot get the next.
+  server sends `session_token` with a new one every 5 minutes. Since 1.8.0 (#196) the token is signed, not stored
+  (`fys_2.<machine id>.<expiry>.<random>.<HMAC-SHA256>`, with a key derived from the secret key for this purpose
+  only), so it is good on every server that shares the secret key; the machine is checked on every use, so a revoked
+  machine's tokens stop at once. Before 1.8.0 its hash was kept in one server's memory: a token from before the
+  upgrade is refused (the server restarted anyway, and the agent's new connection gets a new token). A session token
+  never opens a stream, so one taken from such a request cannot get the next. With several servers, a tunnel,
+  upload or send request that reaches a server without the machine's stream is answered 409 `agent_elsewhere`; an
+  agent from 1.8.0 then reconnects its stream (at most every 30 s), an older one logs the failed request.
 - **Upgrade:** a 1.7.1 agent with a bearer credential makes a key pair, connects with the credential and sends
   `agent_key: {public_key, nonce, issued_at, signature, host}` in its hello: a challenge signed exactly as for a key
   sign-in. The server checks it with the same code as a key sign-in, against the Host header of the handshake that
@@ -1260,3 +1270,32 @@ Two images, both built from this repository and published on Docker Hub by
   test fails on one that does not. `check-upgrade` opens the database read-only and lists pending migrations, agents
   behind the server, extensions and the newest archive, exit 0/1/2; the server logs the same before it migrates.
   `UPGRADE_REQUIRE_BACKUP_HOURS` turns "no recent backup" from a warning into a refusal.
+
+## Several servers on one database (1.8.0, #196)
+
+Enterprise edition (`high_availability`); the community holds the hooks (`forgeyard/extensions.py`, "Several servers
+on one database") and behaves as before without them. Decided on #196: PostgreSQL only, no other service.
+
+- **One leader** (a lease row) runs the work that must happen once: liveness moves, trials, batches, videos, alerts,
+  backups, the prunes, GPU hours held, the autoscaler and the idle sweeper (`LEADER_WORK`). Placement takes a
+  transaction-level advisory lock across servers. A machine's desired state reaches its agent on any server through
+  a per-machine revision polled every second (`agent_poke`).
+- **Budgets are exact.** A `budget_store` keeps each scope's monthly spend and every server's reservations in flight.
+  A reservation locks the budgets' counter rows in a fixed order and checks spent + the live servers' holds + this
+  request before it adds its hold; settling adds the cost and removes the hold in one transaction (written a moment
+  later, so it can only refuse sooner). A dead server's holds stop counting after 15 s.
+- **Rate limits are approximate.** Each server counts its own windows (`gateway/limits.py`) and adds the other servers'
+  last report (`peers`, every second). Overshoot: what the other servers admit in about two report intervals.
+- **Load is shared as reports, not locks.** Requests in flight per replica, drains, lines and deployment use come from
+  the same reports: least load and the autoscaler count every server, a drain is done when every live server has seen
+  it with nothing in flight, the concurrency cap stays per server.
+- **Settings kept in memory** (`SHARED_SETTINGS`) are read again on every server when one changes them
+  (`settings_changed`, a revision per setting).
+- **Pages read shared state** (#546). The deployment page's autoscaling status is the leader's
+  (`Autoscaler.report()` in its row, `Peers.scaling` elsewhere). What a page says about a machine (`connected`, a
+  stop's or a download's reason, not picked up) counts an agent connected to any server (`hub.connected_anywhere`:
+  connected here, or online while held elsewhere); `on_other_server` marks the second case.
+- **Counts that allow one more row** (a key's active batches) take a lock across servers (`lock`).
+- **Requests to an agent** need the server that holds its stream: the agent's own connections get 409
+  `agent_elsewhere` elsewhere (the load balancer keeps `/agent/v1` on one server by source address), console actions
+  get 409 `agent_on_other_server`.

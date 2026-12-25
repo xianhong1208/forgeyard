@@ -288,7 +288,9 @@ def _create(caller: KeyCaller, ask: dict) -> dict:
             raise _bad("invalid_input_file", f"{fid} is a batch's {f.purpose} file; a batch reads a file uploaded "
                                              "with purpose=batch.", "input_file_id")
         model = _first_model(get_settings().data_dir / f.path)
-        with _create_lock:   # the count and the new row together: two requests cannot both take the last place
+        # The count and the new row together: two requests cannot both take the last place; 1.8.0 (#196): on two
+        # servers either (an extension's lock in this transaction, given back by the commit or the close below).
+        with _create_lock, extensions.registry.locked("batch create", db):
             active = db.scalar(select(func.count()).select_from(Batch).where(Batch.key_id == caller.key_id,
                                                                             Batch.status.in_(ACTIVE)))
             if active >= MAX_ACTIVE:
@@ -748,7 +750,10 @@ class Dispatcher:
         try:
             while True:
                 try:
-                    await self.round()
+                    if extensions.registry.is_leader("batches"):   # 1.8.0 (#196): one dispatcher of several servers
+                        await self.round()
+                    else:
+                        self._sync_due = True   # leading again: the batches are read from the database first
                 except asyncio.CancelledError:
                     raise
                 except Exception:

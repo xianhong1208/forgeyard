@@ -242,14 +242,14 @@ def test_fy_rl_012_parallel_tries_at_a_door_without_an_account_get_only_the_free
     if door != "setup":
         assert client.post("/api/auth/setup", json={"setup_token": SETUP_TOKEN, "username": OWNER[0],
                                                     "password": OWNER[1]}).status_code == 200
-    if door == "sso":  # the state lookup is in memory: give the check the time a database lookup takes
-        take = sso.pending.take
+    if door == "sso":  # the state check is in memory: give the check the time a database lookup takes
+        take = sso.take
 
         def slow_take(state):
             time.sleep(0.02)  # timing: only widens the window between the limit check and the count
             return take(state)
 
-        monkeypatch.setattr(sso.pending, "take", slow_take)
+        monkeypatch.setattr(sso, "take", slow_take)
     c = _from(client.app)
     path, body = WRONG[door]
     got = burst(lambda i: (c, path, body), 20)

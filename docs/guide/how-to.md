@@ -2439,6 +2439,157 @@ sudo systemctl enable --now forgeyard
 The server reads `.env` from its working directory, keeps its data in `data/` there, and logs to
 the journal: `journalctl -u forgeyard -f`.
 
+## Run one server per database
+
+A Forgeyard server runs alone on its database. Two servers on one database would both place
+replicas, and could give one card to two of them. So from 1.8.0 a server on PostgreSQL holds a lock
+on its database from its start until it stops, and a second server pointed at the same
+`DATABASE_URL` refuses to start (`forgeyard serve` exits 2):
+
+```text
+Another Forgeyard server is running on this database. A community server runs alone on its database: stop the other server, or give this one its own database (DATABASE_URL). …
+```
+
+- **An old container or service still runs.** Stop it, then start the new one. A server that was
+  killed (a crash, `docker kill`, a power cut) leaves no lock behind: PostgreSQL drops it with the
+  server's connection.
+- **The lock's connection ends while the server runs** (PostgreSQL restarts, `idle_session_timeout`,
+  a terminated backend): the server notices within 5 seconds and takes the lock again. If another
+  server took the database in the meantime, this one logs why and stops (`forgeyard serve` exits 2),
+  so only one of them keeps running.
+- **Several servers on one database** (high availability) need the enterprise edition with a
+  `high_availability` licence on every server. A server without the licence and one with it
+  refuse each other.
+- **SQLite** (no `DATABASE_URL`): nothing changes; the database is one file in `DATA_DIR`, used by
+  one server.
+- **A connection pooler** in front of PostgreSQL: the lock lives on one database connection for the
+  server's whole run. Point `DATABASE_URL` straight at PostgreSQL, or at a pooler in session mode
+  (PgBouncer `pool_mode = session`). A pooler in transaction mode cannot keep the lock with the
+  server.
+
+### Several servers behind a load balancer (enterprise edition)
+
+With a `high_availability` licence on every server (enterprise edition, 1.8.0), several servers
+share one PostgreSQL database behind a load balancer; when one stops, the others keep serving.
+Every server needs:
+
+- **The same `DATABASE_URL`** (PostgreSQL) and the same settings in `.env`.
+- **One shared `DATA_DIR`**, on a volume every server mounts (NFS, or a ReadWriteMany volume in
+  Kubernetes). Batch input and output files, backup archives and the audit-integrity checkpoint
+  tail file live there: a batch file uploaded through one server is read by another, and a
+  backup made by the leader is listed by every server. The secret key (`secret.key`) and the
+  server's CA are in it too, so every server encrypts, signs and verifies with the same keys:
+  agent session tokens and single sign-on work whichever server a request reaches.
+- **The load balancer in front** terminates HTTPS as a [reverse proxy](#use-your-own-certificate-or-a-reverse-proxy)
+  does: `TLS=off` on the servers, `PUBLIC_URL` the load balancer's address, `TRUSTED_PROXIES` the
+  load balancer's address (the server reads the agent's address from `X-Forwarded-For`).
+- **Source-IP affinity for `/agent/v1/*`.** An agent keeps one WebSocket to one server and opens
+  its tunnels, image uploads and file sends next to it; those need the server that holds its
+  stream. Send every `/agent/v1/` request of one address to one server. The console and `/v1`
+  need no affinity.
+
+HAProxy:
+
+```haproxy
+frontend forgeyard
+    mode http
+    bind :443 ssl crt /etc/haproxy/forge.example.com.pem
+    option forwardfor
+    timeout client 600s
+    acl agent path_beg /agent/v1/
+    use_backend agents if agent
+    default_backend servers
+
+backend agents
+    mode http
+    balance source
+    hash-type consistent
+    timeout server 600s
+    timeout tunnel 1h
+    option httpchk GET /api/health
+    server a 192.0.2.11:7860 check
+    server b 192.0.2.12:7860 check
+
+backend servers
+    mode http
+    balance roundrobin
+    timeout server 600s
+    option httpchk GET /api/health
+    server a 192.0.2.11:7860 check
+    server b 192.0.2.12:7860 check
+```
+
+nginx (the `server` block of the [reverse proxy](#use-your-own-certificate-or-a-reverse-proxy),
+with two upstreams):
+
+```nginx
+upstream forgeyard_agents {
+    hash $remote_addr consistent;
+    server 192.0.2.11:7860;
+    server 192.0.2.12:7860;
+}
+
+upstream forgeyard {
+    server 192.0.2.11:7860;
+    server 192.0.2.12:7860;
+}
+
+server {
+    # listen, server_name, certificates, client_max_body_size as above
+    location /agent/v1/ {
+        proxy_pass http://forgeyard_agents;
+        # the same proxy_* lines as in location / above
+    }
+    location / {
+        proxy_pass http://forgeyard;
+        # the same proxy_* lines as above
+    }
+}
+```
+
+A tunnel, upload or send request that reaches a server without the agent's stream is answered
+409 `agent_elsewhere`, and the server logs a line that names the load balancer's affinity. An
+agent from 1.8.0 then reconnects its stream (at most every 30 seconds), so its requests reach one
+server again; an older agent logs the failed request and keeps its stream. This also happens for a
+moment after a server comes back and the load balancer moves some addresses to it.
+
+What the servers share, and how exactly:
+
+- **Budgets are exact.** Each budget's monthly spend and every server's reservations for requests in
+  flight are rows in the database. A cloud request reserves its estimated cost on all its budgets at
+  once, under a row lock, so two servers never both take the last of a budget. A server that stops
+  or dies frees its reservations after 15 seconds.
+- **Rate limits (rpm, tpm) are approximate.** Each server counts its own requests and tells the
+  others every second. A key can go over its limit by what the other servers admit before their
+  count arrives: about two seconds' worth of requests. With requests spread evenly at the limit
+  that is about limit × 2 / 60 per other server (a test with two servers, a limit of 30 and 8
+  requests a second admitted 34 in each of three runs); a burst that reaches every server in the
+  same second can take up to the limit on each server in that second. One server alone counts
+  exactly, as before.
+- **Load, drains and idle times** count every server: least load sees the requests other servers
+  have in flight on a replica, the autoscaler and *Sleep when idle* (both on the leader only) count
+  every server's requests, and a replica the autoscaler removes stops taking requests on every
+  server before it goes. A deployment's *Concurrent requests* is a limit per server.
+- **Settings kept in memory** (the request log's settings, engine copies' image ids, a restored
+  copy's hold) changed on one server reach the others within about a second.
+- **Pages show the same on every server.** A deployment's automatic replicas (load, wanted, drain,
+  last decision) come from the leader, about a second old. A machine whose agent is connected to
+  another server counts as connected: its page says *agent connected to another server*, and a
+  stop, a download or a new replica reaches the agent through that server, so no "offline" reason
+  is written. An agent that drops its connection still counts as connected on the other servers
+  until its machine goes offline (no heartbeat for the offline threshold).
+- **Console actions that talk to an agent** (live log tail, cache and engine image removal, image
+  list and copy, image upload) work on the server that holds the agent's stream. On another server
+  they answer 409 `agent_on_other_server`, and a log tail shows the lines kept when the replica
+  last ended. The servers do not forward these actions to each other.
+- **Replicas reached through the agent's tunnel** ([Through the agent's tunnel](#through-the-agents-tunnel))
+  answer only on the server that holds that agent's stream. A `/v1` request that reaches another
+  server gets 502 `upstream_unreachable` at once, so with a load balancer that spreads `/v1` across
+  servers about half of such requests fail. With several servers, give the gateway a direct path
+  to every machine (VPN, open ports, an SSH tunnel from each server's host) and set **How the
+  gateway reaches replicas** to **Direct only** or **Auto**. Machines that can only be reached
+  through the agent's tunnel need forwarding between servers, planned for 1.8.1 (#547).
+
 ## Upgrade the server and the agents
 
 1. **Back up** the server first ([how](#back-up-and-restore)): **Back up now** on **Backups**, or
@@ -3520,8 +3671,10 @@ and `FORGEYARD_MODEL_CACHE`, then recreate the container.
 2. **Machines** → the machine → **Revoke**. Its credential stops working, its agent is disconnected
    and exits (the installed service does not restart it), and its replicas are taken off the
    gateway.
-3. **Remove** takes it off the list. To bring the machine back, join it again with a new token
-   (`forgeyard agent join --rejoin --join-token fyj_…`).
+3. **Remove** takes it off the list. Deployments pinned to it (a machine chosen when deploying) are placed
+   automatically from then on, with their GPU choice dropped: the question names them before you confirm,
+   and each one's events and the audit record (`machine.removed`, `unpinned`) say so (1.7.3). To bring the
+   machine back, join it again with a new token (`forgeyard agent join --rejoin --join-token fyj_…`).
 
 Models still running on a revoked machine are not stopped by the server, which can no longer
 reach the agent. Stop them on the machine: `docker ps --filter label=forgeyard.agent` lists the

@@ -28,6 +28,10 @@
   (no ready replica of a stopped deployment, a model that cannot wake, no target for it). So a deployment that
   cannot wake still goes back to sleep after its idle time, and the next request tries a fresh wake.
 - **Downgrade**: an older server reads `asleep` as stopped (not listed, 503 "stopped", Start works).
+- **Several servers on one database** (1.8.0, #196, enterprise): the sweeper runs on the leader only
+  (`extensions.registry.is_leader("sleep")`), and a deployment's last use and requests under way include the other
+  servers' (the `peers` view: their last reports, about every second), so traffic that reaches only another server
+  keeps it awake. `IdleClock.report()` is what a server reports.
 """
 
 from __future__ import annotations
@@ -42,6 +46,7 @@ from typing import Iterable, Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession, selectinload
 
+from forgeyard import extensions
 from forgeyard.db import Deployment, Replica, VideoJob, Workload, WorkloadEvent, as_utc, new_session, utcnow
 
 log = logging.getLogger("forgeyard.workloads")
@@ -122,13 +127,26 @@ class IdleClock:
             self._active.pop(dep_id, None)
 
     def active(self, dep_id: int) -> int:
+        """Requests for it under way: in this server, and (1.8.0) in the other servers at their last report."""
+        there, _ = extensions.registry.peer_view().idle(dep_id)
         with self._lock:
-            return self._active.get(dep_id, 0)
+            return self._active.get(dep_id, 0) + there
 
     def last(self, dep_id: int) -> Optional[datetime]:
-        """The last use this server saw (None: none since it started)."""
+        """The last use this server saw, or (1.8.0) another server reported when that is later (None: none since it
+        started)."""
+        _, there = extensions.registry.peer_view().idle(dep_id)
         with self._lock:
-            return self._last.get(dep_id)
+            here = self._last.get(dep_id)
+        if there is None:
+            return here
+        return there if here is None or as_utc(there) > as_utc(here) else here
+
+    def report(self) -> dict[int, tuple[int, Optional[datetime]]]:
+        """1.8.0 (#196): {deployment id: (requests under way, last use)} in this server's own memory: what it reports
+        to the others."""
+        with self._lock:
+            return {i: (self._active.get(i, 0), self._last.get(i)) for i in set(self._last) | set(self._active)}
 
 
 @dataclass
@@ -218,11 +236,12 @@ def idle_since(d: Deployment, w: Workload) -> datetime:
 
 
 def in_flight(d: Deployment, w: Workload) -> int:
-    """Requests for it under way in this server: in the gateway (also waiting in line or in the image queue) and
+    """Requests for it under way in this server (and, 1.8.0, the other servers): in the gateway (also waiting in line or in the image queue) and
     on its replicas (a stream still being passed on)."""
     from forgeyard.gateway.balancer import balancer
 
-    return idle.active(d.id) + sum(balancer.snapshot(r.uid)["in_flight"] for r in w.replicas)
+    peers = extensions.registry.peer_view()   # 1.8.0 (#196): requests on its replicas through other servers too
+    return idle.active(d.id) + sum(balancer.snapshot(r.uid)["in_flight"] + peers.in_flight(r.uid) for r in w.replicas)
 
 
 def video_hold(db: DbSession, d: Deployment, now: datetime) -> Optional[str]:
@@ -338,7 +357,7 @@ def sweep_once(now: Optional[datetime] = None) -> list[str]:
         ids = db.scalars(select(Deployment.id).join(Workload, Deployment.workload_id == Workload.id)
                          .where(Workload.desired_state == "running", trials.not_trial())).all()
         for dep_id in ids:
-            with placement._lock:   # not while a placement pass places its replicas
+            with placement.locked(db):   # not while a placement pass places its replicas
                 db.expire_all()
                 d = db.scalar(select(Deployment).where(Deployment.id == dep_id).options(
                     selectinload(Deployment.workload).selectinload(Workload.replicas).selectinload(Replica.node)))
@@ -350,7 +369,7 @@ def sweep_once(now: Optional[datetime] = None) -> list[str]:
                 if hold(db, d, d.workload, now) is not None:
                     continue
                 seen = idle.last(d.id)
-                stopping = put_to_sleep(db, d, hub.connected, s.idle_minutes)
+                stopping = put_to_sleep(db, d, hub.connected_anywhere, s.idle_minutes)
                 if idle.last(d.id) != seen or idle.active(d.id):
                     db.rollback()   # a request came in meanwhile: it stays awake
                     continue
@@ -373,7 +392,8 @@ def sweep_once(now: Optional[datetime] = None) -> list[str]:
 async def run_forever(interval: float = SWEEP_SECONDS) -> None:
     while True:
         try:
-            await asyncio.to_thread(sweep_once)
+            if extensions.registry.is_leader("sleep"):   # 1.8.0 (#196): one server of several puts deployments to sleep
+                await asyncio.to_thread(sweep_once)
         except Exception:  # keep sweeping whatever one round hit (a locked database, say)
             log.exception("Idle sweep failed")
         await asyncio.sleep(interval)

@@ -32,7 +32,7 @@ from sqlalchemy.orm import Session as DbSession
 from forgeyard.api.deps import fail
 from forgeyard.db import Deployment, Node, Replica, User, utcnow
 from forgeyard.machines import cache, upload
-from forgeyard.machines.hub import hub
+from forgeyard.machines.hub import OTHER_SERVER, hub
 from forgeyard.machines.protocol import FEATURE_IMAGE_REMOVE, FEATURE_IMAGE_SAVE, PROTOCOL_VERSION
 from forgeyard.workloads import images
 
@@ -144,6 +144,8 @@ def remove_note(node: Node, user: User) -> Optional[str]:
         return "Only admins can remove engine images."
     if FEATURE_IMAGE_REMOVE not in (node.features or []):
         return "This machine's agent is too old to remove engine images. Update the agent."
+    if hub.held_elsewhere(node):   # 1.8.0 (#196)
+        return hub.other_server_text(node.name)
     if not hub.connected(node.id):
         return "The agent is not connected, so nothing can be removed now."
     return None
@@ -151,6 +153,8 @@ def remove_note(node: Node, user: User) -> Optional[str]:
 
 def listing_note(node: Node) -> Optional[str]:
     """Why this machine's images cannot be listed now (None: they can)."""
+    if hub.held_elsewhere(node):   # 1.8.0 (#196)
+        return hub.other_server_text(node.name)
     if not hub.connected(node.id):
         return "The agent is not connected: its engine images are listed once it is."
     conn = hub.get(node.id)
@@ -214,6 +218,8 @@ async def ask_remove(node: Node, image_id: str) -> dict:
     """Ask the agent to remove the image; its answer (ok or not). Raises the console's error when it cannot be
     asked or does not answer."""
     conn = hub.get(node.id)
+    if conn is None and hub.held_elsewhere(node):   # 1.8.0 (#196)
+        raise fail(409, OTHER_SERVER, hub.other_server_text(node.name))
     if conn is None:
         raise fail(409, "machine_offline", f"{node.name}'s agent is not connected. Try again once it is online.")
     if FEATURE_IMAGE_REMOVE not in conn.features:

@@ -21,7 +21,7 @@
 | `PORT` | `7860` | 連接埠，網頁介面、API、`/v1` 和 agent 都用這個 |
 | `PUBLIC_URL` | — | 使用者和 agent 使用的位址，例如 `https://192.168.1.20:7860`。加入指令、設定密碼的連結和閘道位址都會用到它；它的主機一律會被接受，也會包含在憑證裡。留空：使用每個瀏覽器開啟 Forgeyard 時的位址；如果那是 `127.0.0.1`，其他機器就無法使用 |
 | `DATA_DIR` | `data` | 資料庫（SQLite）、`secret.key`、`tls/` 和設定權杖（setup token）的位置。相對路徑是相對於伺服器啟動時所在的資料夾 |
-| `DATABASE_URL` | — | 留空：SQLite，放在 `DATA_DIR`。PostgreSQL：`postgresql+psycopg://user:password@host:5432/forgeyard`（先執行 `uv sync --extra server --extra postgres`） |
+| `DATABASE_URL` | — | 留空：SQLite，放在 `DATA_DIR`。PostgreSQL：`postgresql+psycopg://user:password@host:5432/forgeyard`（先執行 `uv sync --extra server --extra postgres`）。一個資料庫只跑一台伺服器：第二台用同一個資料庫的伺服器會拒絕啟動（[操作指南](how-to.md#run-one-server-per-database)） |
 | `TLS` | `on` | `on`：以 Forgeyard 自己的 CA（建立在 `data/tls/`）或你的憑證提供 HTTPS。`off`：純 HTTP，只能用在處理 HTTPS 的代理後面 |
 | `TLS_CERT_FILE`, `TLS_KEY_FILE` | — | 你自己的憑證和私鑰：兩個都設或都不設（只設一個會停止啟動）。每 12 小時檢查一次，有變更就重新載入。`TLS=off` 時會被忽略 |
 | `TLS_CA_FILE` | — | 使用自己的憑證時：簽發它的 CA。agent 會釘選它，**信任這台伺服器** 也會提供它。沒有自己的憑證時會被忽略 |
@@ -1385,6 +1385,7 @@ GPU 時數（1.6.1，[GPU 時數](concepts.md#gpu-hours)）：
 | 409 | `model_in_use` | 那台機器上有部署正在使用它；`in_use` 會列出是哪些。agent 在刪除前也會再檢查一次 |
 | 409 | `cache_busy` | 那裡正在下載這個模型（刪除未完成的下載時：正在進行任何下載） |
 | 409 | `machine_offline`、`agent_too_old`、`agent_no_answer` | agent 沒有連線、不支援刪除（1.4 之前），或一分鐘內沒有回應 |
+| 409 | `agent_on_other_server` | 多台伺服器（企業版，1.8.0）：機器在線上，但它的 agent 連在另一台伺服器 |
 | 409 | `cache_remove_failed` | agent 刪不掉；訊息會說明原因 |
 | 404 | `not_in_cache` | 那台機器沒有回報這個 key |
 | 403 | | 不是管理員或操作員 |
@@ -1499,6 +1500,7 @@ agent 遇到 401、403 和 404 會停止（並顯示伺服器的說明），遇�
 | 狀態 | `code` | 何時 |
 |---|---|---|
 | 409 | `machine_offline`、`agent_cannot_load` | agent 沒有連線，或沒有 容器引擎、或比 1.4 舊 |
+| 409 | `agent_on_other_server` | 多台伺服器（企業版，1.8.0）：機器在線上，但它的 agent 連在另一台伺服器 |
 | 409 | `upload_busy` | 那台機器已經有上傳在進行（全部兩個時回 429） |
 | 400 | `upload_short`、`upload_broken` | 內容提早結束或中斷 |
 | 504 | `agent_no_fetch`、`agent_stalled` | agent 30 秒內沒有開始取得，或 2 分鐘都沒有再取 |
@@ -1516,6 +1518,7 @@ agent 遇到 401、403 和 404 會停止（並顯示伺服器的說明），遇�
 |---|---|---|
 | 422 | `bad_image`、`same_machine` | 映像檔不是用 id 指定；來源就是目標 |
 | 409 | `source_offline`、`source_cannot_save` | 來源沒有連線，或沒有 容器引擎、或比 1.4.1 舊 |
+| 409 | `agent_on_other_server` | 多台伺服器（企業版，1.8.0）：機器在線上，但它的 agent 連在另一台伺服器 |
 | 409 | `source_busy` | 來源已經在送一個映像檔 |
 | 409 | `machine_offline`、`agent_cannot_load`、`upload_busy` | 目標機器，同上傳（全部兩個時是 429） |
 | 409 | `image_save_failed` | 來源在送出任何位元組之前就無法儲存（它的說明）：不是它的映像檔，或它的推論引擎失敗 |
@@ -1536,6 +1539,7 @@ agent 遇到 401、403 和 404 會停止（並顯示伺服器的說明），遇�
 |---|---|---|
 | 422 | `bad_image` | 映像檔不是用 id 指定 |
 | 409 | `machine_offline`、`agent_too_old` | agent 沒有連線，或比 1.4.2 舊 |
+| 409 | `agent_on_other_server` | 多台伺服器（企業版，1.8.0）：機器在線上，但它的 agent 連在另一台伺服器 |
 | 404 | `image_not_found` | 那台機器（已經）沒有列出這個 id |
 | 409 | `not_an_engine_image` | 沒有 recipe 指定這個映像檔：它不屬於 Forgeyard，不能刪除 |
 | 409 | `agent_image` | agent 從這個映像檔執行 |

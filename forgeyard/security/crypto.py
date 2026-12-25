@@ -13,7 +13,8 @@ encrypted but hashed (they are only ever compared, never read back).
                    startup instead of when a secret is first needed
 
 Each value is bound to its column (associated data such as "deployments.hf_token"), so a value
-copied into another column does not decrypt. Without the key the stored secrets cannot be read:
+copied into another column does not decrypt. Keys for other purposes (1.8.0: the HMAC keys of agent session tokens,
+agent challenges and single sign-on states) are derived from the key (`derive(purpose)`), one per purpose. Without the key the stored secrets cannot be read:
 back the key up apart from the database (docs/https-and-trust.md says how, and what
 `python -m forgeyard secrets reset` does when it is lost).
 """
@@ -23,6 +24,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import hmac
 import logging
 import os
 import secrets
@@ -135,6 +137,12 @@ class Box:
 
         self.kid = key_id(key)
         self._aead = AESGCM(key)
+        self._root = hmac.new(key, b"forgeyard-derive/1", hashlib.sha256).digest()
+
+    def derive(self, purpose: str) -> bytes:
+        """1.8.0 (#196): a 32-byte key for one purpose (an HMAC key for agent session tokens, say), the same on every
+        server that has this secret key and different for every purpose; the secret key itself is never used for it."""
+        return hmac.new(self._root, purpose.encode(), hashlib.sha256).digest()
 
     def seal(self, plaintext: str, purpose: str) -> str:
         nonce = secrets.token_bytes(12)
@@ -184,6 +192,11 @@ def reset() -> None:
     with _lock:
         _box = None
         scrub_after_migration = False
+
+
+def derive(purpose: str) -> bytes:
+    """The server's key for `purpose` (Box.derive)."""
+    return box().derive(purpose)
 
 
 def seal(value: Optional[str], purpose: str) -> Optional[str]:

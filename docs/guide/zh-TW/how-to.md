@@ -1559,6 +1559,98 @@ sudo systemctl enable --now forgeyard
 
 伺服器會從它的工作目錄讀取 `.env`，資料存在該目錄下的 `data/`，紀錄寫到 journal：`journalctl -u forgeyard -f`。
 
+## 一個資料庫只跑一台伺服器
+
+一台 Forgeyard 伺服器獨自使用它的資料庫。兩台伺服器共用一個資料庫時，兩邊都會安排副本，可能把同一張卡分給兩個副本。所以從 1.8.0 起，使用 PostgreSQL 的伺服器從啟動到停止都會鎖住它的資料庫；第二台指向同一個 `DATABASE_URL` 的伺服器會拒絕啟動（`forgeyard serve` 以 2 結束）：
+
+```text
+Another Forgeyard server is running on this database. A community server runs alone on its database: stop the other server, or give this one its own database (DATABASE_URL). …
+```
+
+- **舊的容器或服務還在跑。** 先停掉它，再啟動新的。被強制結束的伺服器（當機、`docker kill`、斷電）不會留下鎖：PostgreSQL 會隨著伺服器的連線一起釋放它。
+- **伺服器執行中，鎖所在的連線斷了**（PostgreSQL 重新啟動、`idle_session_timeout`、後端被終止）：伺服器會在 5 秒內發現，重新取得鎖。如果這段期間另一台伺服器已經占用這個資料庫，這台會在紀錄裡寫明原因並停止（`forgeyard serve` 以 2 結束），只留一台繼續跑。
+- **多台伺服器共用一個資料庫**（高可用性）需要企業版，而且每台伺服器都要有含 `high_availability` 的授權。沒有授權的伺服器和有授權的伺服器會互相拒絕。
+- **SQLite**（沒有設定 `DATABASE_URL`）：沒有任何改變；資料庫是 `DATA_DIR` 裡的一個檔案，只給一台伺服器用。
+- **PostgreSQL 前面有連線池**：這個鎖在伺服器整個執行期間都放在同一條資料庫連線上。請讓 `DATABASE_URL` 直接指向 PostgreSQL，或指向 session 模式的連線池（PgBouncer `pool_mode = session`）。transaction 模式的連線池沒辦法讓鎖跟著伺服器。
+
+### 負載平衡器後面的多台伺服器（企業版）
+
+每台伺服器都有 `high_availability` 授權時（企業版，1.8.0），多台伺服器可以在負載平衡器後面共用一個 PostgreSQL 資料庫；其中一台停下來，其他台會繼續服務。每台伺服器都需要：
+
+- **相同的 `DATABASE_URL`**（PostgreSQL），以及相同的 `.env` 設定。
+- **一個共用的 `DATA_DIR`**，放在每台伺服器都掛載的磁碟區上（NFS，或 Kubernetes 的 ReadWriteMany 磁碟區）。批次的輸入與輸出檔、備份封存檔，以及稽核完整性的檢查點尾端紀錄檔都放在這裡：透過一台伺服器上傳的批次檔，另一台讀得到；leader 做的備份，每台伺服器都列得出來。加密金鑰（`secret.key`）和伺服器的 CA 也在這裡，所以每台伺服器都用同一組金鑰加密、簽章和驗證：不管請求送到哪一台，agent 的工作階段權杖和單一登入都能用。
+- **前面的負載平衡器**像[反向代理](#use-your-own-certificate-or-a-reverse-proxy)一樣處理 HTTPS：伺服器設 `TLS=off`，`PUBLIC_URL` 設成負載平衡器的位址，`TRUSTED_PROXIES` 設成負載平衡器的位址（伺服器從 `X-Forwarded-For` 讀取 agent 的位址）。
+- **`/agent/v1/*` 依來源 IP 固定到同一台。** agent 只跟一台伺服器保持一條 WebSocket，並在旁邊開它的通道、映像上傳和檔案傳送；這些都需要握有它串流的那台伺服器。請把同一個位址的每個 `/agent/v1/` 請求都送到同一台伺服器。主控台和 `/v1` 不需要固定。
+
+HAProxy：
+
+```haproxy
+frontend forgeyard
+    mode http
+    bind :443 ssl crt /etc/haproxy/forge.example.com.pem
+    option forwardfor
+    timeout client 600s
+    acl agent path_beg /agent/v1/
+    use_backend agents if agent
+    default_backend servers
+
+backend agents
+    mode http
+    balance source
+    hash-type consistent
+    timeout server 600s
+    timeout tunnel 1h
+    option httpchk GET /api/health
+    server a 192.0.2.11:7860 check
+    server b 192.0.2.12:7860 check
+
+backend servers
+    mode http
+    balance roundrobin
+    timeout server 600s
+    option httpchk GET /api/health
+    server a 192.0.2.11:7860 check
+    server b 192.0.2.12:7860 check
+```
+
+nginx（[反向代理](#use-your-own-certificate-or-a-reverse-proxy)的 `server` 區塊，加上兩個 upstream）：
+
+```nginx
+upstream forgeyard_agents {
+    hash $remote_addr consistent;
+    server 192.0.2.11:7860;
+    server 192.0.2.12:7860;
+}
+
+upstream forgeyard {
+    server 192.0.2.11:7860;
+    server 192.0.2.12:7860;
+}
+
+server {
+    # listen, server_name, certificates, client_max_body_size as above
+    location /agent/v1/ {
+        proxy_pass http://forgeyard_agents;
+        # the same proxy_* lines as in location / above
+    }
+    location / {
+        proxy_pass http://forgeyard;
+        # the same proxy_* lines as above
+    }
+}
+```
+
+通道、上傳或傳送請求送到沒有握著該 agent 串流的伺服器時，會得到 409 `agent_elsewhere`，伺服器也會寫一行紀錄，指出負載平衡器的固定設定。1.8.0 起的 agent 這時會重新連線它的串流（最多每 30 秒一次），讓它的請求再回到同一台伺服器；較舊的 agent 只會在紀錄裡寫下失敗的請求，串流維持不變。伺服器恢復後，負載平衡器把部分位址移到它身上的那一刻，也會短暫出現這種情形。
+
+各台伺服器共用的東西，以及精確到什麼程度：
+
+- **預算是精確的。** 每筆預算當月的花費，以及每台伺服器替進行中請求保留的金額，都是資料庫裡的資料列。雲端請求會在列鎖之下，一次對它所有的預算保留估計費用，所以兩台伺服器不會同時拿走預算的最後一部分。停下或當掉的伺服器，它的保留金額 15 秒後就不再計算。
+- **速率限制（rpm、tpm）是近似值。** 每台伺服器自己計算請求，每秒告訴其他伺服器一次。在其他伺服器的計數送到之前，一把金鑰可能超出上限，超出的量約是其他伺服器兩秒內放行的請求。請求以上限速率平均分散時，每多一台伺服器約多出 上限 × 2 / 60（兩台伺服器、上限 30、每秒 8 個請求的測試，三次都放行了 34 個）；同一秒打到每台伺服器的突發流量，在那一秒最多可在每台各拿到上限。只有一台伺服器時照舊精確計算。
+- **負載、排空和閒置時間**會算進每台伺服器：最少負載會看到其他伺服器在某個副本上進行中的請求；自動擴展和*閒置時休眠*（都只在主導伺服器上執行）會算進每台伺服器的請求；自動擴展要移除的副本，會先在每台伺服器上都停止接收請求才移除。部署的*並行請求數*是每台伺服器各自的上限。
+- **放在記憶體裡的設定**（請求紀錄的設定、引擎複本的映像 ID、還原副本的暫停狀態）在一台伺服器上變更後，大約一秒內其他伺服器就會讀到。
+- **需要和 agent 溝通的主控台動作**（即時記錄尾端、移除快取和引擎映像、列出和複製映像、上傳映像）只能在握著該 agent 串流的伺服器上執行。在其他伺服器上會得到 409 `agent_on_other_server`，記錄尾端則顯示副本上次結束時保留的內容。伺服器之間不會互相轉送這些動作。
+- **經由 agent 通道連到的副本**（[經由 agent 的通道](#through-the-agents-tunnel)）只能在握著該 agent 串流的伺服器上回應。`/v1` 請求送到其他伺服器時，會立刻得到 502 `upstream_unreachable`，所以負載平衡器把 `/v1` 分散到各台伺服器時，這類請求大約一半會失敗。有多台伺服器時，請讓閘道能直接連到每台機器（VPN、開放連接埠、從每台伺服器主機開的 SSH 通道），並把**閘道連到副本的方式**設為**只直接連線**或**自動**。只能經由 agent 通道連到的機器，需要伺服器之間的轉送，預計在 1.8.1 推出（#547）。
+
 ## 升級伺服器和 agent
 
 1. 先**備份**伺服器（[做法](#back-up-and-restore)）：在 **備份** 頁面按 **立即備份**，或執行 `python -m forgeyard backup`。1.6.5 起，用 SQLite 的伺服器在啟動要變更資料庫之前，也會自己先複製一份資料庫（[回到前一個版本](#go-back-to-the-previous-version)）；用 PostgreSQL 的話，請現在先執行 `pg_dump`。設定 `UPGRADE_REQUIRE_BACKUP_HOURS` 後，沒有近期封存檔時，會遷移資料庫的啟動會被拒絕。
@@ -2158,7 +2250,7 @@ Forgeyard 把每個內建推論引擎釘選在一個版本（vLLM 0.35.0、llama
 
 1. 先停止或搬走在那台機器上執行的東西：只放在那台機器上的部署會無處可去。
 2. **機器** → 該機器 → **撤銷**。它的憑據會失效，agent 會被中斷連線並結束（安裝的服務不會再重新啟動它），它的副本也會從閘道上移除。
-3. **移除** 會把它從清單中移除。如果要把這台機器加回來，請用新的權杖重新加入（`forgeyard agent join --rejoin --join-token fyj_…`）。
+3. **移除** 會把它從清單中移除。釘選在它上面的部署（部署時指定了這台機器）之後會自動安排到其他機器，原本選的 GPU 也會清掉：確認前的提問會列出這些部署，每個部署的事件和稽核紀錄（`machine.removed` 的 `unpinned`）也會寫明（1.7.3）。如果要把這台機器加回來，請用新的權杖重新加入（`forgeyard agent join --rejoin --join-token fyj_…`）。
 
 伺服器已經連不到被撤銷機器上的 agent，所以不會停止那台機器上仍在執行的模型。請在機器上自行停止它們：`docker ps --filter label=forgeyard.agent` 會列出這些容器。
 

@@ -25,7 +25,7 @@ from forgeyard.config import get_settings
 from forgeyard.db import Accelerator, JoinToken, Node, TeamMember, get_db, new_session, utcnow
 from forgeyard.install import commands as install_commands, update as agent_update
 from forgeyard.machines import cache, engineimages, imagecopy, sight, store, upload
-from forgeyard.machines.hub import hub
+from forgeyard.machines.hub import OTHER_SERVER, hub
 from forgeyard.machines.protocol import CLOSE_REVOKED, FEATURE_IMAGE_REMOVE, FEATURE_TUNNEL, FETCH_VIA, REACH_VIA
 from forgeyard.models import prefetch
 from forgeyard.security import front as tls_front
@@ -73,7 +73,9 @@ def _machine_out(n: Node, db: Optional[DbSession] = None) -> dict:
     assigned = placement.usage(db, n.id).gpu_keys if db is not None else {}
     return {
         "id": n.id, "name": n.name, "hostname": n.hostname, "status": n.status,
-        "connected": hub.connected(n.id), "simulated": n.simulated,
+        "connected": hub.connected_anywhere(n), "simulated": n.simulated,
+        # 1.8.0 (#546): several servers on one database: its agent is connected to another one (the facts line says so).
+        "on_other_server": hub.held_elsewhere(n),
         "agent_version": n.agent_version, "protocol": n.protocol, "labels": n.labels or {},
         "runtimes": n.runtimes or [], "platform": n.platform or {}, "collectors": n.collectors or {},
         "ip": n.ip, "joined_at": n.joined_at, "connected_at": n.connected_at,
@@ -225,13 +227,14 @@ def remove_machine(machine_id: int, caller: Caller = Depends(require_admin), db:
     node = _get(db, machine_id)
     name, was_revoked = node.name, node.revoked_at is not None
     wstate.unplace_node(db, node.id, f"{name} was removed")
+    unpinned = wstate.unpin_node(db, node.id, f"{name}, the machine it was pinned to, was removed")
     db.delete(node)
     audit.record(db, "machine.removed", actor=caller.user, target=name, ip=caller.ip, machine_id=machine_id,
-                 was_revoked=was_revoked)
+                 was_revoked=was_revoked, unpinned=unpinned or None)
     db.commit()
     closed = hub.close(machine_id, CLOSE_REVOKED, "removed by an admin")
     placement.place_and_poke(db)
-    return {"ok": True, "connection_closed": closed}
+    return {"ok": True, "connection_closed": closed, "unpinned": unpinned}
 
 
 @router.get("/{machine_id}/agent-update")
@@ -601,6 +604,8 @@ async def remove_engine_image(machine_id: int, body: EngineImageRemoveIn, reques
     if wanted is None:
         raise fail(422, "bad_image", "Name the image by its id (sha256:…), as the machine lists it.")
     conn = hub.get(node.id)
+    if conn is None and hub.held_elsewhere(node):   # 1.8.0 (#196)
+        raise fail(409, OTHER_SERVER, hub.other_server_text(node.name))
     if conn is None:
         raise fail(409, "machine_offline", f"{node.name}'s agent is not connected. Try again once it is online.")
     if FEATURE_IMAGE_REMOVE not in conn.features:

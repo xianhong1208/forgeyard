@@ -55,7 +55,7 @@ def _replica_out(r: Replica) -> dict:
     rt = ((r.spec or {}).get("runtime") or {})
     return {
         "ordinal": r.ordinal, "id": r.uid, "generation": r.generation,
-        "machine": {"id": node.id, "name": node.name, "status": node.status, "connected": hub.connected(node.id)}
+        "machine": {"id": node.id, "name": node.name, "status": node.status, "connected": hub.connected_anywhere(node)}
         if node else None,
         "gpus": [{"index": g.get("index"), "vendor": g.get("vendor"), "model": g.get("model"), "key": g.get("key")}
                  for g in r.gpus or []],
@@ -65,7 +65,8 @@ def _replica_out(r: Replica) -> dict:
         "vram": r.vram, "download": r.download, "ready_at": r.ready_at,
         "runs": {"type": rt.get("type"), "image": rt.get("image"), "command": rt.get("command")} if rt else None,
         # 1.3.1: placed on a connected machine whose agent has not taken it (state.not_picked_up).
-        "not_picked_up": wstate.not_picked_up(r, utcnow(), hub.connected) if node is not None else None,
+        "not_picked_up": wstate.not_picked_up(r, utcnow(), lambda _id: hub.connected_anywhere(node))
+        if node is not None else None,
         # 1.4: why it is on this machine, when a machine that could not fetch what it needs decided it.
         "placement_note": reach.note_of(r.id),
         # 1.7.2 (#283): what its own processes hold on its GPUs, or why that is not measured (machines/replica_memory.py).
@@ -222,7 +223,7 @@ def stop_workload(workload_id: int, caller: Caller, db: DbSession) -> dict:
     was_asleep = w.desired_state == "asleep"
     # 1.5.0: an asleep deployment can be stopped too (its replicas are stopped already): a person's Stop stays
     # stopped, while an asleep one is woken by Start and by a request.
-    nodes = wstate.stop(db, w, hub.connected)
+    nodes = wstate.stop(db, w, hub.connected_anywhere)
     wstate.event(db, w, "stopped", f"Stopped by {caller.user.username}" + (" (it was asleep)." if was_asleep else "."))
     audit.record(db, "workload.stopped", actor=caller.user, target=w.name, ip=caller.ip, workload_id=w.id)
     db.commit()
@@ -275,6 +276,8 @@ def replica_logs(workload_id: int, ordinal: int, request: Request, lines: int = 
     conn = hub.get(r.node_id) if r.node_id is not None else None
     if conn is None or FEATURE_WORKLOADS not in conn.features:
         why = "not placed on a machine" if r.node_id is None else "its machine is not connected"
+        if conn is None and r.node is not None and hub.held_elsewhere(r.node):   # 1.8.0 (#196)
+            why = "its machine's agent is connected to another server behind the load balancer"
         return {**stored, "note": f"Live output is not available: {why}. Showing the lines kept when it last ended."}
     fut = conn.request({"v": PROTOCOL_VERSION, "type": "logs_request", "replica": r.uid, "lines": lines})
     try:

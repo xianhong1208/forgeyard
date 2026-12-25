@@ -158,12 +158,16 @@ export default {
   "machine.help.update": "Update an agent",
   "machine.title": "Machine",
   "machine.lastHeartbeat": "last heartbeat {ago}",
+  "machine.onOtherServer": "agent connected to another server",
+  "machine.onOtherServerTitle":
+    "Several servers share this database. This page comes from a server the agent is not connected to: changes reach the agent, but live output and image uploads work only on the server it is connected to.",
   "machine.revokeQuestion":
     "Revoke {name}? Its agent is disconnected now and its credential stops working. To bring it back it has to join again with a new token.",
   "machine.revoked": "Revoked {name}; its agent was disconnected.",
   "machine.removeExtra": " Its agent is disconnected and its credential stops working.",
   "machine.removeQuestion": "Remove {name} from the list?{extra} This cannot be undone.",
   "machine.removed": "Removed {name}.",
+  "machine.removePinned": " These deployments are pinned to it and will be placed automatically on another machine: {names}.",
   "machine.notFound": "No such machine: it may have been removed.",
   "machine.revoke": "Revoke",
   "machine.teams.title": "Teams",

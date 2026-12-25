@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from forgeyard.api.deps import can_run_workloads, fail
 from forgeyard.db import CatalogModel, Deployment, Node, Replica, User, Workload
-from forgeyard.machines.hub import hub
+from forgeyard.machines.hub import OTHER_SERVER, hub
 from forgeyard.machines.protocol import FEATURE_CACHE_ADMIN, PROTOCOL_VERSION
 from forgeyard.models import cache_keys, sources
 from forgeyard.workloads.state import ENDED_STATES
@@ -123,6 +123,8 @@ def remove_note(node: Node, user: User) -> Optional[str]:
         return "Only admins and operators can remove models from a machine's cache."
     if FEATURE_CACHE_ADMIN not in (node.features or []):
         return "This machine's agent is too old to remove models from its cache. Update the agent."
+    if hub.held_elsewhere(node):   # 1.8.0 (#196)
+        return hub.other_server_text(node.name)
     if not hub.connected(node.id):
         return "The agent is not connected, so nothing can be removed now."
     return None
@@ -160,7 +162,7 @@ def view(db: DbSession, node: Node, user: User) -> dict:
                for e in mc.get("engines_detail") or []]
     return {
         "machine_id": node.id,
-        "connected": hub.connected(node.id),
+        "connected": hub.connected_anywhere(node),
         "reported": bool(mc),
         "sizes": sizes,
         "ok": mc.get("ok", False) if mc else None,
@@ -182,6 +184,8 @@ def ask(node: Node, message: dict) -> dict:
     """Send a removal to the agent and wait for its answer; a refusal or a failure becomes the error
     the console shows."""
     conn = hub.get(node.id)
+    if conn is None and hub.held_elsewhere(node):   # 1.8.0 (#196)
+        raise fail(409, OTHER_SERVER, hub.other_server_text(node.name))
     if conn is None:
         raise fail(409, "machine_offline", f"{node.name}'s agent is not connected. Try again once it is online.")
     if FEATURE_CACHE_ADMIN not in conn.features:

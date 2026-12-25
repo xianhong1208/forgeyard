@@ -19,7 +19,9 @@ M3 adds VRAM (forgeyard.models.scheduler builds on this for model deployments):
   it), minus a small headroom. Never the card's total.
 
 Placement holds a process-wide lock, so two requests (or the background sweep) never give the
-same card, or the same memory, to two replicas.
+same card, or the same memory, to two replicas. 1.8.0 (#196): `locked(db)` takes that lock and then what an
+extension adds (`placement_lock`: a lock across servers on one database); everything that must not run while a
+placement pass places replicas holds it.
 
 1.4.2 (#125): a machine's host ports are a resource too. Its agent reports the range it publishes services
 and model replicas on (`runtime_info["ports"]`, its --port-range); a replica takes one port of it per port it
@@ -46,6 +48,7 @@ old one restarts once every replica on the new settings is ready.
 
 from __future__ import annotations
 
+import contextlib
 import threading
 import uuid
 from collections.abc import Collection
@@ -65,6 +68,15 @@ from forgeyard.workloads.spec import WorkloadSpec
 from forgeyard.workloads import imagerules
 
 _lock = threading.Lock()
+
+
+@contextlib.contextmanager
+def locked(db: DbSession):
+    """The placement lock: this process's, then each extension placement_lock entered with `db` (#196)."""
+    from forgeyard import extensions
+
+    with _lock, extensions.registry.placement_mutex(db):
+        yield
 
 GIB = 1024**3
 VENDOR_LABEL = {"nvidia": "NVIDIA", "amd": "AMD"}
@@ -487,7 +499,7 @@ def place_pending(db: DbSession) -> set[int]:
     from forgeyard.workloads.state import event  # circular at import time
 
     changed: set[int] = set()
-    with _lock:
+    with locked(db):
         credits, changed = roll(db)
         rows = db.scalars(
             select(Replica).join(Workload).where(Replica.node_id.is_(None), Replica.final.is_(False),
@@ -524,9 +536,7 @@ def place_pending(db: DbSession) -> set[int]:
                 db.flush()
                 break
             else:
-                if spec.machine_id is not None and not nodes:
-                    reasons = ["the chosen machine no longer exists"]
-                elif not nodes:
+                if not nodes:
                     reasons = ["no machine is online"]
                 reason = ("Cannot be placed: " + "; ".join(reasons))[:400]
                 if reason != r.reason:

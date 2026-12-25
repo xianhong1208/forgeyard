@@ -61,7 +61,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from forgeyard.db import Node, new_session
 from forgeyard.machines import store
-from forgeyard.machines.hub import hub
+from forgeyard.machines.hub import ELSEWHERE, ELSEWHERE_TEXT, hub
 from forgeyard.machines.protocol import FEATURE_RELAY_SOURCE, PROTOCOL_VERSION, RELAY_SEND_PATH
 from forgeyard.models import sources
 
@@ -446,6 +446,8 @@ async def relay_send(ticket: str, request: Request):
     if node_id is None:
         return _refuse(401, "credential_refused", "This machine credential is unknown or was revoked.")
     pipe = _pipes.get(ticket) if _TICKET.match(ticket or "") else None
+    if (pipe is None or pipe.source_id != node_id) and hub.elsewhere(node_id, "file send"):   # 1.8.0 (#196)
+        return _refuse(409, ELSEWHERE, ELSEWHERE_TEXT)
     if pipe is None or pipe.source_id != node_id:
         return _refuse(404, "send_not_found", "No send from this machine with that ticket is under way.")
     if pipe.claimed:

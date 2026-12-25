@@ -24,7 +24,7 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `features(names)` | GET /api/info `features`: which pages the console shows | [] |
 | `audit_actions(prefixes)` | GET /api/info `audit_actions`: the audit page's action filter | [] |
 | `switch_policy(fn(db, deployment, recipe) -> None or (code, text))` | changing a deployment's engine version | allowed |
-| `background(fn(db), seconds)` (1.6.3) | the app's lifespan: one task per job, every `seconds` (the first run `seconds` after the start), each run in a worker thread with its own session (committed when `fn` returns, rolled back when it raises); a run that raises is logged and the job runs again next time | no job |
+| `background(fn(db), seconds, leader_only=False)` (1.6.3; `leader_only` 1.8.0) | the app's lifespan: one task per job, every `seconds` (the first run `seconds` after the start), each run in a worker thread with its own session (committed when `fn` returns, rolled back when it raises); a run that raises is logged and the job runs again next time; a `leader_only` job skips a run while `is_leader("extension:<its name>")` says no | no job |
 | `retention_floor(fn(db, stream) -> None or int)` (1.6.3) | the request log's hourly prune (`stream` "requests"): rows with an id at or above the lowest floor are kept until they are HARD_CAP_DAYS past the retention | prune by age only |
 | `notify_defaults(dict)` (1.6.4) | the notification kinds (forgeyard/notify/kinds.py): {finding id: {"on", "severity", "repeat_hours", "resolve", "templates", "label", "description"}} makes each of the extension's Setup health findings a kind of its own | its findings follow `setup.error` / `setup.warning` |
 | `notify_route(fn(db, alert, channels) -> channels)` (1.6.4) | the alert evaluator, before a message is queued: the channels (NotifyChannel rows) this alert goes to | the channels that take its kind |
@@ -48,6 +48,16 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `backup_retention(fn(paths) -> paths to delete)` (1.7.0) | after each archive: which of the archives (newest first) to remove | the oldest beyond the schedule's `keep` |
 | `start_check(fn(settings) -> None or text)` (1.7.0) | every start, after the secret key's check and before anything is made: a text refuses the start (a piece of the data that is missing) | allowed |
 | `restored(fn(db, info))` (1.7.0) | the first start after `forgeyard restore`, in the transaction that ends every session: `info` is the restore marker (archive, created_at, server_version, copy) | — |
+| `leader(fn(name) -> bool)` (1.8.0, #196) | each tick of the leader-only work (`LEADER_WORK` below) and of a `leader_only` background job: False skips that tick on this server. Every hook must answer True; one that raises counts as False | always True |
+| `placement_lock(fn(db) -> context manager)` (1.8.0, #196) | `forgeyard.workloads.placement.locked(db)`, inside the process-wide placement lock: every placement pass (`place_pending`), and the autoscaler, the idle sweeper, a wake and a trial's placement preview while they hold it. `db` is the caller's session; a transaction-level lock taken there lasts until that session's transaction ends (`place_pending` commits inside it), which can be after the block (the idle sweeper's skipped deployments, a trial's preview), when the process-wide lock is already free: take the lock on a connection of the hook's own and give it back when the block ends. A hook that raises stops that placement (fails closed) | the process-wide lock only |
+| `startup_offline(fn(db))` (1.8.0, #196) | the server's start, instead of marking every machine offline: the hook marks offline the machines no running server holds (the caller commits). A hook that raises stops the start | every machine is marked offline |
+| `several_servers(fn() -> bool)` (1.8.0, #196) | once, at the server's start on PostgreSQL, before the migrations (forgeyard/serverlock.py): True from every hook lets this server share its database with other servers that answer True (it takes the server lock in shared mode); otherwise it holds the database alone and refuses to start next to any other server. A hook that raises counts as False | the server runs alone on its database |
+| `stopping(fn())` (1.8.0, #196) | the server's shutdown, after its loops have stopped and its counts were written, before it gives the server lock back: hand over what this server holds (a leader lease). A hook that raises is logged and the next one runs | nothing |
+| `agent_poke(fn(node_id))` (1.8.0, #196) | `forgeyard.machines.hub.Hub.poke`, after a change to a machine's desired state was committed (a placement, a stop, a deleted deployment, a cancelled download ...), whether or not its agent is connected to this server, after this server poked its own connection: tell the servers that hold the agent, which call `hub.poke_here(node_id)`. Called from any thread, also on the event loop: do not wait on the database there. A hook that raises is logged (at most once a minute) and the next one runs | only an agent connected to this server is told |
+| `budget_store(fn() -> store or None)` (1.8.0, #196) | the budget ledger (forgeyard/gateway/budgets.py), at each reservation, settlement, release and reading: a store (the `BudgetStore` protocol there) keeps the month's spend and the reservations in flight where every server sees them, so one budget cannot be spent twice on two servers. The first hook that answers a store is used; None from every hook: the ledger in this process | the ledger in this process |
+| `peers(fn() -> view or None)` (1.8.0, #196) | the gateway and the scheduling loops, at each use: what the other servers on the database report (the `Peers` class below: their rpm/tpm windows per key, requests in flight per replica, lines, drains, the use of each deployment, and (#546) the leader's autoscaling status, which the deployment page shows on every server). The first hook that answers a view is used | `NO_PEERS` (nothing from elsewhere) |
+| `settings_changed(fn(name))` (1.8.0, #196) | after a change to a setting this server keeps in memory was committed (`SHARED_SETTINGS`): the hook tells the other servers, which call `reload_setting(name)`. One that raises is logged | — |
+| `lock(fn(name, db) -> context manager)` (1.8.0, #196) | `registry.locked(name, db)` around a count and the row it allows (`LOCKS`): a lock in the caller's transaction, given back when the caller commits or rolls back at the end of the block. A hook that raises refuses the action | the process-wide lock of that action only |
 
 Also part of the interface (1.7.0): `forgeyard.backup.state.outbound_held()` is True on a restored copy (`restore --copy`)
 until an admin clears it; an extension that sends anything out of the server (an exporter) checks it and sends nothing.
@@ -174,12 +184,50 @@ provider outside your network).
   client went away). `feed` and `end` must not block (hand writing to a worker thread). It fails open: a hook or a
   tap that raises is logged and dropped, and the answer is never held up.
 
+**Several servers on one database** (1.8.0, #196). The hooks above let the enterprise package run more than one server
+on one PostgreSQL database; without them a server behaves as it always has. The leader hook is asked by name, once per
+tick, by the work that must run on one server only (`LEADER_WORK`): "liveness moves" (replicas moved off a machine
+offline for 10 minutes; the offline marking itself runs on every server), "trials" (engine trials, and ending the
+trials left running at a start), "batches" (the batch dispatcher; a server that stops leading reads the batches again
+before its next round as leader), "videos" (the video job sweeper), "alerts" (the alert evaluator; a skipped tick still
+counts as a round for the heartbeat), "backups" (the backup schedule), "request log prune", "batch files prune" and
+"notifications prune", "autoscale" (the autoscaler; a server that stops leading ends its drains and forgets its load
+samples, as a restart does) and "sleep" (the idle sweeper). The usage writer, which runs on every server, asks "gpu hours" at each write: the GPU time
+replicas hold (`gpu_ms`, `ram_mib_ms`) is added by the leader only, since every server's meter sees every replica,
+while each server adds the busy time of its own requests (forgeyard/workloads/gpu_hours.py). A `leader_only`
+background job is asked as "extension:<its name>". Everything else runs on every server: the usage and request-log writers (usage rows are added to in the database, `forgeyard.db.add_to_row`,
+so two writers lose nothing), the TLS renewer, replica reachability and the notification sender (rows are claimed one
+server at a time). The heartbeat ping is not asked: each server pings for itself. On PostgreSQL a server holds the database's server lock from its start (forgeyard/serverlock.py): alone,
+so a second server refuses to start, unless every `several_servers` hook answers True; then it holds the lock in
+shared mode next to other such servers, and still refuses to start next to a server that holds it alone. A running
+server checks its lock every few seconds and takes it again when its connection ended (#542); when another server took
+the database meanwhile, it stops. At the shutdown the `stopping` hooks run (hand the leader lease over) before the lock is given back.
+An agent is connected to one server: a change to its machine made on another server reaches it through the
+`agent_poke` hook. Agent session tokens and challenges are signed with a key derived from the secret key
+(machines/agentkey.py), so any server takes them; the agent's other connections (tunnel, uploads, image and file
+sends) need the server that holds its stream, and another one answers them 409 `agent_elsewhere` (hub.elsewhere).
+A single sign-on started on one server finishes on any other (security/sso.py: the half-done sign-in is in the
+browser's cookie, encrypted).
+What one server keeps in memory and the others must see goes through four more hooks. `budget_store`: the month's
+spend and the reservations in flight, so a budget is exact across servers (forgeyard/gateway/budgets.py). `peers`: the
+other servers' rpm/tpm windows (approximate: each server reports its own about every second), requests in flight per
+replica (least load across servers, the autoscaler's load), the replicas another server drains, the use of each
+deployment (the idle sweeper), the lines and (#546) where the leader's autoscaler stands on each deployment
+(`Autoscaler.report()` there, `scaling` here), so the deployment page shows the same load on every server. `settings_changed`: a setting kept in memory (`SHARED_SETTINGS`) changed
+here, so the other servers read it again (`reload_setting`). `lock`: a count and the row it allows ("batch create")
+under one lock across servers. A console action that asks an agent something (a log tail, a cache or image removal,
+an image list or copy, an upload) needs the server that holds its stream; on another server it is answered 409
+`agent_on_other_server` (a log tail shows the lines kept instead), `hub.held_elsewhere`. What the pages say about a
+machine (`connected`, a stop's or a download's reason, a replica not picked up) counts an agent connected to any
+server (`hub.connected_anywhere`, #546).
+
 Community code never checks a licence; it only asks the registry.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 from dataclasses import dataclass, field
@@ -194,6 +242,15 @@ log = logging.getLogger("forgeyard")
 GROUP = "forgeyard.extensions"
 COMMUNITY = "community"
 COMMUNITY_PROVIDERS = 1   # identity providers without an extension (identity_provider_limit)
+# 1.8.0 (#196): the names the leader hook is asked with (the module docstring says what each one is)
+LEADER_WORK = ("liveness moves", "trials", "batches", "videos", "alerts", "backups", "request log prune",
+               "batch files prune", "notifications prune", "autoscale", "sleep")
+# 1.8.0 (#196): the settings a server keeps in memory and reads again when another server changed them
+# (`reload_setting`): the request log's settings, the recorded ids of engine copies' images, a restored copy's hold.
+SHARED_SETTINGS = ("request log", "image pins", "restored")
+# 1.8.0 (#196): the actions that count rows and add one under a lock (`registry.locked`): a new batch (at most
+# MAX_ACTIVE per key, forgeyard/gateway/batches.py).
+LOCKS = ("batch create",)
 
 
 @dataclass(frozen=True)
@@ -204,6 +261,51 @@ class Ask:
     adding: int
     release: frozenset[int] = frozenset()
     replacing: bool = False
+
+
+class Peers:
+    """What the other servers on the database report (1.8.0, #196), as one server sees it: the `peers` hook's view.
+    This default is a server that runs alone: nothing from elsewhere, so every number below adds nothing. A view
+    answers from memory (it is asked on the gateway's hot path); its numbers are as old as the last report it read.
+
+    - `limits(key_id)`: (requests, tokens) of the key in the other servers' rpm/tpm windows (forgeyard/gateway/limits.py).
+    - `in_flight(uid)`, `live_in_flight(uid)`: requests the other servers have in flight on a replica, and of those the
+      ones that are not batch lines (forgeyard/gateway/balancer.py).
+    - `waiting()`: {"<served name>#<tier>": requests} waiting in the other servers' lines and image queues.
+    - `draining(uid)`: another server drains the replica (its autoscaler removes it): this server sends it nothing new.
+    - `drained(uid)`: every other server has seen this server's drain of the replica and has nothing in flight on it.
+    - `idle(dep_id)`: (requests under way, last use or None) of a deployment on the other servers
+      (forgeyard/workloads/sleep.py).
+    - `scaling(dep_id)` (#546): where the autoscaler of the server that leads stands on the deployment, as that
+      server last reported it (`forgeyard.workloads.autoscale.Autoscaler.report()`: load, wanted, room, paused, last,
+      draining, JSON values), or None. A server that does not lead shows it on the deployment page."""
+
+    def limits(self, key_id: int) -> tuple[int, int]:
+        return 0, 0
+
+    def in_flight(self, uid: str) -> int:
+        return 0
+
+    def live_in_flight(self, uid: str) -> int:
+        return 0
+
+    def waiting(self) -> dict:
+        return {}
+
+    def draining(self, uid: str) -> bool:
+        return False
+
+    def drained(self, uid: str) -> bool:
+        return True
+
+    def idle(self, dep_id: int) -> tuple[int, Any]:
+        return 0, None
+
+    def scaling(self, dep_id: int) -> Optional[dict]:
+        return None
+
+
+NO_PEERS = Peers()
 
 
 # The fields of a gateway error body that a gateway check's extra fields cannot replace (forgeyard/gateway/errors.py).
@@ -313,6 +415,7 @@ class Registry:
     audit_prefixes: list[str] = field(default_factory=list)
     switch_policies: list[Callable] = field(default_factory=list)
     background_jobs: list[tuple[Callable, float]] = field(default_factory=list)
+    leader_only_jobs: list[Callable] = field(default_factory=list)   # 1.8.0 (#196): of background_jobs, the leader's
     retention_floors: list[Callable] = field(default_factory=list)
     notify_default_specs: dict = field(default_factory=dict)
     notify_routes: list[Callable] = field(default_factory=list)
@@ -336,6 +439,16 @@ class Registry:
     backup_retention_hooks: list[Callable] = field(default_factory=list)
     start_checks: list[Callable] = field(default_factory=list)
     restored_hooks: list[Callable] = field(default_factory=list)
+    leaders: list[Callable] = field(default_factory=list)
+    placement_locks: list[Callable] = field(default_factory=list)
+    startup_offline_hooks: list[Callable] = field(default_factory=list)
+    several_servers_hooks: list[Callable] = field(default_factory=list)
+    stopping_hooks: list[Callable] = field(default_factory=list)
+    agent_poke_hooks: list[Callable] = field(default_factory=list)
+    budget_stores: list[Callable] = field(default_factory=list)
+    peer_hooks: list[Callable] = field(default_factory=list)
+    settings_hooks: list[Callable] = field(default_factory=list)
+    locks: list[Callable] = field(default_factory=list)
     hook_logged: dict = field(default_factory=dict)   # a failing cloud hook's name -> when its traceback was logged
 
     def reset(self) -> None:
@@ -375,8 +488,10 @@ class Registry:
     def switch_policy(self, fn: Callable) -> None:
         self.switch_policies.append(fn)
 
-    def background(self, fn: Callable, seconds: float) -> None:
+    def background(self, fn: Callable, seconds: float, leader_only: bool = False) -> None:
         self.background_jobs.append((fn, float(seconds)))
+        if leader_only:
+            self.leader_only_jobs.append(fn)
 
     def retention_floor(self, fn: Callable) -> None:
         self.retention_floors.append(fn)
@@ -457,7 +572,149 @@ class Registry:
     def restored(self, fn: Callable) -> None:
         self.restored_hooks.append(fn)
 
+    def leader(self, fn: Callable) -> None:
+        self.leaders.append(fn)
+
+    def placement_lock(self, fn: Callable) -> None:
+        self.placement_locks.append(fn)
+
+    def startup_offline(self, fn: Callable) -> None:
+        self.startup_offline_hooks.append(fn)
+
+    def several_servers(self, fn: Callable) -> None:
+        self.several_servers_hooks.append(fn)
+
+    def stopping(self, fn: Callable) -> None:
+        self.stopping_hooks.append(fn)
+
+    def agent_poke(self, fn: Callable) -> None:
+        self.agent_poke_hooks.append(fn)
+
+    def budget_store(self, fn: Callable) -> None:
+        self.budget_stores.append(fn)
+
+    def peers(self, fn: Callable) -> None:
+        self.peer_hooks.append(fn)
+
+    def settings_changed(self, fn: Callable) -> None:
+        self.settings_hooks.append(fn)
+
+    def lock(self, fn: Callable) -> None:
+        self.locks.append(fn)
+
     # ---------------------------------------------------------------- what community code asks
+    def is_leader(self, name: str) -> bool:
+        """1.8.0 (#196): may this server run the work `name` (a leader-only loop's tick) now? True without a hook; with
+        hooks, only when every one says so. A hook that raises counts as False (logged at most once a minute): two
+        servers both running the work would place, send or prune twice."""
+        for fn in self.leaders:
+            try:
+                if not fn(name):
+                    return False
+            except Exception:
+                key = f"leader:{_name(fn)}"
+                now = time.monotonic()
+                last = self.hook_logged.get(key)
+                if last is None or now - last >= LOG_EVERY_S:
+                    self.hook_logged[key] = now
+                    log.exception("Extension leader hook %s failed; %s is skipped on this server", _name(fn), name)
+                return False
+        return True
+
+    @contextlib.contextmanager
+    def placement_mutex(self, db):
+        """1.8.0 (#196): every placement_lock hook's context manager, entered in turn with the caller's session (held
+        inside the process-wide placement lock: forgeyard.workloads.placement.locked). A hook that raises stops the
+        placement: placing without the lock could give one card to two replicas."""
+        with contextlib.ExitStack() as stack:
+            for fn in self.placement_locks:
+                stack.enter_context(fn(db))
+            yield
+
+    def offline_at_start(self, db) -> bool:
+        """1.8.0 (#196): run the startup_offline hooks, which mark the machines whose agents are not connected to any
+        server offline themselves; False when none is registered (the caller marks every machine offline)."""
+        for fn in self.startup_offline_hooks:
+            fn(db)
+        return bool(self.startup_offline_hooks)
+
+    def shares_database(self) -> bool:
+        """1.8.0 (#196): may this server share its PostgreSQL database with other servers? Only when a several_servers
+        hook is registered and every one says so; a hook that raises counts as False (the server then runs alone,
+        which refuses a second server rather than letting two servers place on one database)."""
+        if not self.several_servers_hooks:
+            return False
+        for fn in self.several_servers_hooks:
+            try:
+                if not fn():
+                    return False
+            except Exception:
+                log.exception("Extension several_servers hook %s failed; this server runs alone on its database",
+                              _name(fn))
+                return False
+        return True
+
+    def agent_poked(self, node_id: int) -> None:
+        """1.8.0 (#196): run the agent_poke hooks for a machine whose desired state changed. One that raises is logged
+        at most once a minute; the change is committed already, and this server poked its own connection."""
+        for fn in self.agent_poke_hooks:
+            try:
+                fn(node_id)
+            except Exception:
+                key = f"agent_poke:{_name(fn)}"
+                now = time.monotonic()
+                last = self.hook_logged.get(key)
+                if last is None or now - last >= LOG_EVERY_S:
+                    self.hook_logged[key] = now
+                    log.exception("Extension agent_poke hook %s failed: machine %s's agent may hear of its change "
+                                  "only at its next one", _name(fn), node_id)
+
+    def shared_budgets(self):
+        """1.8.0 (#196): the budget store a budget_store hook answers (the first that answers one), or None: the
+        ledger keeps the budgets in this process. A hook decides once, at the server's start, whether it answers."""
+        for fn in self.budget_stores:
+            store = fn()
+            if store is not None:
+                return store
+        return None
+
+    def peer_view(self) -> Peers:
+        """1.8.0 (#196): what the other servers on the database report (the first peers hook that answers a view),
+        or NO_PEERS."""
+        for fn in self.peer_hooks:
+            view = fn()
+            if view is not None:
+                return view
+        return NO_PEERS
+
+    def setting_changed(self, name: str) -> None:
+        """1.8.0 (#196): a setting in SHARED_SETTINGS was changed and committed here: the settings_changed hooks tell
+        the other servers. One that raises is logged (the other servers then read it at their next start)."""
+        for fn in self.settings_hooks:
+            try:
+                fn(name)
+            except Exception:
+                log.exception("Extension settings_changed hook %s failed: other servers may keep the old %s "
+                              "settings until they restart", _name(fn), name)
+
+    @contextlib.contextmanager
+    def locked(self, name: str, db):
+        """1.8.0 (#196): every lock hook's context manager for the action `name` (LOCKS), entered in turn with the
+        caller's session; the caller holds its own process-wide lock around it and ends its transaction inside the
+        block. A hook that raises refuses the action."""
+        with contextlib.ExitStack() as stack:
+            for fn in self.locks:
+                stack.enter_context(fn(name, db))
+            yield
+
+    def server_stopping(self) -> None:
+        """1.8.0 (#196): run the stopping hooks at the server's shutdown; one that raises is logged."""
+        for fn in self.stopping_hooks:
+            try:
+                fn()
+            except Exception:
+                log.exception("Extension stopping hook %s failed", _name(fn))
+
     def allowed_nodes(self, db, ctx, nodes: list) -> list:
         for fn in self.placement_filters:
             try:
@@ -726,6 +983,31 @@ def _name(fn: Callable) -> str:
 registry = Registry()
 
 
+def reload_setting(name: str) -> None:
+    """1.8.0 (#196): read a setting in SHARED_SETTINGS again from the database (another server changed it). What an
+    extension calls when its settings_changed hook hears of a change made elsewhere."""
+    from forgeyard.db import new_session
+
+    db = new_session()
+    try:
+        if name == "request log":
+            from forgeyard.gateway import requestlog
+
+            requestlog.current.refresh(db)
+        elif name == "image pins":
+            from forgeyard.workloads import pins
+
+            pins.refresh(db)
+        elif name == "restored":
+            from forgeyard.backup import state
+
+            state.load(db)
+        else:
+            raise ValueError(f"not a shared setting: {name!r}")
+    finally:
+        db.close()
+
+
 def _run_once(fn: Callable) -> None:
     from forgeyard.db import new_session
 
@@ -740,10 +1022,13 @@ def _run_once(fn: Callable) -> None:
         db.close()
 
 
-async def run_background(fn: Callable, seconds: float) -> None:
-    """One extension job, every `seconds`, in a worker thread with its own session, until the server stops."""
+async def run_background(fn: Callable, seconds: float, leader_only: bool = False) -> None:
+    """One extension job, every `seconds`, in a worker thread with its own session, until the server stops. A
+    leader-only job (1.8.0, #196) skips a run while `registry.is_leader(<its name>)` says no."""
     while True:
         await asyncio.sleep(seconds)
+        if leader_only and not registry.is_leader(f"extension:{_name(fn)}"):
+            continue
         try:
             await asyncio.to_thread(_run_once, fn)
         except Exception:
