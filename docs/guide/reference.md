@@ -1835,7 +1835,11 @@ move on to the normal path, where they count.
 | `draining` | The replica being drained: `{replica, since, in_flight}`, or `null` |
 | `room` | Why the one more it wants does not fit now (*Wants 3 replicas, room for 2: …*), or `null` |
 | `paused` | Why it does not scale right now (*an edit is restarting its replicas*, *a replica's machine is offline*, *it was started, woken or changed less than 2 minutes ago*), or `null` |
-| `last` | The last decision `{at, text}` this server made, or `null` |
+| `last` | The last decision `{at, text}` the autoscaler made, or `null` |
+
+With several servers on one database (enterprise, 1.8.0) the autoscaler runs on the leader, and every server shows
+the leader's `load`, `wanted`, `draining`, `room`, `paused` and `last` (reported about every second; `per_replica`,
+`ready` and `in_flight` are counted where the page is answered).
 
 Every decision is an event of the deployment (kind `scaled`): *Scaled up to N: …*, *Wants N replicas, room for
 M: …* (once while it does not fit), *Draining replica N: …*, *Kept replica N: …*, *Removed replica N after
@@ -2008,7 +2012,7 @@ when no variant of the recipe runs there; and `via`, how the model would come (`
 `server`), with `from_machine` (1.4.1) naming the machine that would send it through the server, or null. The variant is the one the machine would run: a GPU variant
 when it has an allowed card that the variant supports, else a CPU one, and one its runtime can run.
 
-A download has `id`, `model` (null for an engine alone), `engine_only` (1.5.2), `machine` (with `connected`), `file`, `recipe` (null: the model only),
+A download has `id`, `model` (null for an engine alone), `engine_only` (1.5.2), `machine` (with `connected`: its agent is connected to a server; 1.8.0, with several servers, to any of them), `file`, `recipe` (null: the model only),
 `state` (`queued`, `downloading`, `done`, `failed` or `cancelled`), `download` (the progress, the same
 shape as a deployment replica's, with `via: "server"` while the bytes come through the server),
 `reason`, `via` (`direct`, `server` once it came through the server, or `machine` once the model came from

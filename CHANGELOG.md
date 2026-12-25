@@ -11,6 +11,14 @@ placed automatically from then on (no column changes; back up the data first, as
 
 ### Fixed
 
+- Several servers on one database (enterprise, #546): every server now shows what all servers know. A deployment's
+  automatic replicas (load, wanted, drain, last decision) showed only on the leader and read as idle elsewhere; the
+  leader now reports them and the other servers show its numbers. A machine whose agent is connected to another
+  server read as not connected: Stop wrote "the machine is offline; it stops when the agent reconnects", the download
+  dialog said it was offline, a download under way was "waiting for it to come online" and a replica it had not taken
+  was never flagged. It now counts as connected, and its page says *agent connected to another server*. For
+  extensions: `Peers.scaling(dep_id)` and `Autoscaler.report()`, `hub.connected_anywhere(node)`; the machines API has
+  `on_other_server`. One server: no change.
 - Removing a machine no longer leaves the deployments pinned to it naming a machine that does not exist: they
   waited for it forever and their edit page answered "No such machine." on every change, with Save disabled (#533).
   The removal now unpins them (Automatic, GPU choice dropped), the remove question names them first, and each one's

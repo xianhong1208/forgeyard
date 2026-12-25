@@ -1291,6 +1291,10 @@ on one database") and behaves as before without them. Decided on #196: PostgreSQ
   it with nothing in flight, the concurrency cap stays per server.
 - **Settings kept in memory** (`SHARED_SETTINGS`) are read again on every server when one changes them
   (`settings_changed`, a revision per setting).
+- **Pages read shared state** (#546). The deployment page's autoscaling status is the leader's
+  (`Autoscaler.report()` in its row, `Peers.scaling` elsewhere). What a page says about a machine (`connected`, a
+  stop's or a download's reason, not picked up) counts an agent connected to any server (`hub.connected_anywhere`:
+  connected here, or online while held elsewhere); `on_other_server` marks the second case.
 - **Counts that allow one more row** (a key's active batches) take a lock across servers (`lock`).
 - **Requests to an agent** need the server that holds its stream: the agent's own connections get 409
   `agent_elsewhere` elsewhere (the load balancer keeps `/agent/v1` on one server by source address), console actions
