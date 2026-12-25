@@ -3,8 +3,60 @@
 [繁體中文](verified-hardware.zh-TW.md)
 
 Every release is accepted on real machines before it is tagged, not only in CI. This page lists those
-machines by hardware model and each release's pass counts, starting with 1.4.3. What ran on each kind of
-machine is in the README's [Tested on](../README.md#tested-on).
+machines by hardware model and each release's pass counts, starting with 1.4.3, after what has run on each kind of
+machine so far.
+
+## What has run, on which machines
+
+| Hardware | Software | What ran |
+|---|---|---|
+| NVIDIA A100 80GB PCIe (an 8-GPU host, with a GPU allowlist) | driver 580, CUDA 13.0, Docker | joining and the GPU allowlist; services and tasks as processes and containers, each seeing only its card; vLLM 0.35 (0.32 up to 1.6.8; Qwen3-4B chat, Qwen3 embedding and reranker, images and video in chat with Qwen3-VL-2B, audio in chat with Gemma 4 12B), speaches 0.8.3 (faster-whisper), vLLM-Omni (Qwen3-TTS text to speech, Stable Diffusion XL and Z-Image-Turbo image generation, Wan2.1 video generation), llama.cpp 1.0.0's CUDA build (images, audio and video in chat with Qwen3-VL-2B and Qwen2.5-Omni-3B GGUF, text to speech with Qwen3-TTS 1.7B and Chatterbox Turbo GGUF); the gateway with the official OpenAI SDK; the agent from its container image |
+| AMD Ryzen AI MAX+ 395 with Radeon 8060S (Strix Halo, gfx1151 APU, 96 GiB carve-out) | Ubuntu 24.04, ROCm 7.0.2, amd-smi 26.0.2 | the inventory through the `amdsmi` library (unified memory), joining, and Qwen3-1.7B GGUF on llama.cpp's Vulkan build (accepted on b12242) served through `/v1`, on a machine that could reach neither Hugging Face nor `ghcr.io`; on llama.cpp 1.0.0's Vulkan build, offline too, images, audio and video in chat (Qwen3-VL-2B and Qwen2.5-Omni-3B GGUF) and text to speech (Qwen3-TTS 1.7B and Chatterbox Turbo GGUF); image generation with stable-diffusion.cpp's Vulkan build (Z-Image-Turbo GGUF), its image loaded from a file; vLLM 0.32's ROCm image (Qwen3-VL-8B, an image in chat) |
+| AMD Instinct MI210 64GB (2 cards, gfx90a) | ROCm, Docker | vLLM 0.35's ROCm image: Gemma 4 E2B with audio in chat, tensor parallel over both cards; the ECC reading through the amdgpu RAS counter (1.6.9) |
+| x86-64 without a GPU | Linux | llama.cpp 1.0.0 as a process (Qwen3-1.7B GGUF) on two agents at once: balancing, failover when one engine dies; images, audio and video in chat with llama.cpp (Qwen3-VL-2B and Qwen2.5-Omni-3B GGUF); text to speech with llama.cpp 1.0.0 (Qwen3-TTS 1.7B GGUF in Chinese and English, Chatterbox Turbo) and speaches (Kokoro 82M), the speech checked by faster-whisper; image generation with stable-diffusion.cpp as a process (Stable Diffusion 1.5 and Z-Image-Turbo GGUF) |
+| Google Gemini (`gemini-2.5-flash`) | its OpenAI-compatible endpoint | spilling when a request is too long for the local model, streaming, cost (thinking tokens included) and budgets |
+
+Not checked on real hardware yet: the ROCm image of the `llama-cpp` recipe, the one-line install on a host
+with systemd. Video generation is checked with vLLM-Omni (Wan2.1-T2V-1.3B, 832x480 for 5 s, and Wan2.2-TI2V-5B from a start image, on the A100). Image generation on NVIDIA is checked with vLLM-Omni (Stable Diffusion XL and Z-Image-Turbo on the A100)
+and with stable-diffusion.cpp's CUDA build (Stable Diffusion 1.5 and Z-Image-Turbo GGUF on the A100). Reports from other machines are welcome (see
+[CONTRIBUTING.md](../CONTRIBUTING.md)).
+
+### Models tested
+
+| Model | Engine (recipe) | Hardware |
+|---|---|---|
+| **Chat** | | |
+| Qwen3-4B | vLLM 0.32 (`vllm`) | NVIDIA A100 |
+| Qwen3-1.7B GGUF | llama.cpp (`llama-cpp`) | CPU (1.0.0); AMD Strix Halo (Vulkan, accepted on b12242) |
+| **Multimodal chat** | | |
+| Qwen3-VL-2B Instruct: image, video | vLLM (`vllm`) | NVIDIA A100 |
+| Gemma 4 12B: audio | vLLM (`vllm`) | NVIDIA A100 |
+| Qwen3-VL-2B GGUF: image, video | llama.cpp 1.0.0 (`llama-cpp`) | CPU; NVIDIA A100 (CUDA); AMD Strix Halo (Vulkan) |
+| Qwen2.5-Omni-3B GGUF: image, audio, video | llama.cpp 1.0.0 (`llama-cpp`) | CPU; NVIDIA A100 (CUDA); AMD Strix Halo (Vulkan) |
+| **Embeddings and rerank** | | |
+| Qwen3-Embedding-0.6B, Qwen3-Reranker-0.6B | vLLM pooling (`vllm-pooling`) | NVIDIA A100 |
+| **Speech to text** | | |
+| faster-whisper small | speaches 0.8.3 (`faster-whisper`) | NVIDIA A100 |
+| **Text to speech** | | |
+| Qwen3-TTS 12Hz 0.6B and 1.7B CustomVoice | vLLM-Omni (`vllm-omni-tts`) | NVIDIA A100 |
+| Qwen3-TTS 12Hz 1.7B GGUF, Chatterbox Turbo GGUF | llama.cpp 1.0.0 (`llama-cpp`) | CPU; NVIDIA A100 (CUDA); AMD Strix Halo (Vulkan) |
+| Kokoro 82M | speaches (`speaches-tts`) | CPU |
+| **Image generation** | | |
+| Stable Diffusion XL base 1.0, Z-Image-Turbo | vLLM-Omni (`vllm-omni-image`) | NVIDIA A100 |
+| Stable Diffusion 1.5 GGUF | stable-diffusion.cpp (`sd-cpp`) | CPU (process); NVIDIA A100 (CUDA) |
+| Z-Image-Turbo GGUF | stable-diffusion.cpp (`sd-cpp`) | CPU (process); AMD Strix Halo (Vulkan); NVIDIA A100 (CUDA) |
+| **Video generation** | | |
+| Wan2.1-T2V-1.3B | vLLM-Omni (`vllm-omni-video`) | NVIDIA A100 |
+| **Vision (1.4)** | | |
+| RT-DETRv2 R18 and R50, SAM 2.1 Hiera tiny, Depth Anything V2 Small | Forgeyard's vision server (`vision`) | CPU (as a process, before the 1.4 image is published) |
+| **Image embeddings and text classification (1.5.4)** | | |
+| CLIP ViT-B/32 LAION-2B and DINOv2 small embeddings; DistilBERT multilingual sentiment; bge-m3-zeroshot-v2.0-c and roberta-base-zeroshot-v2.0-c (zero-shot) | Forgeyard's transformers server (`transformers`) | CPU; NVIDIA A100 (CUDA); AMD Strix Halo (CPU) |
+| **Image edits and image to video (1.5.5)** | | |
+| FLUX.2 [klein] 4B: image edits | vLLM-Omni (`vllm-omni-image`) | NVIDIA A100 |
+| FLUX.2 [klein] 4B: image edits | stable-diffusion.cpp (`sd-cpp`) | CPU (process); AMD Strix Halo (Vulkan) |
+| Wan2.2-TI2V-5B: a video from a start image | vLLM-Omni (`vllm-omni-video`) | NVIDIA A100 |
+| **Cloud** | | |
+| Google `gemini-2.5-flash` | its OpenAI-compatible endpoint (a provider) | — |
 
 ## How a release is accepted
 
