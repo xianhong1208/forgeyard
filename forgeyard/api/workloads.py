@@ -275,6 +275,8 @@ def replica_logs(workload_id: int, ordinal: int, request: Request, lines: int = 
     conn = hub.get(r.node_id) if r.node_id is not None else None
     if conn is None or FEATURE_WORKLOADS not in conn.features:
         why = "not placed on a machine" if r.node_id is None else "its machine is not connected"
+        if conn is None and r.node is not None and hub.held_elsewhere(r.node):   # 1.8.0 (#196)
+            why = "its machine's agent is connected to another server behind the load balancer"
         return {**stored, "note": f"Live output is not available: {why}. Showing the lines kept when it last ended."}
     fut = conn.request({"v": PROTOCOL_VERSION, "type": "logs_request", "replica": r.uid, "lines": lines})
     try:

@@ -178,6 +178,10 @@ async def lifespan(_app: FastAPI):
         await gateway_proxy.close_client()
         await gateway_egress.close_client()
         try:
+            await asyncio.to_thread(gateway_budgets.flush_shared)  # 1.8.0 (#196): settlements a budget store holds
+        except Exception:
+            log.exception("Writing the budget store's settlements on shutdown failed")
+        try:
             await asyncio.to_thread(usage_recorder.flush)  # what was counted since the last write
         except Exception:
             log.exception("Writing gateway usage on shutdown failed")

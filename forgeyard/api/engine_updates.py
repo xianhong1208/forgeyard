@@ -162,7 +162,7 @@ def try_version(name: str, body: TryIn, request: Request):
                 db.rollback()
                 raise fail(409, "name_taken", f"A recipe named {new_name} already exists. Give the copy another "
                                               "name.") from None
-            pins.refresh(db)
+            pins.changed(db)   # 1.8.0 (#196): and on the other servers
         finally:
             db.close()
     finally:

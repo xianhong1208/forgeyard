@@ -34,6 +34,13 @@
 
 Load samples, drains and decisions live in this server's memory: a restart starts the windows over and keeps every
 replica (a drain under way is simply not finished; the next decision starts again).
+
+**Several servers on one database** (1.8.0, #196, enterprise): the autoscaler runs on the leader only
+(`extensions.registry.is_leader("autoscale")`), and its load counts the requests every server has in flight and
+waiting (the `peers` view: the other servers' last reports, about every second). Its drain reaches the other servers
+through the same view, and a drained replica goes once none of them has a request on it. A server that stops leading
+ends its drains and forgets its samples, as a restart does; the new leader starts its windows over. The deployment
+page's load and last decision come from the leader: on another server they are empty until it leads.
 """
 
 from __future__ import annotations
@@ -166,13 +173,12 @@ class GatewaySignals:
     def in_flight(self, uid: str) -> int:
         from forgeyard.gateway.balancer import balancer
 
-        return balancer.live_in_flight(uid)   # 1.6.6 (#192): batch lines do not drive autoscaling
+        # 1.6.6 (#192): batch lines do not drive autoscaling; 1.8.0 (#196): the other servers' requests count too
+        return balancer.live_in_flight(uid) + extensions.registry.peer_view().live_in_flight(uid)
 
     def waiting(self) -> dict[str, int]:
-        from forgeyard.gateway import imagegen, waiting
-
-        out = dict(waiting.lengths())
-        for key, n in imagegen.lengths().items():
+        out = local_waiting()
+        for key, n in extensions.registry.peer_view().waiting().items():   # 1.8.0 (#196)
             out[key] = out.get(key, 0) + n
         return out
 
@@ -190,6 +196,17 @@ class GatewaySignals:
         from forgeyard.gateway.balancer import balancer
 
         return balancer.drained(uid)
+
+
+def local_waiting() -> dict[str, int]:
+    """Requests waiting in this server's fair lines and image queues, per "<served name>#<tier>" (what a server
+    reports to the others, 1.8.0)."""
+    from forgeyard.gateway import imagegen, waiting
+
+    out = dict(waiting.lengths())
+    for key, n in imagegen.lengths().items():
+        out[key] = out.get(key, 0) + n
+    return out
 
 
 # ------------------------------------------------------------------ the autoscaler
@@ -258,6 +275,15 @@ class Autoscaler:
         """Tests: forget every watch (the balancer's own reset ends its drains)."""
         with self._lock:
             self._watch.clear()
+
+    def step_down(self) -> None:
+        """1.8.0 (#196): this server no longer leads: end its drains (the replicas take requests again) and forget its
+        samples and decisions, as a restart does. The new leader starts from nothing."""
+        with self._lock:
+            watches, self._watch = self._watch, {}
+        for watch in watches.values():
+            if watch.drain is not None:
+                self.signals.undrain(watch.drain.uid)
 
     # -------------------------------------------------------------- reading
     def status(self, d: Deployment) -> dict:
@@ -644,7 +670,10 @@ autoscaler = Autoscaler()
 async def run_forever(interval: float = SAMPLE_SECONDS) -> None:
     while True:
         try:
-            await asyncio.to_thread(autoscaler.tick)
+            if extensions.registry.is_leader("autoscale"):   # 1.8.0 (#196): one server of several scales
+                await asyncio.to_thread(autoscaler.tick)
+            else:
+                autoscaler.step_down()
         except Exception:  # keep scaling whatever one round hit (a locked database, say)
             log.exception("Autoscaling pass failed")
         await asyncio.sleep(interval)

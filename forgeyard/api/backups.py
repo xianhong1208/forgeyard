@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
-from forgeyard import __version__, audit
+from forgeyard import __version__, audit, extensions
 from forgeyard.api.deps import Caller, fail, require_admin
 from forgeyard.api.secret_key import confirm_admin
 from forgeyard.backup import archive, keys, make, runs, state
@@ -171,6 +171,7 @@ def release(caller: Caller = Depends(require_admin), db: DbSession = Depends(get
                                released_at=utcnow().isoformat())
     audit.record(db, "backup.copy_released", actor=caller.user, ip=caller.ip)
     db.commit()
+    extensions.registry.setting_changed("restored")   # 1.8.0 (#196): the other servers release their hold too
     return {"restored": value, "outbound_held": state.outbound_held()}
 
 

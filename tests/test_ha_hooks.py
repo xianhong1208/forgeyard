@@ -23,7 +23,7 @@ from forgeyard.gateway.usage import Recorder, recorder
 from forgeyard.machines import liveness
 from forgeyard.models import trials
 from forgeyard.notify import events as notify_events, outbox
-from forgeyard.workloads import gpu_hours, offline, placement
+from forgeyard.workloads import autoscale, gpu_hours, offline, placement, sleep
 from tests.conftest import PG_URL
 from tests.test_gpu_hours import chat, clock, gpu_ms  # noqa: F401 (the fixtures)
 from tests.test_scheduler import deploy, fleet  # noqa: F401 (the fixture)
@@ -282,6 +282,8 @@ def _loops(monkeypatch, work: list) -> dict:
         monkeypatch.setattr(mod, "PRUNE_FIRST", 0.01)
         monkeypatch.setattr(mod, "PRUNE_SECONDS", 0.01)
         monkeypatch.setattr(mod, "prune", did)
+    monkeypatch.setattr(autoscale.autoscaler, "tick", did)
+    monkeypatch.setattr(sleep, "sweep_once", did)
     return {
         "liveness moves": lambda: liveness.run_forever(interval=0.01),
         "trials": lambda: trials.run_forever(interval=0.01),
@@ -292,6 +294,8 @@ def _loops(monkeypatch, work: list) -> dict:
         "request log prune": lambda: requestlog.prune_forever(),
         "batch files prune": lambda: batchfiles.prune_forever(),
         "notifications prune": lambda: outbox.prune_forever(),
+        "autoscale": lambda: autoscale.run_forever(interval=0.01),
+        "sleep": lambda: sleep.run_forever(interval=0.01),
     }
 
 
