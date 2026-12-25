@@ -48,6 +48,8 @@ CHECK_S = 5.0   # how often a running server checks that its lock connection sti
 HELD_SQL = text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted "
                 "AND objsubid = 1 AND classid::bigint = :hi AND objid::bigint = :lo").bindparams(
     hi=KEY >> 32, lo=KEY & 0xFFFFFFFF)
+# The lock connection is this server's own and holds nothing else.
+UNLOCK_SQL = text("SELECT pg_advisory_unlock_all()")
 
 
 class ServerRunning(Exception):
@@ -194,7 +196,11 @@ class ServerLock:
         return False
 
     def release(self) -> None:
-        """Give the lock back (the server stops): closing the connection ends its session, which drops the lock."""
+        """Give the lock back (the server stops): unlocked on its connection first, then the connection closed.
+
+        Closing alone is not enough: the database ends the session a moment after the client hangs up, and until it
+        has, the lock is still held. A server started in that moment (a restart) was refused as "another server is
+        running" (2026-12-25: 6 of 900 tries on a busy PostgreSQL, none once unlocked first)."""
         self._stop.set()
         thread, self._thread = self._thread, None
         if thread is not None and thread is not threading.current_thread():
@@ -202,6 +208,11 @@ class ServerLock:
         with self._mutex:
             conn, self.conn, self.shared, self._mode = self.conn, None, None, None
         if conn is not None:
+            try:
+                conn.execute(UNLOCK_SQL)
+                conn.commit()
+            except Exception as e:   # the connection is already gone, and its session took the lock with it
+                log.info("The database's server lock connection had already ended (%s).", type(e).__name__)
             _close(conn)
 
 
