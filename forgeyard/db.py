@@ -1301,7 +1301,10 @@ def add_to_row(db, model, where: list, deltas: dict, row, also: Optional[dict] =
 
 
 def as_utc(value: Optional[datetime]) -> Optional[datetime]:
-    """SQLite returns naive datetimes even for timezone=True columns: treat them as UTC."""
-    if value is None or value.tzinfo is not None:
+    """The value in UTC. SQLite returns naive datetimes even for timezone=True columns: treat them as UTC.
+    PostgreSQL returns them in the session's time zone, which need not be UTC (#551): convert them."""
+    if value is None:
         return value
-    return value.replace(tzinfo=timezone.utc)
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
