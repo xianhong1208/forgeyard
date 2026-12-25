@@ -144,7 +144,8 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
       <AdvisorBanner pages={[`machine:${m.id}`]} />
       {message && <Notice tone={message.tone}>{message.text}</Notice>}
       <p className="mk-facts">
-        <span><StatusDot status={m.status} /> <strong className={`machine-state-${m.status}`}>{t.maybe(`common.status.${m.status}`, m.status)}</strong> · <span title={exact(m.last_heartbeat_at)}>{heartbeatDetail(m, serverTime)}</span></span>
+        <span><StatusDot status={m.status} /> <strong className={`machine-state-${m.status}`}>{t.maybe(`common.status.${m.status}`, m.status)}</strong> · <span title={exact(m.last_heartbeat_at)}>{heartbeatDetail(m, serverTime)}</span>
+          {m.on_other_server && <> · <span title={t("machine.onOtherServerTitle")}>{t("machine.onOtherServer")}</span></>}</span>
         <span><strong>{cardLine(m)}</strong></span>
         {(kind === "nvidia" || kind === "amd-gpu") && ram ? (
           <span>{t.rich("machine.facts.gpuRam", { gpuFree: <strong>{bytes(mem.free)}</strong>, gpuTotal: bytes(mem.total),
