@@ -13,7 +13,8 @@ Several servers on one database (1.8.0, #196): a machine's agent is connected to
 another must still reach it. `Hub.poke` therefore also runs the extensions' `agent_poke` hooks (forgeyard/extensions.py),
 which tell the other servers; a server that hears of a change pokes its own connection with `poke_here`. A request
 to an agent (`get(...).request`) still reaches only an agent connected to this server: a console action that needs
-one answers 409 OTHER_SERVER on another server (`held_elsewhere`). Without a hook nothing changes. `elsewhere()` says when an agent's other connections (tunnel, upload, image and file sends) reached a server
+one answers 409 OTHER_SERVER on another server (`held_elsewhere`); what the pages say about the machine counts an
+agent connected to any server (`connected_anywhere`, #546). Without a hook nothing changes. `elsewhere()` says when an agent's other connections (tunnel, upload, image and file sends) reached a server
 that does not hold its stream: they are answered 409 ELSEWHERE, so the agent reconnects its stream (the load
 balancer sends it to one server again).
 """
@@ -204,6 +205,14 @@ class Hub:
         from forgeyard import serverlock
 
         return serverlock.lock.shared is True and node.status == "online" and not self.connected(node.id)
+
+    def connected_anywhere(self, node) -> bool:
+        """1.8.0 (#546): the agent is connected to this server, or (several servers on one database) to another one
+        (`held_elsewhere`): what a page says about the machine (`connected`, a stop's or a download's reason, a replica
+        not picked up), since the machine's desired state reaches its agent on any server (`poke`). A console action
+        that asks the agent something still needs this server (`get`). On a server that runs alone on its database,
+        the same as `connected`."""
+        return self.connected(node.id) or self.held_elsewhere(node)
 
     @staticmethod
     def other_server_text(name: str) -> str:

@@ -123,7 +123,9 @@ export type Machine = {
   teams?: TeamBrief[];
   hostname: string | null;
   status: "online" | "offline" | "revoked";
+  // 1.8.0 (#546): any server's connection (several servers on one database); on_other_server: not this one's.
   connected: boolean;
+  on_other_server?: boolean;
   simulated: boolean;
   agent_version: string | null;
   protocol: number | null;

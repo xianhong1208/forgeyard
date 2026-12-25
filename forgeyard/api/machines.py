@@ -73,7 +73,9 @@ def _machine_out(n: Node, db: Optional[DbSession] = None) -> dict:
     assigned = placement.usage(db, n.id).gpu_keys if db is not None else {}
     return {
         "id": n.id, "name": n.name, "hostname": n.hostname, "status": n.status,
-        "connected": hub.connected(n.id), "simulated": n.simulated,
+        "connected": hub.connected_anywhere(n), "simulated": n.simulated,
+        # 1.8.0 (#546): several servers on one database: its agent is connected to another one (the facts line says so).
+        "on_other_server": hub.held_elsewhere(n),
         "agent_version": n.agent_version, "protocol": n.protocol, "labels": n.labels or {},
         "runtimes": n.runtimes or [], "platform": n.platform or {}, "collectors": n.collectors or {},
         "ip": n.ip, "joined_at": n.joined_at, "connected_at": n.connected_at,

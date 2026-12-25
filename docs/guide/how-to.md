@@ -2572,6 +2572,12 @@ What the servers share, and how exactly:
   server before it goes. A deployment's *Concurrent requests* is a limit per server.
 - **Settings kept in memory** (the request log's settings, engine copies' image ids, a restored
   copy's hold) changed on one server reach the others within about a second.
+- **Pages show the same on every server.** A deployment's automatic replicas (load, wanted, drain,
+  last decision) come from the leader, about a second old. A machine whose agent is connected to
+  another server counts as connected: its page says *agent connected to another server*, and a
+  stop, a download or a new replica reaches the agent through that server, so no "offline" reason
+  is written. An agent that drops its connection still counts as connected on the other servers
+  until its machine goes offline (no heartbeat for the offline threshold).
 - **Console actions that talk to an agent** (live log tail, cache and engine image removal, image
   list and copy, image upload) work on the server that holds the agent's stream. On another server
   they answer 409 `agent_on_other_server`, and a log tail shows the lines kept when the replica
