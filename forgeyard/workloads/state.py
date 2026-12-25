@@ -312,7 +312,9 @@ def reset_replica(r: Replica, generation: int, *, replacing: bool = False) -> No
 
 def stop(db: DbSession, w: Workload, connected, to: str = "stopped") -> set[int]:
     """Ask every replica to stop: stopped by a person, or (1.5.0, `to="asleep"`) asleep because nobody used it
-    (forgeyard/workloads/sleep.py). Returns the machines to poke."""
+    (forgeyard/workloads/sleep.py). `connected(node)`: its agent takes the stop now (`hub.connected_anywhere`: on any
+    server, #546); otherwise the replica's reason says it stops when the agent reconnects. Returns the machines to
+    poke."""
     w.desired_state = to
     w.updated_at = utcnow()
     nodes: set[int] = set()
@@ -323,7 +325,7 @@ def stop(db: DbSession, w: Workload, connected, to: str = "stopped") -> set[int]
             r.state, r.reason = "stopped", None
         else:
             r.state = "stopping"
-            r.reason = None if connected(r.node_id) else "the machine is offline; it stops when the agent reconnects"
+            r.reason = None if connected(r.node) else "the machine is offline; it stops when the agent reconnects"
             nodes.add(r.node_id)
         r.updated_at = utcnow()
     return nodes

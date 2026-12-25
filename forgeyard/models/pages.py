@@ -125,7 +125,7 @@ def engine_there(node: Node, recipe: Recipe, variant, sizes: Optional["ImageSize
                    size=seen["size"] if seen["size"] is not None else (sizes or ImageSizes([])).of(variant.image))
         if seen["present"] is None:
             out["note"] = ("Its images were never listed: they are once its agent is connected."
-                           if not hub.connected(node.id) else "Its images are not listed yet.")
+                           if not hub.connected_anywhere(node) else "Its images are not listed yet.")
         return out
     block = render.engine_of(recipe, variant)
     if block is None:   # a command installed on the machine
@@ -173,7 +173,7 @@ def placed_engines(db: DbSession, recipe: Recipe, placement: dict) -> dict:
 
 
 def node_out(node: Node) -> dict:
-    return {"machine_id": node.id, "name": node.name, "status": node.status, "connected": hub.connected(node.id)}
+    return {"machine_id": node.id, "name": node.name, "status": node.status, "connected": hub.connected_anywhere(node)}
 
 
 # ------------------------------------------------------------------ where a model fits

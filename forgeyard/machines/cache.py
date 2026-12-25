@@ -162,7 +162,7 @@ def view(db: DbSession, node: Node, user: User) -> dict:
                for e in mc.get("engines_detail") or []]
     return {
         "machine_id": node.id,
-        "connected": hub.connected(node.id),
+        "connected": hub.connected_anywhere(node),
         "reported": bool(mc),
         "sizes": sizes,
         "ok": mc.get("ok", False) if mc else None,

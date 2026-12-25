@@ -55,7 +55,7 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `stopping(fn())` (1.8.0, #196) | the server's shutdown, after its loops have stopped and its counts were written, before it gives the server lock back: hand over what this server holds (a leader lease). A hook that raises is logged and the next one runs | nothing |
 | `agent_poke(fn(node_id))` (1.8.0, #196) | `forgeyard.machines.hub.Hub.poke`, after a change to a machine's desired state was committed (a placement, a stop, a deleted deployment, a cancelled download ...), whether or not its agent is connected to this server, after this server poked its own connection: tell the servers that hold the agent, which call `hub.poke_here(node_id)`. Called from any thread, also on the event loop: do not wait on the database there. A hook that raises is logged (at most once a minute) and the next one runs | only an agent connected to this server is told |
 | `budget_store(fn() -> store or None)` (1.8.0, #196) | the budget ledger (forgeyard/gateway/budgets.py), at each reservation, settlement, release and reading: a store (the `BudgetStore` protocol there) keeps the month's spend and the reservations in flight where every server sees them, so one budget cannot be spent twice on two servers. The first hook that answers a store is used; None from every hook: the ledger in this process | the ledger in this process |
-| `peers(fn() -> view or None)` (1.8.0, #196) | the gateway and the scheduling loops, at each use: what the other servers on the database report (the `Peers` class below: their rpm/tpm windows per key, requests in flight per replica, lines, drains, the use of each deployment). The first hook that answers a view is used | `NO_PEERS` (nothing from elsewhere) |
+| `peers(fn() -> view or None)` (1.8.0, #196) | the gateway and the scheduling loops, at each use: what the other servers on the database report (the `Peers` class below: their rpm/tpm windows per key, requests in flight per replica, lines, drains, the use of each deployment, and (#546) the leader's autoscaling status, which the deployment page shows on every server). The first hook that answers a view is used | `NO_PEERS` (nothing from elsewhere) |
 | `settings_changed(fn(name))` (1.8.0, #196) | after a change to a setting this server keeps in memory was committed (`SHARED_SETTINGS`): the hook tells the other servers, which call `reload_setting(name)`. One that raises is logged | — |
 | `lock(fn(name, db) -> context manager)` (1.8.0, #196) | `registry.locked(name, db)` around a count and the row it allows (`LOCKS`): a lock in the caller's transaction, given back when the caller commits or rolls back at the end of the block. A hook that raises refuses the action | the process-wide lock of that action only |
 
@@ -212,11 +212,14 @@ What one server keeps in memory and the others must see goes through four more h
 spend and the reservations in flight, so a budget is exact across servers (forgeyard/gateway/budgets.py). `peers`: the
 other servers' rpm/tpm windows (approximate: each server reports its own about every second), requests in flight per
 replica (least load across servers, the autoscaler's load), the replicas another server drains, the use of each
-deployment (the idle sweeper) and the lines. `settings_changed`: a setting kept in memory (`SHARED_SETTINGS`) changed
+deployment (the idle sweeper), the lines and (#546) where the leader's autoscaler stands on each deployment
+(`Autoscaler.report()` there, `scaling` here), so the deployment page shows the same load on every server. `settings_changed`: a setting kept in memory (`SHARED_SETTINGS`) changed
 here, so the other servers read it again (`reload_setting`). `lock`: a count and the row it allows ("batch create")
 under one lock across servers. A console action that asks an agent something (a log tail, a cache or image removal,
 an image list or copy, an upload) needs the server that holds its stream; on another server it is answered 409
-`agent_on_other_server` (a log tail shows the lines kept instead), `hub.held_elsewhere`.
+`agent_on_other_server` (a log tail shows the lines kept instead), `hub.held_elsewhere`. What the pages say about a
+machine (`connected`, a stop's or a download's reason, a replica not picked up) counts an agent connected to any
+server (`hub.connected_anywhere`, #546).
 
 Community code never checks a licence; it only asks the registry.
 """
@@ -272,7 +275,10 @@ class Peers:
     - `draining(uid)`: another server drains the replica (its autoscaler removes it): this server sends it nothing new.
     - `drained(uid)`: every other server has seen this server's drain of the replica and has nothing in flight on it.
     - `idle(dep_id)`: (requests under way, last use or None) of a deployment on the other servers
-      (forgeyard/workloads/sleep.py)."""
+      (forgeyard/workloads/sleep.py).
+    - `scaling(dep_id)` (#546): where the autoscaler of the server that leads stands on the deployment, as that
+      server last reported it (`forgeyard.workloads.autoscale.Autoscaler.report()`: load, wanted, room, paused, last,
+      draining, JSON values), or None. A server that does not lead shows it on the deployment page."""
 
     def limits(self, key_id: int) -> tuple[int, int]:
         return 0, 0
@@ -294,6 +300,9 @@ class Peers:
 
     def idle(self, dep_id: int) -> tuple[int, Any]:
         return 0, None
+
+    def scaling(self, dep_id: int) -> Optional[dict]:
+        return None
 
 
 NO_PEERS = Peers()

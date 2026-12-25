@@ -369,7 +369,7 @@ def sweep_once(now: Optional[datetime] = None) -> list[str]:
                 if hold(db, d, d.workload, now) is not None:
                     continue
                 seen = idle.last(d.id)
-                stopping = put_to_sleep(db, d, hub.connected, s.idle_minutes)
+                stopping = put_to_sleep(db, d, hub.connected_anywhere, s.idle_minutes)
                 if idle.last(d.id) != seen or idle.active(d.id):
                     db.rollback()   # a request came in meanwhile: it stays awake
                     continue
