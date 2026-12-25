@@ -2576,6 +2576,13 @@ What the servers share, and how exactly:
   list and copy, image upload) work on the server that holds the agent's stream. On another server
   they answer 409 `agent_on_other_server`, and a log tail shows the lines kept when the replica
   last ended. The servers do not forward these actions to each other.
+- **Replicas reached through the agent's tunnel** ([Through the agent's tunnel](#through-the-agents-tunnel))
+  answer only on the server that holds that agent's stream. A `/v1` request that reaches another
+  server gets 502 `upstream_unreachable` at once, so with a load balancer that spreads `/v1` across
+  servers about half of such requests fail. With several servers, give the gateway a direct path
+  to every machine (VPN, open ports, an SSH tunnel from each server's host) and set **How the
+  gateway reaches replicas** to **Direct only** or **Auto**. Machines that can only be reached
+  through the agent's tunnel need forwarding between servers, planned for 1.8.1 (#547).
 
 ## Upgrade the server and the agents
 
