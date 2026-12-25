@@ -8,8 +8,9 @@ while read -r sha; do
   name=$(git show -s --format=%an "$sha")
   email=$(git show -s --format=%ae "$sha")
   case $name in *'[bot]') continue ;; esac
-  if git show -s --format=%B "$sha" | grep -qiF "Signed-off-by:" &&
-     git show -s --format=%B "$sha" | grep -i "^Signed-off-by:" | grep -qiF "<$email>"; then
+  # No grep -q at the end of a pipe: with pipefail it fails when grep stops reading early (SC2337).
+  body=$(git show -s --format=%B "$sha")
+  if grep -i "^Signed-off-by:" <<< "$body" | grep -iF "<$email>" > /dev/null; then
     continue
   fi
   echo "::error::$(git show -s --format='%h %s' "$sha"): no 'Signed-off-by: ... <$email>' line (git commit -s)"
