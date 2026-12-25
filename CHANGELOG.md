@@ -26,6 +26,10 @@ placed automatically from then on (no column changes; back up the data first, as
   left pinned by an earlier removal.
 
 ### Changed
+- Guide: with several servers (enterprise), replicas reached only through the agent's tunnel answer only on the
+  server that holds the agent's stream (a request through another server gets 502 `upstream_unreachable`); the
+  how-to says to give the gateway a direct path to every machine until forwarding between servers comes in 1.8.1
+  (#547).
 
 - Groundwork for running several servers on one database (#196); one server behaves as before. Usage and GPU-hour
   counts are now added in the database (`SET col = col + n`) instead of being read, added to and written back, so two
