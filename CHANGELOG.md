@@ -4,10 +4,20 @@ All notable changes are recorded here, in the [Keep a Changelog](https://keepach
 format. Versions follow [Semantic Versioning](https://semver.org/); each milestone is one minor
 version until 1.0.
 
-## [Unreleased]
+## [1.8.0rc1] — 2026-12-25
+
+First release candidate of 1.8.0: several servers on one PostgreSQL database behind a load balancer (enterprise
+edition, #196). In the community code this release makes agent session tokens, agent challenges and single sign-on
+work on any server that shares the secret key; one server alone works as before.
 
 **Upgrade notes.** Migration 0035 rewrites data only: a deployment still pinned to a machine that was removed is
-placed automatically from then on (no column changes; back up the data first, as for every migration).
+placed automatically from then on (no column changes; back up the data first, as for every migration). **The agent
+changes:** update the agents to 1.8.0rc1. An agent from 1.8.0 reconnects its stream when a load balancer sends one of
+its connections to another server (409 `agent_elsewhere`) and fetches a new challenge when one is refused
+(401 `challenge_refused`); older agents keep working against one server. Agent session tokens and challenges made
+before the upgrade are refused once: the agents sign in again by themselves, as after any restart. A single sign-on
+started before the upgrade fails once ("took too long"); start it again. An extension must be its build for
+1.8.0rc1.
 
 ### Fixed
 
