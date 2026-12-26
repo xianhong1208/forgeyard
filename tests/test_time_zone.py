@@ -29,7 +29,7 @@ def test_fy_tz_001_as_utc_gives_utc_for_naive_and_aware_values():
     assert as_utc(None) is None
 
 
-@pytest.mark.skipif(not PG_URL, reason="PostgreSQL only (TEST_DATABASE_URL): SQLite has no session time zone")
+@pytest.mark.postgres  # SQLite has no session time zone
 def test_fy_tz_002_setup_health_names_a_failed_backup_in_utc_on_a_database_in_another_zone(monkeypatch):
     """FY-TZ-002: on a database whose sessions default to Asia/Taipei (+08:00), Setup health's "The last backup
     failed" still names the run's start in UTC."""
@@ -59,7 +59,7 @@ def _server_zone(url) -> str:
         return raw.execute("SHOW TimeZone").fetchone()[0]
 
 
-@pytest.mark.skipif(not PG_URL, reason="PostgreSQL only (TEST_DATABASE_URL): SQLite has no session time zone")
+@pytest.mark.postgres  # SQLite has no session time zone
 def test_fy_tz_003_the_app_s_sessions_are_utc_on_a_database_in_another_zone(monkeypatch):
     """FY-TZ-003 (#554): on a database whose sessions default to Asia/Taipei, every connection the app opens is in
     UTC: API answers carry +00:00, not +08:00, and a day worked out in SQL is the UTC day, also on a connection the

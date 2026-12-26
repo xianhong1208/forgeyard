@@ -35,6 +35,11 @@ version until 1.0.
 
 ### Changed
 
+- Tests run as tasks and none is skipped (#584): markers (`sqlite`, `postgres`, `torch`, `root`) replace the 31
+  `skipif`s, each CI task runs only its own tests, a test that skips while running fails, and the required `backend`
+  check proves that every test ran in exactly the tasks its marker names. New CI jobs run the torch tests (moved from
+  `vision-image`) and the root tests (before, CI skipped the 6 tests that switch users).
+
 - The READMEs are short again (551 lines to 177 in English): what Forgeyard is, seven key features, installation, the
   quick start and the documentation. The full feature list moved to `docs/features.md` (and `docs/features.zh-TW.md`),
   what ran on each kind of machine to `docs/verified-hardware.md`, and the "What's new" sections are in this file.

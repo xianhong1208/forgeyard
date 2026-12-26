@@ -139,7 +139,7 @@ def test_fy_art_007_no_agent_env_leaks_into_a_process(tmp_path, monkeypatch):
                                   "FORGEYARD_REPLICA_INDEX"}
 
 
-@pytest.mark.skipif(os.geteuid() != 0, reason="switching users needs a root agent")
+@pytest.mark.root  # switching users needs a root agent
 def test_fy_art_008_as_root_processes_run_as_the_workload_user(tmp_path):
     """FY-ART-008: a real root agent, a real switch to nobody, no supplementary groups."""
     work = world_dir()
@@ -466,7 +466,7 @@ def test_fy_art_024_anonymous_config_without_a_config_file(tmp_path):
     assert (conf / "config.json").stat().st_mode & 0o777 == 0o600 and conf.stat().st_mode & 0o777 == 0o700
 
 
-@pytest.mark.skipif(os.geteuid() != 0, reason="runs the process as the workload user, which needs a root agent")
+@pytest.mark.root  # runs the process as the workload user, which needs a root agent
 def test_fy_art_025_what_a_killed_leader_leaves_behind_is_stopped_before_a_restart(tmp_path):
     """FY-ART-025 (found in the M4 run): the wrapper of a replica is killed but its engine lives on,
     holding the port. Before the restart the agent stops the leftovers of the group, also when it

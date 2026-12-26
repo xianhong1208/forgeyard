@@ -266,6 +266,17 @@ depends on the durations file. Refresh it after many tests were added or became 
 `uv run --no-sync python -m pytest -q --store-durations --durations-path tests/durations.json`. One shard locally:
 `uv run --no-sync python -m pytest -q --splits 4 --group 2 --durations-path tests/durations.json`.
 
+**Tasks, and no skipped tests (#584).** One suite runs in several environments, and a test that does not apply to
+one is not skipped there: it belongs to the tasks its marker names (`tests/tasks.py`), and each task selects only its
+own tests. An unmarked test runs in the `sqlite` and `postgres` tasks; `@pytest.mark.sqlite` and
+`@pytest.mark.postgres` keep a test to one database; `@pytest.mark.torch` marks the vision server's tests, which run
+in that server's own venv (`-p tests.tasks -p tests.shard_report --noconftest`); `@pytest.mark.root` marks the tests
+that run a workload as another user, which run as root. The task comes from `FORGEYARD_TASK`, or from
+`TEST_DATABASE_URL` when that is unset, so a plain `pytest` runs the SQLite task. A test that skips while running
+fails: a missing tool (shellcheck, curl, a C compiler) is a failure to fix, not a gap. In CI the required `backend`
+check waits for every task and runs `scripts/check_shards.py --tasks sqlite,postgres,torch,root` over all their
+reports: every collected test ran (union) and each ran in exactly the tasks its marker names (intersection).
+
 **One migrated database per test run.** Every test that starts the app gets a new data directory, and the start used
 to run all migrations on its empty database (0.3 s on SQLite, 0.7 s on PostgreSQL, each time). The test session now
 migrates one template first (`tests/dbtemplate.py`: a SQLite file; on PostgreSQL a second database,
