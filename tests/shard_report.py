@@ -1,8 +1,8 @@
 """What one shard of a split test run collected and ran, for scripts/check_shards.py.
 
 CI and tools/push_after_full_suite.sh run the suite as N shards (pytest-split: `--splits N --group i`). With
-FORGEYARD_SHARD_REPORT=<file> each shard writes every test id it collected (the whole suite, before the split
-deselects the other shards' tests) and the outcome of each test it ran. check_shards.py then proves that the
+FORGEYARD_SHARD_REPORT=<file> each shard writes its task (tests/tasks.py), the tests that task selected (before the
+split deselects the other shards' tests), the tasks of every collected test, and the outcome of each test it ran. check_shards.py then proves that the
 shards together ran every collected test exactly once, and that none failed. These are pytest hooks; conftest.py
 imports them."""
 from __future__ import annotations
@@ -10,18 +10,10 @@ from __future__ import annotations
 import json
 import os
 
-import pytest
 
 REPORT_ENV = "FORGEYARD_SHARD_REPORT"
 
-_collected: list[str] = []
 _outcomes: dict[str, str] = {}
-
-
-@pytest.hookimpl(tryfirst=True)
-def pytest_collection_modifyitems(config, items):
-    """Runs before pytest-split (trylast) and before -k/-m deselect: the whole collected suite."""
-    _collected[:] = [item.nodeid for item in items]
 
 
 def pytest_runtest_logreport(report):
@@ -38,7 +30,11 @@ def pytest_sessionfinish(session, exitstatus):
     if not path:
         return
     option = session.config.option
-    report = {"splits": getattr(option, "splits", None), "group": getattr(option, "group", None),
-              "exitstatus": int(exitstatus), "collected": _collected, "outcomes": _outcomes}
+    config = session.config
+    # tests/tasks.py: what this task selected (before the split), and every collected test's tasks (#584).
+    report = {"splits": getattr(option, "splits", None) or 1, "group": getattr(option, "group", None) or 1,
+              "task": getattr(config, "_forgeyard_task", None), "exitstatus": int(exitstatus),
+              "collected": getattr(config, "_forgeyard_selected", []),
+              "tasks_of": getattr(config, "_forgeyard_tasks_of", {}), "outcomes": _outcomes}
     with open(path, "w") as fh:
         json.dump(report, fh)

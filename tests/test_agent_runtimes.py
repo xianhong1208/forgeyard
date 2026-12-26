@@ -139,7 +139,7 @@ def test_fy_art_007_no_agent_env_leaks_into_a_process(tmp_path, monkeypatch):
                                   "FORGEYARD_REPLICA_INDEX"}
 
 
-@pytest.mark.skipif(os.geteuid() != 0, reason="switching users needs a root agent")
+@pytest.mark.root  # switching users needs a root agent
 def test_fy_art_008_as_root_processes_run_as_the_workload_user(tmp_path):
     """FY-ART-008: a real root agent, a real switch to nobody, no supplementary groups."""
     work = world_dir()
@@ -466,7 +466,7 @@ def test_fy_art_024_anonymous_config_without_a_config_file(tmp_path):
     assert (conf / "config.json").stat().st_mode & 0o777 == 0o600 and conf.stat().st_mode & 0o777 == 0o700
 
 
-@pytest.mark.skipif(os.geteuid() != 0, reason="runs the process as the workload user, which needs a root agent")
+@pytest.mark.root  # runs the process as the workload user, which needs a root agent
 def test_fy_art_025_what_a_killed_leader_leaves_behind_is_stopped_before_a_restart(tmp_path):
     """FY-ART-025 (found in the M4 run): the wrapper of a replica is killed but its engine lives on,
     holding the port. Before the restart the agent stops the leftovers of the group, also when it
@@ -495,7 +495,16 @@ def test_fy_art_025_what_a_killed_leader_leaves_behind_is_stopped_before_a_resta
             first_pid, pgid, start = rec.pid, rec.pgid, rec.proc_start
             left = [p for p in members(pgid) if p != first_pid]
             assert marked_members("r1", pgid, start, rec.boot_id) == sorted(members(pgid))
-            assert marked_members("r1", pgid, start + 1, rec.boot_id) == [] or proc_stat(pgid) is None
+            # A leader start that does not match means the group id may be someone else's: then only processes that
+            # carry the replica's marker are taken. Whether the marker can be read depends on the host: a root agent
+            # reads every environ (GitHub's runner), one in a container without CAP_SYS_PTRACE does not (#584 ran this
+            # test on a runner for the first time; it had assumed the second case).
+            try:
+                (Path("/proc") / str(first_pid) / "environ").read_bytes()
+                readable = True
+            except OSError:
+                readable = False
+            assert marked_members("r1", pgid, start + 1, rec.boot_id) == (sorted(members(pgid)) if readable else [])
             os.kill(first_pid, signal.SIGKILL)  # the wrapper only: its children live on
             await converge(sup, lambda s: s.records["r1"].pid not in (None, first_pid))
             deadline = time.monotonic() + 5

@@ -24,7 +24,7 @@ from forgeyard.gateway import requestlog
 from forgeyard.gateway.usage import recorder
 from forgeyard.machines.hub import hub
 from forgeyard.workloads import placement
-from tests.conftest import PG_URL, SETUP_TOKEN, OWNER, make_client
+from tests.conftest import SETUP_TOKEN, OWNER, make_client
 from tests.fixtures import ext_sample
 from tests.gateway_helpers import api_client, new_key
 from tests.test_autoscale import Run, auto, no_background_scaler  # noqa: F401  (the fixture)
@@ -700,7 +700,7 @@ def test_fy_ext_024_audit_rows_that_commit_late_are_read_after_all(no_extension,
     assert _read_audit(13, horizon_s=0).missing == (16, 18)
 
 
-@pytest.mark.skipif(not PG_URL, reason="PostgreSQL only: SQLite writes one transaction at a time")
+@pytest.mark.postgres  # SQLite writes one transaction at a time
 def test_fy_ext_025_on_postgresql_a_lower_id_committed_after_a_higher_one_is_read(no_extension, client):
     """FY-EXT-025: two real transactions: the first takes an id and commits after the second; a reader that already
     moved past the second's id gets the first's event on its next call (with `recheck`), never losing it."""
