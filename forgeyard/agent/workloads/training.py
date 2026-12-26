@@ -13,7 +13,8 @@ directories under its model cache, `training/<job>/`:
 The trainer gets ${TRAIN_IN} and ${TRAIN_OUT}: /job/in (read-only) and /job/out in a container, the directories
 themselves for a process. While it runs, new lines of `metrics.jsonl` go to the server with the replica's status
 (at most every REPORT_SECONDS, the newest MAX_TRAINING_METRICS); when it ends, the newest checkpoint's step and
-`result.json` too. `desired.training_jobs` names the jobs whose directories stay; the others are removed.
+`result.json` too, and after an exit 0 the adapter goes to the server before the replica is reported ended (#578).
+`desired.training_jobs` names the jobs whose directories stay; the others are removed.
 """
 
 from __future__ import annotations
@@ -25,11 +26,14 @@ import logging
 import os
 import re
 import shutil
+import time
 from pathlib import Path
 from typing import Optional
 
+from forgeyard.agent.relay import RelayRefused
 from forgeyard.agent.workloads.records import Record
-from forgeyard.machines.protocol import MAX_TRAINING_METRICS, TRAIN_FILES, TRAINING_PATH
+from forgeyard.machines.protocol import ADAPTER_FILES, MAX_TRAINING_METRICS, TRAIN_FILES, TRAINING_PATH
+from forgeyard.models.fetch import FetchError
 
 log = logging.getLogger("forgeyard.agent")
 
@@ -38,6 +42,8 @@ SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 REPORT_SECONDS = 5.0
 MAX_JOB_JSON = 64 * 1024
 CHUNK = 1024 * 1024
+UPLOAD_TRIES = 3
+UPLOAD_WAIT = 5.0   # seconds before the second try, twice that before the third
 
 
 def parse(block) -> Optional[dict]:
@@ -199,10 +205,44 @@ class Training:
             self.train_said[rec.id] = now
             self._notify(rec)
 
-    def _training_ended(self, rec: Record) -> None:
-        """The trainer ended: its last metrics, the newest checkpoint's step and its result."""
+    def _upload_adapter(self, rec: Record, outdir: Path) -> Optional[str]:
+        """1.8.1 (#578): out/adapter's two files to the server, each checked against the SHA-256 the server stored;
+        None once both are there, else why not (UPLOAD_TRIES tries a file, for a connection that drops)."""
+        client = getattr(self.models, "relay_client", None)
+        if client is None:
+            return "this agent has no connection to the server to send the adapter to"
+        for name in ADAPTER_FILES:
+            path = outdir / "adapter" / name
+            if not path.is_file():
+                return f"the trainer exited 0 without adapter/{name}"
+            want, size = _sha256(path), path.stat().st_size
+            why = None
+            for attempt in range(UPLOAD_TRIES):
+                if attempt:
+                    time.sleep(UPLOAD_WAIT * attempt)
+                try:
+                    with open(path, "rb") as fh:
+                        got = client.post(f"{TRAINING_PATH}/{rec.id}/adapter/{name}", iter(lambda: fh.read(CHUNK), b""),
+                                          size)
+                except RelayRefused as e:
+                    return f"the server refused the adapter's {name}: {e}"
+                except (FetchError, OSError) as e:
+                    why = f"could not send the adapter's {name} to the server: {e}"
+                    continue
+                if got.get("sha256") != want or got.get("size") != size:
+                    why = f"the server stored another {name} than the trainer wrote"
+                    continue
+                why = None
+                break
+            if why:
+                return why
+        return None
+
+    def _training_ended(self, rec: Record, succeeded: bool = False) -> Optional[str]:
+        """The trainer ended: its last metrics, the newest checkpoint's step and its result; after an exit 0, the
+        adapter sent to the server. Why the replica fails after all (the adapter did not reach the server), or None."""
         if self.training_root() is None:
-            return
+            return None
         self._read_metrics(rec)
         _, outdir = self.training_dirs(rec)
         final: dict = {"checkpoint_step": checkpoint_step(outdir)}
@@ -213,6 +253,7 @@ class Training:
         except (OSError, ValueError):
             pass
         self.train_final[rec.id] = final
+        return self._upload_adapter(rec, outdir) if succeeded else None
 
     def training_report(self, rec: Record) -> Optional[dict]:
         """The `training` part of the replica's status (and the pending lines are sent with it)."""

@@ -1369,6 +1369,8 @@ curl -s --cacert forgeyard-ca.pem -b fy.cookies -H "X-Forgeyard: 1" -H "X-Filena
 
 **工作在哪裡、怎麼執行。** 伺服器每 5 秒依建立先後放置排隊中的工作：放在 agent 支援訓練的在線機器上（1.8.1 起；較舊的 agent 永遠不會收到工作），團隊有機器時只用團隊的機器，並優先用這個工作上一次執行的機器。在那台機器上，訓練配方第一個符合硬體、能訓練該方法且放得下的變體會執行這個工作：GPU 變體獨占一整張有足夠空間放下訓練估算值（工作的 `estimate`）的卡，CPU 變體把估算值記在機器的 RAM。沒有機器放得下時，工作維持 `queued`，並有一則事件說明原因。agent 用和部署相同的方式下載基礎模型，向伺服器取得資料集（`GET /agent/v1/training/<replica>/train.jsonl`，用機器憑證，並以 SHA-256 檢查），把工作的檔案放在模型快取裡（`training/<job>/`），直到工作結束。工作開始後，`hyperparameters` 會顯示實際使用的數值。事件：`Started on <machine> (...)`，接著是 `metrics` 事件（`data`：`step`、`total_steps`、`train_loss`、`valid_loss`、`epoch`、`learning_rate`、`grad_norm`），每 10 秒最多一則，另加每次 evaluation 和最後一步。exit 0：`succeeded`，附 `trained_tokens`；exit 75（訓練程式存好 checkpoint 後停止）：回到 `queued`，之後在同一台機器上從 `checkpoint_step` 接續；其他結束碼：`failed`，`error.code` 為 `training_failed`，`error.message` 裡有原因和訓練程式 log 的最後 20 行。取消執行中的工作會停止訓練程式（等配方的 `stop_grace` 讓它存檔）。工作的 GPU 時間（CPU 工作則是 RAM 時間）會以 `training job <id>` 計入用量。
 
+**Adapter。** 訓練程式 exit 0 後，agent 把 adapter 傳到伺服器（`POST /agent/v1/training/<replica>/adapter/<file>`），伺服器存放在 `data_dir/adapters/`，並把它加進模型目錄，掛在工作的基礎模型底下：task 為 `adapter`、`kind` 為 `trained`，名稱是 `<base>-<suffix 或 ft>-<job id 的 6 個字元>`（例如 `smollm2-135m-sums-ab12cd`）。到這一步工作才算 `succeeded`；只要項目還在目錄中，`fine_tuned_model` 就是這個名稱，最後一則事件也會寫出來。部署方式和其他 adapter 相同：基礎模型的 vLLM 部署加上 `adapters: [{"model": "<name>"}]`，就會在 `/v1` 以它的服務名稱提供。機器用機器憑證從伺服器下載它（`GET /agent/v1/training/adapter/<model id>/<file>`），不需要連到 Hugging Face；只有 agent 能訓練（1.8.1 以後）的機器可以放這種部署。訓練出來的 adapter 不能預先下載（`trained_adapter`）；從目錄移除時會一併刪除檔案。備份還沒有包含 `data_dir/adapters/`。
+
 稽核紀錄會記下 `training.dataset_uploaded`、`training.dataset_deleted`、`training.job_created` 和 `training.job_cancelled`。
 
 | 狀態 | `code` | 時機 |
@@ -1389,6 +1391,8 @@ curl -s --cacert forgeyard-ca.pem -b fy.cookies -H "X-Forgeyard: 1" -H "X-Filena
 | 422 | `unsupported_method`、`invalid_hyperparameter` | 方法不是 supervised 的 LoRA 或 QLoRA；超參數不認得或超出範圍（`param` 指出是哪一個） |
 | 422 | `method_not_supported` | 訓練配方的 `methods` 沒有列出這個 adapter（`lora` 或 `qlora`） |
 | 422 | `invalid_suffix`、`invalid_seed`、`invalid_metadata`、`invalid_after` | 欄位超出上面的限制；`after` 不是事件 id |
+
+失敗工作的 `error.code`：`training_failed`（訓練程式以其他結束碼結束，或 adapter 傳不上去）、`adapter_missing`（訓練成功但伺服器上沒有 adapter）、`adapter_invalid`（vLLM 不會為這個基礎模型提供的 adapter：不是 LoRA、DoRA、用其他模型訓練、權重不是 safetensors）、`not_found`（訓練配方或基礎模型已被移除）、`estimate_failed`（基礎模型缺少估算需要的大小資訊）。
 
 ## 透過 API 管理團隊
 
@@ -1479,6 +1483,7 @@ GPU 時數（1.6.1，[GPU 時數](concepts.md#gpu-hours)）：
 | 409 | `nothing_to_download` | 沒有機器能下載；`skipped` 列出每台機器的 `state` 和 `reason` |
 | 409 | `download_finished` | 取消一個已經結束的下載 |
 | 422 | `local_model` | 本機模型是機器上的目錄：沒有東西要下載 |
+| 422 | `trained_adapter` | 訓練工作產生的 adapter：部署用到它時，機器才從伺服器下載 |
 | 422 | `recipe_not_compatible`、`bad_fetch_via` | 配方不能跑這個模型；`fetch_via` 不是這三個之一 |
 | 422 | `model_or_engine` | （1.5.2）沒有指定模型也沒有指定推論引擎，或沒有模型卻送了 `engine: false` |
 | 404 | `not_found` | 沒有這個模型、機器或下載 |

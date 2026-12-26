@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from forgeyard.config import get_settings
 from forgeyard.db import CatalogModel, CustomRecipe, Deployment, ServerSetting, utcnow
+from forgeyard.machines.protocol import TRAINED_KIND
 from forgeyard.models import fetch, recipes
 from forgeyard.models.estimate import Estimate
 from forgeyard.models.recipes import Recipe, RecipeError
@@ -129,6 +130,11 @@ def model_block(model: CatalogModel, endpoint: Optional[str] = None) -> dict:
         # download must match it.
         block.update(url=meta.get("url"), files=[{k: f[k] for k in ("path", "size", "sha256") if k in f}
                                                  for f in meta.get("files") or []])
+    elif model.kind == TRAINED_KIND:
+        # 1.8.1 (#578): an adapter a training job made, fetched from the server (training/adapters.py).
+        from forgeyard.training import adapters as trained
+
+        block.update(trained.block(model))
     else:
         block.update(path=meta.get("path"))
     return block

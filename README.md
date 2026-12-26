@@ -23,6 +23,8 @@ them where they fit, and every program calls them at `/v1` with an API key.
   models, and let idle models sleep and give their memory back.
 - **One OpenAI-compatible API.** Chat, tool calling, embeddings and rerank, speech, images, video and vision at
   `/v1`, plus Anthropic's Messages API and OpenAI's Responses and Batch APIs.
+- **Fine-tuning on your machines.** LoRA and QLoRA jobs from a chat dataset on NVIDIA, AMD or CPU machines; the
+  adapter lands in the catalog and a deployment of the base serves it.
 - **Keys, limits and usage.** API keys with per-key limits, teams, usage and cost charts, GPU hours, a request log and
   Prometheus metrics.
 - **Local first, cloud when needed.** Requests spill to OpenAI, Anthropic, Gemini, Azure or OpenRouter only when local

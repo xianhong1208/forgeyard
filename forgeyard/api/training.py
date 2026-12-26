@@ -181,7 +181,7 @@ def _job(db: DbSession, caller: Caller, public_id: str) -> TrainingJob:
 
 
 def _job_answer(db: DbSession, j: TrainingJob) -> dict:
-    return tj.job_out(j, tj.dataset_ids(db, [j]), _teams(db, [j.team_id]).get(j.team_id))
+    return tj.job_out(j, tj.dataset_ids(db, [j]), _teams(db, [j.team_id]).get(j.team_id), tj.adapter_names(db, [j]))
 
 
 def _refuse(e: tj.JobError):
@@ -271,7 +271,8 @@ def list_jobs(after: Optional[str] = Query(default=None, max_length=40),
     page = rows[:limit]
     files = tj.dataset_ids(db, page)
     teams = _teams(db, [j.team_id for j in page])
-    return {"object": "list", "data": [tj.job_out(j, files, teams.get(j.team_id)) for j in page],
+    names = tj.adapter_names(db, page)
+    return {"object": "list", "data": [tj.job_out(j, files, teams.get(j.team_id), names) for j in page],
             "has_more": len(rows) > limit}
 
 

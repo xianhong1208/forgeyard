@@ -368,7 +368,13 @@ Forgeyard 提供已經存在的 LoRA adapter（不負責訓練）。2026-12-23 �
 - **結束**：exit 0 為成功；exit 75 回到 `queued`（下一次優先使用有 checkpoint 的機器）；其他結束碼為失敗，附上 agent 的原因與最後 20 行 log。取消會刪除 workload；agent 以配方的 `stop_grace` 停止訓練程式。metrics 事件：每個工作最多每 10 秒一則，加上每一行有 evaluation loss 的，以及最後一行（agent 在之後的每次狀態回報都會重送這一行，所以被節流掉的最後一行不會遺失）。
 - **GPU 時數**：訓練副本和部署的副本一樣計量，記在 deployment_id 為 0、`training_job_id` 為工作 id 的列（0036 的 slot）；用量頁面按工作分組。
 
-**之後的部分：** adapter 放進目錄並部署（#578）、服務搶占與接續訓練（#579）、訓練時段（#580）、主控台（#581）。
+**第四部分：adapter（#578）。**
+
+- **上傳**（`training/agentapi.py`）：訓練程式 exit 0 後，agent 先把 `out/adapter` 裡的 `adapter_config.json` 與 `adapter_model.safetensors` POST 到 `/agent/v1/training/<replica>/adapter/<file>`（機器憑證、Content-Length；每個檔案最多試三次），核對伺服器回傳的大小與 SHA-256，之後才回報副本結束；上傳失敗時副本以該原因失敗。伺服器只接受該機器上、尚未結束、屬於執行中工作的訓練副本，且磁碟要有空間（保留 1 GiB）；每個檔案先寫入 `.part`，再放進 `data_dir/adapters/<job id>/`（檔案 0600、資料夾 0700）。
+- **放進目錄**（`training/adapters.py`）：排程器把 exit 0 的副本變成目錄項目：模型 kind 為 `trained`（與 `hf`、`url`、`local` 並列）、task 為 `adapter`、`base_model_id` 是工作的基礎模型、`meta.files` 列出兩個檔案的大小與 SHA-256、`meta.training_job` 與 `meta.training_job_id`、source 為 `trained://<job>`。檢查沿用 1.7.2（`models/adapters.py` 的 summary 與 base_problem：vLLM 能載入的 LoRA、以基礎模型的 repository 訓練），再加上一個含 tensor 的 safetensors 標頭。名稱為 `<base>-<suffix 或 ft>-<job id 的 6 個字元>`，截到 64 個字元並保持唯一。`training_jobs.adapter_model_id`（0036）指向它；API 的 `fine_tuned_model` 在它還在目錄中時是它的名稱。檢查不過時工作失敗（`adapter_missing`、`adapter_invalid`）；沒有成功的工作，上傳的檔案在排程器該輪 commit 後刪除。
+- **服務**：基礎模型的部署可以像其他 adapter 一樣加入它（路由、vLLM 的 `--lora-modules`、估算中的 slot）。它的模型區塊是 `{kind: trained, name, path: /agent/v1/training/adapter/<model id>, files}`；agent 從伺服器把每個檔案下載到 `<model cache>/trained/<檔案 SHA-256 的 24 個十六進位字元>`（0755 底下的 0644）並核對，同樣內容只下載一次。伺服器只把檔案給有副本（要執行、尚未結束）且模型區塊列出該 adapter 的機器。1.8.1 之前的 agent 會拒絕不是來自 Hugging Face 的 adapter，所以排程器只把含訓練 adapter 的部署放到有 `training` 功能的機器。訓練出來的 adapter 不提供預先下載（`trained_adapter`）；從目錄移除時一併刪除資料夾。備份還沒有包含它（#575 起備份包含 `datasets/`）。
+
+**之後的部分：** 服務搶占與接續訓練（#579）、訓練時段（#580）、主控台（#581）。
 
 ## Gateway 與 API key
 

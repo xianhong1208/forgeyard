@@ -174,11 +174,13 @@ def ts(value: Optional[datetime]) -> Optional[int]:
     return int(as_utc(value).timestamp()) if value is not None else None
 
 
-def job_out(job: TrainingJob, files: dict[int, str], team: Optional[dict]) -> dict:
-    """A job as OpenAI's `fine_tuning.job`, with Forgeyard's own fields after them. `files`: dataset id -> public id."""
+def job_out(job: TrainingJob, files: dict[int, str], team: Optional[dict], models: Optional[dict[int, str]] = None) -> dict:
+    """A job as OpenAI's `fine_tuning.job`, with Forgeyard's own fields after them. `files`: dataset id -> public id;
+    `models`: catalog model id -> name (`fine_tuned_model`: the adapter's catalog name while it is in the catalog)."""
     sup = (job.hyperparameters or {})
     return {"id": job.public_id, "object": "fine_tuning.job", "created_at": ts(job.created_at),
-            "finished_at": ts(job.finished_at), "model": job.base_model, "fine_tuned_model": None,
+            "finished_at": ts(job.finished_at), "model": job.base_model,
+            "fine_tuned_model": (models or {}).get(job.adapter_model_id) if job.adapter_model_id else None,
             "status": job.status, "training_file": files.get(job.dataset_id),
             "validation_file": files.get(job.valid_dataset_id) if job.valid_dataset_id else None,
             "hyperparameters": sup, "method": {"type": "supervised", "supervised": {"adapter": job.method,
@@ -192,6 +194,11 @@ def job_out(job: TrainingJob, files: dict[int, str], team: Optional[dict]) -> di
 def event_out(ev: TrainingEvent) -> dict:
     return {"object": "fine_tuning.job.event", "id": f"ftevent-{ev.seq}", "created_at": ts(ev.at),
             "level": ev.level, "type": ev.type, "message": ev.message, "data": ev.data}
+
+
+def adapter_names(db: DbSession, jobs: list[TrainingJob]) -> dict[int, str]:
+    ids = {j.adapter_model_id for j in jobs if j.adapter_model_id}
+    return dict(db.execute(select(CatalogModel.id, CatalogModel.name).where(CatalogModel.id.in_(ids))).all()) if ids else {}
 
 
 def dataset_ids(db: DbSession, jobs: list[TrainingJob]) -> dict[int, str]:

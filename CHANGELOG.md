@@ -33,8 +33,18 @@ version until 1.0.
   succeeded; exit 75: back in the queue, resuming from its checkpoint on that machine; anything else: failed, with the
   end of the trainer's log in `error.message`. Cancelling a running job stops its trainer (after the recipe's
   `stop_grace`, 120 s for `trl-lora`, to save). A machine removes a finished job's directory. GPU time (or, on a CPU,
-  RAM time) is counted per job in the usage rows (`training job <id>` when grouped by deployment). The adapter is not
-  yet put into the model catalog: that comes with #578.
+  RAM time) is counted per job in the usage rows (`training job <id>` when grouped by deployment).
+- Fine-tuning, the adapter (#41, #578): when the trainer exits 0, the agent sends the adapter
+  (`adapter_config.json`, `adapter_model.safetensors`) to the server, which keeps it under `data_dir/adapters/` and
+  makes it a catalog entry: task `adapter`, model kind `trained`, for the job's base, named
+  `<base>-<suffix or ft>-<6 characters of the job id>`. The job's `fine_tuned_model` names it. A job succeeds only
+  then; it fails with `adapter_missing` when the adapter never reached the server and `adapter_invalid` when vLLM
+  would not serve it for the base (the checks of 1.7.2's adapters, plus a safetensors header). A deployment of the
+  base serves the adapter like one from Hugging Face; its machine fetches the files from the server with its machine
+  credential, so the machine needs no access to Hugging Face for it, and only a 1.8.1 agent (the feature `training`)
+  is a place for such a deployment (**agents need an update**). Trained adapters cannot be downloaded ahead
+  (`trained_adapter`, 422); removing one from the catalog removes its files. Backups do not include
+  `data_dir/adapters/` yet.
 
 - Fine-tuning, first part (#41): training datasets and LoRA/QLoRA training jobs through the console API
   (`/api/training/datasets`, `/api/training/jobs`, with OpenAI's fine-tuning field names). A dataset is uploaded as

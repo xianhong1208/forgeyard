@@ -237,7 +237,13 @@ class Lifecycle:
             what = "ended while the agent was not watching (exit code unknown)" if unknown else "ended"
         failed = bool(reason) or code != 0
         if rec.training:
-            await asyncio.to_thread(self._training_ended, rec)   # 1.8.1: its last metrics, checkpoint and result
+            # 1.8.1: its last metrics, checkpoint and result; after an exit 0, the adapter goes to the server first.
+            if not failed:
+                rec.reason = "sending the adapter to the server"
+                self._notify(rec)
+            refused = await asyncio.to_thread(self._training_ended, rec, not failed)
+            if refused:
+                what, failed = refused, True
         if rec.kind == "task":
             retries = int(spec.get("retries") or 0)
             if rec.deadline_hit:

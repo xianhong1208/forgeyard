@@ -43,6 +43,7 @@ from sqlalchemy.orm import Session as DbSession, selectinload
 from forgeyard.db import CatalogModel, Dataset, Node, Replica, TrainingEvent, TrainingJob, Workload, utcnow
 from forgeyard.machines.protocol import EXIT_PREEMPTED, FEATURE_TRAINING, TRAINING_PATH
 from forgeyard.training import jobs as tj
+from forgeyard.training import adapters as trained
 
 log = logging.getLogger("forgeyard")
 
@@ -53,6 +54,7 @@ LOG_LINES = 20            # the end of the trainer's log kept in a failed job's 
 
 # {job id: monotonic time of its last stored metrics event}: per server, so after a restart the next line is stored.
 _last_metrics: dict[int, float] = {}
+_cleanup: set[int] = set()   # jobs whose uploaded adapter files go once the round is committed
 
 
 def workload_name(job: TrainingJob) -> str:
@@ -230,16 +232,25 @@ def follow(db: DbSession, job: TrainingJob) -> Optional[int]:
         return _requeue(db, job, "its machine was taken away")
     if not r.final:
         return None
-    if r.exit_code == 0:
+    if r.exit_code == 0 and r.state == "exited":
         node = _drop_workload(db, job)
+        try:
+            m = trained.land(db, job)
+        except trained.LandError as e:
+            _finish(job, tj.FAILED, {"code": e.code, "message": str(e), "param": None})
+            tj.add_event(db, job, f"Failed: {e}", level="error")
+            _cleanup.add(job.id)
+            return node
         _finish(job, tj.SUCCEEDED)
-        tj.add_event(db, job, "The job has finished.")
+        tj.add_event(db, job, f"The job has finished: the adapter is in the catalog as {m.name}.",
+                     data={"model": m.name, "model_id": m.id})
         return node
     if r.exit_code == EXIT_PREEMPTED:
         return _requeue(db, job, "the trainer was stopped")
     reason = r.reason or f"exited with code {r.exit_code}"
     tail = _tail(r.log_tail)
     node = _drop_workload(db, job)
+    _cleanup.add(job.id)
     _finish(job, tj.FAILED, {"code": "training_failed", "message": (reason + ("\n" + tail if tail else ""))[:4000],
                              "param": None})
     tj.add_event(db, job, f"Failed: {reason}", level="error")
@@ -282,6 +293,7 @@ def tick(db: DbSession) -> set[int]:
                                                         TrainingJob.workload_id.is_not(None))).all():
             changed.add(_drop_workload(db, job))
             _last_metrics.pop(job.id, None)
+            _cleanup.add(job.id)
         for job in db.scalars(select(TrainingJob).where(TrainingJob.status == tj.RUNNING)
                               .order_by(TrainingJob.id)).all():
             changed.add(follow(db, job))
@@ -298,6 +310,9 @@ def tick(db: DbSession) -> set[int]:
                     tj.add_event(db, job, text)
             db.flush()
         db.commit()
+    for job_id in list(_cleanup):   # an adapter uploaded by a job that did not succeed (after the commit)
+        _cleanup.discard(job_id)
+        trained.remove(job_id)
     changed.discard(None)
     return changed
 

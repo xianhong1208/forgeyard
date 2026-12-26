@@ -62,7 +62,7 @@ from forgeyard import extensions
 from forgeyard.config import get_settings
 from forgeyard.db import Accelerator, Node, Replica, utcnow
 from forgeyard.machines.protocol import (FEATURE_ADAPTERS, FEATURE_ENGINE_ZIP, FEATURE_MODELS, FEATURE_REPLICA_GUARD,
-                                         FEATURE_WORKLOADS)
+                                         FEATURE_TRAINING, FEATURE_WORKLOADS, TRAINED_KIND)
 from forgeyard.machines import gpu_access, relay
 from forgeyard.models import reach, render, sources
 from forgeyard.models.catalog import Context, context_for, deployment_of, model_block, replica_model
@@ -282,6 +282,10 @@ def evaluate_node(db: DbSession, node: Node, ctx: Context, *, exclude: Optional[
     if ctx.adapters and FEATURE_ADAPTERS not in feats:
         # 1.7.2 (#471): an agent before 1.7.2 would start the engine without the adapters it cannot fetch.
         v.reason = "its agent cannot fetch LoRA adapters (update the agent to 1.7.2 or later)"
+        return v
+    if FEATURE_TRAINING not in feats and any(a.model.kind == TRAINED_KIND for a in ctx.adapters):
+        # 1.8.1 (#578): an adapter a training job made comes from the server, which only a training agent fetches.
+        v.reason = "its agent cannot fetch adapters made by training jobs (update the agent to 1.8.1 or later)"
         return v
     used = placement.usage(db, node.id, exclude, node=node, release=release)
     back = dict(used.credit)
