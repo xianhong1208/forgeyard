@@ -58,6 +58,7 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `peers(fn() -> view or None)` (1.8.0, #196) | the gateway and the scheduling loops, at each use: what the other servers on the database report (the `Peers` class below: their rpm/tpm windows per key, requests in flight per replica, lines, drains, the use of each deployment, and (#546) the leader's autoscaling status, which the deployment page shows on every server). The first hook that answers a view is used | `NO_PEERS` (nothing from elsewhere) |
 | `settings_changed(fn(name))` (1.8.0, #196) | after a change to a setting this server keeps in memory was committed (`SHARED_SETTINGS`): the hook tells the other servers, which call `reload_setting(name)`. One that raises is logged | — |
 | `lock(fn(name, db) -> context manager)` (1.8.0, #196) | `registry.locked(name, db)` around a count and the row it allows (`LOCKS`): a lock in the caller's transaction, given back when the caller commits or rolls back at the end of the block. A hook that raises refuses the action | the process-wide lock of that action only |
+| `forward_tunnel(async fn(request, node_id, uid) -> httpx.Response or None)` (1.8.1, #547) | the gateway's request to a replica reached through its agent's tunnel (`machines/tunnel.py` TunnelTransport), when the machine's agent stream is not connected to this server and the request is not itself a forwarded one: hand it to the server that holds the stream. The first answer that is not None is used | as without a hook: the agent is not connected here, the replica is not reached (502 `upstream_unreachable` when no other replica answers) |
 
 Also part of the interface (1.7.0): `forgeyard.backup.state.outbound_held()` is True on a restored copy (`restore --copy`)
 until an admin clears it; an extension that sends anything out of the server (an exporter) checks it and sends nothing.
@@ -221,6 +222,22 @@ an image list or copy, an upload) needs the server that holds its stream; on ano
 machine (`connected`, a stop's or a download's reason, a replica not picked up) counts an agent connected to any
 server (`hub.connected_anywhere`, #546).
 
+**Forwarding to the server that holds a tunnel** (1.8.1, #547). A replica reached through its agent's tunnel
+answers only on the server that holds the agent's stream. TunnelTransport asks the `forward_tunnel` hooks when that
+stream is not connected here: `request` is the httpx.Request the gateway built for the replica (its URL names the
+machine and the replica, `tunnel.host_for`; its body streams, `request.stream`; its read timeout is in
+`request.extensions["timeout"]`), `node_id` and `uid` the machine and the replica. A hook answers an httpx.Response
+whose body streams (the gateway passes it on as from the replica), None (not handled: the next hook, then the
+community's path), or raises: `TunnelForwardError` (below; an httpx.ConnectError, so nothing reached an engine and the
+gateway tries the next replica; when none is left the client gets its status, code and text), or an httpx error as a
+direct connection raises it (a read timeout, a connection that broke after the request was sent). Any other exception
+is logged and counts as a TunnelForwardError with `upstream_unreachable`. The hook runs on the event loop: database
+reads go to a worker thread. A TunnelTransport made with `forward=False` never asks the hooks: the receiving server
+serves a forwarded request through its own tunnel or not at all, never forwarding it again.
+The hop's headers start with FORWARDED_HEADER_PREFIX. The guard (security/middleware.py) removes every such header
+from a request whose path is not under FORWARD_PATH, so a client cannot send them to any other route; the
+extension's route under FORWARD_PATH checks them itself.
+
 Community code never checks a licence; it only asks the registry.
 """
 
@@ -234,6 +251,8 @@ from dataclasses import dataclass, field
 from importlib.metadata import EntryPoint, entry_points
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
+
+import httpx
 
 from forgeyard import __version__
 
@@ -251,6 +270,10 @@ SHARED_SETTINGS = ("request log", "image pins", "restored")
 # 1.8.0 (#196): the actions that count rows and add one under a lock (`registry.locked`): a new batch (at most
 # MAX_ACTIVE per key, forgeyard/gateway/batches.py).
 LOCKS = ("batch create",)
+# 1.8.1 (#547): forwarding a tunnel request to the server that holds the agent's stream (`forward_tunnel`). The
+# extension's route lives under FORWARD_PATH; headers that start with FORWARDED_HEADER_PREFIX reach no other route.
+FORWARD_PATH = "/internal/forward/"
+FORWARDED_HEADER_PREFIX = "x-forgeyard-forwarded"
 
 
 @dataclass(frozen=True)
@@ -389,6 +412,16 @@ def _refusal(answer: Any) -> bool:
             and bool(answer[1]) and isinstance(answer[2], str))
 
 
+class TunnelForwardError(httpx.ConnectError):
+    """1.8.1 (#547): a forward_tunnel hook could not hand the request to the server that holds the agent's stream, and
+    nothing reached an engine. The gateway tries the next replica; when none is left, the client gets `status`,
+    `code` and `text`."""
+
+    def __init__(self, status: int, code: str, text: str):
+        super().__init__(text)
+        self.status, self.code, self.text = status, code, text
+
+
 class ExtensionError(RuntimeError):
     """An extension that cannot be loaded: the server does not start."""
 
@@ -449,6 +482,7 @@ class Registry:
     peer_hooks: list[Callable] = field(default_factory=list)
     settings_hooks: list[Callable] = field(default_factory=list)
     locks: list[Callable] = field(default_factory=list)
+    forward_tunnel_hooks: list[Callable] = field(default_factory=list)   # 1.8.1 (#547)
     hook_logged: dict = field(default_factory=dict)   # a failing cloud hook's name -> when its traceback was logged
 
     def reset(self) -> None:
@@ -602,6 +636,9 @@ class Registry:
     def lock(self, fn: Callable) -> None:
         self.locks.append(fn)
 
+    def forward_tunnel(self, fn: Callable) -> None:
+        self.forward_tunnel_hooks.append(fn)
+
     # ---------------------------------------------------------------- what community code asks
     def is_leader(self, name: str) -> bool:
         """1.8.0 (#196): may this server run the work `name` (a leader-only loop's tick) now? True without a hook; with
@@ -706,6 +743,24 @@ class Registry:
             for fn in self.locks:
                 stack.enter_context(fn(name, db))
             yield
+
+    async def tunnel_forwarded(self, request, node_id: int, uid: str):
+        """1.8.1 (#547): the first answer of the forward_tunnel hooks for a tunnel request whose agent stream is not
+        connected here, or None (no hook, or none handled it). A TunnelForwardError or an httpx error a hook raises goes
+        to the gateway; any other exception is logged and becomes a TunnelForwardError (nothing was sent)."""
+        for fn in self.forward_tunnel_hooks:
+            try:
+                answer = await fn(request, node_id, uid)
+            except httpx.HTTPError:
+                raise
+            except Exception:
+                log.exception("Extension forward_tunnel hook %s failed for machine %s", _name(fn), node_id)
+                raise TunnelForwardError(502, "upstream_unreachable",
+                                         f"Forwarding the request to the server that holds machine {node_id}'s agent "
+                                         "failed (see the server log).") from None
+            if answer is not None:
+                return answer
+        return None
 
     def server_stopping(self) -> None:
         """1.8.0 (#196): run the stopping hooks at the server's shutdown; one that raises is logged."""

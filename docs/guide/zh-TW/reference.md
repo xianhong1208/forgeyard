@@ -786,6 +786,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | `X-Forgeyard-Spilled` | 回應 | 請求離開第一層的原因：`unavailable`、`busy`、`refused`、`too_long` 或 `budget`。第一層回答時沒有這個標頭 |
 | `X-Forgeyard-Voice` | 回應 | 文字轉語音：請求沒指定聲音、或指定了模型沒有的 OpenAI 聲音時，閘道所選的聲音；模型只有自己的一種聲音時為 `default` |
 | `X-Forgeyard-Dropped-Params` | 回應 | Forgeyard 在送往回答的供應商途中拿掉的請求參數（只有推論引擎才有的，例如 `top_k`、`chat_template_kwargs`；模型自己的拿掉清單），以逗號分隔。該供應商回錯誤時也會帶上。沒有拿掉任何參數時沒有這個標頭（[結構化輸出](cloud-providers.md#when-a-request-spills)永遠不會被拿掉：這種請求會略過那個供應商） |
+| `X-Forgeyard-Forwarded` | 請求 | 1.8.1：只用在共用資料庫的伺服器之間（企業版），放在轉送到握著 agent 通道那台伺服器的請求上，另外還有 `X-Forgeyard-Forwarded-At`、`-Nonce`、`-Timeout` 和 `-Signature`。客戶端請求帶的一律移除：送了也沒有作用 |
 | `X-Forgeyard-Kept-Local` | 回應 | 1.7.0：擴充功能（企業版的個人資料政策）讓這個請求留在內網，沒有嘗試任何內網以外的供應商。值是擴充功能的代碼；擴充功能的檢查無法執行時是 `pii_filter_unavailable`。其他情況沒有這個標頭 |
 | `X-Forgeyard-Budget-Exhausted` | 回應 | 讓請求無法送往雲端供應商的預算，以逗號分隔：`key`、`person`、`team`（1.6.1）或 `provider:<name>`。由其他目標成功回答時也會帶上 |
 | `X-Request-Id` | 回應 | 1.6.3：`/v1`（以及試用區）的每個回應都有，錯誤也不例外：26 個字元（ULID：前 10 個字元是時間，所以依時間排序）。把它告訴管理員，就能在[請求紀錄](#the-request-log)找到這個請求。不會讀取用戶端自己送來的 `X-Request-Id` |
@@ -900,6 +901,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | 429 | `too_many_jobs` | 影片：這把金鑰（或這個人）在部署上已經有 *Jobs per key* 段影片在等待或製作中 | 等待 `Retry-After` 秒，或刪掉一段 |
 | 500 | `file_content_missing` | 檔案（1.6.6）：檔案的紀錄還在，但內容不在磁碟上（有人手動改過資料目錄）；伺服器會記下這件事 | 請管理員檢查 `data/batches/` |
 | 502 | `upstream_unreachable` | 連不上任何副本，或每個副本的推論引擎都沒有在執行 | 通常是 agent 或推論引擎重新啟動了，會自己恢復。檢查部署 |
+| 502 | `tunnel_on_other_server` | 1.8.1，多台伺服器共用一個資料庫（企業版）：副本要經由 agent 的通道連線，agent 連在另一台伺服器上，而請求沒辦法轉送過去（那台伺服器沒有 `FORGEYARD_INTERNAL_URL`、用這個位址連不到，或拒絕了請求）。訊息會寫出是哪台伺服器 | 請管理員在每台伺服器設定 `FORGEYARD_INTERNAL_URL`（[設定方式](how-to.md#replicas-reached-through-the-agents-tunnel)） |
 | 502 | `upstream_error` | 請求送出之後，或回應傳送到一半時，和副本的連線斷了。不會送到另一個副本，以免跑兩次 | 安全的話再重試 |
 | 502 | `replica_refused_key` | 副本拒絕了閘道的內部金鑰 | 停止再啟動部署 |
 | 502 | `provider_auth_failed` | 供應商拒絕了 Forgeyard 給它的金鑰。絕不會以 401 轉給你，免得你懷疑自己的金鑰 | 由管理員修正供應商的金鑰 |
@@ -907,6 +909,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | 502 | `provider_redirect` | 供應商回應了重新導向，而重新導向一律不跟隨 | 由管理員檢查供應商的 base URL |
 | 502 | `provider_unreachable` | 連不上供應商 | 稍後重試 |
 | 502 | `provider_error` | 供應商回應 5xx，或送往它的請求失敗 | 稍後重試 |
+| 503 | `replica_moved` | 1.8.1，多台伺服器共用一個資料庫：轉送請求的期間，agent 移到了另一台伺服器 | 重試 |
 | 503 | `no_ready_replica` | 模型存在，但沒有就緒的副本：下載中、啟動中、已停止，或它的機器離線。訊息會列出每個副本的狀態 | 等待，或啟動部署 |
 | 503 | `model_waking` | 1.5.0：模型的部署原本在休眠（*閒置時休眠*），請求喚醒了它，但它沒有在部署的 `wake_wait`（預設 5 分鐘）內就緒，或已經有太多請求（256 個）在等它。`Retry-After`：它上次啟動的時間減掉已經過去的時間 | 照給的時間後重試；給用戶端更長的逾時，或給路由一個雲端分層（[閒置時休眠](#sleep-when-idle)） |
 | 503 | `cannot_wake` | 1.5.0：模型原本在休眠，現在無法喚醒；訊息會說明原因：*Cannot be placed: …*（沒有機器還有空間）、*it is pinned to …, which is offline*，或推論引擎失敗（*replica 0 on …: backoff …*）。立刻回應，不會等完等待時間 | 釋出記憶體、讓機器恢復上線，或查看部署的事件；部署保持喚醒，能啟動時就會啟動 |

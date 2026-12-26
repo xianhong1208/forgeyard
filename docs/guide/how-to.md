@@ -2487,6 +2487,13 @@ Every server needs:
   its tunnels, image uploads and file sends next to it; those need the server that holds its
   stream. Send every `/agent/v1/` request of one address to one server. The console and `/v1`
   need no affinity.
+- **`FORGEYARD_INTERNAL_URL`** (1.8.1) on each server: the address the other servers reach this
+  server at, scheme, host and port only, such as `http://192.0.2.11:7860` (servers with `TLS=off`
+  behind the load balancer) or `https://192.0.2.11:7860`. A `/v1` request for a replica reached
+  through an agent's tunnel ([below](#replicas-reached-through-the-agents-tunnel)) goes to the
+  server that holds that agent's stream at this address. Set it explicitly: the server does not
+  guess it. Use an IP address, or a host name listed in `ALLOWED_HOSTS`; with TLS on, a name or
+  address the server's certificate carries.
 
 HAProxy:
 
@@ -2583,12 +2590,41 @@ What the servers share, and how exactly:
   they answer 409 `agent_on_other_server`, and a log tail shows the lines kept when the replica
   last ended. The servers do not forward these actions to each other.
 - **Replicas reached through the agent's tunnel** ([Through the agent's tunnel](#through-the-agents-tunnel))
-  answer only on the server that holds that agent's stream. A `/v1` request that reaches another
-  server gets 502 `upstream_unreachable` at once, so with a load balancer that spreads `/v1` across
-  servers about half of such requests fail. With several servers, give the gateway a direct path
-  to every machine (VPN, open ports, an SSH tunnel from each server's host) and set **How the
-  gateway reaches replicas** to **Direct only** or **Auto**. Machines that can only be reached
-  through the agent's tunnel need forwarding between servers, planned for 1.8.1 (#547).
+  answer only on the server that holds that agent's stream. From 1.8.1 a `/v1` request for one of
+  them that reaches another server is forwarded there, as described in the next section.
+
+#### Replicas reached through the agent's tunnel
+
+A machine whose replicas are reached through its agent's tunnel (behind NAT, or **How the gateway
+reaches replicas** set to **Through the agent's tunnel**) keeps its agent stream on one server. From
+1.8.1, a `/v1` request for such a replica that reaches another server is forwarded to the server
+that holds the stream:
+
+1. Each server writes which agent streams it holds to the database within a second of a stream
+   opening or closing. A server that has not been seen for 15 seconds is never chosen.
+2. The server that got the request sends it to the holder's `FORGEYARD_INTERNAL_URL`, on the same
+   port as everything else, at `/internal/forward/…`. Request and answer bodies stream in both
+   directions: a streamed chat answer arrives piece by piece, as from a replica on the same server.
+3. Each hop is signed with a key derived from `secret.key` (HMAC-SHA256 over the method, the path,
+   the machine, the replica, the time and a random nonce). The receiver refuses a hop whose
+   signature is wrong, whose time differs from its clock by more than 60 seconds, or whose nonce it
+   has already seen. Every server already shares `secret.key` through the shared `DATA_DIR`. Keep
+   the servers' clocks in sync (NTP).
+4. The receiver sends a forwarded request through its own tunnel or not at all; it never forwards
+   it again. A client's own `X-Forgeyard-Forwarded*` headers are removed before any route sees them.
+
+What the client sees when forwarding cannot help:
+
+| Answer | Why | What to do |
+|---|---|---|
+| 502 `tunnel_on_other_server` | The server that holds the stream has no `FORGEYARD_INTERNAL_URL`, cannot be reached at it, or refused the signed request | Set `FORGEYARD_INTERNAL_URL` on every server; check that the servers reach each other at it, run the same version and share one `secret.key` |
+| 503 `replica_moved` | The agent moved to another server between the lookup and the request | Retry: the next request finds the new server |
+| 502 `upstream_unreachable` | No server holds the agent's stream | The machine's agent is not connected: see the machine's page |
+
+Setup health warns (*N server(s) have no internal URL*) while a server that shares the database has
+no `FORGEYARD_INTERNAL_URL` and a machine is reached through its agent's tunnel. A firewall between
+the servers must let them reach each other's port. Forwarding is part of the `high_availability`
+licence feature; a community server, alone on its database, never forwards anything.
 
 ## Upgrade the server and the agents
 
