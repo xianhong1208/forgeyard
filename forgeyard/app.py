@@ -42,6 +42,7 @@ from forgeyard.api import (
     sso as sso_api,
     teams as teams_api,
     tls as tls_api,
+    training as training_api,
     trials as trials_api,
     users,
     workloads,
@@ -257,6 +258,7 @@ def create_app() -> FastAPI:
     app.include_router(engine_updates.router)
     app.include_router(trials_api.router)
     app.include_router(deployments.router)
+    app.include_router(training_api.router)
     app.include_router(downloads.router)
     app.include_router(keys.router)
     app.include_router(budgets.router)

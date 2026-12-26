@@ -602,6 +602,57 @@ own model name and route, and a change of adapters restarts the replicas.
 - **Later:** loading and unloading adapters without a restart (vLLM's runtime LoRA endpoints), adapters on other
   engines, adapters from URLs or local folders, and training.
 
+### Fine-tuning (1.8.1, #41)
+
+Single-machine LoRA/QLoRA fine-tuning of text chat models that vLLM serves, from a dataset to an adapter in the
+catalog. Decided with Tony on 2026-12-24 (issue #41): our own trainer image (TRL + PEFT + bitsandbytes) chosen by a
+recipe of kind `trainer`; three new tables and a `training_job_id` on GPU hours; training preemptible by serving, plus
+a server-wide training window (community); adapters uploaded to the server and served through the relay; a console
+API `/api/training/*` with OpenAI's field names and no `/v1` endpoint; chat JSONL and alpaca datasets checked on
+upload; NVIDIA and AMD. Community gets the whole flow on one machine; the enterprise edition adds team GPU-hour quotas
+and machine pools for training, approval, scheduled jobs and export of training audit events. The research
+and the options weighed are on the issue.
+
+**First part (this release): datasets, jobs and the seam.**
+
+- **Datasets** (`forgeyard/training/datasets.py`). The console uploads the file as the request body; the server
+  checks each line as it arrives (JSON object; chat: an optional first system message, then user and assistant in
+  turns from the user, at least one assistant turn; alpaca: text `instruction` and `output`), converts alpaca rows
+  to chat, and writes the chat rows to `data_dir/datasets/.<id>.part` (0600, the folder 0700), renamed to
+  `<id>.jsonl` once the whole body passed. The first problem answers its code and line; at least 10 rows, at most
+  200 MiB. A dataset does not depend on a base model: tokens are counted when a job starts (the trainer has the
+  tokenizer).
+- **Jobs** (`forgeyard/training/jobs.py`). OpenAI's vocabulary: `status` `queued | running | succeeded | failed |
+  cancelled` (validating is not needed: the dataset was checked on upload), `method.type` `supervised` with
+  `adapter` `lora | qlora`, `hyperparameters` `n_epochs`, `batch_size`, `learning_rate_multiplier` and the LoRA ones,
+  each a value or `"auto"` (the recipe's default, resolved when the job starts), `seed`, `suffix`, `metadata`,
+  `error {code, message, param}`, and events `{level, type message|metrics, message, data}`. The base must be a
+  safetensors chat model from Hugging Face: the trained adapter names its repository, which 1.7.2's adapter check
+  requires.
+- **Ownership.** Like a deploy (`forgeyard/training/access.py`): a dataset or job belongs to a team (made by admins
+  and the team's operators and managers) or to the person who made it; it is seen by admins, the team's operators
+  and managers, or that person. Others get 404.
+- **Data shape** (migration 0036). `datasets`, `training_jobs` (the placement columns `workload_id`, `node_id`,
+  `estimate`, `checkpoint_step`, `adapter_model_id`, `preemptible` are there for the next part), `training_events`
+  (`seq` per job). No foreign key to teams, people or catalog models: rows outlive them, as GPU-hour rows do;
+  `base_model` keeps the base's name. `gpu_usage_daily.training_job_id` is 0 on deployment rows; a training job's
+  rows will have `deployment_id` 0 and the job's id, so `gpu_hours.month_total(team_id=…)`, which the enterprise
+  GPU-hour quota reads, counts training without a new reader. The column is not nullable and is part of the unique
+  slot index: a nullable column there would make every deployment row a slot of its own (NULLs are never equal in a
+  unique index), and `add_to_row` relies on the index to refuse a second insert by another server.
+- **Extension hooks.** `training_admit(db, caller, job)` at creation: a refusal answers its status and code (quotas),
+  `"hold"` stores the job as `pending_approval` (approval; the enterprise package moves it on). `training_hold(db,
+  job, now)` in `startable`: a held job stays queued (schedules, per-team windows). Without an extension every job is
+  queued and startable. Training audit records (`training.*`) reach the audit export with no hook.
+- **The seam.** `jobs.startable(db, now)` answers the queued jobs, oldest first, that no hook holds. The training
+  dispatcher of the next part calls it each round, places a job as a task workload on cards no serving replica
+  reserves, sets `running`, and stops the workload of a job cancelled while running.
+
+**Next parts:** the trainer image and its runner (job.json in, metrics.jsonl and a PEFT directory out, exit 75 on
+preemption), the agent's `training` feature (dataset and output mounts, metrics forwarded, the adapter uploaded),
+the memory estimate, preemption by serving and `training.run_window`, the adapter landing in the catalog with a
+`forgeyard://adapter/<id>` source, and the console pages.
+
 ## Gateway and API keys
 
 Every deployment answers at **`https://<server>:7860/v1`**, OpenAI-compatible, on the console's own

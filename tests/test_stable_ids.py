@@ -352,9 +352,10 @@ def test_fy_sid_008_new_installs_make_the_tables_with_autoincrement():
     made = {t.name for t in Base.metadata.sorted_tables
             if "AUTOINCREMENT" in str(CreateTable(t).compile(dialect=sqlite.dialect()))}
     # 1.6.3: the request log's ids are never given out twice either; 1.6.4: nor the notification tables'; 1.6.6: nor the
-    # batch tables' (a request-log row names its batch by id); 1.7.0: nor the backup runs'.
+    # batch tables' (a request-log row names its batch by id); 1.7.0: nor the backup runs'; 1.8.1: nor the training
+    # datasets' and jobs' (a GPU-hour row names its job by id).
     assert made == STABLE | {"request_log", "notify_channels", "notify_alerts", "notify_deliveries", "batch_files",
-                             "batches", "backup_runs"}
+                             "batches", "backup_runs", "datasets", "training_jobs"}
     assert Deployment.__table__.dialect_options["sqlite"]["autoincrement"] is True
 
 
@@ -373,7 +374,7 @@ def test_fy_sid_009_a_reference_broken_before_the_upgrade_does_not_stop_it(team)
     upgrade()
     with get_engine().connect() as conn:
         assert conn.exec_driver_sql("SELECT count(*) FROM team_members WHERE team_id = 777").scalar() == 1
-        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar() == "0035_unpin_removed_machines"
+        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar() == "0036_training"
 
 
 @sqlite_only

@@ -8,6 +8,21 @@ version until 1.0.
 
 ### Added
 
+- Fine-tuning, first part (#41): training datasets and LoRA/QLoRA training jobs through the console API
+  (`/api/training/datasets`, `/api/training/jobs`, with OpenAI's fine-tuning field names). A dataset is uploaded as
+  chat JSONL (OpenAI's `messages`) or alpaca, which is converted to chat; each line is checked as it arrives and the
+  first problem answers its code and line; at least 10 examples, at most 200 MiB; stored under the data directory.
+  Datasets and jobs belong to a team or to the person who made them, with the visibility of a deploy: admins, the
+  team's operators and managers, or that person. Jobs are checked, stored, listed and cancelled, with their events;
+  running them on a machine comes with the trainer image and the agent's training feature in a later part of 1.8.1.
+  The extension interface has two new hooks, `training_admit` (refuse a new job, or hold it as `pending_approval`) and
+  `training_hold` (keep a queued job from starting); without an extension nothing is refused or held. The audit log
+  records `training.dataset_uploaded`, `training.dataset_deleted`, `training.job_created` and
+  `training.job_cancelled`. Migration 0036 (additive) adds the tables `datasets`, `training_jobs` and
+  `training_events`, and `gpu_usage_daily.training_job_id` (0 on every existing row; part of the unique slot index),
+  so GPU hours of training jobs will count toward their team. Existing GPU-hour rows and totals do not change. Not
+  backed up yet: the dataset files under `datasets/` (only the database rows are).
+
 - Several servers on one database (enterprise edition): a `/v1` request for a replica reached through its agent's
   tunnel now answers through any server (#547). The extension interface has a new hook, `forward_tunnel`: when the
   machine's agent stream is not connected to this server, the gateway's tunnel transport asks it, and the enterprise

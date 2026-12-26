@@ -1329,6 +1329,62 @@ vLLM 啟動時會加上 `--enable-lora --max-loras <adapter 數> --max-lora-rank
 
 只有 agent 能下載 adapter（1.7.2 以上）的機器才會接下有 adapter 的部署；否則它的 `reason` 會說明。
 
+## 透過 API 微調模型
+
+（1.8.1 第一部分）訓練資料集與 LoRA/QLoRA 訓練工作，欄位名稱沿用 OpenAI 微調 API。這個版本會檢查、儲存、列出和取消訓練工作；把工作排到機器上執行，要等 1.8.1 稍後的訓練映像檔和 agent 的訓練功能。沒有 `/v1/fine_tuning` 端點：這些是主控台的請求，使用主控台的工作階段，寫入時加上 `X-Forgeyard: 1` 標頭。時間是 Unix 秒數。
+
+**誰可以用。** 管理員和 operator 可以訓練，跟部署一樣（[團隊](concepts.md#teams)）。資料集或訓練工作屬於一個團隊（`team`，團隊名稱：由管理員和該團隊的 operator、manager 建立），沒指定團隊就屬於建立的人（管理員和 operator）。管理員看得到全部；團隊的 operator 和 manager 看得到團隊的；個人看得到自己的。其他人會得到 404，就像它不存在一樣。
+
+| 請求 | 用途 |
+|---|---|
+| `POST /api/training/datasets` | 上傳資料集：本文就是 JSONL 檔；`?name=`（預設是檔名）、`?team=`，標頭 `X-Filename`。回 201 與資料集 |
+| `GET /api/training/datasets` | `{"datasets": [...]}`，新的在前 |
+| `GET /api/training/datasets/{id}` | `{"dataset": {...}}` |
+| `DELETE /api/training/datasets/{id}` | 刪除資料集與檔案。還有未結束的訓練工作在用時會被拒絕 |
+| `POST /api/training/jobs` | 建立訓練工作（見下方）。回 201 與工作 |
+| `GET /api/training/jobs` | `{"object": "list", "data": [...], "has_more"}`，新的在前；`limit`（1-100，預設 20）與 `after`（工作 id） |
+| `GET /api/training/jobs/{id}` | 這個工作 |
+| `POST /api/training/jobs/{id}/cancel` | 取消尚未結束的工作；回傳工作 |
+| `GET /api/training/jobs/{id}/events` | `{"object": "list", "data": [...], "has_more"}`，新的在前；`limit`（1-100，預設 20）與 `after`（事件 id） |
+
+**資料集。** 每行一個 JSON 物件，整個檔案用同一種格式；空白行會略過。*Chat*，OpenAI 的格式：`{"messages": [{"role": "system", "content": "..."}, {"role": "user", ...}, {"role": "assistant", ...}]}`。system 訊息只能放在第一則；之後 user 和 assistant 輪流，從 user 開始，至少要有一則 assistant。只保留 `role` 和 `content`。*Alpaca*：`{"instruction", "input", "output", "system"}`，`input` 和 `system` 可省略；上傳時會轉成 chat（system 訊息、user 的一輪：instruction，下一行接 input，然後 output 是 assistant 的一輪）。一個檔案至少 10 筆範例，最大 200 MiB。存成 chat JSONL 放在資料目錄（`datasets/`，只有伺服器的帳號讀得到）。
+
+資料集：`{id, object: "training.dataset", name, filename, format（上傳的格式：chat 或 alpaca）, rows, bytes, sha256（存下的 chat 檔）, report: {roles: {system, user, assistant}, longest_row_chars}, team, created_by, created_at}`。
+
+```bash
+curl -s --cacert forgeyard-ca.pem -b fy.cookies -H "X-Forgeyard: 1" -H "X-Filename: sql.jsonl" \
+  --data-binary @sql.jsonl "$SERVER/api/training/datasets?name=sql-answers&team=ml"
+```
+
+**訓練工作。** 請求欄位：`model`（基礎模型：目錄模型的名稱或 id，必須是來自 Hugging Face 的 safetensors 對話模型）、`training_file` 與可省略的 `validation_file`（資料集 id）、`suffix`（1-64 個英文字母、數字、`.`、`_`、`-`）、`seed`（0 到 2147483647；省略時隨機）、`metadata`（最多 16 組文字）、`team`，以及 `method`：
+
+```json
+{"type": "supervised", "supervised": {"adapter": "qlora", "hyperparameters": {"n_epochs": 3, "lora_rank": 16}}}
+```
+
+`adapter` 是 `lora`（16 位元基礎模型，預設）或 `qlora`（4 位元基礎模型）。每個超參數可以是 `"auto"`（預設：工作開始時由訓練程式決定）或一個值：`n_epochs` 1-50、`batch_size` 1-256、`learning_rate_multiplier` 大於 0、最多 10、`lora_rank` 為 1、8、16、32、64、128、256、320、512 其中之一（vLLM 支援的 rank）、`lora_alpha` 1-1024、`lora_dropout` 0-0.5。
+
+工作就是 OpenAI 的 `fine_tuning.job`：`{id（"ftjob-..."）, object, created_at, finished_at, model, fine_tuned_model, status, training_file, validation_file, hyperparameters, method, result_files, trained_tokens, error, seed, suffix, metadata, estimated_finish}`，另外加上 `team`、`created_by` 和 `started_at`。`status`：`queued`、`running`、`succeeded`、`failed` 或 `cancelled`；只有在擴充套件把新工作留待核准時（企業版）才會出現 `pending_approval`。事件：`{object: "fine_tuning.job.event", id（"ftevent-<n>"）, created_at, level（info、warn、error）, type（message、metrics）, message, data}`。
+
+稽核紀錄會記下 `training.dataset_uploaded`、`training.dataset_deleted`、`training.job_created` 和 `training.job_cancelled`。
+
+| 狀態 | `code` | 時機 |
+|---|---|---|
+| 400 | `invalid_json`、`not_object` | 某一行不是 JSON，或不是 JSON 物件（`line`：行號，從 1 起算） |
+| 400 | `unknown_format`、`mixed_formats` | 某一行既不是 chat（`messages`）也不是 alpaca（`instruction`、`output`）；或格式和檔案的不同 |
+| 400 | `invalid_messages`、`bad_role`、`invalid_content` | `messages` 不是物件清單；role 不是 system、user、assistant；content 不是文字或是空的 |
+| 400 | `bad_role_order`、`no_assistant_turn` | system 訊息不在第一則，或 user 與 assistant 沒有從 user 開始輪流；沒有 assistant 訊息 |
+| 400 | `invalid_alpaca` | 缺少 `instruction` 或 `output`，或是空的；`input` 或 `system` 不是文字 |
+| 400 | `too_few_examples` | 範例少於 10 筆 |
+| 413 | `file_too_large` | 超過 200 MiB |
+| 403 | `forbidden`、`not_team_operator` | 不是管理員或 operator；不是指定團隊的 operator |
+| 404 | `team_not_found`、`dataset_not_found`、`job_not_found`、`model_not_found` | 沒有這個團隊（或你不在其中）、你看得到的資料集、工作或目錄模型 |
+| 409 | `dataset_in_use` | 刪除還有未結束工作在用的資料集（`jobs` 列出那些工作） |
+| 409 | `job_finished` | 取消已成功、已失敗或已取消的工作 |
+| 422 | `model_not_trainable` | 基礎模型不是來自 Hugging Face 的 safetensors 對話模型 |
+| 422 | `unsupported_method`、`invalid_hyperparameter` | 方法不是 supervised 的 LoRA 或 QLoRA；超參數不認得或超出範圍（`param` 指出是哪一個） |
+| 422 | `invalid_suffix`、`invalid_seed`、`invalid_metadata`、`invalid_after` | 欄位超出上面的限制；`after` 不是事件 id |
+
 ## 透過 API 管理團隊
 
 團隊（1.6.1；[團隊](concepts.md#teams)）。團隊的 `name` 和使用者名稱的規則一樣（2 到 64 個字元：`a-z`、`0-9`、`.`、`_`、`-`）；`title` 是頁面上顯示的名稱。
