@@ -340,6 +340,21 @@ Forgeyard 提供已經存在的 LoRA adapter（不負責訓練）。2026-12-23 �
 - **Agent。** 副本的模型區塊列出 `adapters`（只限 Hugging Face，各有名稱）。agent 用模型的權杖把每個 adapter 下載到模型快取，不經過 relay，再以唯讀方式掛在 `/models/adapters/<i>`（行程則拿到主機路徑），並填入 `${ADAPTER_PATH_i}`。1.7.2 的 agent 會在 hello 裡說明（`runtime_info.adapters`，功能 `adapters`）；agent 沒有這個功能的機器不會接下有 adapter 的部署，部署頁面會寫出原因。
 - **之後：** 不重新啟動就載入與卸載 adapter（vLLM 的執行期 LoRA 端點）、其他推論引擎上的 adapter、從 URL 或本機資料夾來的 adapter，以及訓練。
 
+### 微調（1.8.1，#41）
+
+在單一機器上用 LoRA/QLoRA 微調 vLLM 提供的文字對話模型，從資料集一路到目錄裡的 adapter。2026-12-24 與 Tony 決定（issue #41）：使用我們自己的訓練映像檔（TRL + PEFT + bitsandbytes），由 `trainer` 類的 recipe 選用；新增三張資料表，GPU 時數加上 `training_job_id`；訓練可以被服務搶占，另外有全伺服器的訓練時段（社群版）；adapter 訓練完上傳到伺服器，透過 relay 提供；主控台 API `/api/training/*` 沿用 OpenAI 的欄位名稱，不提供 `/v1` 端點；上傳時檢查 chat JSONL 與 alpaca 資料集；支援 NVIDIA 與 AMD。社群版在一台機器上就有完整流程；企業版加上團隊的訓練 GPU 時數配額與機器池、核准、排程工作，以及訓練稽核事件的匯出。研究與比較過的選項記在 issue 上。
+
+**第一部分（這個版本）：資料集、訓練工作與接口。**
+
+- **資料集**（`forgeyard/training/datasets.py`）。主控台把檔案當成請求本文上傳；伺服器在資料進來時逐行檢查（JSON 物件；chat：第一則可以是 system 訊息，之後 user 和 assistant 從 user 開始輪流，至少一則 assistant；alpaca：文字的 `instruction` 與 `output`），把 alpaca 轉成 chat，把 chat 寫到 `data_dir/datasets/.<id>.part`（0600，資料夾 0700），整個本文都通過後改名為 `<id>.jsonl`。第一個問題會回傳它的代碼和行號；至少 10 筆、最大 200 MiB。資料集不綁定基礎模型：token 數在工作開始時才計算（訓練程式有 tokenizer）。
+- **訓練工作**（`forgeyard/training/jobs.py`）。沿用 OpenAI 的用語：`status` 為 `queued | running | succeeded | failed | cancelled`（不需要 validating：資料集上傳時已檢查過）、`method.type` 為 `supervised`，搭配 `adapter` `lora | qlora`、`hyperparameters` 有 `n_epochs`、`batch_size`、`learning_rate_multiplier` 和 LoRA 的參數，各自是一個值或 `"auto"`（recipe 的預設，工作開始時決定）、`seed`、`suffix`、`metadata`、`error {code, message, param}`，事件為 `{level, type message|metrics, message, data}`。基礎模型必須是來自 Hugging Face 的 safetensors 對話模型：訓練出的 adapter 會寫入它的儲存庫名稱，1.7.2 的 adapter 檢查要求這一點。
+- **擁有者。** 跟部署一樣（`forgeyard/training/access.py`）：資料集或工作屬於一個團隊（由管理員和團隊的 operator、manager 建立）或建立的人；看得到的是管理員、團隊的 operator 和 manager，或那個人。其他人會得到 404。
+- **資料形狀**（migration 0036）。`datasets`、`training_jobs`（排程用的欄位 `workload_id`、`node_id`、`estimate`、`checkpoint_step`、`adapter_model_id`、`preemptible` 留給下一部分）、`training_events`（每個工作各自的 `seq`）。不對團隊、使用者或目錄模型設外鍵：資料列會比它們存在得久，跟 GPU 時數的資料列一樣；`base_model` 保留基礎模型當時的名稱。部署的 `gpu_usage_daily.training_job_id` 為 0；訓練工作的資料列會是 `deployment_id` 0 加上工作 id，所以企業版 GPU 時數配額讀取的 `gpu_hours.month_total(team_id=…)` 不必新增讀取程式就會算進訓練。這個欄位不可為 NULL，並且是唯一 slot 索引的一部分：可為 NULL 的欄位會讓每筆部署資料列各自成為一個 slot（唯一索引中 NULL 永遠不相等），而 `add_to_row` 靠這個索引拒絕另一台伺服器的第二次插入。
+- **擴充套件 hook。** 建立時呼叫 `training_admit(db, caller, job)`：拒絕就回傳它的狀態和代碼（配額），`"hold"` 會把工作存成 `pending_approval`（核准；由企業版套件推進）。`startable` 裡呼叫 `training_hold(db, job, now)`：被擋住的工作維持排隊（排程、各團隊時段）。沒有擴充套件時，每個工作都是排隊中且可以開始。訓練稽核紀錄（`training.*`）不需要 hook 就會進入稽核匯出。
+- **接口。** `jobs.startable(db, now)` 回傳沒有被 hook 擋住、排隊中的工作，舊的在前。下一部分的訓練排程器每一輪都會呼叫它，把工作當成 task workload 放到沒有被服務副本保留的卡上，設為 `running`，並停止在執行中被取消的工作的 workload。
+
+**之後的部分：** 訓練映像檔和它的 runner（輸入 job.json，輸出 metrics.jsonl 和 PEFT 目錄，被搶占時 exit 75）、agent 的 `training` 功能（資料集與輸出的掛載、轉送 metrics、上傳 adapter）、記憶體估算、服務的搶占與 `training.run_window`、以 `forgeyard://adapter/<id>` 來源把 adapter 放進目錄，以及主控台頁面。
+
 ## Gateway 與 API key
 
 每個部署都在 **`https://<server>:7860/v1`** 對外，OpenAI 相容，和 console 同一個 port：`GET /v1/models`、

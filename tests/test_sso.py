@@ -793,7 +793,8 @@ def test_fy_sso_025_the_migration_adds_two_tables_and_two_session_columns_and_go
     # so going down to 0020 drops them too.
     assert down_tables == tables - {"identity_providers", "user_identities", "teams", "team_members", "gpu_usage_daily",
                                     "request_log", "notify_channels", "notify_alerts", "notify_deliveries",
-                                    "batch_files", "batches", "backup_runs", "node_teams"}
+                                    "batch_files", "batches", "backup_runs", "node_teams",
+                                    "datasets", "training_jobs", "training_events"}
     assert down_cols == cols - {"auth_method", "fresh_until"}
     with get_engine().connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM users")).scalar() == users

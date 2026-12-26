@@ -746,7 +746,7 @@ def test_fy_ntf_023_the_migration_adds_and_drops_three_tables(owner):
         command.downgrade(cfg, "0025_request_log")
     # The batch tables (0027, 1.6.6) and the backup runs (0031, 1.7.0) come with later migrations.
     assert tables() == before - {"notify_channels", "notify_alerts", "notify_deliveries", "batch_files", "batches",
-                                 "backup_runs", "node_teams"}
+                                 "backup_runs", "node_teams", "datasets", "training_jobs", "training_events"}
     with get_engine().connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM server_settings WHERE key LIKE 'notify.%'")).scalar() == 0
     upgrade()

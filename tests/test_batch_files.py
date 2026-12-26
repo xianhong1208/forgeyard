@@ -445,7 +445,8 @@ def test_fy_bfile_013_the_migration_adds_two_tables_and_a_column_and_goes_down(o
         command.downgrade(cfg, "0026_notifications")
     t2, c2, i2, w2, a2, l2 = shape()
     # backup_runs (0031, 1.7.0) and node_teams (0032, 1.7.1) come with later migrations.
-    assert t2 == tables - {"batch_files", "batches", "backup_runs", "node_teams"} and c2 == cols - {"batch_id"}
+    assert t2 == tables - {"batch_files", "batches", "backup_runs", "node_teams", "datasets",
+                                                "training_jobs", "training_events"} and c2 == cols - {"batch_id"}
     assert "ix_request_log_batch" not in i2
     assert w2 is None and a2 and l2 == 1
     upgrade()

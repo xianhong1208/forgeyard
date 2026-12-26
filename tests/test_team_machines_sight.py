@@ -79,6 +79,11 @@ ROUTES = {
     ("POST", "/api/playground/vision/{workload}/{task}"): "the gateway's answer (names no machine)",
     ("POST", "/api/playground/{endpoint:path}"): "the gateway's answer (names no machine)",
     ("POST", "/api/providers/where"): "cloud providers' regions, no machine data",
+    # 1.8.1 (#41) training datasets and jobs: no machine is named until jobs are placed (a later phase).
+    ("POST", "/api/training/datasets"): "training datasets, no machine data",
+    ("DELETE", "/api/training/datasets/{public_id}"): "training datasets, no machine data",
+    ("POST", "/api/training/jobs"): "training jobs, not placed yet: no machine data",
+    ("POST", "/api/training/jobs/{public_id}/cancel"): "training jobs, not placed yet: no machine data",
     # Removed in 1.5.3: 410 with a deployment's name.
     **{(m, p): "410 Gone (forgeyard/removed.py), names a deployment only" for m, p in (
         ("POST", "/api/workloads"), ("PUT", "/api/workloads/{workload_id}/gateway"),

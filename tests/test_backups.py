@@ -594,7 +594,8 @@ def test_fy_upg_003_check_upgrade_lists_pending_migrations_and_exits_by_what_nee
                                                                        ("0032_node_teams", "rewrites"),
                                                                        ("0033_node_public_key", "additive"),
                                                                        ("0034_lora_adapters", "additive"),
-                                                                       ("0035_unpin_removed_machines", "rewrites")]
+                                                                       ("0035_unpin_removed_machines", "rewrites"),
+                                                                       ("0036_training", "additive")]
     rewrites = [a for a in r["attention"] if a.startswith("Migration ")]
     assert code == 1 and [a.split()[1] for a in rewrites] == ["0032_node_teams", "0035_unpin_removed_machines"]
     assert db_file.read_bytes() == before and not Path(str(db_file) + "-wal").exists()
@@ -635,7 +636,7 @@ def test_fy_upg_004_require_backup_hours_refuses_a_migrating_start_without_a_rec
     assert upgrade_check.report()[1]["backup"]["refused"] is False
     migrate.upgrade()
     with get_engine().connect() as conn:
-        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0035_unpin_removed_machines"
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0036_training"
 
 
 def test_fy_upg_005_restore_versions_compare_as_releases():
