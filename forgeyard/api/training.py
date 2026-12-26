@@ -147,6 +147,15 @@ def delete_dataset(public_id: str, caller: Caller = Depends(current), db: DbSess
     return {"ok": True}
 
 
+# ------------------------------------------------------------------ trainers (1.8.1, #576)
+@router.get("/trainers")
+def list_trainers(_: Caller = Depends(current), db: DbSession = Depends(get_db)):
+    """The trainer recipes a job may name (`trainer`): the built-in trl-lora first, then custom ones."""
+    from forgeyard.training import recipes as trainers
+
+    return {"object": "list", "data": [trainers.trainer_out(t) for t in trainers.all_trainers(db).values()]}
+
+
 # ------------------------------------------------------------------ jobs
 class JobIn(BaseModel):
     """A new job, in OpenAI's fine-tuning request shape (plus `team`)."""
@@ -160,6 +169,8 @@ class JobIn(BaseModel):
     metadata: Optional[dict[str, Any]] = None
     method: Optional[dict[str, Any]] = None
     team: Optional[str] = Field(default=None, max_length=64)
+    # 1.8.1 (#576): the trainer recipe (forgeyard/training/recipes.py); default: the built-in trl-lora.
+    trainer: Optional[str] = Field(default=None, max_length=40)
 
 
 def _job(db: DbSession, caller: Caller, public_id: str) -> TrainingJob:
@@ -198,6 +209,15 @@ def create_job(body: JobIn, caller: Caller = Depends(current), db: DbSession = D
     why = tj.base_problem(base)
     if why:
         raise fail(422, "model_not_trainable", why, param="model")
+    from forgeyard.training import recipes as trainers
+
+    trainer = trainers.get_trainer(db, body.trainer)
+    if trainer is None:
+        raise fail(404, "trainer_not_found", f"No trainer recipe {body.trainer!r}.", param="trainer")
+    if adapter not in trainer.methods:
+        raise fail(422, "method_not_supported", f"The trainer {trainer.name} does not train {adapter.upper()} "
+                                                f"(it trains {', '.join(m.upper() for m in trainer.methods)}).",
+                   param="method.supervised.adapter")
     files = {}
     for field in ("training_file", "validation_file"):
         ref = getattr(body, field)
@@ -211,7 +231,7 @@ def create_job(body: JobIn, caller: Caller = Depends(current), db: DbSession = D
                       dataset_id=files["training_file"].id,
                       valid_dataset_id=files["validation_file"].id if "validation_file" in files else None,
                       team_id=team.id if team else None, user_id=None if team else caller.user.id,
-                      created_by=caller.user.username, method=adapter,
+                      created_by=caller.user.username, method=adapter, recipe=trainer.name,
                       hyperparameters=how["supervised"]["hyperparameters"],
                       seed=body.seed if body.seed is not None else secrets.randbelow(tj.SEED_MAX + 1), meta=meta,
                       status=tj.QUEUED, preemptible=True, created_at=utcnow())

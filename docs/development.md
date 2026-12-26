@@ -66,6 +66,11 @@ image to a machine without registry access. `scripts/pin_images.py` checks both 
   image) to the new version and runs `pin_images.py --write` (FY-VIS-001, FY-VIS-019 and FY-TFM-001 name the pinned
   references; FY-TFM-004 expects the old image's refusal until the pin reaches 1.5.4). A release that did not change it keeps the pin:
   a server upgrade alone never changes the image a vision model runs.
+- **Forgeyard's trainer image** (`images/train`, 1.8.1, the `trl-lora` trainer recipe) is not pinned by digest:
+  the recipe names `forgeyard-train` at the server's own version (`forgeyard_image`), so a server always runs the
+  trainer of its release. Its Python dependencies are pinned with hashes: change `images/train/requirements.in`,
+  run `images/train/compile.sh`, and CI's `train-image` job runs `selftest.py` (a real CPU training run, a stop with
+  exit 75 and a resume) in the pinned venv and in the CPU image.
 
 ## Extensions
 
@@ -332,6 +337,7 @@ migrations`); FY-DBT-001 checks that the copy has exactly the schema the migrati
 | `scripts/accept_tts.py` | the real-hardware acceptance of text to speech (also the `tts` group of `accept_all.py`) |
 | `scripts/accept_img.py` | the real-hardware acceptance of image generation (also the `img` group of `accept_all.py`) |
 | `images/vision/` | the vision server the `vision` recipe runs (detection, segmentation, depth, image classification) and, 1.5.4, the `transformers` recipe (image embeddings, text classification): its Dockerfile, pinned models and dependencies, smoke test and its tiny test models (`tinymodels.py`) |
+| `images/train/` | the trainer the `trl-lora` trainer recipe runs (1.8.1): its Dockerfile, its dependencies pinned with hashes (`compile.sh`), the runner `forgeyard_train.py`, its tiny test model (`tinymodel.py`) and the CPU self-test (`selftest.py`) |
 | `scripts/accept_scale.py` | the real-hardware acceptance of sleep when idle, waking and automatic replicas (also the `scale` group of `accept_all.py`; [how](guide/how-to.md#check-sleep-waking-and-automatic-replicas)) |
 | `scripts/accept_sso.py` | the acceptance of single sign-on against a real OpenID Connect provider (Keycloak, …) in a browser; it runs alone, not as a group of `accept_all.py`, because it changes the server's sign-in setup for a few minutes |
 | `scripts/check_recommended.py`, `pin_images.py` | check the recommended models against Hugging Face; pin the recipes' images by digest |

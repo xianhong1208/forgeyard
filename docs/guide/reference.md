@@ -1893,8 +1893,8 @@ A machine takes a deployment with adapters only when its agent fetches them (1.7
 ## Fine-tuning through the API
 
 (1.8.1, first part) Training datasets and LoRA/QLoRA training jobs, with the field names of OpenAI's fine-tuning API.
-In this release jobs are checked, stored, listed and cancelled; placing and running them on a machine comes with the
-trainer image and the agent's training feature, later in 1.8.1. There is no `/v1/fine_tuning` endpoint: these are
+Jobs are checked, stored, listed and cancelled, and each names the [trainer recipe](#trainer-recipes) that will run it;
+placing and running them on a machine comes with the agent's training feature, later in 1.8.1. There is no `/v1/fine_tuning` endpoint: these are
 console requests, with a console session and the `X-Forgeyard: 1` header on writes. Times are Unix seconds.
 
 **Who.** Admins and operators train, as they deploy ([Teams](concepts.md#teams)). A dataset or a job belongs to a
@@ -1913,6 +1913,7 @@ own. Anyone else gets 404 for it, as if it did not exist.
 | `GET /api/training/jobs/{id}` | The job |
 | `POST /api/training/jobs/{id}/cancel` | Cancels a job that is not finished; answers the job |
 | `GET /api/training/jobs/{id}/events` | `{"object": "list", "data": [...], "has_more"}`, newest first; `limit` (1-100, 20) and `after` (an event's id) |
+| `GET /api/training/trainers` | `{"object": "list", "data": [...]}`: the [trainer recipes](#trainer-recipes) a job may name, the built-in `trl-lora` first. Everyone signed in |
 
 **Datasets.** One JSON object per line, every line in one format; blank lines are skipped. *Chat*, OpenAI's format:
 `{"messages": [{"role": "system", "content": "..."}, {"role": "user", ...}, {"role": "assistant", ...}]}`. A system
@@ -1933,7 +1934,8 @@ curl -s --cacert forgeyard-ca.pem -b fy.cookies -H "X-Forgeyard: 1" -H "X-Filena
 
 **Jobs.** The request takes `model` (the base: a catalog model's name or id, a safetensors chat model from Hugging
 Face), `training_file` and optional `validation_file` (dataset ids), `suffix` (1-64 letters, digits, `.`, `_`, `-`),
-`seed` (0 to 2147483647; random when left out), `metadata` (up to 16 pairs of text), `team`, and `method`:
+`seed` (0 to 2147483647; random when left out), `metadata` (up to 16 pairs of text), `team`, `trainer` (a
+[trainer recipe](#trainer-recipes); default `trl-lora`), and `method`:
 
 ```json
 {"type": "supervised", "supervised": {"adapter": "qlora", "hyperparameters": {"n_epochs": 3, "lora_rank": 16}}}
@@ -1946,7 +1948,7 @@ above 0 up to 10, `lora_rank` one of 1, 8, 16, 32, 64, 128, 256, 320, 512 (the r
 
 A job is OpenAI's `fine_tuning.job`: `{id ("ftjob-..."), object, created_at, finished_at, model, fine_tuned_model,
 status, training_file, validation_file, hyperparameters, method, result_files, trained_tokens, error, seed, suffix,
-metadata, estimated_finish}`, plus `team`, `created_by` and `started_at`. `status`: `queued`, `running`, `succeeded`,
+metadata, estimated_finish}`, plus `team`, `created_by`, `started_at` and `trainer`. `status`: `queued`, `running`, `succeeded`,
 `failed` or `cancelled`; `pending_approval` only when an extension holds new jobs for approval (the enterprise
 edition). An event: `{object: "fine_tuning.job.event", id ("ftevent-<n>"), created_at, level (info, warn, error),
 type (message, metrics), message, data}`.
@@ -1965,10 +1967,12 @@ The audit log records `training.dataset_uploaded`, `training.dataset_deleted`, `
 | 413 | `file_too_large` | Over 200 MiB |
 | 403 | `forbidden`, `not_team_operator` | Not an admin or an operator; not an operator of the team named |
 | 404 | `team_not_found`, `dataset_not_found`, `job_not_found`, `model_not_found` | No such team (or one you are not in), dataset, job or catalog model you can see |
+| 404 | `trainer_not_found` | No trainer recipe of that name |
 | 409 | `dataset_in_use` | Deleting a dataset that a job that is not finished uses (`jobs` names them) |
 | 409 | `job_finished` | Cancelling a job that has succeeded, failed or been cancelled |
 | 422 | `model_not_trainable` | The base is not a safetensors chat model from Hugging Face |
 | 422 | `unsupported_method`, `invalid_hyperparameter` | A method other than supervised LoRA or QLoRA; a hyperparameter that is unknown or out of its range (`param` names it) |
+| 422 | `method_not_supported` | The trainer does not list the adapter (`lora` or `qlora`) in its `methods` |
 | 422 | `invalid_suffix`, `invalid_seed`, `invalid_metadata`, `invalid_after` | A field outside the limits above; an `after` that is not an event's id |
 
 ## Teams through the API
@@ -2856,6 +2860,38 @@ A video recipe (1.3) has a `video` block: `request: vllm-omni` (vLLM-Omni's asyn
 `frames_step` (4: the engine makes k x 4 + 1 frames). It serves only the `video` task, as
 `openai-videos`, and its `{keep_seconds}` placeholder is the deployment's `keep_minutes` and an hour.
 
+### Trainer recipes
+
+(1.8.1) A trainer recipe (`kind: trainer`) says how a [training job](#fine-tuning-through-the-api) runs. It is not an
+engine: no deployment can name it, and engine lists never show it. The built-in one is `trl-lora` (Forgeyard's
+trainer image, TRL and PEFT); a custom one is added, changed and deleted through `/api/recipes` like a custom engine
+recipe, with `kind: trainer` in its YAML. A recipe keeps its kind (`422 kind_changed`), and one that a job that is not
+finished names cannot be deleted (`409 recipe_in_use`, `jobs` names them).
+
+| Field | What |
+|---|---|
+| `name`, `title`, `description` | as in an engine recipe |
+| `methods` | the adapters it trains: `lora`, `qlora` |
+| `defaults` | what `"auto"` means: `n_epochs` (3), `batch_size` (16), `learning_rate` (2e-4, multiplied by the job's `learning_rate_multiplier`), `lora_rank` (16), `lora_alpha` (0: twice the rank), `lora_dropout` (0.05) |
+| `micro_batch`, `max_length`, `save_minutes` | examples per step on the device (the rest by gradient accumulation), tokens per example, minutes between checkpoints |
+| `stop_grace` | seconds between asking the trainer to stop and killing it, so it can save a checkpoint (120) |
+| `estimate` | `overhead` and `cpu_overhead`, added to the memory estimate |
+| `args`, `env` | the program's arguments and environment; `args` may use `{model_path}`, `{job_in}` and `{job_out}` |
+| `variants` | as in an engine recipe (`when`, `runtime`, `image` or `command`, `entrypoint`, `env`), plus `forgeyard_image` (`train`, `train-cuda`, `train-rocm`: Forgeyard's trainer image at the server's version) and `unsupported` (methods this variant cannot train) |
+
+The program reads `{job_in}/job.json` (method, the resolved hyperparameters, `base_repo`, `micro_batch`,
+`max_length`, `seed`, `save_minutes`) and `train.jsonl` (and `valid.jsonl`), and writes into `{job_out}`:
+`checkpoints/`, `metrics.jsonl` (one line per logged step: `step`, `total_steps`, `epoch`, `loss`, `learning_rate`,
+`grad_norm`, `eval_loss`, `at`), `adapter/` (`adapter_config.json`, `adapter_model.safetensors`) and `result.json`.
+Exit 0: the adapter is written; 75: stopped by SIGTERM, with a checkpoint when training had started; anything else:
+failed.
+
+| `trl-lora` variant | Runs on | Image |
+|---|---|---|
+| `cuda` | NVIDIA, compute capability 7.0+, driver 580+ | `docker.io/tonyhuang1101/forgeyard-train:<server version>-cuda` (torch +cu130) |
+| `rocm` | AMD (LoRA only) | `…/forgeyard-train:<server version>-rocm` (torch +rocm7.2) |
+| `cpu` | x86_64 and aarch64 in a container (LoRA only; slow, for small models and tests) | `…/forgeyard-train:<server version>` |
+
 ### Newer versions of the built-in recipes
 
 1.5.2 (#95). `POST /api/engine-updates/check` (admins) asks, now, every built-in recipe's own image
@@ -3019,7 +3055,8 @@ its deployment. Audited as `engine_trial.started`, `engine_trial.finished` (`sta
 
 Each release publishes two images on Docker Hub, built by CI from the release's tag (and the vision
 server's, `docker.io/tonyhuang1101/forgeyard-vision`, `X.Y.Z` and `X.Y.Z-cuda`, which the `vision` recipe
-pins by digest):
+pins by digest; and, 1.8.1, the trainer's, `docker.io/tonyhuang1101/forgeyard-train`, `X.Y.Z`, `X.Y.Z-cuda` and
+`X.Y.Z-rocm`, which the `trl-lora` [trainer recipe](#trainer-recipes) names):
 
 | Image | What | Platforms |
 |---|---|---|
