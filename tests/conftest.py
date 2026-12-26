@@ -34,7 +34,10 @@ from forgeyard.workloads.autoscale import autoscaler
 from forgeyard.workloads.sleep import idle
 from forgeyard.gateway import waking
 from tests import dbtemplate, leaks, ports
-from tests.shard_report import pytest_collection_modifyitems, pytest_runtest_logreport, pytest_sessionfinish  # noqa: F401
+from tests.shard_report import pytest_runtest_logreport, pytest_sessionfinish  # noqa: F401
+
+# Tasks instead of skips (#584): markers, task selection, a skip at run time fails.
+pytest_plugins = ["tests.tasks"]
 
 OWNER = ("owner", "harbour-lantern-71")
 SETUP_TOKEN = "test-setup-token-0123456789"

@@ -262,7 +262,6 @@ def test_fy_onehost_029_install_sh_is_posix_and_shellcheck_clean():
     assert text.startswith("#!/bin/sh\n") and "set -eu" in text
     for bashism in ("[[", "function ", "local ", "<(", "$'", "pipefail"):
         assert bashism not in text, bashism
-    if not shutil.which("shellcheck"):
-        pytest.skip("shellcheck is not installed (CI runs it)")
+    assert shutil.which("shellcheck"), "shellcheck is needed (CI runners have it; the push puts it on PATH)"
     r = subprocess.run(["shellcheck", "-s", "sh", str(INSTALL)], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout

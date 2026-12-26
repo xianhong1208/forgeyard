@@ -60,6 +60,11 @@ images) and a map of the code are in [docs/development.md](docs/development.md).
    in 4 shards per database; the required `backend` and `backend-postgres` checks pass only when
    the shards together ran every test once and none failed.
 
+   Tests do not skip (#584): a test that applies to one database only is marked
+   `@pytest.mark.sqlite` or `@pytest.mark.postgres`, the vision server's tests `@pytest.mark.torch`,
+   and tests that switch users `@pytest.mark.root`; each CI task runs only its own tests, and a skip
+   while running fails the test (see [development](docs/development.md)).
+
 ### New settings
 
 Settings pile up; each one is something people have to understand. Before adding one, prefer, in

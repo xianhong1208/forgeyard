@@ -288,10 +288,6 @@ ABSENT_USER = "fy-test-no-such-user"
 FAKE_USERADD = '#!/bin/sh\necho "$*" >> "$FAKE_SYSTEMD/useradd.log"\n'
 
 
-def _python_313() -> bool:
-    return sys.version_info >= (3, 13)
-
-
 @pytest.fixture()
 def live(monkeypatch, tmp_path):
     monkeypatch.setenv(SIMULATION_ENV, "1")
@@ -374,7 +370,6 @@ def _wait(predicate, timeout=30.0):
     return False
 
 
-@pytest.mark.skipif(not shutil.which("curl") or not _python_313(), reason="needs curl and Python 3.13")
 def test_fy_inst_006_install_sh_end_to_end(live, tmp_path):
     """FY-INST-006: the real install script against a real HTTPS server, in a sandbox with a fake
     systemctl and useradd:
@@ -459,7 +454,6 @@ def _get_text(srv, path: str) -> str:
         return r.read().decode()
 
 
-@pytest.mark.skipif(not shutil.which("curl") or not _python_313(), reason="needs curl and Python 3.13")
 def test_fy_inst_007_without_uv_or_systemd_and_the_page_command(live, tmp_path):
     """FY-INST-007: the command from the Machines page, run as it is (minus sudo): its first lines
     check the CA (a wrong fingerprint stops it before install.sh is fetched). Then, without uv on
@@ -496,8 +490,7 @@ def test_fy_inst_008_install_sh_is_posix_and_shellcheck_clean():
     assert text.startswith("#!/bin/sh\n") and "set -eu" in text
     for bashism in ("[[", "function ", "local ", "<(", "$'", "pipefail"):
         assert bashism not in text, bashism
-    if not shutil.which("shellcheck"):
-        pytest.skip("shellcheck is not installed (CI runs it)")
+    assert shutil.which("shellcheck"), "shellcheck is needed (CI runners have it; the push puts it on PATH)"
     r = subprocess.run(["shellcheck", "-s", "sh", str(SCRIPT)], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout
 
@@ -608,7 +601,6 @@ def test_fy_inst_021_install_sh_pins_uv_and_installs_only_by_hash():
     assert all(("--require-hashes" in line) != ("--no-deps" in line) for line in installs)
 
 
-@pytest.mark.skipif(not shutil.which("curl") or not _python_313(), reason="needs curl and Python 3.13")
 def test_fy_inst_022_a_damaged_download_is_refused_and_uv_comes_pinned(live, tmp_path):
     """FY-INST-022: a dependency list that is not the one the script names is refused before anything is
     installed. On a machine with neither uv nor Python 3.13 the script downloads uv's release archive (from a
