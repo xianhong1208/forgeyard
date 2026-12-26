@@ -4,6 +4,22 @@ All notable changes are recorded here, in the [Keep a Changelog](https://keepach
 format. Versions follow [Semantic Versioning](https://semver.org/); each milestone is one minor
 version until 1.0.
 
+## [Unreleased]
+
+### Changed
+
+- The READMEs are short again (551 lines to 177 in English): what Forgeyard is, seven key features, installation, the
+  quick start and the documentation. The full feature list moved to `docs/features.md` (and `docs/features.zh-TW.md`),
+  what ran on each kind of machine to `docs/verified-hardware.md`, and the "What's new" sections are in this file.
+### Fixed
+
+- A server that stops gives its PostgreSQL database lock back before it exits. It used to rely on closing the
+  connection, and the database ends that session a moment later: a server started in that moment (a restart) was
+  refused as "another server is running" (6 of 900 tries on a busy database).
+- Tests on PostgreSQL run with a role that is not a superuser: a fresh copy of the test database no longer uses
+  `DROP DATABASE … WITH (FORCE)`, which a non-superuser may not use while autovacuum works in that database. The
+  server-lock tests count only the locks on their own database, so several test runs can share one PostgreSQL.
+
 ## [1.8.0rc1] — 2026-12-25
 
 First release candidate of 1.8.0: several servers on one PostgreSQL database behind a load balancer (enterprise
