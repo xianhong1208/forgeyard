@@ -554,13 +554,13 @@ def test_fy_trn_018_the_gpu_hour_meter_still_writes_deployment_rows_with_no_job(
     """FY-TRN-018: rows the GPU-hour meter writes for a deployment carry training_job_id 0, and a second write for the
     same slot adds to that row (no second row)."""
     meter = gpu_hours.Meter(clock=lambda: 0.0, busy=lambda uid: 0.0)
-    meter._pending[("2026-12-01", 9, 2, 1, "A100")] = gpu_hours._Add("nvidia", gpu_ms=1500.0)
+    meter._pending[("2026-12-01", 9, 2, 1, "A100", 0)] = gpu_hours._Add("nvidia", gpu_ms=1500.0)
     db = new_session()
     try:
         assert meter.write(db) == 1
         db.commit()
         meter.committed()
-        meter._pending[("2026-12-01", 9, 2, 1, "A100")] = gpu_hours._Add("nvidia", gpu_ms=500.0)
+        meter._pending[("2026-12-01", 9, 2, 1, "A100", 0)] = gpu_hours._Add("nvidia", gpu_ms=500.0)
         meter.write(db)
         db.commit()
         rows = db.scalars(select(GpuUsageDaily)).all()

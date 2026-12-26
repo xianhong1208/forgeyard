@@ -569,7 +569,7 @@ def test_fy_trn_044_an_agent_fails_a_replica_whose_training_block_it_refuses(tmp
     assert relay.asked == [] and sup.started == 0
 
 
-def test_fy_trn_041_where_a_job_cannot_run_it_waits_or_fails(people):
+def test_fy_trn_041_where_a_job_cannot_run_it_waits_or_fails(people):  # noqa: F811
     """FY-TRN-041: a team's job runs only on the team's machines when the team has some; a QLoRA job finds no variant
     on a machine with only its CPU (the trainer's CPU variant does not train QLoRA) and waits, saying so, once (not
     an event per round); a CPU job waits while the machine's RAM cannot hold its estimate. A job whose base model is
