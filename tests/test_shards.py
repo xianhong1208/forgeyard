@@ -191,11 +191,14 @@ def test_fy_shard_009_ci_runs_every_shard_and_requires_the_combined_result():
     assert len(together) == 1 and "--tasks sqlite,postgres,torch,root " in together[0]
     for name in ("shards/", "pg-shards/", "tasks/"):
         assert name in together[0]
+    torch = [s for s in jobs["torch-tests"]["steps"] if "-m pytest" in s.get("run", "")]
+    assert len(torch) == 1 and torch[0]["env"]["FORGEYARD_TASK"] == "torch"
+    # sudo drops the step's environment (CI run 51980353509 ran the SQLite task as root): the task is on the command.
+    root = [s["run"] for s in jobs["root-tests"]["steps"] if "-m pytest" in s.get("run", "")]
+    assert len(root) == 1 and root[0].startswith("sudo env ") and "FORGEYARD_TASK=root " in root[0]
+    assert "FORGEYARD_SHARD_REPORT=shard-root.json " in root[0]
     for job, task in (("torch-tests", "torch"), ("root-tests", "root")):
-        steps = [s for s in jobs[job]["steps"] if "-m pytest" in s.get("run", "")]
-        assert len(steps) == 1 and steps[0]["env"]["FORGEYARD_TASK"] == task
         assert any(s.get("with", {}).get("name") == f"task-{task}" for s in jobs[job]["steps"])
-    assert "sudo -E" in [s["run"] for s in jobs["root-tests"]["steps"] if "-m pytest" in s.get("run", "")][0]
     durations = json.loads((ROOT / "tests" / "durations.json").read_text())
     assert durations and all(k.startswith("tests/") and v >= 0 for k, v in durations.items())
 

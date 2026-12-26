@@ -94,13 +94,12 @@ jobs:
           python-version-file: .python-version
       - run: python -m pip install --disable-pip-version-check --require-hashes -r scripts/uv-requirements.txt
       - run: uv sync --locked --extra server
+      # sudo drops the environment (and ignores -E on GitHub's runners): the task goes on env's command line, or the
+      # run would be the SQLite task as root.
       - name: The root task (runs workloads as another user)
         run: >-
-          sudo -E env "PATH=$PATH" timeout --signal=ABRT --kill-after=60s 15m
-          .venv/bin/python -X faulthandler -m pytest -q -p no:cacheprovider
-        env:
-          FORGEYARD_TASK: root
-          FORGEYARD_SHARD_REPORT: shard-root.json
+          sudo env "PATH=$PATH" FORGEYARD_TASK=root FORGEYARD_SHARD_REPORT=shard-root.json
+          timeout --signal=ABRT --kill-after=60s 15m .venv/bin/python -X faulthandler -m pytest -q -p no:cacheprovider
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
