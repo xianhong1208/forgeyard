@@ -21,7 +21,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
 
 from forgeyard import migrate
@@ -46,7 +46,7 @@ def make(tmp_dir: Path, pg_url: str, cleared_env: list[str]) -> None:
         if pg_url:
             name = f"{make_url(pg_url).database}_template"
             with _admin(pg_url) as conn:
-                conn.exec_driver_sql(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+                _drop_database(conn, name)
                 conn.exec_driver_sql(f'CREATE DATABASE "{name}"')
             mp.setenv("DATABASE_URL", make_url(pg_url).set(database=name).render_as_string(hide_password=False))
         _fresh()
@@ -61,7 +61,7 @@ def drop(pg_url: str) -> None:
     global _template
     if pg_url and _template:
         with _admin(pg_url) as conn:
-            conn.exec_driver_sql(f'DROP DATABASE IF EXISTS "{_template}" WITH (FORCE)')
+            _drop_database(conn, _template)
     _template = None
 
 
@@ -105,7 +105,7 @@ def _copy_template() -> None:
         held, watching = server_lock.held, server_lock._thread is not None
         server_lock.release()
         with _admin(url.render_as_string(hide_password=False)) as conn:
-            conn.exec_driver_sql(f'DROP DATABASE "{url.database}" WITH (FORCE)')
+            _drop_database(conn, url.database)
             conn.exec_driver_sql(f'CREATE DATABASE "{url.database}" TEMPLATE "{_template}"')
         if held:
             server_lock.claim()
@@ -127,6 +127,18 @@ class _admin:
     def __exit__(self, *exc):
         self.conn.close()
         self.engine.dispose()
+
+
+def _drop_database(conn, name: str) -> None:
+    """Drop a test database, ending this role's own sessions on it first.
+
+    Not `WITH (FORCE)`: FORCE also has to terminate an autovacuum worker that is in the database, and a role that
+    is not a superuser may not ("permission denied to terminate process"; a shared PostgreSQL where the tests get an
+    ordinary role, 2026-12-25). A plain DROP stops autovacuum workers itself and waits up to 5 s for the ended
+    sessions to go."""
+    conn.execute(text("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = :d "
+                      "AND backend_type = 'client backend' AND pid <> pg_backend_pid()"), {"d": name})
+    conn.exec_driver_sql(f'DROP DATABASE IF EXISTS "{name}"')
 
 
 def _fresh() -> None:

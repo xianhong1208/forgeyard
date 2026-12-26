@@ -398,7 +398,9 @@ def test_fy_bdg_012_concurrent_requests_do_not_overspend(priced):
     threads = [background(lambda: send(m)) for _ in range(12)]
     try:
         wait_until(lambda: sum(not t.is_alive() for t, _ in threads) == 8, "8 requests refused", timeout=30)
-        assert len(m.cloud.posts()) == 4     # held at the provider while the other 8 were refused
+        # The 4 let through may still be on their way to the provider when the 8th refusal returns: wait for them
+        # (a fifth would show in the counts below, after the gate opens).
+        wait_until(lambda: len(m.cloud.posts()) == 4, "4 requests held at the provider", timeout=30)
     finally:
         m.cloud.gate.set()
     for t, _ in threads:
