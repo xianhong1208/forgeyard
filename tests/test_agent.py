@@ -29,6 +29,7 @@ from forgeyard.machines.hub import hub
 from tests.conftest import OWNER, SETUP_TOKEN, fast_heartbeat
 from tests.leaks import kill_group
 from tests.ports import held_port, listener
+from tests.waits import wait_until
 from tests.workload_helpers import create_workload, stop_workload
 
 
@@ -185,11 +186,12 @@ class LiveServer:
 
     def __enter__(self):
         self.thread.start()
-        for _ in range(200):
-            if self.server.started:
-                return self
-            time.sleep(0.02)
-        raise RuntimeError("server did not start")
+        # timing: a start on PostgreSQL copies the template database (DROP and CREATE DATABASE each wait for other
+        # sessions); a fixed 4 s ran out once with 4 shards on a busy host (#566). Returns as soon as it has started.
+        wait_until(lambda: self.server.started or not self.thread.is_alive(), "the server to start", timeout=60)
+        if not self.server.started:
+            raise RuntimeError("server did not start: its thread exited (its error is logged above)")
+        return self
 
     def __exit__(self, *exc):
         self.server.should_exit = True
