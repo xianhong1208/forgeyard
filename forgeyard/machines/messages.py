@@ -6,6 +6,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import logging
+import math
 import re
 from datetime import datetime
 from typing import Annotated, Any, Literal, Optional
@@ -13,7 +14,7 @@ from typing import Annotated, Any, Literal, Optional
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
 from forgeyard.machines.protocol import (
-    DOWNLOAD_STATES, FEATURE_ADAPTERS, FEATURE_TUNNEL, MAX_LOG_CHARS, REPLICA_STATES, RUNTIMES, VENDORS,
+    DOWNLOAD_STATES, FEATURE_ADAPTERS, FEATURE_TRAINING, FEATURE_TUNNEL, MAX_LOG_CHARS, REPLICA_STATES, RUNTIMES, VENDORS,
 )
 from forgeyard.models.cache_keys import parse
 from forgeyard.workloads import imagerules
@@ -111,6 +112,42 @@ def _seconds(value: Any) -> Optional[float]:
         return None
     value = float(value)
     return round(value, 1) if 0 <= value <= MAX_START_SECONDS else None
+
+
+def _finite(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return float(value)
+
+
+def _step(value: Any) -> Optional[int]:
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 10**9 else None
+
+
+METRIC_KEYS = ("epoch", "loss", "learning_rate", "grad_norm", "eval_loss", "at")
+
+
+def _training(value: Any) -> Optional[dict]:
+    """1.8.1 (#577): a training replica's progress, {metrics: [{step, total_steps, epoch, loss, learning_rate,
+    grad_norm, eval_loss, at}], checkpoint_step, result: {steps, train_loss, trained_tokens}}: numbers only, at most
+    MAX_TRAINING_METRICS lines (the newest); anything else is dropped."""
+    from forgeyard.machines.protocol import MAX_TRAINING_METRICS
+
+    if not isinstance(value, dict):
+        return None
+    metrics = []
+    for m in (value.get("metrics") if isinstance(value.get("metrics"), list) else [])[-MAX_TRAINING_METRICS:]:
+        if not isinstance(m, dict) or _step(m.get("step")) is None:
+            continue
+        line = {"step": m["step"], "total_steps": _step(m.get("total_steps"))}
+        line.update({k: _finite(m.get(k)) for k in METRIC_KEYS})
+        metrics.append(line)
+    out: dict = {"metrics": metrics, "checkpoint_step": _step(value.get("checkpoint_step"))}
+    res = value.get("result")
+    if isinstance(res, dict):
+        out["result"] = {"steps": _step(res.get("steps")), "train_loss": _finite(res.get("train_loss")),
+                         "trained_tokens": _step(res.get("trained_tokens"))}
+    return out
 
 
 def _start(value: Any) -> Optional[dict]:
@@ -347,6 +384,8 @@ def _runtime_info(value: Any) -> dict:
         out["tunnel"] = True   # 1.7.0 (#194): HelloIn makes it the "tunnel" feature
     if value.get("adapters") is True:
         out["adapters"] = True   # 1.7.2 (#471): HelloIn makes it the "adapters" feature
+    if value.get("training") is True:
+        out["training"] = True   # 1.8.1 (#577): HelloIn makes it the "training" feature
     limits = imagerules.parse_report(value.get("limits"))
     if limits is not None:
         out["limits"] = limits  # 1.7.1 (#468): what the machine's own settings let it run
@@ -518,6 +557,9 @@ class HelloIn(_Msg):
         # 1.7.2 (#471): LoRA adapters, declared the same way.
         if self.runtime_info.pop("adapters", None) is True and FEATURE_ADAPTERS not in self.features:
             self.features.append(FEATURE_ADAPTERS)
+        # 1.8.1 (#577): training workloads, declared the same way.
+        if self.runtime_info.pop("training", None) is True and FEATURE_TRAINING not in self.features:
+            self.features.append(FEATURE_TRAINING)
         return self
 
 
@@ -620,6 +662,8 @@ class ReplicaStatusIn(_Msg):
     start: Annotated[Optional[dict], BeforeValidator(_start)] = None
     # 1.7.1 (#469): its container runs on the container engine's default network (started by an agent before 1.7).
     default_network: bool = False
+    # 1.8.1 (#577): a training replica's progress (older servers ignore it).
+    training: Annotated[Optional[dict], BeforeValidator(_training)] = None
 
 
 class DownloadStatusIn(_Msg):

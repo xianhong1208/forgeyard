@@ -60,6 +60,7 @@ from forgeyard.agent.workloads.records import Record, RecordStore
 from forgeyard.agent.workloads.prefetch import Prefetcher
 from forgeyard.agent.workloads.runtime import Runtime
 from forgeyard.agent.workloads.state import Alias, Fetches, Guarding, Operations, Outbox, Secrets
+from forgeyard.agent.workloads.training import Training, parse as parse_training
 from forgeyard.machines.protocol import FEATURE_GUARD_TLS, FEATURE_PREFETCH, FEATURE_START_TIMES, PROTOCOL_VERSION
 from forgeyard.workloads import imagerules, images
 
@@ -80,7 +81,7 @@ def _where(ops: dict, probes: dict) -> str:
     return out.getvalue()
 
 
-class Supervisor(Lifecycle, Fetching, HealthChecks, KeyGuards, Admin):
+class Supervisor(Lifecycle, Fetching, HealthChecks, KeyGuards, Admin, Training):
     # The state in memory (state.py), each field also under the name the agent and the tests use.
     ops, probes, stopping = Alias("work"), Alias("work"), Alias("work")
     changed, removed, tails = Alias("outbox"), Alias("outbox"), Alias("outbox")
@@ -141,6 +142,7 @@ class Supervisor(Lifecycle, Fetching, HealthChecks, KeyGuards, Admin):
         # 1.5.0 ("engine_cache"): the deployments whose compile caches may stay, and whether to look again.
         self.engine_cache_keep: Optional[set[str]] = None
         self.engine_cache_due = False
+        self._training_init()   # 1.8.1 (#577): training replicas
 
     # ------------------------------------------------------------------ what the agent tells the server
     def runtime_info(self) -> dict:
@@ -231,9 +233,13 @@ class Supervisor(Lifecycle, Fetching, HealthChecks, KeyGuards, Admin):
                 r = {**r, "image_ids": images.parse_check(r["image_ids"])}
             if "engine_cache" in r:
                 r = {**r, "engine_cache": enginecache.parse(r["engine_cache"])}  # 1.5.0, beside the spec
+            if "training" in r:
+                r = {**r, "training": parse_training(r["training"]) or {}}  # 1.8.1, beside the spec ({}: refused)
             desired[r["id"]] = r
         self.desired = desired
         # 1.5.0 ("engine_cache"): the deployments whose engine caches this machine keeps; checked on the next round.
+        if isinstance(msg.get("training_jobs"), list):   # 1.8.1: the job directories this machine keeps
+            self.training_keep = {j for j in msg["training_jobs"] if isinstance(j, str)}
         keep = enginecache.parse_keep(msg.get("engine_caches"))
         if keep is not None:
             self.engine_cache_keep, self.engine_cache_due = keep, True
@@ -251,8 +257,12 @@ class Supervisor(Lifecycle, Fetching, HealthChecks, KeyGuards, Admin):
         self.report_event.set()
 
     def _public(self, rec: Record) -> dict:
-        return rec.public(with_tail=self.tails.get(rec.id) if rec.final else None,
-                          start=FEATURE_START_TIMES in self.server_features)
+        out = rec.public(with_tail=self.tails.get(rec.id) if rec.final else None,
+                         start=FEATURE_START_TIMES in self.server_features)
+        report = self.training_report(rec)
+        if report is not None:
+            out["training"] = report   # 1.8.1 (#577); older servers ignore it
+        return out
 
     def take_report(self) -> Optional[dict]:
         prefetch = FEATURE_PREFETCH in self.server_features
@@ -409,6 +419,8 @@ class Supervisor(Lifecycle, Fetching, HealthChecks, KeyGuards, Admin):
                 continue
             if rec.kind == "service" and rec.spec.get("health"):
                 self._maybe_probe(rec, now)
+            if rec.training:
+                self._training_progress(rec, now)
             await asyncio.to_thread(rt.trim, rec, self.log_max_bytes)
 
         await self._sync_guards()
@@ -454,6 +466,8 @@ class Supervisor(Lifecycle, Fetching, HealthChecks, KeyGuards, Admin):
         if self.engine_cache_due:
             self.engine_cache_due = False
             await self._prune_engine_caches()
+        if self.training_keep is not None:
+            await asyncio.to_thread(self._prune_training)
 
         for rid, want in self.desired.items():
             if rid in self.records:
@@ -466,8 +480,11 @@ class Supervisor(Lifecycle, Fetching, HealthChecks, KeyGuards, Admin):
             rec.guarded = bool(want.get("guarded"))
             rec.image_ids = want.get("image_ids")
             rec.engine_cache = want.get("engine_cache")
+            rec.training = want.get("training")
             if rec.runtime not in self.runtimes:
                 rec.state, rec.final, rec.reason = "failed", True, f"this agent has no {rec.runtime} runtime"
+            elif rec.training == {}:
+                rec.state, rec.final, rec.reason = "failed", True, "this agent refuses the training job's description"
             elif want.get("model") is not None or want.get("engine") is not None:
                 self._model_record(rec, want)
             owned = self._owned.pop(rid, None)

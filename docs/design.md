@@ -679,8 +679,34 @@ and the options weighed are on the issue.
   (gradient checkpointing on GPUs) + float32 logits and their gradients + the recipe's overhead. Not calibrated yet:
   #583 measures the peak on the lab GPUs.
 
-**Next parts:** the dispatcher and the agent's `training` feature (#577), the adapter landing in the catalog and its
-deployment (#578), preemption by serving and resume (#579), the training window (#580), the console (#581).
+**Third part: jobs run (#577).**
+
+- **Dispatcher** (`forgeyard/training/dispatch.py`, a leader-only loop every 5 s, `LEADER_WORK` "training"): follows
+  the running jobs, then places `jobs.startable(db)` oldest first under the placement lock. Machines: online, with the
+  agent feature `training` (declared as `runtime_info.training`), the team's when the team has machines, the last
+  attempt's first. On a machine the first variant of the trainer that matches its hardware, trains the method and
+  fits (`placement.fit`, plus the RAM pool for a CPU variant) runs. A GPU job takes one whole card (`share:
+  exclusive`, `vram` = the estimate); a CPU job holds the estimate in the RAM pool (`Replica.vram`), not as
+  `resources.memory`, which the process runtime turns into an address-space limit that a trainer's threads exceed.
+- **Workload**: runtime `training`, kind task, `restart: never`, no retries, one replica created already placed, its
+  model block the base. `placement.place_pending` skips such replicas; a replica that loses its machine sends the job
+  back to the queue. The job's columns from phase 1 hold the rest (`workload_id`, `node_id`, `estimate` with the
+  variant, `checkpoint_step`, `trained_tokens`); `hyperparameters` become the resolved numbers at the first start.
+- **Agent** (`agent/workloads/training.py`): the desired replica carries `training` beside its spec (job, job.json,
+  the dataset files with SHA-256 and server path, `stop_grace`). The agent makes `<model cache>/training/<job>/in`
+  (job.json, the files fetched from `/agent/v1/training/<replica>/<file>` with its credential) and `out` (0777 inside
+  0711: the trainer runs as another account), mounts them at /job/in (read-only) and /job/out, reports new metrics
+  lines every 5 s at most, and the checkpoint step and `result.json` at the end. `desired.training_jobs` lists the
+  job directories a machine keeps (jobs not finished that last ran there); the rest are removed.
+- **Endings**: exit 0 succeeded; exit 75 back to `queued` (the next attempt prefers the machine with the checkpoint);
+  other exits failed with the agent's reason and the last 20 log lines. Cancel removes the workload; the agent stops
+  the trainer with the recipe's `stop_grace`. Metrics events: one per job every 10 s at most, every line with an
+  evaluation loss, and the last line (the agent repeats it in each later status, so a throttled last line is not lost).
+- **GPU hours**: training replicas are metered like deployments' replicas, in rows with deployment_id 0 and the job's
+  id in `training_job_id` (the slot of 0036); the usage page groups them per job.
+
+**Next parts:** the adapter landing in the catalog and its deployment (#578), preemption by serving and resume (#579),
+the training window (#580), the console (#581).
 
 ## Gateway and API keys
 

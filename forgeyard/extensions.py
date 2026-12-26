@@ -198,7 +198,7 @@ provider outside your network).
 on one PostgreSQL database; without them a server behaves as it always has. The leader hook is asked by name, once per
 tick, by the work that must run on one server only (`LEADER_WORK`): "liveness moves" (replicas moved off a machine
 offline for 10 minutes; the offline marking itself runs on every server), "trials" (engine trials, and ending the
-trials left running at a start), "batches" (the batch dispatcher; a server that stops leading reads the batches again
+trials left running at a start), "training" (1.8.1: the training dispatcher, forgeyard/training/dispatch.py), "batches" (the batch dispatcher; a server that stops leading reads the batches again
 before its next round as leader), "videos" (the video job sweeper), "alerts" (the alert evaluator; a skipped tick still
 counts as a round for the heartbeat), "backups" (the backup schedule), "request log prune", "batch files prune" and
 "notifications prune", "autoscale" (the autoscaler; a server that stops leading ends its drains and forgets its load
@@ -271,7 +271,7 @@ GROUP = "forgeyard.extensions"
 COMMUNITY = "community"
 COMMUNITY_PROVIDERS = 1   # identity providers without an extension (identity_provider_limit)
 # 1.8.0 (#196): the names the leader hook is asked with (the module docstring says what each one is)
-LEADER_WORK = ("liveness moves", "trials", "batches", "videos", "alerts", "backups", "request log prune",
+LEADER_WORK = ("liveness moves", "trials", "training", "batches", "videos", "alerts", "backups", "request log prune",
                "batch files prune", "notifications prune", "autoscale", "sleep")
 # 1.8.0 (#196): the settings a server keeps in memory and reads again when another server changed them
 # (`reload_setting`): the request log's settings, the recorded ids of engine copies' images, a restored copy's hold.

@@ -15,6 +15,7 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import event, func, insert, select
 
+from forgeyard.training import dispatch as training_dispatch
 from forgeyard import extensions
 from forgeyard.backup import runs as backup_runs
 from forgeyard.db import GpuUsageDaily, Node, Replica, UsageDaily, Workload, get_engine, new_session, utcnow
@@ -284,9 +285,11 @@ def _loops(monkeypatch, work: list) -> dict:
         monkeypatch.setattr(mod, "prune", did)
     monkeypatch.setattr(autoscale.autoscaler, "tick", did)
     monkeypatch.setattr(sleep, "sweep_once", did)
+    monkeypatch.setattr(training_dispatch, "tick_and_poke", did)
     return {
         "liveness moves": lambda: liveness.run_forever(interval=0.01),
         "trials": lambda: trials.run_forever(interval=0.01),
+        "training": lambda: training_dispatch.run_forever(interval=0.01),
         "batches": lambda: batches.Dispatcher().run_forever(),
         "videos": lambda: videojobs.run_forever(interval=0.01),
         "alerts": lambda: notify_events.run_forever(),

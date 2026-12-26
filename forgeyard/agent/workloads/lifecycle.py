@@ -169,6 +169,12 @@ class Lifecycle:
             rec.started_at = self.clock()
             self._save(rec)
             self._notify(rec)
+        if rec.training:
+            # 1.8.1 (#577): the job's directories, job.json and dataset (agent/workloads/training.py).
+            if not await self._prepare_training(rec):
+                return
+            if rec.id not in self.records:
+                return
         if hasattr(rt, "pull"):
             if not await self._pull(rec, rt):
                 return
@@ -230,6 +236,8 @@ class Lifecycle:
         else:
             what = "ended while the agent was not watching (exit code unknown)" if unknown else "ended"
         failed = bool(reason) or code != 0
+        if rec.training:
+            await asyncio.to_thread(self._training_ended, rec)   # 1.8.1: its last metrics, checkpoint and result
         if rec.kind == "task":
             retries = int(spec.get("retries") or 0)
             if rec.deadline_hit:
@@ -300,7 +308,9 @@ class Lifecycle:
             rec.stop_requested = True
             self._save(rec)
             if was_running:
-                await asyncio.to_thread(rt.stop, rec, self.stop_grace)
+                # 1.8.1 (#577): a trainer gets its recipe's stop_grace to save a checkpoint.
+                grace = (rec.training or {}).get("stop_grace") or self.stop_grace
+                await asyncio.to_thread(rt.stop, rec, grace)
             await asyncio.to_thread(rt.cleanup, rec)
         tail = None
         if not rec.final:
@@ -309,6 +319,7 @@ class Lifecycle:
         await asyncio.to_thread(rt.remove, rec)
         self.records.pop(rec.id, None)
         self.store.delete(rec.id)
+        self.training_forget(rec.id)
         self.changed.discard(rec.id)
         self.tails.pop(rec.id, None)
         probe = self.probes.pop(rec.id, None)
