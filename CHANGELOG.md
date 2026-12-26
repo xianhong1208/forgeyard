@@ -6,6 +6,18 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Added
+
+- Several servers on one database (enterprise edition): a `/v1` request for a replica reached through its agent's
+  tunnel now answers through any server (#547). The extension interface has a new hook, `forward_tunnel`: when the
+  machine's agent stream is not connected to this server, the gateway's tunnel transport asks it, and the enterprise
+  package forwards the request to the server that holds the stream (each server's `FORGEYARD_INTERNAL_URL`). New
+  error codes for this case: 502 `tunnel_on_other_server` (the request could not be forwarded; the message says
+  what to set) and 503 `replica_moved`. The guard removes `X-Forgeyard-Forwarded*` headers from every client request
+  outside the forwarding route. Without the enterprise package, or on one server, nothing changes: the same
+  502 `upstream_unreachable` as before (FY-FWD-001 passes on the code before this change too). The how-to "Several
+  servers behind a load balancer" describes `FORGEYARD_INTERNAL_URL` instead of the limit.
+
 ### Changed
 
 - The READMEs are short again (551 lines to 177 in English): what Forgeyard is, seven key features, installation, the

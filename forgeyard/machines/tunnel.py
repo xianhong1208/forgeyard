@@ -11,6 +11,9 @@ go back over connections the agent opens:
 - `TunnelTransport` sends one HTTP request over it and returns the answer as it streams. A tunnel whose exchange
   finished goes back to the machine's idle pool (at most POOL_PER_MACHINE, each for IDLE_SECONDS, below the
   agent's own TUNNEL_IDLE_SECONDS); one whose answer was not read to the end is closed.
+- Several servers on one database (1.8.1, #547): when the machine's agent stream is connected to another server, the
+  transport asks the extensions' `forward_tunnel` hooks (forgeyard/extensions.py), which hand the request to the server
+  that holds it; without a hook nothing changes.
 - `use_tunnel(replica, port)` says when the gateway uses it: the machine's agent declared the feature, and the
   machine's `reach_via` is "tunnel", or "auto" while the server does not dial the replica's address (refused,
   machines/replica_address.py) or cannot reach it (machines/reachability.py).
@@ -240,8 +243,22 @@ async def _frame(t: Tunnel, timeout: Optional[float]) -> dict:
 
 
 class TunnelTransport(httpx.AsyncBaseTransport):
+    """`forward` (1.8.1, #547): when the machine's agent stream is not connected to this server, ask the extensions'
+    forward_tunnel hooks first (several servers on one database: the server that holds the stream serves it). A
+    transport made with `forward=False` (the receiving end of a forwarded request) never asks them."""
+
+    def __init__(self, forward: bool = True):
+        self.forward = forward
+
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        from forgeyard import extensions
+
         node_id, uid = parse_host(request.url.host)
+        reg = extensions.registry
+        if self.forward and reg.forward_tunnel_hooks and hub.get(node_id) is None:
+            answer = await reg.tunnel_forwarded(request, node_id, uid)
+            if answer is not None:
+                return answer
         timeouts = request.extensions.get("timeout") or {}
         headers = [(k, v) for k, v in request.headers.multi_items() if k.lower() not in HOP]
         head = {"type": "request", "replica": uid, "method": request.method,

@@ -1299,3 +1299,8 @@ on one database") and behaves as before without them. Decided on #196: PostgreSQ
 - **Requests to an agent** need the server that holds its stream: the agent's own connections get 409
   `agent_elsewhere` elsewhere (the load balancer keeps `/agent/v1` on one server by source address), console actions
   get 409 `agent_on_other_server`.
+- **Replicas reached through an agent's tunnel** answer through any server (1.8.1, #547): on a server that does not
+  hold the agent's stream, the gateway's tunnel transport asks the `forward_tunnel` hook, and the enterprise package
+  sends the request to the holding server's `FORGEYARD_INTERNAL_URL` (same port, each hop signed with a key derived
+  from `secret.key`, bodies streamed both ways). The receiver serves it through its own tunnel or not at all, never
+  forwarding it again. Without the hook nothing changes.
