@@ -43,6 +43,7 @@ from sqlalchemy.orm import Session as DbSession, selectinload
 from forgeyard.db import CatalogModel, Dataset, Node, Replica, TrainingEvent, TrainingJob, Workload, utcnow
 from forgeyard.machines.protocol import EXIT_PREEMPTED, FEATURE_TRAINING, TRAINING_PATH
 from forgeyard.training import jobs as tj
+from forgeyard.workloads.state import ENDED_STATES
 from forgeyard.training import adapters as trained
 
 log = logging.getLogger("forgeyard")
@@ -230,7 +231,9 @@ def follow(db: DbSession, job: TrainingJob) -> Optional[int]:
         return _requeue(db, job, "its workload was removed")
     if r.node_id is None:
         return _requeue(db, job, "its machine was taken away")
-    if not r.final:
+    # 1.8.1 (#579): a job stopped to make room for a deployment (training/preempt.py) is over once its replica is.
+    preempted = w.desired_state != "running"
+    if not r.final and not (preempted and r.state in ENDED_STATES):
         return None
     if r.exit_code == 0 and r.state == "exited":
         node = _drop_workload(db, job)
@@ -245,6 +248,8 @@ def follow(db: DbSession, job: TrainingJob) -> Optional[int]:
         tj.add_event(db, job, f"The job has finished: the adapter is in the catalog as {m.name}.",
                      data={"model": m.name, "model_id": m.id})
         return node
+    if preempted:
+        return _requeue(db, job, "a deployment needed its machine")
     if r.exit_code == EXIT_PREEMPTED:
         return _requeue(db, job, "the trainer was stopped")
     reason = r.reason or f"exited with code {r.exit_code}"

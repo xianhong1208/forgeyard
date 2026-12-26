@@ -374,7 +374,16 @@ Forgeyard 提供已經存在的 LoRA adapter（不負責訓練）。2026-12-23 �
 - **放進目錄**（`training/adapters.py`）：排程器把 exit 0 的副本變成目錄項目：模型 kind 為 `trained`（與 `hf`、`url`、`local` 並列）、task 為 `adapter`、`base_model_id` 是工作的基礎模型、`meta.files` 列出兩個檔案的大小與 SHA-256、`meta.training_job` 與 `meta.training_job_id`、source 為 `trained://<job>`。檢查沿用 1.7.2（`models/adapters.py` 的 summary 與 base_problem：vLLM 能載入的 LoRA、以基礎模型的 repository 訓練），再加上一個含 tensor 的 safetensors 標頭。名稱為 `<base>-<suffix 或 ft>-<job id 的 6 個字元>`，截到 64 個字元並保持唯一。`training_jobs.adapter_model_id`（0036）指向它；API 的 `fine_tuned_model` 在它還在目錄中時是它的名稱。檢查不過時工作失敗（`adapter_missing`、`adapter_invalid`）；沒有成功的工作，上傳的檔案在排程器該輪 commit 後刪除。
 - **服務**：基礎模型的部署可以像其他 adapter 一樣加入它（路由、vLLM 的 `--lora-modules`、估算中的 slot）。它的模型區塊是 `{kind: trained, name, path: /agent/v1/training/adapter/<model id>, files}`；agent 從伺服器把每個檔案下載到 `<model cache>/trained/<檔案 SHA-256 的 24 個十六進位字元>`（0755 底下的 0644）並核對，同樣內容只下載一次。伺服器只把檔案給有副本（要執行、尚未結束）且模型區塊列出該 adapter 的機器。1.8.1 之前的 agent 會拒絕不是來自 Hugging Face 的 adapter，所以排程器只把含訓練 adapter 的部署放到有 `training` 功能的機器。訓練出來的 adapter 不提供預先下載（`trained_adapter`）；從目錄移除時一併刪除資料夾。備份還沒有包含它（#575 起備份包含 `datasets/`）。
 
-**之後的部分：** 服務搶占與接續訓練（#579）、訓練時段（#580）、主控台（#581）。
+**第五部分：服務優先（#579）。**
+
+- **哪些工作**（`training/preempt.py` 的 `releasable`）：已放置、尚未結束、workload 仍要執行的訓練副本，且工作為 `running` 並 `preemptible`（0036 的欄位，預設 true；只有管理員能設成 `false`）。
+- **何時**：`scheduler.place_replica`（部署副本的每次放置：建立、擴充、喚醒、重新放置）與 `scheduler.preview` 只在 `choose` 找不到位置時呼叫 `preempt.room`。它把這些副本放進 placement 的 `release`（不算它們的保留量，並把它們現在用的記憶體加回來）重新評估，取 `choose` 會選的那台機器，再依開始時間由新到舊加入該機器上可釋放的副本，直到 `evaluate_node` 放得下：停的工作最少、損失的進度最少。不會動到其他機器上的工作。
+- **停止**：`preempt.stop` 用和手動 Stop 相同的方式停止每個 workload（`state.stop`）：副本從機器的 desired state 消失，而同一份 desired state 也帶著服務副本，所以一次 poke 兩件事都會做。agent 一定先做完所有停止再啟動任何副本（`Supervisor.reconcile_once`），所以服務副本會等訓練程式收到 SIGTERM、在 `stop_grace` 內存好並結束後才啟動；不需要另外加閘門。`desired.training_jobs` 仍列出這個工作，所以它的目錄和 checkpoint 會保留。agent 回報被移除的訓練副本時（`state: stopped`）也帶上 `training`，伺服器因此知道訓練程式停下前存的 checkpoint 在哪一步。
+- **回到佇列**（`training/dispatch.py` 的 `follow`）：workload 不再要執行的工作，在副本結束時（final，或完整狀態回報裡沒有它而變成 `stopped`）就結束這次執行；exit 0 且 `exited` 仍算成功，其他情況帶著 `checkpoint_step` 回到 `queued`。服務副本一放置就占住那張卡，所以下一輪不會把工作放回去；之後仍優先回到同一台機器。
+- **預覽**：會停掉工作的副本帶有 `stops_training`（工作的公開 id）；呼叫者看不到的機器，`plan_for` 會拿掉這個欄位。
+- **訓練程式的保留量**（`workloads/state.py` 的 apply_status）：沒有健康檢查的副本一執行就算 ready，機器再次回報記憶體後，它的保留量就不再另外計算。訓練程式的記憶體要到第一步才會長到位，所以訓練副本要等狀態回報帶有 metrics 才算 ready。在那之前，CPU 工作的估算值一直記在 RAM 上（第二個工作或部署拿不走），停掉它時也不會加回任何空間。
+
+**之後的部分：** 訓練時段（#580）、主控台（#581）。
 
 ## Gateway 與 API key
 

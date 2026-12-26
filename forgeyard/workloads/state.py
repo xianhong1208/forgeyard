@@ -223,6 +223,9 @@ def apply_status(db: DbSession, node: Node, msg: StatusIn) -> bool:
             r.download = label(r.download, "replica", r.uid)
         health = (r.spec or r.workload.spec or {}).get("health")
         ready = state == "healthy" or (state == "running" and not health)
+        if ready and r.workload.runtime == "training" and not (st.training or {}).get("metrics"):
+            # 1.8.1 (#579): a trainer's memory grows until its first step; its reservation counts until it logs one.
+            ready = False
         became_ready = ready and r.ready_at is None
         if became_ready:
             r.ready_at = now

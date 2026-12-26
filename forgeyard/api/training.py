@@ -171,6 +171,9 @@ class JobIn(BaseModel):
     team: Optional[str] = Field(default=None, max_length=64)
     # 1.8.1 (#576): the trainer recipe (forgeyard/training/recipes.py); default: the built-in trl-lora.
     trainer: Optional[str] = Field(default=None, max_length=40)
+    # 1.8.1 (#579): a deployment that needs the machine stops the job (it resumes from its checkpoint); only an admin
+    # may make a job that is never stopped.
+    preemptible: bool = True
 
 
 def _job(db: DbSession, caller: Caller, public_id: str) -> TrainingJob:
@@ -191,6 +194,9 @@ def _refuse(e: tj.JobError):
 @router.post("/jobs", status_code=201)
 def create_job(body: JobIn, caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
     team = access.team_for_new(db, caller, body.team)
+    if not body.preemptible and caller.user.role != "admin":
+        raise fail(403, "not_admin", "Only an admin can make a job that serving never stops (preemptible false).",
+                   param="preemptible")
     try:
         adapter, how = tj.method(body.method)
         meta = tj.metadata(body.metadata)
@@ -234,7 +240,7 @@ def create_job(body: JobIn, caller: Caller = Depends(current), db: DbSession = D
                       created_by=caller.user.username, method=adapter, recipe=trainer.name,
                       hyperparameters=how["supervised"]["hyperparameters"],
                       seed=body.seed if body.seed is not None else secrets.randbelow(tj.SEED_MAX + 1), meta=meta,
-                      status=tj.QUEUED, preemptible=True, created_at=utcnow())
+                      status=tj.QUEUED, preemptible=body.preemptible, created_at=utcnow())
     answer = extensions.registry.training_admitted(db, caller, job)
     if isinstance(answer, tuple):
         raise fail(answer[0], answer[1], answer[2])
@@ -248,7 +254,8 @@ def create_job(body: JobIn, caller: Caller = Depends(current), db: DbSession = D
         tj.add_event(db, job, "Waiting for approval.")
     audit.record(db, "training.job_created", actor=caller.user, target=job.suffix or job.public_id, ip=caller.ip,
                  job=job.public_id, team=team.name if team else None, model=base.name,
-                 training_file=files["training_file"].public_id, method=adapter, status=job.status)
+                 training_file=files["training_file"].public_id, method=adapter, status=job.status,
+                 preemptible=job.preemptible)
     db.commit()
     return _job_answer(db, job)
 

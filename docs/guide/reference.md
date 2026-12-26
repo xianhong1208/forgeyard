@@ -1935,7 +1935,8 @@ curl -s --cacert forgeyard-ca.pem -b fy.cookies -H "X-Forgeyard: 1" -H "X-Filena
 **Jobs.** The request takes `model` (the base: a catalog model's name or id, a safetensors chat model from Hugging
 Face), `training_file` and optional `validation_file` (dataset ids), `suffix` (1-64 letters, digits, `.`, `_`, `-`),
 `seed` (0 to 2147483647; random when left out), `metadata` (up to 16 pairs of text), `team`, `trainer` (a
-[trainer recipe](#trainer-recipes); default `trl-lora`), and `method`:
+[trainer recipe](#trainer-recipes); default `trl-lora`), `preemptible` (default `true`; only an admin may set `false`,
+see below), and `method`:
 
 ```json
 {"type": "supervised", "supervised": {"adapter": "qlora", "hyperparameters": {"n_epochs": 3, "lora_rank": 16}}}
@@ -1948,7 +1949,7 @@ above 0 up to 10, `lora_rank` one of 1, 8, 16, 32, 64, 128, 256, 320, 512 (the r
 
 A job is OpenAI's `fine_tuning.job`: `{id ("ftjob-..."), object, created_at, finished_at, model, fine_tuned_model,
 status, training_file, validation_file, hyperparameters, method, result_files, trained_tokens, error, seed, suffix,
-metadata, estimated_finish}`, plus `team`, `created_by`, `started_at` and `trainer`. `status`: `queued`, `running`, `succeeded`,
+metadata, estimated_finish}`, plus `team`, `created_by`, `started_at`, `trainer` and `preemptible`. `status`: `queued`, `running`, `succeeded`,
 `failed` or `cancelled`; `pending_approval` only when an extension holds new jobs for approval (the enterprise
 edition). An event: `{object: "fine_tuning.job.event", id ("ftevent-<n>"), created_at, level (info, warn, error),
 type (message, metrics), message, data}`.
@@ -1980,6 +1981,19 @@ only machines whose agent trains (1.8.1 and later) are places for such a deploym
 downloaded ahead (`trained_adapter`); removing it from the catalog removes its files. Backups do not include
 `data_dir/adapters/` yet.
 
+**Serving comes first.** A running job is preemptible unless an admin created it with `preemptible: false`. When a
+deployment's replica fits on no machine (a new deployment, more replicas, a deployment waking up or placed again),
+the server looks at the room preemptible jobs hold: on the machine it would choose once they stop, it stops the
+fewest of them that make the replica fit, newest first (they lost the least work). The replica is placed there at
+once; its `placed` event names the jobs it stops, and so does each placed replica of the estimate's preview
+(`stops_training`, for the machines you see). Each job gets a `warn` event (`Stopping: deployment <name> needs
+<machine>; ...`), its trainer gets the recipe's `stop_grace` to save a checkpoint, and the agent starts the serving
+replica only after the trainer has exited. The job then goes back to `queued` (`Back in the queue: a deployment needed
+its machine; it resumes from step <n>`) and resumes from its checkpoint: on that machine once there is room again, or
+on another machine or variant that fits (its dataset is fetched again; the checkpoint stays on the first machine, so
+a job resumed elsewhere starts over). A job with `preemptible: false` is never stopped this way; a deployment that
+would need its room waits or is refused like any deployment that does not fit.
+
 The audit log records `training.dataset_uploaded`, `training.dataset_deleted`, `training.job_created` and
 `training.job_cancelled`.
 
@@ -1993,6 +2007,7 @@ The audit log records `training.dataset_uploaded`, `training.dataset_deleted`, `
 | 400 | `too_few_examples` | Fewer than 10 examples |
 | 413 | `file_too_large` | Over 200 MiB |
 | 403 | `forbidden`, `not_team_operator` | Not an admin or an operator; not an operator of the team named |
+| 403 | `not_admin` | `preemptible: false` from someone who is not an admin (`param`: `preemptible`) |
 | 404 | `team_not_found`, `dataset_not_found`, `job_not_found`, `model_not_found` | No such team (or one you are not in), dataset, job or catalog model you can see |
 | 404 | `trainer_not_found` | No trainer recipe of that name |
 | 409 | `dataset_in_use` | Deleting a dataset that a job that is not finished uses (`jobs` names them) |

@@ -45,6 +45,15 @@ version until 1.0.
   is a place for such a deployment (**agents need an update**). Trained adapters cannot be downloaded ahead
   (`trained_adapter`, 422); removing one from the catalog removes its files. Backups do not include
   `data_dir/adapters/` yet.
+- Fine-tuning, serving comes first (#41, #579): training jobs are preemptible by default (`preemptible`, which only an
+  admin may set to `false`: `not_admin`, 403). A deployment's replica that fits on no machine takes the room of
+  preemptible running jobs: on the machine it would choose once they stop, the fewest of them that make it fit,
+  newest first. The replica is placed at once (its `placed` event names the jobs; the estimate's preview lists them
+  in `stops_training`), the jobs' trainers get the recipe's `stop_grace` to save a checkpoint, the agent starts the
+  replica after the trainer has exited, and the jobs go back to the queue and resume from their checkpoint when there
+  is room. Needs 1.8.1 agents, like every training job. A training replica's reservation now counts until its trainer
+  logs its first step (before, it stopped counting a moment after the trainer started, before a CPU trainer had
+  loaded the model, so a second CPU job could be placed into the same RAM).
 
 - Fine-tuning, first part (#41): training datasets and LoRA/QLoRA training jobs through the console API
   (`/api/training/datasets`, `/api/training/jobs`, with OpenAI's fine-tuning field names). A dataset is uploaded as

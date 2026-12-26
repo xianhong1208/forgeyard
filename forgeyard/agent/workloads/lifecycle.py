@@ -319,9 +319,12 @@ class Lifecycle:
                 await asyncio.to_thread(rt.stop, rec, grace)
             await asyncio.to_thread(rt.cleanup, rec)
         tail = None
+        report = None
         if not rec.final:
             text, _ = await asyncio.to_thread(rt.tail, rec, TAIL_LINES)
             tail = text[-TAIL_CHARS:]
+            # 1.8.1 (#579): a trainer stopped for a deployment saved a checkpoint; the server resumes from its step.
+            report = await asyncio.to_thread(self.training_report, rec)
         await asyncio.to_thread(rt.remove, rec)
         self.records.pop(rec.id, None)
         self.store.delete(rec.id)
@@ -336,6 +339,8 @@ class Lifecycle:
             entry = rec.public(with_tail=tail)
             entry.update(state="stopped", reason=cancelled, pid=None, finished_at=self.clock())
             entry.pop("download", None)
+            if report is not None:
+                entry["training"] = report
             self.removed.append(entry)
             self._notify()
         log.info("Stopped and removed replica %s of %s.", rec.id[:12], rec.workload)
