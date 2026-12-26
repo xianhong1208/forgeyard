@@ -59,6 +59,8 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `settings_changed(fn(name))` (1.8.0, #196) | after a change to a setting this server keeps in memory was committed (`SHARED_SETTINGS`): the hook tells the other servers, which call `reload_setting(name)`. One that raises is logged | — |
 | `lock(fn(name, db) -> context manager)` (1.8.0, #196) | `registry.locked(name, db)` around a count and the row it allows (`LOCKS`): a lock in the caller's transaction, given back when the caller commits or rolls back at the end of the block. A hook that raises refuses the action | the process-wide lock of that action only |
 | `forward_tunnel(async fn(request, node_id, uid) -> httpx.Response or None)` (1.8.1, #547) | the gateway's request to a replica reached through its agent's tunnel (`machines/tunnel.py` TunnelTransport), when the machine's agent stream is not connected to this server and the request is not itself a forwarded one: hand it to the server that holds the stream. The first answer that is not None is used | as without a hook: the agent is not connected here, the replica is not reached (502 `upstream_unreachable` when no other replica answers) |
+| `training_admit(fn(db, caller, job) -> None or (status, code, text) or "hold")` (1.8.1, #41) | POST /api/training/jobs, before the job is stored: a refusal answers that status and code (team GPU-hour quotas); "hold" stores it as `pending_approval` (approval), and the extension moves it on | admitted, `queued` |
+| `training_hold(fn(db, job, now) -> None or reason)` (1.8.1, #41) | `forgeyard.training.jobs.startable`, which the training dispatcher calls each round: a held job stays queued and is not placed until no hook holds it (schedules, per-team windows) | never held |
 
 Also part of the interface (1.7.0): `forgeyard.backup.state.outbound_held()` is True on a restored copy (`restore --copy`)
 until an admin clears it; an extension that sends anything out of the server (an exporter) checks it and sends nothing.
@@ -71,6 +73,13 @@ not started yet), oldest first; the answer is the order to serve them in. A cand
 after the ones it names, so a hook cannot make a batch disappear. `batch_hold` gets the Batch and Deployment rows in a
 worker thread; a held batch keeps its lines waiting (its window still counts). A hook that raises is logged and
 ignored: admitted, oldest first, not held.
+
+**Training** (1.8.1, #41; forgeyard/training/jobs.py). `training_admit` gets the console caller
+(`forgeyard.api.deps.Caller`) and the TrainingJob row about to be stored (its team, base model, dataset, method and
+hyperparameters; no id yet). A refusal (status 400-599) wins over "hold" from another hook. `training_hold` gets the
+queued TrainingJob. Both run in a worker thread and may read the database; a hook that raises is logged and ignored:
+admitted, not held. A job the extension holds as `pending_approval` is moved on by the extension itself (status
+`queued`, or `cancelled` with its `finished_at`). Training audit records are `training.*` (`audit.rows_after`).
 
 **Identity** (1.6.8, #336). `sso_resolve` gets the IdentityProvider row and the ID token's verified claims; an
 answer that is a User row of the same session (one the hook added is flushed) gets the provider account linked to it
@@ -483,6 +492,8 @@ class Registry:
     settings_hooks: list[Callable] = field(default_factory=list)
     locks: list[Callable] = field(default_factory=list)
     forward_tunnel_hooks: list[Callable] = field(default_factory=list)   # 1.8.1 (#547)
+    training_admits: list[Callable] = field(default_factory=list)        # 1.8.1 (#41)
+    training_holds: list[Callable] = field(default_factory=list)         # 1.8.1 (#41)
     hook_logged: dict = field(default_factory=dict)   # a failing cloud hook's name -> when its traceback was logged
 
     def reset(self) -> None:
@@ -640,6 +651,12 @@ class Registry:
         self.forward_tunnel_hooks.append(fn)
 
     # ---------------------------------------------------------------- what community code asks
+    def training_admit(self, fn: Callable) -> None:
+        self.training_admits.append(fn)
+
+    def training_hold(self, fn: Callable) -> None:
+        self.training_holds.append(fn)
+
     def is_leader(self, name: str) -> bool:
         """1.8.0 (#196): may this server run the work `name` (a leader-only loop's tick) now? True without a hook; with
         hooks, only when every one says so. A hook that raises counts as False (logged at most once a minute): two
@@ -891,6 +908,36 @@ class Registry:
                 why = fn(db, batch, deployment, now)
             except Exception:
                 log.exception("Extension batch hold %s failed; the batch is not held", _name(fn))
+                continue
+            if why:
+                return str(why)
+        return None
+
+    def training_admitted(self, db, caller, job):
+        """None (admitted), "hold" (stored as pending_approval) or (status, code, text) for a new training job
+        (1.8.1). A refusal from any hook wins over a hold."""
+        held = False
+        for fn in self.training_admits:
+            try:
+                answer = fn(db, caller, job)
+            except Exception:
+                log.exception("Extension training admission %s failed; admitted", _name(fn))
+                continue
+            if answer == "hold":
+                held = True
+            elif _refusal(answer):
+                return int(answer[0]), str(answer[1]), str(answer[2])
+            elif answer:
+                log.error("Extension training admission %s answered %r; admitted", _name(fn), answer)
+        return "hold" if held else None
+
+    def training_held(self, db, job, now) -> Optional[str]:
+        """Why a queued training job may not be placed now (1.8.1), or None."""
+        for fn in self.training_holds:
+            try:
+                why = fn(db, job, now)
+            except Exception:
+                log.exception("Extension training hold %s failed; the job is not held", _name(fn))
                 continue
             if why:
                 return str(why)

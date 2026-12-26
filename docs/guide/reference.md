@@ -1890,6 +1890,87 @@ recipe field `lora_args` says how: a recipe without it serves no adapters.
 A machine takes a deployment with adapters only when its agent fetches them (1.7.2 or later); otherwise its
 `reason` says so.
 
+## Fine-tuning through the API
+
+(1.8.1, first part) Training datasets and LoRA/QLoRA training jobs, with the field names of OpenAI's fine-tuning API.
+In this release jobs are checked, stored, listed and cancelled; placing and running them on a machine comes with the
+trainer image and the agent's training feature, later in 1.8.1. There is no `/v1/fine_tuning` endpoint: these are
+console requests, with a console session and the `X-Forgeyard: 1` header on writes. Times are Unix seconds.
+
+**Who.** Admins and operators train, as they deploy ([Teams](concepts.md#teams)). A dataset or a job belongs to a
+team (`team`, its name: admins and the team's operators and managers make it) or, without one, to the person who made
+it (admins and operators). Admins see every one; a team's operators and managers see the team's; a person sees their
+own. Anyone else gets 404 for it, as if it did not exist.
+
+| Request | What |
+|---|---|
+| `POST /api/training/datasets` | Upload a dataset: the body is the JSONL file; `?name=` (default: the file name), `?team=`, header `X-Filename`. Answers 201 with the dataset |
+| `GET /api/training/datasets` | `{"datasets": [...]}`, newest first |
+| `GET /api/training/datasets/{id}` | `{"dataset": {...}}` |
+| `DELETE /api/training/datasets/{id}` | Deletes it and its file. Refused while a job that is not finished uses it |
+| `POST /api/training/jobs` | Make a job (below). Answers 201 with the job |
+| `GET /api/training/jobs` | `{"object": "list", "data": [...], "has_more"}`, newest first; `limit` (1-100, 20) and `after` (a job's id) |
+| `GET /api/training/jobs/{id}` | The job |
+| `POST /api/training/jobs/{id}/cancel` | Cancels a job that is not finished; answers the job |
+| `GET /api/training/jobs/{id}/events` | `{"object": "list", "data": [...], "has_more"}`, newest first; `limit` (1-100, 20) and `after` (an event's id) |
+
+**Datasets.** One JSON object per line, every line in one format; blank lines are skipped. *Chat*, OpenAI's format:
+`{"messages": [{"role": "system", "content": "..."}, {"role": "user", ...}, {"role": "assistant", ...}]}`. A system
+message may come first only; then user and assistant take turns, starting with the user, with at least one assistant
+turn. Only `role` and `content` are kept. *Alpaca*: `{"instruction", "input", "output", "system"}`, `input` and
+`system` optional; it is converted to chat on upload (the system message, the user's turn with the instruction and,
+on the next line, the input, then the output as the assistant's turn). A file needs at least 10 examples and is at
+most 200 MiB. It is stored as chat JSONL in the data directory (`datasets/`, readable only by the server's account).
+
+A dataset: `{id, object: "training.dataset", name, filename, format (what was uploaded: chat or alpaca), rows, bytes,
+sha256 (of the stored chat file), report: {roles: {system, user, assistant}, longest_row_chars}, team, created_by,
+created_at}`.
+
+```bash
+curl -s --cacert forgeyard-ca.pem -b fy.cookies -H "X-Forgeyard: 1" -H "X-Filename: sql.jsonl" \
+  --data-binary @sql.jsonl "$SERVER/api/training/datasets?name=sql-answers&team=ml"
+```
+
+**Jobs.** The request takes `model` (the base: a catalog model's name or id, a safetensors chat model from Hugging
+Face), `training_file` and optional `validation_file` (dataset ids), `suffix` (1-64 letters, digits, `.`, `_`, `-`),
+`seed` (0 to 2147483647; random when left out), `metadata` (up to 16 pairs of text), `team`, and `method`:
+
+```json
+{"type": "supervised", "supervised": {"adapter": "qlora", "hyperparameters": {"n_epochs": 3, "lora_rank": 16}}}
+```
+
+`adapter` is `lora` (16-bit base, the default) or `qlora` (4-bit base). Each hyperparameter is `"auto"` (the default:
+the trainer's choice when the job starts) or a value: `n_epochs` 1-50, `batch_size` 1-256, `learning_rate_multiplier`
+above 0 up to 10, `lora_rank` one of 1, 8, 16, 32, 64, 128, 256, 320, 512 (the ranks vLLM serves), `lora_alpha`
+1-1024, `lora_dropout` 0-0.5.
+
+A job is OpenAI's `fine_tuning.job`: `{id ("ftjob-..."), object, created_at, finished_at, model, fine_tuned_model,
+status, training_file, validation_file, hyperparameters, method, result_files, trained_tokens, error, seed, suffix,
+metadata, estimated_finish}`, plus `team`, `created_by` and `started_at`. `status`: `queued`, `running`, `succeeded`,
+`failed` or `cancelled`; `pending_approval` only when an extension holds new jobs for approval (the enterprise
+edition). An event: `{object: "fine_tuning.job.event", id ("ftevent-<n>"), created_at, level (info, warn, error),
+type (message, metrics), message, data}`.
+
+The audit log records `training.dataset_uploaded`, `training.dataset_deleted`, `training.job_created` and
+`training.job_cancelled`.
+
+| Status | `code` | When |
+|---|---|---|
+| 400 | `invalid_json`, `not_object` | A line is not JSON, or not a JSON object (`line`: its number, from 1) |
+| 400 | `unknown_format`, `mixed_formats` | A line is neither chat (`messages`) nor alpaca (`instruction`, `output`); or its format is not the file's |
+| 400 | `invalid_messages`, `bad_role`, `invalid_content` | `messages` is not a list of objects; a role other than system, user, assistant; content that is not text or is empty |
+| 400 | `bad_role_order`, `no_assistant_turn` | A system message after the first message, or user and assistant not taking turns from the user; no assistant message |
+| 400 | `invalid_alpaca` | `instruction` or `output` missing or empty; `input` or `system` not text |
+| 400 | `too_few_examples` | Fewer than 10 examples |
+| 413 | `file_too_large` | Over 200 MiB |
+| 403 | `forbidden`, `not_team_operator` | Not an admin or an operator; not an operator of the team named |
+| 404 | `team_not_found`, `dataset_not_found`, `job_not_found`, `model_not_found` | No such team (or one you are not in), dataset, job or catalog model you can see |
+| 409 | `dataset_in_use` | Deleting a dataset that a job that is not finished uses (`jobs` names them) |
+| 409 | `job_finished` | Cancelling a job that has succeeded, failed or been cancelled |
+| 422 | `model_not_trainable` | The base is not a safetensors chat model from Hugging Face |
+| 422 | `unsupported_method`, `invalid_hyperparameter` | A method other than supervised LoRA or QLoRA; a hyperparameter that is unknown or out of its range (`param` names it) |
+| 422 | `invalid_suffix`, `invalid_seed`, `invalid_metadata`, `invalid_after` | A field outside the limits above; an `after` that is not an event's id |
+
 ## Teams through the API
 
 Teams (1.6.1; [Teams](concepts.md#teams)). A team's `name` follows the username rule (2-64 characters: `a-z`, `0-9`,

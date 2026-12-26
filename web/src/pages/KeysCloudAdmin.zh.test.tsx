@@ -110,7 +110,7 @@ const ACTIONS = [
   "provider.changed", "provider.cloned", "provider.created", "provider.deleted", "provider.model_changed", "provider.model_removed",
   "provider.models_added", "provider.prices_refreshed", "recipe.created", "recipe.deleted", "recipe.updated", "request_log.settings_changed", "route.changed", "route.created",
   "route.deleted", "secret_key.backup_confirmed", "server.restored", "tls.ca_forgotten", "secret_key.backup_downloaded", "secret_key.backup_failed", "setup.owner_created",
-  "setup.owner_from_env", "setup.token_rejected", "user.approved", "user.budget_changed", "user.created", "user.deleted", "user.mfa_reset",
+  "setup.owner_from_env", "setup.token_rejected", "training.dataset_deleted", "training.dataset_uploaded", "training.job_cancelled", "training.job_created", "user.approved", "user.budget_changed", "user.created", "user.deleted", "user.mfa_reset",
   "user.password_link_issued", "user.registered", "user.signed_out", "user.updated", "workload.created", "workload.deleted",
   "workload.gateway_changed", "workload.started", "workload.stopped",
 ];

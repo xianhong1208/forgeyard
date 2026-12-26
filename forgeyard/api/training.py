@@ -1,0 +1,290 @@
+"""Fine-tuning through the console API (1.8.1, #41): training datasets and LoRA/QLoRA training jobs, with the field
+names of OpenAI's fine-tuning API. No /v1 endpoint: training is an operator's action in the console.
+
+- `POST /api/training/datasets` (the body is the file; `?name=`, `?team=`, `X-Filename`), `GET /api/training/datasets`,
+  `GET` and `DELETE /api/training/datasets/{id}`: forgeyard/training/datasets.py.
+- `POST /api/training/jobs`, `GET /api/training/jobs`, `GET /api/training/jobs/{id}`, `POST …/{id}/cancel`,
+  `GET …/{id}/events`: forgeyard/training/jobs.py.
+
+Who sees and acts on what: forgeyard/training/access.py. Times are Unix seconds, as OpenAI's.
+"""
+
+from __future__ import annotations
+
+import secrets
+from typing import Any, Optional
+from urllib.parse import unquote
+
+from fastapi import APIRouter, Depends, Query, Request
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session as DbSession
+from starlette.concurrency import run_in_threadpool
+
+from forgeyard import audit, extensions, teams as tm
+from forgeyard.api.deps import Caller, current, fail
+from forgeyard.db import CatalogModel, Dataset, Team, TrainingEvent, TrainingJob, get_db, new_session, utcnow
+from forgeyard.training import access, datasets as ds, jobs as tj
+
+router = APIRouter(prefix="/api/training", tags=["training"])
+
+
+def _teams(db: DbSession, ids) -> dict[int, dict]:
+    ids = {i for i in ids if i is not None}
+    return {t.id: tm.brief(t) for t in db.scalars(select(Team).where(Team.id.in_(ids))).all()} if ids else {}
+
+
+# ------------------------------------------------------------------ datasets
+def dataset_out(d: Dataset, team: Optional[dict]) -> dict:
+    return {"id": d.public_id, "object": "training.dataset", "name": d.name, "filename": d.filename,
+            "format": d.format, "rows": d.rows, "bytes": d.bytes, "sha256": d.sha256, "report": d.report or {},
+            "team": team, "created_by": d.created_by, "created_at": tj.ts(d.created_at)}
+
+
+def _dataset(db: DbSession, caller: Caller, public_id: str) -> Dataset:
+    d = db.scalar(select(Dataset).where(Dataset.public_id == public_id, Dataset.deleted_at.is_(None)))
+    if d is None or not access.sees(db, caller.user, d.team_id, d.user_id):
+        raise fail(404, "dataset_not_found", "No such dataset.")
+    return d
+
+
+def _upload_owner(request: Request, team_name: Optional[str]) -> tuple[Caller, Optional[int], Optional[str]]:
+    """In a thread, with a session of its own (an upload can take minutes; no database connection is held)."""
+    db = new_session()
+    try:
+        caller = current(request, db)
+        team = access.team_for_new(db, caller, team_name)
+        _ = (caller.user.id, caller.user.username, caller.user.role)   # loaded before the session closes
+        return caller, team.id if team else None, team.name if team else None
+    finally:
+        db.close()
+
+
+def _store(up: ds.Upload, caller: Caller, team_id: Optional[int], team_name: Optional[str], name: str,
+           filename: str) -> dict:
+    db = new_session()
+    try:
+        row = Dataset(public_id=up.public_id, name=name, filename=filename, team_id=team_id,
+                      user_id=None if team_id else caller.user.id, created_by=caller.user.username,
+                      format=up.format, rows=up.rows, bytes=up.bytes, sha256=up.sha.hexdigest(),
+                      path=f"{ds.DIR}/{up.final.name}", report=up.report(), created_at=utcnow())
+        db.add(row)
+        db.flush()
+        audit.record(db, "training.dataset_uploaded", actor=caller.user, target=name, ip=caller.ip,
+                     dataset=row.public_id, team=team_name, format=row.format, rows=row.rows, bytes=row.bytes)
+        db.commit()
+        return dataset_out(row, _teams(db, [team_id]).get(team_id))
+    except Exception:
+        up.final.unlink(missing_ok=True)
+        raise
+    finally:
+        db.close()
+
+
+def _refused(e: ds.DatasetError):
+    return fail(e.status, e.code, e.message, **({"line": e.line} if e.line is not None else {}))
+
+
+@router.post("/datasets", status_code=201)
+async def upload_dataset(request: Request, name: Optional[str] = Query(default=None, max_length=ds.NAME_MAX),
+                         team: Optional[str] = Query(default=None, max_length=64)):
+    """Upload a dataset: the body is the JSONL file (chat or alpaca), checked as it arrives."""
+    caller, team_id, team_name = await run_in_threadpool(_upload_owner, request, team)
+    filename = ds.clean_name(unquote(request.headers.get("x-filename") or ""), ds.FILENAME_MAX) or "dataset.jsonl"
+    label = ds.clean_name(name, ds.NAME_MAX) or filename.rsplit(".", 1)[0][:ds.NAME_MAX] or filename
+    where = await run_in_threadpool(ds.ensure_folder)
+    up = await run_in_threadpool(ds.Upload, where)
+    try:
+        buf = bytearray()
+        async for chunk in request.stream():
+            if up.error is not None:
+                continue   # read and thrown away: the client gets the answer, not a broken connection
+            buf += chunk
+            if len(buf) >= ds.FEED:
+                await run_in_threadpool(up.feed, bytes(buf))
+                buf.clear()
+        await run_in_threadpool(up.feed, bytes(buf), True)
+        if up.error is not None:
+            raise _refused(up.error)
+        try:
+            await run_in_threadpool(up.finish)
+        except ds.DatasetError as e:
+            raise _refused(e) from None
+        return await run_in_threadpool(_store, up, caller, team_id, team_name, label, filename)
+    finally:
+        await run_in_threadpool(up.discard)
+
+
+@router.get("/datasets")
+def list_datasets(caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
+    q = select(Dataset).where(Dataset.deleted_at.is_(None)).order_by(Dataset.created_at.desc(), Dataset.id.desc())
+    where = access.visible(db, caller.user, Dataset)
+    rows = db.scalars(q if where is None else q.where(where)).all()
+    teams = _teams(db, [d.team_id for d in rows])
+    return {"datasets": [dataset_out(d, teams.get(d.team_id)) for d in rows]}
+
+
+@router.get("/datasets/{public_id}")
+def get_dataset(public_id: str, caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
+    d = _dataset(db, caller, public_id)
+    return {"dataset": dataset_out(d, _teams(db, [d.team_id]).get(d.team_id))}
+
+
+@router.delete("/datasets/{public_id}")
+def delete_dataset(public_id: str, caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
+    """Delete a dataset and its file. Refused while a job that is not finished uses it."""
+    d = _dataset(db, caller, public_id)
+    busy = db.scalars(select(TrainingJob.public_id).where(
+        (TrainingJob.dataset_id == d.id) | (TrainingJob.valid_dataset_id == d.id),
+        TrainingJob.status.not_in(tj.FINISHED))).all()
+    if busy:
+        raise fail(409, "dataset_in_use", f"{len(busy)} training jobs that are not finished use this dataset. "
+                                          "Cancel them first.", jobs=list(busy))
+    d.deleted_at = utcnow()
+    audit.record(db, "training.dataset_deleted", actor=caller.user, target=d.name, ip=caller.ip, dataset=d.public_id)
+    db.commit()
+    ds.remove_file(d.path)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ jobs
+class JobIn(BaseModel):
+    """A new job, in OpenAI's fine-tuning request shape (plus `team`)."""
+    model_config = ConfigDict(extra="forbid")
+
+    model: str = Field(max_length=64)                         # the base: a catalog model's name (or id)
+    training_file: str = Field(max_length=40)                 # a dataset's id
+    validation_file: Optional[str] = Field(default=None, max_length=40)
+    suffix: Optional[str] = Field(default=None, max_length=64)
+    seed: Optional[int] = None
+    metadata: Optional[dict[str, Any]] = None
+    method: Optional[dict[str, Any]] = None
+    team: Optional[str] = Field(default=None, max_length=64)
+
+
+def _job(db: DbSession, caller: Caller, public_id: str) -> TrainingJob:
+    j = db.scalar(select(TrainingJob).where(TrainingJob.public_id == public_id))
+    if j is None or not access.sees(db, caller.user, j.team_id, j.user_id):
+        raise fail(404, "job_not_found", "No such training job.")
+    return j
+
+
+def _job_answer(db: DbSession, j: TrainingJob) -> dict:
+    return tj.job_out(j, tj.dataset_ids(db, [j]), _teams(db, [j.team_id]).get(j.team_id))
+
+
+def _refuse(e: tj.JobError):
+    return fail(e.status, e.code, e.message, **({"param": e.param} if e.param else {}))
+
+
+@router.post("/jobs", status_code=201)
+def create_job(body: JobIn, caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
+    team = access.team_for_new(db, caller, body.team)
+    try:
+        adapter, how = tj.method(body.method)
+        meta = tj.metadata(body.metadata)
+    except tj.JobError as e:
+        raise _refuse(e) from None
+    if body.suffix is not None and not tj.SUFFIX_RE.match(body.suffix):
+        raise fail(422, "invalid_suffix", "suffix: 1 to 64 letters, digits, '.', '_' or '-', starting with a letter "
+                                          "or digit.", param="suffix")
+    if body.seed is not None and not 0 <= body.seed <= tj.SEED_MAX:
+        raise fail(422, "invalid_seed", f"seed must be 0 to {tj.SEED_MAX}.", param="seed")
+    base = db.scalar(select(CatalogModel).where(CatalogModel.name == body.model))
+    if base is None and body.model.isdigit():
+        base = db.get(CatalogModel, int(body.model))
+    if base is None:
+        raise fail(404, "model_not_found", f"No model {body.model!r} in the catalog.", param="model")
+    why = tj.base_problem(base)
+    if why:
+        raise fail(422, "model_not_trainable", why, param="model")
+    files = {}
+    for field in ("training_file", "validation_file"):
+        ref = getattr(body, field)
+        if ref is None:
+            continue
+        d = db.scalar(select(Dataset).where(Dataset.public_id == ref, Dataset.deleted_at.is_(None)))
+        if d is None or not access.sees(db, caller.user, d.team_id, d.user_id):
+            raise fail(404, "dataset_not_found", f"No dataset {ref[:40]!r}.", param=field)
+        files[field] = d
+    job = TrainingJob(public_id=tj.new_public_id(), suffix=body.suffix, base_model_id=base.id, base_model=base.name,
+                      dataset_id=files["training_file"].id,
+                      valid_dataset_id=files["validation_file"].id if "validation_file" in files else None,
+                      team_id=team.id if team else None, user_id=None if team else caller.user.id,
+                      created_by=caller.user.username, method=adapter,
+                      hyperparameters=how["supervised"]["hyperparameters"],
+                      seed=body.seed if body.seed is not None else secrets.randbelow(tj.SEED_MAX + 1), meta=meta,
+                      status=tj.QUEUED, preemptible=True, created_at=utcnow())
+    answer = extensions.registry.training_admitted(db, caller, job)
+    if isinstance(answer, tuple):
+        raise fail(answer[0], answer[1], answer[2])
+    if answer == "hold":
+        job.status = tj.PENDING_APPROVAL
+    db.add(job)
+    db.flush()
+    tj.add_event(db, job, f"Job created: {adapter.upper()} on {base.name} with {files['training_file'].rows} "
+                          "examples.")
+    if job.status == tj.PENDING_APPROVAL:
+        tj.add_event(db, job, "Waiting for approval.")
+    audit.record(db, "training.job_created", actor=caller.user, target=job.suffix or job.public_id, ip=caller.ip,
+                 job=job.public_id, team=team.name if team else None, model=base.name,
+                 training_file=files["training_file"].public_id, method=adapter, status=job.status)
+    db.commit()
+    return _job_answer(db, job)
+
+
+@router.get("/jobs")
+def list_jobs(after: Optional[str] = Query(default=None, max_length=40),
+              limit: int = Query(default=tj.JOBS_LIMIT, ge=1, le=tj.JOBS_MAX),
+              caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
+    """The jobs this person sees, newest first, as OpenAI's list: `after` a job's id, `has_more`."""
+    q = select(TrainingJob).order_by(TrainingJob.id.desc())
+    where = access.visible(db, caller.user, TrainingJob)
+    if where is not None:
+        q = q.where(where)
+    if after:
+        cursor = db.scalar(select(TrainingJob.id).where(TrainingJob.public_id == after))
+        if cursor is None:
+            raise fail(404, "job_not_found", "No such training job.", param="after")
+        q = q.where(TrainingJob.id < cursor)
+    rows = db.scalars(q.limit(limit + 1)).all()
+    page = rows[:limit]
+    files = tj.dataset_ids(db, page)
+    teams = _teams(db, [j.team_id for j in page])
+    return {"object": "list", "data": [tj.job_out(j, files, teams.get(j.team_id)) for j in page],
+            "has_more": len(rows) > limit}
+
+
+@router.get("/jobs/{public_id}")
+def get_job(public_id: str, caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
+    return _job_answer(db, _job(db, caller, public_id))
+
+
+@router.post("/jobs/{public_id}/cancel")
+def cancel_job(public_id: str, caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
+    j = _job(db, caller, public_id)
+    before = j.status
+    try:
+        tj.cancel(db, j)
+    except tj.JobError as e:
+        raise _refuse(e) from None
+    audit.record(db, "training.job_cancelled", actor=caller.user, target=j.suffix or j.public_id, ip=caller.ip,
+                 job=j.public_id, was=before)
+    db.commit()
+    return _job_answer(db, j)
+
+
+@router.get("/jobs/{public_id}/events")
+def job_events(public_id: str, after: Optional[str] = Query(default=None, max_length=40),
+               limit: int = Query(default=tj.EVENTS_LIMIT, ge=1, le=tj.EVENTS_MAX),
+               caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
+    """A job's events, newest first, as OpenAI's list: `after` an event's id (the ones before it), `has_more`."""
+    j = _job(db, caller, public_id)
+    q = select(TrainingEvent).where(TrainingEvent.job_id == j.id).order_by(TrainingEvent.seq.desc())
+    if after:
+        seq = after.removeprefix("ftevent-")
+        if not seq.isdigit():
+            raise fail(422, "invalid_after", "after must be an event's id (ftevent-<n>).", param="after")
+        q = q.where(TrainingEvent.seq < int(seq))
+    rows = db.scalars(q.limit(limit + 1)).all()
+    return {"object": "list", "data": [tj.event_out(e) for e in rows[:limit]], "has_more": len(rows) > limit}

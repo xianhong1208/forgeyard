@@ -832,10 +832,101 @@ class GpuUsageDaily(Base):
     gpu_ms: Mapped[int] = mapped_column(BigInteger, default=0)
     ram_mib_ms: Mapped[int] = mapped_column(BigInteger, default=0)
     busy_ms: Mapped[int] = mapped_column(BigInteger, default=0)
+    # 1.8.1 (#41): a training job's row has deployment_id 0 and the job's id here; every deployment row has 0. Not null
+    # and in the slot: a NULL would make every deployment row a slot of its own to the unique index, and two servers
+    # adding to one row (add_to_row) would then insert two.
+    # Filled in by the database (no Python default, not fetched back after an insert): an insert that does not name it
+    # leaves it out, so a writer of deployment rows works the same on a database before 0036.
+    training_job_id: Mapped[int] = mapped_column(Integer, server_default="0")
 
     __table_args__ = (
-        Index("ix_gpu_usage_daily_slot", "day", "deployment_id", "team_id", "node_id", "gpu_model", unique=True),
+        Index("ix_gpu_usage_daily_slot", "day", "deployment_id", "team_id", "node_id", "gpu_model", "training_job_id",
+              unique=True),
     )
+    __mapper_args__ = {"eager_defaults": False}
+
+
+class Dataset(Base):
+    """A training dataset (1.8.1, #41; forgeyard/training/datasets.py): chat rows (OpenAI's `messages`) checked line by
+    line on upload, alpaca rows converted to chat on the way. The content is on disk under the data directory (`path`,
+    relative to it; mode 0600), never in the database. It belongs to a team (`team_id`) or, without one, to the person
+    who uploaded it (`user_id`). `deleted_at`: deleted, its file gone; the row stays for the jobs that name it."""
+
+    __tablename__ = "datasets"
+    __table_args__ = (Index("ix_datasets_owner", "team_id", "user_id"), STABLE_IDS)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    public_id: Mapped[str] = mapped_column(String(40), unique=True)       # ds-<24 letters and digits>, random
+    name: Mapped[str] = mapped_column(String(120))
+    filename: Mapped[str] = mapped_column(String(255))
+    team_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    user_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # the owner when there is no team
+    created_by: Mapped[str] = mapped_column(String(64))
+    format: Mapped[str] = mapped_column(String(16))                       # what was uploaded: chat | alpaca
+    rows: Mapped[int] = mapped_column(Integer)
+    bytes: Mapped[int] = mapped_column(BigInteger)                        # of the stored (chat) file
+    sha256: Mapped[str] = mapped_column(String(64))                       # of the stored (chat) file
+    path: Mapped[str] = mapped_column(String(255))                        # datasets/<public id>.jsonl
+    report: Mapped[dict] = mapped_column(JSON, default=dict)              # roles counted, the longest row
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class TrainingJob(Base):
+    """A LoRA/QLoRA fine-tuning job (1.8.1, #41; forgeyard/training/jobs.py), with the field names of OpenAI's
+    fine-tuning API. Status: queued, running, succeeded, failed, cancelled (and `pending_approval` only when an
+    extension holds it at creation). Placing and running it on a machine is the training dispatcher's (a later
+    phase); `workload_id` and `node_id` stay empty until then. Rows outlive teams, people and catalog models (no
+    foreign keys there); `base_model` keeps the base's name as it was."""
+
+    __tablename__ = "training_jobs"
+    __table_args__ = (Index("ix_training_jobs_owner", "team_id", "user_id"), Index("ix_training_jobs_status", "status"),
+                      STABLE_IDS)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    public_id: Mapped[str] = mapped_column(String(40), unique=True)       # ftjob-<24 letters and digits>, random
+    suffix: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    base_model_id: Mapped[int] = mapped_column(Integer)
+    base_model: Mapped[str] = mapped_column(String(64))
+    dataset_id: Mapped[int] = mapped_column(ForeignKey("datasets.id"), index=True)
+    valid_dataset_id: Mapped[Optional[int]] = mapped_column(ForeignKey("datasets.id"), nullable=True)
+    team_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    user_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # the owner when there is no team
+    created_by: Mapped[str] = mapped_column(String(64))
+    recipe: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)   # the trainer recipe (a later phase)
+    method: Mapped[str] = mapped_column(String(8))                        # lora | qlora
+    hyperparameters: Mapped[dict] = mapped_column(JSON, default=dict)
+    seed: Mapped[int] = mapped_column(Integer)
+    meta: Mapped[dict] = mapped_column(JSON, default=dict)                # the client's metadata (`metadata`)
+    status: Mapped[str] = mapped_column(String(20))
+    preemptible: Mapped[bool] = mapped_column(Boolean, default=True)
+    workload_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    node_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    estimate: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    checkpoint_step: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    trained_tokens: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    adapter_model_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    error: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)    # {code, message, param}
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class TrainingEvent(Base):
+    """What happened to a training job (1.8.1, #41), as OpenAI's fine-tuning events: `seq` counts from 1 per job;
+    `type` message or metrics (`data`: step, epoch, loss, …)."""
+
+    __tablename__ = "training_events"
+    __table_args__ = (Index("ix_training_events_job", "job_id", "seq", unique=True),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("training_jobs.id", ondelete="CASCADE"))
+    seq: Mapped[int] = mapped_column(Integer)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    level: Mapped[str] = mapped_column(String(8))                         # info | warn | error
+    type: Mapped[str] = mapped_column(String(8))                          # message | metrics
+    message: Mapped[str] = mapped_column(String(1000))
+    data: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
 
 
 class RequestLog(Base):
