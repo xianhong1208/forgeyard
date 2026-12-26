@@ -240,6 +240,10 @@ def test_fy_shard_011_tasks_together_union_and_intersection():
     clash = [good[0], _task("postgres", {"t::plain": "passed", "t::pg": "passed"}, tasks_of | {"t::lite": ["root"]}),
              good[2]]
     assert any("the tasks disagree on its tasks" in p for p in check_tasks(clash)[0])
+    # One task's check given another task's shard (a wrong glob in CI) names the mix.
+    mixed = [_task("sqlite", {"t::plain": "passed"}, tasks_of, splits=2, group=1),
+             _task("postgres", {"t::pg": "passed"}, tasks_of, splits=2, group=2)]
+    assert "reports from more than one task: postgres, sqlite" in check(2, mixed)[0]
 
 
 def test_fy_shard_012_real_tasks_select_their_tests_and_a_skip_fails(tmp_path):
