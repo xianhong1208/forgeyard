@@ -147,7 +147,7 @@ explains how to use them; [CHANGELOG.md](../CHANGELOG.md) has every change.
   ([copies of a server](guide/notifications.md#copies-of-a-server)).
 - **Backups and upgrade checks (1.7.0).** Once an admin sets a backup passphrase on **Backups**, the server makes an
   encrypted archive every day at 03:00 and keeps 7: a consistent copy of the database taken while it runs, the secret
-  key, the CA and the batch files. `forgeyard restore` refuses an archive from a newer version, a changed file or a
+  key, the CA, the batch files and (1.8.1) the training dataset files. `forgeyard restore` refuses an archive from a newer version, a changed file or a
   data folder in use; the first start after it signs everyone out and asks an admin to review keys and machines, and
   `--copy` keeps a copy from sending notifications. A missing `tls/` folder stops the server instead of making a new
   CA. `forgeyard check-upgrade` lists what the next version's start will change (each migration's effect, agents to
