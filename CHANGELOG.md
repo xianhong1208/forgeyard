@@ -37,6 +37,11 @@ started before the upgrade fails once ("took too long"); start it again. An exte
 
 ### Fixed
 
+- Times read from a PostgreSQL database that does not run in UTC are now UTC (#551). Setup health's "The last backup
+  failed" printed the database's local time followed by "UTC"; times in API answers (backup runs, trials, scaling,
+  image pins) carried the database's offset (`+08:00`) instead of `+00:00`; dates meant as UTC days could be the
+  local date. `forgeyard.db.as_utc` (also
+  used by extensions) now converts an aware value to UTC. SQLite and PostgreSQL in UTC: no change.
 - Several servers on one database (enterprise, #546): every server now shows what all servers know. A deployment's
   automatic replicas (load, wanted, drain, last decision) showed only on the leader and read as idle elsewhere; the
   leader now reports them and the other servers show its numbers. A machine whose agent is connected to another
