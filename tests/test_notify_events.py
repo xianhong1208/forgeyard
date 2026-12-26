@@ -15,7 +15,7 @@ from sqlalchemy import select
 from forgeyard import extensions
 from forgeyard.config import get_settings
 from forgeyard.db import (AuditEvent, BudgetAlert, Node, NotifyAlert, NotifyChannel, NotifyDelivery,
-                          Workload, WorkloadEvent, new_session)
+                          Workload, WorkloadEvent, as_utc, new_session)
 from forgeyard.gateway import outcomes as counters_mod
 from forgeyard.notify import events, kinds, outbox, templates
 from forgeyard.gateway.outcomes import counters
@@ -442,7 +442,7 @@ def test_fy_nte_010_quiet_hours_hold_warnings_for_a_digest(owner, slack):
     ev(T0 + timedelta(minutes=20))                             # w1 resolved during the quiet hours
     rows = deliveries()
     assert {r.event for r in rows} == {"digest"}
-    assert {r.next_at.replace(tzinfo=timezone.utc) for r in rows} == {T0 + timedelta(hours=1)}
+    assert {as_utc(r.next_at) for r in rows} == {T0 + timedelta(hours=1)}
     assert send(T0 + timedelta(minutes=59)) == 0
     assert send(T0 + timedelta(hours=1)) == 1
     text = texts(slack)[0]

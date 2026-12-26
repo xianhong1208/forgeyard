@@ -41,6 +41,7 @@ def test_fy_tz_002_setup_health_names_a_failed_backup_in_utc_on_a_database_in_an
             db.commit()
         url = make_url(PG_URL).update_query_dict({"options": "-c TimeZone=Asia/Taipei"})
         monkeypatch.setenv("DATABASE_URL", url.render_as_string(hide_password=False))
+        monkeypatch.delenv("PGTZ", raising=False)   # libpq sends PGTZ after the URL's options: it would win
         get_settings.cache_clear()
         reset_engine()
         with get_engine().connect() as conn:
