@@ -1248,6 +1248,17 @@ def get_engine():
                 cur.execute("PRAGMA journal_mode=WAL")
                 cur.execute("PRAGMA busy_timeout=5000")
                 cur.close()
+        else:
+            @event.listens_for(_engine, "connect")
+            def _utc_sessions(conn, _record):
+                # #554: PostgreSQL hands back times, and works out days in SQL, in the session's time zone, which is
+                # the database's default unless the client sets one; a customer's database need not run in UTC. As
+                # Django does: set UTC on each new connection when the server reports another zone (PgBouncer keeps
+                # TimeZone per client), and commit, or the pool's rollback would undo it.
+                if conn.info.parameter_status("TimeZone") != "UTC":
+                    with conn.cursor() as cur:
+                        cur.execute("SET TIME ZONE 'UTC'")
+                    conn.commit()
         _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
     return _engine
 

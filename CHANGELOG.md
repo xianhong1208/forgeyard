@@ -13,6 +13,10 @@ version until 1.0.
   what ran on each kind of machine to `docs/verified-hardware.md`, and the "What's new" sections are in this file.
 ### Fixed
 
+- On a PostgreSQL database whose default time zone is not UTC, the API gave times in that zone (`+08:00` on a
+  database in Asia/Taipei, in 26 fields such as `created_at`, `updated_at` and `expires_at`), and days worked out in
+  SQL were the database's local days (#554). The server now sets its sessions to UTC on every connection, as Django
+  does, so answers carry `+00:00` whatever the database's zone. A database in UTC, and SQLite: no change.
 - A server that stops gives its PostgreSQL database lock back before it exits. It used to rely on closing the
   connection, and the database ends that session a moment later: a server started in that moment (a restart) was
   refused as "another server is running" (6 of 900 tries on a busy database).
