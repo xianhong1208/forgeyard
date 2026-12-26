@@ -464,7 +464,7 @@ def test_fy_ha_012_the_app_wires_an_installed_extensions_hooks_at_its_start(monk
 
 # ---------------------------------------------------------------- one server per database (1.8.0, #196 PR b)
 
-pg_only = pytest.mark.skipif(not PG_URL, reason="PostgreSQL only (TEST_DATABASE_URL): the advisory lock")
+pg_only = pytest.mark.postgres  # the advisory lock
 
 
 @contextlib.contextmanager
@@ -588,7 +588,7 @@ def _pid_alive(engine, pid: int) -> bool:
         return bool(conn.execute(text("SELECT count(*) FROM pg_stat_activity WHERE pid = :p"), {"p": pid}).scalar())
 
 
-@pytest.mark.skipif(bool(PG_URL), reason="SQLite only: one file, one server")
+@pytest.mark.sqlite  # one file, one server
 def test_fy_ha_017_sqlite_takes_no_lock():
     """FY-HA-017: on SQLite nothing changes: no lock is taken and a second start is not refused here."""
     from forgeyard import serverlock

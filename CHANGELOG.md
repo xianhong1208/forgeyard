@@ -63,11 +63,22 @@ version until 1.0.
 
 ### Changed
 
+- Tests run as tasks and none is skipped (#584): markers (`sqlite`, `postgres`, `torch`, `root`) replace the 31
+  `skipif`s, each CI task runs only its own tests, a test that skips while running fails, and the required `backend`
+  check proves that every test ran in exactly the tasks its marker names. New CI jobs run the torch tests (moved from
+  `vision-image`) and the root tests (before, CI skipped the 6 tests that switch users).
+
 - The READMEs are short again (551 lines to 177 in English): what Forgeyard is, seven key features, installation, the
   quick start and the documentation. The full feature list moved to `docs/features.md` (and `docs/features.zh-TW.md`),
   what ran on each kind of machine to `docs/verified-hardware.md`, and the "What's new" sections are in this file.
 ### Fixed
 
+- Backups now hold the training dataset files (#575). An archive held the database rows of the datasets but not
+  their files under `data/datasets/`, so after a restore the rows pointed at missing files and jobs using them could
+  not start. The archive now carries the file of every dataset that is not deleted, as it does for batch files;
+  restore puts them back (files 0600, the folder 0700) and refuses a data folder that already has `datasets/` unless
+  `--force`. A file gone from disk while the backup runs is listed in the manifest (`missing_dataset_files`), and
+  `restore --check` warns with the count. Archives made before this restore as before.
 - On a PostgreSQL database whose default time zone is not UTC, the API gave times in that zone (`+08:00` on a
   database in Asia/Taipei, in 26 fields such as `created_at`, `updated_at` and `expires_at`), and days worked out in
   SQL were the database's local days (#554). The server now sets its sessions to UTC on every connection, as Django

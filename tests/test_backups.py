@@ -23,10 +23,10 @@ from forgeyard.backup import archive, make, restore, runs, state, upgrade as upg
 from forgeyard.config import get_settings
 from forgeyard.db import AuditEvent, BackupRun, BatchFile, ServerSetting, Session, get_engine, new_session, reset_engine
 from forgeyard.security import crypto, tls
-from tests.conftest import OWNER, PG_URL, make_client, sign_in
+from tests.conftest import OWNER, make_client, sign_in
 
 PASS = "lantern-harbour-copper-71"
-sqlite_only = pytest.mark.skipif(bool(PG_URL), reason="restores a SQLite data folder")
+sqlite_only = pytest.mark.sqlite  # restores a SQLite data folder
 
 
 # ------------------------------------------------------------------ helpers
@@ -708,3 +708,140 @@ def test_fy_bak_015_the_tar_members_are_checked(tmp_path):
     with pytest.raises(archive.ArchiveError, match="does not match its manifest"):
         restore.open_file(changed, passphrase=PASS, dest=tmp_path / "changed")
 
+
+
+# ------------------------------------------------------------------ training datasets (#575)
+DATASET_ROWS = b"".join(json.dumps({"messages": [{"role": "user", "content": f"question {i}"},
+                                                 {"role": "assistant", "content": f"answer {i}"}]}).encode() + b"\n"
+                        for i in range(10))
+
+
+def add_dataset(c, name: str) -> dict:
+    r = c.post("/api/training/datasets", content=DATASET_ROWS, params={"name": name},
+               headers={"X-Filename": f"{name}.jsonl"})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def server_with_datasets():
+    """server_with_data, the catalog's acceptance models, and two datasets: `kept`, and `gone` (deleted). Returns the
+    client (started), kept's answer, gone's answer and the SHA-256 of kept's file on disk."""
+    import hashlib
+
+    from tests.test_scheduler import seed_catalog
+
+    c, _ = server_with_data()
+    seed_catalog()
+    kept, gone = add_dataset(c, "kept"), add_dataset(c, "gone")
+    assert c.delete(f"/api/training/datasets/{gone['id']}").status_code == 200
+    sha = hashlib.sha256((get_settings().data_dir / "datasets" / f"{kept['id']}.jsonl").read_bytes()).hexdigest()
+    return c, kept, gone, sha
+
+
+@sqlite_only
+def test_fy_bak_016_a_backup_carries_the_training_datasets_and_a_restore_puts_them_back(tmp_path, monkeypatch):
+    """FY-BAK-016 (#575): an archive holds the file of every training dataset that is not deleted (`files/datasets/
+    <id>.jsonl`, with its SHA-256 in the manifest), and not a deleted one's; the live-database reading (PostgreSQL's
+    path) names the same files. Restored into an empty data folder, the file is back with the same SHA-256 as at
+    upload (file 0600, folder 0700), the server lists the dataset and a training job can use it. A data folder that
+    already has `datasets/` is refused without --force; with it, that folder is moved aside."""
+    import hashlib
+
+    c, kept, gone, sha = server_with_datasets()
+    try:
+        assert make._read_live(get_settings())["datasets"] == [f"datasets/{kept['id']}.jsonl"]
+        r = run_now(c)
+        assert r["ok"] and r["detail"]["missing_dataset_files"] == 0, r
+        path = get_settings().backup_path / r["file"]
+    finally:
+        c.__exit__(None, None, None)
+    opened = restore.open_file(path, passphrase=PASS, dest=tmp_path / "opened")
+    members = {f["member"]: f["sha256"] for f in opened.manifest["files"]}
+    assert members[f"files/datasets/{kept['id']}.jsonl"] == sha
+    assert not [m for m in members if gone["id"] in m]
+    assert opened.manifest["missing_dataset_files"] == []
+
+    in_the_way = tmp_path / "in-the-way"
+    (in_the_way / "datasets").mkdir(parents=True)
+    move_to(monkeypatch, in_the_way)
+    with pytest.raises(restore.RestoreRefused, match="datasets"):
+        restore.restore(path, passphrase=PASS)
+    restore.restore(path, passphrase=PASS, force=True)
+    assert [p.name for p in in_the_way.glob("replaced-*/*")] == ["datasets"]
+
+    move_to(monkeypatch, tmp_path / "new-data")
+    restore.restore(path, passphrase=PASS)
+    data = get_settings().data_dir
+    stored = data / "datasets" / f"{kept['id']}.jsonl"
+    assert hashlib.sha256(stored.read_bytes()).hexdigest() == sha
+    assert stat.S_IMODE(stored.stat().st_mode) == 0o600
+    assert stat.S_IMODE((data / "datasets").stat().st_mode) == 0o700
+    assert sorted(p.name for p in (data / "datasets").iterdir()) == [f"{kept['id']}.jsonl"]
+    with make_client() as c2:
+        owner = sign_in(c2, *OWNER)
+        assert owner.get(f"/api/training/datasets/{kept['id']}").json()["dataset"]["id"] == kept["id"]
+        job = owner.post("/api/training/jobs", json={"model": "qwen3-4b", "training_file": kept["id"]})
+        assert job.status_code == 201, job.text
+        assert job.json()["training_file"] == kept["id"]
+
+
+@sqlite_only
+def test_fy_bak_017_a_dataset_file_missing_when_the_backup_runs_is_named_and_an_older_archive_restores(
+        tmp_path, monkeypatch, caplog):
+    """FY-BAK-017 (#575): a dataset whose file is gone from disk when the backup runs is listed in the manifest's
+    `missing_dataset_files` and counted in the run (and `forgeyard backup` logs the count); `restore --check` exits 1 naming one dataset file. An archive
+    shaped like one made before #575 (no dataset files, no `missing_dataset_files` in its manifest, dataset rows in
+    its database) still restores: every other piece comes back, and the restore warns about the one missing file."""
+    import hashlib
+
+    c, kept, _, _ = server_with_datasets()
+    try:
+        r = run_now(c)
+        assert r["ok"], r
+        before_fix = get_settings().backup_path / r["file"]
+        (get_settings().data_dir / "datasets" / f"{kept['id']}.jsonl").unlink()
+        r = run_now(c)
+        assert r["ok"] and r["detail"]["missing_dataset_files"] == 1, r
+        missing = get_settings().backup_path / r["file"]
+    finally:
+        c.__exit__(None, None, None)
+    reset_engine()
+    caplog.clear()
+    assert cli.main(["backup", "--passphrase-file", str(_pass_file(tmp_path))]) == 0
+    assert "1 training dataset file(s) the database names were not on disk" in caplog.text
+    report = restore.rehearse(missing, passphrase=PASS)
+    assert report.code == 1 and any("1 training dataset file" in w for w in report.warnings), report
+    assert restore.open_file(missing, passphrase=PASS, dest=tmp_path / "m").manifest["missing_dataset_files"] == [
+        f"datasets/{kept['id']}.jsonl"]
+
+    # Re-seal the first archive without its dataset file and without the new manifest key (what a server before #575 wrote).
+    opened = restore.open_file(before_fix, passphrase=PASS, dest=tmp_path / "old")
+    manifest = dict(opened.manifest)
+    del manifest["missing_dataset_files"]
+    manifest["files"] = [f for f in manifest["files"] if not f["member"].startswith("files/datasets/")]
+    dek = os.urandom(32)
+    header, prefix = archive.new_header(created_at=manifest["created_at"], server_version=__version__,
+                                        edition="community", database=True,
+                                        recipients=[archive.passphrase_recipient(archive.derive(PASS), dek)])
+    hb = archive.header_bytes(header)
+    old = tmp_path / "older.fybak"
+    with old.open("wb") as out:
+        out.write(hb)
+        w = archive.SealingWriter(out, dek, prefix, hashlib.sha256(hb).digest())
+        with tarfile.open(fileobj=w, mode="w|gz") as tar:
+            for f in manifest["files"]:
+                tar.add(opened.folder / f["member"], arcname=f["member"])
+            body = json.dumps(manifest).encode()
+            info = tarfile.TarInfo(make.MANIFEST)
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+        w.close()
+    move_to(monkeypatch, tmp_path / "from-older")
+    report = restore.restore(old, passphrase=PASS)
+    data = get_settings().data_dir
+    assert any("1 training dataset file" in w for w in report.warnings), report
+    assert (data / "batches" / "file-aaaaaaaaaaaaaaaaaaaaaaaa.jsonl").read_bytes() == b'{"custom_id":"1"}\n'
+    assert not (data / "datasets").exists()
+    with make_client() as c2:
+        owner = sign_in(c2, *OWNER)
+        assert [p["name"] for p in owner.get("/api/providers").json()["providers"]] == ["p1"]

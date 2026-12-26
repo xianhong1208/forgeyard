@@ -5,7 +5,6 @@ that has less than it reserves."""
 import asyncio
 import logging
 import os
-import shutil
 import subprocess
 import sys
 
@@ -178,7 +177,6 @@ int hipDeviceGetPCIBusId(char *buf, int len, int d) { snprintf(buf, len, "0000:%
 """
 
 
-@pytest.mark.skipif(shutil.which("cc") is None, reason="needs a C compiler to build a stand-in libamdhip64")
 def test_fy_art_038_the_probe_script_reads_hip_through_ctypes(tmp_path):
     """FY-ART-038: the probe's own script, run by a real Python against a library with HIP's C interface found
     through LD_LIBRARY_PATH (as in vLLM's ROCm image) under a versioned name, prints what `parse` reads: each card's
