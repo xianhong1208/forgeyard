@@ -192,6 +192,16 @@ hook 和直譯器結束；留下來的非 daemon 執行緒會讓 Python 停在�
 `uv run --no-sync python -m pytest -q --store-durations --durations-path tests/durations.json`。在本機只跑其中一片：
 `uv run --no-sync python -m pytest -q --splits 4 --group 2 --durations-path tests/durations.json`。
 
+**分成 task，不跳過任何測試（#584）。** 同一套測試要在好幾種環境跑，不適用某個環境的測試不是在那裡跳過，而是依它的
+marker 歸屬到對應的 task（`tests/tasks.py`），每個 task 只挑自己的測試來跑。沒有 marker 的測試在 `sqlite` 和
+`postgres` 兩個 task 都跑；`@pytest.mark.sqlite`、`@pytest.mark.postgres` 讓測試只在一種資料庫跑；
+`@pytest.mark.torch` 標的是 vision server 的測試，在它自己的 venv 裡跑（`-p tests.tasks -p tests.shard_report
+--noconftest`）；`@pytest.mark.root` 標的是以另一個使用者身分執行工作負載的測試，用 root 跑。task 由 `FORGEYARD_TASK`
+決定，沒設時看 `TEST_DATABASE_URL`，所以直接執行 `pytest` 跑的是 SQLite task。測試跑到一半如果 skip 就算失敗：缺了
+shellcheck、curl 或 C 編譯器這類工具要補上，不能當成空缺略過。CI 裡必須通過的 `backend` 檢查會等所有 task 跑完，再用
+`scripts/check_shards.py --tasks sqlite,postgres,torch,root` 檢查全部報告：每個收集到的測試都有跑（聯集），而且剛好在它
+marker 指定的那些 task 跑，不多也不少（交集）。
+
 **每次測試執行只跑一次 migration。** 每個啟動 app 的測試都有自己的新資料目錄，以前每次啟動都要在空資料庫上跑完所有
 migration（SQLite 每次 0.3 秒，PostgreSQL 0.7 秒）。現在整個測試 session 先建好一份範本（`tests/dbtemplate.py`：
 SQLite 是一個檔案；PostgreSQL 是另一個資料庫 `<名稱>_template`，用 `CREATE DATABASE … TEMPLATE` 複製，所以該角色需要

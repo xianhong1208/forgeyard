@@ -49,7 +49,8 @@ def test_fy_cihang_001_every_ci_pytest_run_dumps_its_stacks_before_the_job_limit
     `uv run`), so the signal does not depend on uv forwarding it."""
     commands = _pytest_commands()
     jobs = {(wf, job) for wf, job, _, _ in commands}
-    assert {("ci.yml", "backend-tests"), ("ci.yml", "backend-postgres-tests"), ("ci.yml", "vision-image")} <= jobs
+    assert {("ci.yml", "backend-tests"), ("ci.yml", "backend-postgres-tests"), ("ci.yml", "torch-tests"),
+            ("ci.yml", "root-tests")} <= jobs
     for wf, job, job_limit, tokens in commands:
         where = f"{wf} {job}: {' '.join(tokens)}"
         assert "timeout" in tokens, where

@@ -328,7 +328,7 @@ def test_fy_gw_012_a_client_that_goes_away_stops_the_engine(gw):
 def test_fy_gw_013_the_official_openai_sdk(gw):
     """FY-GW-013: the official OpenAI Python SDK against /v1: chat, a streamed chat, models,
     embeddings, a transcription, and its exceptions for our error answers."""
-    openai = pytest.importorskip("openai")
+    import openai
     c = openai.OpenAI(base_url="http://localhost/v1", api_key=gw.key, http_client=gw.api, max_retries=0)
     out = c.chat.completions.create(model="chat", messages=[{"role": "user", "content": "hi"}], max_tokens=8)
     assert out.choices[0].message.content.startswith("hello from") and out.usage.total_tokens == 30

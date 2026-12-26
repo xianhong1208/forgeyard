@@ -16,9 +16,9 @@ from sqlalchemy import text
 from forgeyard import __version__, migrate
 from forgeyard.config import get_settings
 from forgeyard.db import get_engine, reset_engine
-from tests.conftest import OWNER, PG_URL, make_client
+from tests.conftest import OWNER, make_client
 
-sqlite_only = pytest.mark.skipif(bool(PG_URL), reason="the SQLite database file (PostgreSQL: FY-MIGBK-005)")
+sqlite_only = pytest.mark.sqlite  # the SQLite database file (PostgreSQL: FY-MIGBK-005)
 PREVIOUS = "0025_request_log"   # one migration before the head
 
 
@@ -178,7 +178,7 @@ def test_fy_migbk_004_a_backup_that_fails_stops_the_start_before_any_change(tmp_
     assert revision(get_settings().data_dir / "forgeyard.db") == PREVIOUS
 
 
-@pytest.mark.skipif(not PG_URL, reason="PostgreSQL only (TEST_DATABASE_URL)")
+@pytest.mark.postgres
 def test_fy_migbk_005_postgresql_is_migrated_with_a_pointer_to_pg_dump(tmp_path, monkeypatch, caplog):
     """FY-MIGBK-005: on PostgreSQL a start that migrates says so and names pg_dump, makes no file and refuses
     nothing: the database ends at the head."""

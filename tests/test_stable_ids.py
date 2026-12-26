@@ -20,7 +20,7 @@ from forgeyard.db import (ApiKey, AuditEvent, Base, BudgetAlert, Deployment, Gpu
 from forgeyard.gateway.usage import recorder
 from forgeyard.migrate import alembic_config, upgrade
 from forgeyard.workloads import placement
-from tests.conftest import PG_URL, add_user, sign_in
+from tests.conftest import add_user, sign_in
 from tests.gateway_helpers import api_client, new_key
 from tests.test_gpu_hours import chat, clock, hold, rows, run  # noqa: F401 (fixtures)
 from tests.test_scheduler import MODELS, deploy, fleet  # noqa: F401 (the fixture)
@@ -28,7 +28,7 @@ from tests.test_teams import team, usage_rows, user_id  # noqa: F401 (the fixtur
 from tests.workload_helpers import make_node
 
 PW = "quiet-meadow-4821"
-sqlite_only = pytest.mark.skipif(bool(PG_URL), reason="migration 0024 changes SQLite only (a no-op on PostgreSQL)")
+sqlite_only = pytest.mark.sqlite  # migration 0024 changes SQLite only (a no-op on PostgreSQL)
 
 # The tables whose rows can be deleted while their id is kept somewhere without a foreign key.
 STABLE = {"users", "teams", "api_keys", "nodes", "workloads", "models", "model_downloads", "deployments", "providers",

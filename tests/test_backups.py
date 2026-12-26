@@ -23,10 +23,10 @@ from forgeyard.backup import archive, make, restore, runs, state, upgrade as upg
 from forgeyard.config import get_settings
 from forgeyard.db import AuditEvent, BackupRun, BatchFile, ServerSetting, Session, get_engine, new_session, reset_engine
 from forgeyard.security import crypto, tls
-from tests.conftest import OWNER, PG_URL, make_client, sign_in
+from tests.conftest import OWNER, make_client, sign_in
 
 PASS = "lantern-harbour-copper-71"
-sqlite_only = pytest.mark.skipif(bool(PG_URL), reason="restores a SQLite data folder")
+sqlite_only = pytest.mark.sqlite  # restores a SQLite data folder
 
 
 # ------------------------------------------------------------------ helpers

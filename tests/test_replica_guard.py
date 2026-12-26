@@ -292,7 +292,7 @@ def _get(port: int, path: str, key=None) -> int:
     return httpx.post(f"http://127.0.0.1:{port}{path}", headers=headers, json={}, trust_env=False, timeout=5).status_code
 
 
-@pytest.mark.skipif(os.geteuid() != 0, reason="runs the process as the workload user, which needs a root agent")
+@pytest.mark.root  # runs the process as the workload user, which needs a root agent
 def test_fy_rg_008_a_process_replica_behind_its_guard_and_after_an_agent_restart(tmp_path):
     """FY-RG-008: a real process replica with a key (env None: the engine reads none, like a custom
     recipe): the guard holds the published port (401 without the key, also on /invocations; 200 with
@@ -353,7 +353,7 @@ def test_fy_rg_008_a_process_replica_behind_its_guard_and_after_an_agent_restart
         cleanup_world(work)
 
 
-@pytest.mark.skipif(os.geteuid() != 0, reason="runs the process as the workload user, which needs a root agent")
+@pytest.mark.root  # runs the process as the workload user, which needs a root agent
 def test_fy_rg_009_an_engine_listening_beyond_loopback_is_stopped(tmp_path):
     """FY-RG-009: a guarded process that ignores the bind address and listens on every address could be
     used around the guard: once it answers its health check the agent stops it and fails it for good."""
@@ -715,7 +715,7 @@ def test_fy_rg_018_a_client_gone_before_the_first_byte_closes_the_engines_connec
         engine.close()
 
 
-@pytest.mark.skipif(os.geteuid() != 0, reason="runs the process as the workload user, which needs a root agent")
+@pytest.mark.root  # runs the process as the workload user, which needs a root agent
 def test_fy_rg_019_a_guarded_model_process_gets_loopback_and_the_internal_port(tmp_path):
     """FY-RG-019: a model replica run as a process gets ${BIND_ADDRESS}=127.0.0.1 and ${PORT}=<internal>
     when guarded, whatever the agent's address; unguarded it gets the agent's address and the
