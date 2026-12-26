@@ -98,8 +98,8 @@ def test_fy_trn_021_a_trainer_recipe_is_checked(change, error):
         trainers.parse_trainer(text)
 
 
-def test_fy_trn_021b_placeholders_and_rank():
-    """FY-TRN-021 (cont.): an unknown placeholder and a default rank vLLM does not serve are refused."""
+def test_fy_trn_029_placeholders_and_rank():
+    """FY-TRN-029: an unknown placeholder and a default rank vLLM does not serve are refused."""
     with pytest.raises(trainers.TrainerRecipeError, match="unknown placeholder"):
         trainers.parse_trainer(CUSTOM.replace("{n_epochs}", "{gpu_util}"))
     with pytest.raises(trainers.TrainerRecipeError, match="rank vLLM"):
@@ -112,8 +112,8 @@ def test_fy_trn_021b_placeholders_and_rank():
     (CUSTOM + "#" + "x" * 33 * 1024 + "\n", "32 KB"),
     ("- kind: trainer\n", "mapping"),
 ])
-def test_fy_trn_021c_name_variants_size_and_shape(text, error):
-    """FY-TRN-021 (cont.): a name outside a-z, 0-9 and '-', two variants of one name, a recipe over 32 KB and YAML that
+def test_fy_trn_040_name_variants_size_and_shape(text, error):
+    """FY-TRN-040: a name outside a-z, 0-9 and '-', two variants of one name, a recipe over 32 KB and YAML that
     is not a mapping are refused."""
     with pytest.raises(trainers.TrainerRecipeError, match=error):
         trainers.parse_trainer(text)
