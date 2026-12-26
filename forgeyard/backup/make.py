@@ -10,6 +10,8 @@ The archive (format: forgeyard/backup/archive.py) is a tar with these members:
     files/tls/ca.key, ca.crt    Forgeyard's CA, when there is one (not the server certificate: it is made again)
     files/batches/…         the batch files the database copy names (read after the copy: a file deleted between
                             the two steps is listed in the manifest as missing)
+    files/datasets/…        the training dataset files the database copy names (1.8.1, #575; its rows not deleted),
+                            the same way: one gone from disk is listed in the manifest's `missing_dataset_files`
     files/<path>            what an extension adds (`backup_files`), relative to the data folder
     manifest.json           last: the server's version and edition, the extensions, the database's Alembic revisions,
                             the secret key's id, the CA's fingerprint, each member's SHA-256 and size, counts, and the
@@ -174,7 +176,7 @@ def sqlite_copy(db_file: Path, dest: Path) -> None:
 
 def _read_copy(path: Path) -> dict:
     """What the manifest says about the database copy: revisions, the key id and CA fingerprint it records, counts,
-    and the batch files its live rows name."""
+    and the batch and dataset files its live rows name."""
     conn = sqlite3.connect(path)
     try:
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -188,10 +190,12 @@ def _read_copy(path: Path) -> dict:
                   for name, table in (("users", "users"), ("machines", "nodes"), ("api_keys", "api_keys"),
                                       ("deployments", "deployments"))}
         batch_paths = [r[0] for r in rows("batch_files", "SELECT path FROM batch_files WHERE deleted_at IS NULL")]
+        dataset_paths = [r[0] for r in rows("datasets", "SELECT path FROM datasets WHERE deleted_at IS NULL")]
     finally:
         conn.close()
     return {"revisions": revisions, "kid": _setting(stored.get("secret_key"), "kid"),
-            "ca": _setting(stored.get("ca_fingerprint"), "fingerprint"), "counts": counts, "batches": batch_paths}
+            "ca": _setting(stored.get("ca_fingerprint"), "fingerprint"), "counts": counts, "batches": batch_paths,
+            "datasets": dataset_paths}
 
 
 def _setting(raw, key: str) -> Optional[str]:
@@ -207,7 +211,7 @@ def _read_live(settings: Settings) -> dict:
     from alembic.runtime.migration import MigrationContext
     from sqlalchemy import func, select
 
-    from forgeyard.db import ApiKey, BatchFile, Deployment, Node, ServerSetting, User, get_engine, new_session
+    from forgeyard.db import ApiKey, BatchFile, Dataset, Deployment, Node, ServerSetting, User, get_engine, new_session
 
     with get_engine().connect() as conn:
         revisions = sorted(MigrationContext.configure(conn).get_current_heads())
@@ -220,8 +224,10 @@ def _read_live(settings: Settings) -> dict:
                   for name, model in (("users", User), ("machines", Node), ("api_keys", ApiKey),
                                       ("deployments", Deployment))}
         batch_paths = list(db.scalars(select(BatchFile.path).where(BatchFile.deleted_at.is_(None))))
+        dataset_paths = list(db.scalars(select(Dataset.path).where(Dataset.deleted_at.is_(None))))
         return {"revisions": revisions, "kid": _setting(row("secret_key"), "kid"),
-                "ca": _setting(row("ca_fingerprint"), "fingerprint"), "counts": counts, "batches": batch_paths}
+                "ca": _setting(row("ca_fingerprint"), "fingerprint"), "counts": counts, "batches": batch_paths,
+                "datasets": dataset_paths}
     finally:
         db.close()
 
@@ -295,13 +301,14 @@ def make(pk: archive.PassphraseKey, *, kind: str, settings: Optional[Settings] =
         for name in CA_FILES:
             if (tls_dir / name).is_file():
                 members.append((f"{FILES}tls/{name}", tls_dir / name))
-        missing = []
-        for rel in facts["batches"]:
-            path = s.data_dir / rel
-            if _safe_rel(rel) and path.is_file():
-                members.append((FILES + rel, path))
-            else:
-                missing.append(rel)
+        missing: dict[str, list[str]] = {"batches": [], "datasets": []}
+        for kind_of, rels in missing.items():
+            for rel in facts[kind_of]:
+                path = s.data_dir / rel
+                if _safe_rel(rel) and path.is_file():
+                    members.append((FILES + rel, path))
+                else:
+                    rels.append(rel)
         for fn in extensions.registry.backup_file_hooks:
             for path in fn(s) or ():
                 path = Path(path)
@@ -328,7 +335,8 @@ def make(pk: archive.PassphraseKey, *, kind: str, settings: Optional[Settings] =
                                                               None), "revisions": facts["revisions"]},
                     "secret_key_kid": crypto.key_id(key), "db_secret_key_kid": facts["kid"],
                     "ca_fingerprint": tls.fingerprint(ca_pem) if ca_pem else None, "db_ca_fingerprint": facts["ca"],
-                    "counts": facts["counts"], "missing_batch_files": missing, "settings_set": settings_set(s),
+                    "counts": facts["counts"], "missing_batch_files": missing["batches"],
+                    "missing_dataset_files": missing["datasets"], "settings_set": settings_set(s),
                     "files": []}
         fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "wb") as raw:

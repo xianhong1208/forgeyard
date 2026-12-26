@@ -1757,7 +1757,7 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 | `backup-passphrase-unreadable` | 錯誤 | 1.7.0：這台伺服器的加密金鑰讀不出已存的備份密語（之後換過金鑰）：請重新設定 |
 | `backup-failed` | 錯誤 | 1.7.0：最近一次備份（排程、主控台或 `forgeyard backup`）失敗，會引述錯誤訊息。下一次成功後就會消失 |
 | `backup-stale` | 警告 | 1.7.0：排程備份已開啟、也設了密語，但兩天內沒有產生任何封存檔 |
-| `backup-no-database` | 警告 | 1.7.0：伺服器使用 PostgreSQL，封存檔裡有加密金鑰、CA 和批次檔案，但沒有資料庫：請用 `pg_dump` 備份（或用 `forgeyard backup --pg-dump-file` 放進封存檔） |
+| `backup-no-database` | 警告 | 1.7.0：伺服器使用 PostgreSQL，封存檔裡有加密金鑰、CA、批次檔案和資料集檔案，但沒有資料庫：請用 `pg_dump` 備份（或用 `forgeyard backup --pg-dump-file` 放進封存檔） |
 | `backup-same-disk` | 資訊 | 1.7.0：備份資料夾和資料在同一個檔案系統，硬碟壞掉會一起遺失。請設定 `BACKUP_DIR`，或把封存檔另外複製一份 |
 | `restored-review` | 警告 | 1.7.0：資料是從備份還原的：備份之後才撤銷或移除的 API 金鑰、帳號和機器憑證又能用了。檢查完後到 **備份** 頁面按 **標示為已檢查** |
 | `restored-copy` | 警告 | 1.7.0：以 `forgeyard restore --copy` 還原：在管理員到 **備份** 頁面解除前，不會送出任何通知、心跳偵測或企業版匯出 |
@@ -1775,7 +1775,7 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 | `python -m forgeyard users password-link NAME` | 為某個帳號印出一個只能用一次的設定密碼連結（24 小時），給忘記密碼的人用，擁有者也可以（[做法](how-to.md#if-the-owner-loses-the-password)）。用它設定密碼後，這個帳號的工作階段都會結束。連結使用 `PUBLIC_URL`，沒有設定時是 `https://localhost:<PORT>`（`TLS=off` 時是 `http://`）；如果你不是用這個位址連到 Forgeyard，請自行換掉位址。稽核紀錄會記下 `user.password_link_issued`，執行者是 `cli`。伺服器執行中也能用，不需要加密金鑰。以 2 結束：沒有這個帳號、帳號還在等待核准，或那裡沒有資料庫 |
 | `python -m forgeyard check-apps` | 列出升級到 1.5.3 會移除（或已移除）的東西（應用程式、API 金鑰的 `/x/` 存取權），不做任何變更（[升級之前](#before-you-upgrade)）。以 1 結束：有東西會被移除；以 0 結束：沒有，或資料庫已經升級。`--json`：機器可讀的輸出 |
 | `python -m forgeyard backup` | 1.7.0：立即產生一個備份封存檔（見[備份封存檔](#the-backup-archive)），放在 `BACKUP_DIR`（或 `--out DIR`），用 **備份** 頁面設定的備份密語加密；伺服器沒設密語時會詢問（`--passphrase-file PATH`：從檔案第一行讀取）。伺服器運作中也能執行（SQLite 用 `VACUUM INTO` 複製）。PostgreSQL：用 `--pg-dump-file FILE` 把你做好的 `pg_dump` 放進封存檔；沒給的話，封存檔裡除了資料庫什麼都有。以 2 結束：失敗，不會留下半成品 |
-| `python -m forgeyard restore FILE` | 1.7.0：把封存檔還原到空的資料資料夾（請先停止伺服器）。用密語（詢問，或 `--passphrase-file PATH`）、`--kit FILE`（緊急備援檔）或 `--identity FILE`（企業版的離線金鑰）打開。以下情況會拒絕且不寫入任何東西：較新版 Forgeyard 產生的封存檔、這個版本不認得的資料庫（沒裝企業版套件的企業版資料庫）、被改過或不完整的檔案，以及已經有資料的資料資料夾（`--force` 會先把它移到 `data/replaced-<time>/`）。`--copy`：來源伺服器還在運作，這台在管理員解除前不送任何通知、心跳偵測或匯出。`--data-dir DIR`：其他資料資料夾。下次啟動會結束所有工作階段，並請管理員檢查金鑰和機器。`--check`：在暫存資料夾打開並檢查，不還原（以 0 結束：可以還原；1：有警告，例如缺少批次檔案；2：不能還原） |
+| `python -m forgeyard restore FILE` | 1.7.0：把封存檔還原到空的資料資料夾（請先停止伺服器）。用密語（詢問，或 `--passphrase-file PATH`）、`--kit FILE`（緊急備援檔）或 `--identity FILE`（企業版的離線金鑰）打開。以下情況會拒絕且不寫入任何東西：較新版 Forgeyard 產生的封存檔、這個版本不認得的資料庫（沒裝企業版套件的企業版資料庫）、被改過或不完整的檔案，以及已經有資料的資料資料夾（`--force` 會先把它移到 `data/replaced-<time>/`）。`--copy`：來源伺服器還在運作，這台在管理員解除前不送任何通知、心跳偵測或匯出。`--data-dir DIR`：其他資料資料夾。下次啟動會結束所有工作階段，並請管理員檢查金鑰和機器。`--check`：在暫存資料夾打開並檢查，不還原（以 0 結束：可以還原；1：有警告，例如缺少批次檔案或資料集檔案；2：不能還原） |
 | `python -m forgeyard check-upgrade` | 1.7.0：在新版第一次啟動前，用**新版本**對伺服器的資料執行（唯讀）：啟動時會跑的資料庫遷移和各自的影響（`additive`、`rewrites`、`removes`）、需要更新的 agent、擴充套件、已移除的設定、最新的備份和剩餘空間。以 0 結束：不需要額外步驟；1：有事要先處理；2：無法執行（沒有資料庫，或資料庫比這個版本新，也就是降版）。`--json`：機器可讀的輸出 |
 | `python -m forgeyard tls forget-ca --yes` | 1.7.0：忘掉這個資料庫所屬的 CA，下次啟動時如果 `data/tls/` 是空的就產生新的（或採用裡面的那一個）。之後每個 agent 和瀏覽器都要重新信任它。稽核紀錄為 `tls.ca_forgotten` |
 | `python -m forgeyard --version` | 顯示版本 |
@@ -1806,7 +1806,7 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 
 每個封存檔都有自己隨機的 32 位元組資料金鑰。第 *i* 塊的 nonce 是 `nonce_prefix`、*i*（4 位元組，big-endian），最後一塊再接 1（其他塊接 0），附加資料是內容之前所有位元組的 SHA-256：標頭或區塊被改過、區塊順序被調換、檔案被截斷，都會被拒絕。`passphrase` 收件者保存用密語金鑰加密的資料金鑰（AES-256-GCM，附加資料 `forgeyard-backup-key`）；密語金鑰是密語以收件者的 `kdf` 做 Argon2id 的結果，參數和[金鑰備份檔](#the-key-backup-file)相同。伺服器保存的是這把金鑰（用加密金鑰封存在 `server_settings` 的 `backup_key`），不是密語本身，所以排程可以自動執行。緊急備援檔就是這把金鑰，存成一個小的 JSON 文字檔。企業版會加上自己的收件者（離線公鑰）。
 
-tar 裡有 `forgeyard.db`（通過 `PRAGMA quick_check` 的 `VACUUM INTO` 複本）或 `pg.dump`（PostgreSQL，有提供時）、`secret.key`、`files/tls/ca.key` 和 `files/tls/ca.crt`、`files/batches/…`（資料庫複本裡記錄的批次檔案）、擴充套件的 `files/…`，最後是 `manifest.json`：版本、版別和擴充套件、資料庫的 revision、加密金鑰的識別碼和 CA 指紋（以及資料庫記錄的值）、每個成員的 SHA-256 和大小、統計數字、缺少的批次檔案，以及有設定的設定名稱（不含值）。不包含：`.env`、`secrets.json`、遷移前的複本和其他封存檔。
+tar 裡有 `forgeyard.db`（通過 `PRAGMA quick_check` 的 `VACUUM INTO` 複本）或 `pg.dump`（PostgreSQL，有提供時）、`secret.key`、`files/tls/ca.key` 和 `files/tls/ca.crt`、`files/batches/…`（資料庫複本裡記錄的批次檔案）、`files/datasets/…`（1.8.1：沒有刪除的訓練資料集檔案）、擴充套件的 `files/…`，最後是 `manifest.json`：版本、版別和擴充套件、資料庫的 revision、加密金鑰的識別碼和 CA 指紋（以及資料庫記錄的值）、每個成員的 SHA-256 和大小、統計數字、缺少的批次檔案和資料集檔案（`missing_batch_files`、`missing_dataset_files`），以及有設定的設定名稱（不含值）。不包含：`.env`、`secrets.json`、遷移前的複本和其他封存檔。
 
 ### agent
 
