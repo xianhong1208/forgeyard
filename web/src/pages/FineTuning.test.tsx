@@ -10,7 +10,7 @@ import App from "../App";
 import { durationText, jobDuration } from "./FineTuning";
 import { AuthProvider } from "../auth";
 import { LANG_KEY } from "../i18n/lang";
-import { compareHref, compareIds, lossPoints, lossTicks, rangeTicks, smooth, type JobEvent, type TrainingDataset, type TrainingJob } from "../lib/training";
+import { compareHref, compareIds, lossPoints, lossTicks, pace, rangeTicks, smooth, systemPoints, type JobEvent, type SystemSample, type TrainingDataset, type TrainingJob } from "../lib/training";
 
 const OWNER = { id: 1, username: "owner", email: null, role: "admin", status: "active", is_owner: true, has_password: true, created_at: "2026-12-01T00:00:00Z", last_login_at: null };
 const OPA = { ...OWNER, id: 2, username: "opa", role: "user", is_owner: false, is_operator: true, pool_operator: false };
@@ -1020,5 +1020,134 @@ describe("comparing jobs", () => {
     expect(ppl.querySelectorAll(".lc-line").length).toBe(3);
     fireEvent.focus(within(ppl).getByRole("group", { name: /^Training perplexity by step/ }));
     expect(within(ppl.querySelector(".lc-tip") as HTMLElement).getByText("4.95")).toBeTruthy();   // a1: exp(2 - 0.4)
+  });
+});
+
+describe("the job's system charts and pace (#603)", () => {
+  const GIB = 1024 ** 3;
+  const START = NOW - 500;   // job().started_at
+  const gpuSample = (sec: number, over: Partial<SystemSample> = {}): SystemSample => ({
+    at: START + sec, device: "gpu", gpus: [{ key: "nvidia:GPU-1", index: 1, used: 30 * GIB, total: 80 * GIB, utilization: 87 }],
+    replica_memory: 21 * GIB, ...over,
+  });
+  const systemServer = (j: TrainingJob, samples: SystemSample[], events: JobEvent[] = [], extra: Partial<{ total: number; thinned: boolean }> = {}) =>
+    server(OPA, (url) => {
+      if (url === `/api/training/jobs/${j.id}`) return { status: 200, body: j };
+      if (url === "/api/training/datasets") return { status: 200, body: { datasets: [dataset()] } };
+      if (url.startsWith(`/api/training/jobs/${j.id}/events`)) return { status: 200, body: list(events) };
+      if (url === `/api/training/jobs/${j.id}/system`) return { status: 200, body: { object: "list", data: samples, total: samples.length, thinned: false, ...extra } };
+      return undefined;
+    });
+  // A legend item's latest value, by the line's name.
+  const legendValue = (scope: HTMLElement, name: string) =>
+    ([...scope.querySelectorAll(".mc-key")] as HTMLElement[]).find((b) => b.querySelector(".lc-legend-name")?.textContent === name)
+      ?.querySelector(".lc-legend-value")?.textContent ?? null;
+  const panelOf = (container: HTMLElement, title: string) =>
+    ([...container.querySelectorAll(".mc-panel")] as HTMLElement[]).find((p) => p.querySelector("h3")?.textContent === title) as HTMLElement | undefined;
+
+  it("FY-WEB-1438 a GPU job's memory and utilisation are charted by minutes since the job started, with the job's own memory, the card's used and total, and the estimate", async () => {
+    const j = job({ estimate: { device: "gpu", amount: 24 * GIB, parts: [] } });
+    const fetch = systemServer(j, [gpuSample(60, { replica_memory: 20 * GIB }), gpuSample(75), gpuSample(90, { gpus: [{ key: "nvidia:GPU-1", index: 1, used: 31 * GIB, total: 80 * GIB, utilization: 64 }] })]);
+    const { container } = mount("/fine-tuning/ftjob-aaa111");
+    expect(await screen.findByRole("heading", { name: "System", level: 2 })).toBeTruthy();
+    const mem = panelOf(container, "GPU memory")!;
+    expect(within(mem).getByText("Minutes since the job started")).toBeTruthy();
+    expect(within(mem).queryByText("Training step")).toBeNull();
+    const legend = within(mem).getByRole("list", { name: "GPU memory legend" });
+    expect(legendValue(legend, "This job")).toBe("21 GiB");
+    expect(legendValue(legend, "Whole card in use")).toBe("31 GiB");
+    expect(legendValue(legend, "Card's memory")).toBe("80 GiB");
+    expect(legendValue(legend, "Estimate")).toBe("24 GiB");
+    const plot = within(mem).getByRole("group", { name: /^GPU memory by time/ });
+    fireEvent.focus(plot);   // the newest sample: 90 s after the start
+    const tip = mem.querySelector(".lc-tip") as HTMLElement;
+    expect(within(tip).getByText("Minute 1.5")).toBeTruthy();
+    fireEvent.keyDown(plot, { key: "Home" });   // the first: 60 s, the job's own 20 GiB
+    expect(within(mem.querySelector(".lc-tip") as HTMLElement).getByText("Minute 1")).toBeTruthy();
+    expect(within(mem.querySelector(".lc-tip") as HTMLElement).getByText("20 GiB")).toBeTruthy();
+    const table = within(mem).getByRole("table");
+    expect(within(table).getByRole("columnheader", { name: "Minute" })).toBeTruthy();
+    expect(within(table).getAllByRole("row").slice(1).map((r) => r.querySelector("th")?.textContent)).toEqual(["1.5", "1.3", "1"]);
+    const util = panelOf(container, "GPU utilisation")!;
+    expect(within(within(util).getByRole("list", { name: "GPU utilisation legend" })).getByText("64%")).toBeTruthy();
+    expect(within(util).getByText("Share of the time the GPU was computing (higher is better)")).toBeTruthy();
+    expect(panelOf(container, "CPU utilisation")).toBeUndefined();
+    expect(fetch.mock.calls.some(([u]) => u === "/api/training/jobs/ftjob-aaa111/system")).toBe(true);
+    // a requeued job's earlier samples come before its latest start: minutes count from the first sample then
+    expect(systemPoints([gpuSample(-120), gpuSample(0)], START).map((p) => p.minutes)).toEqual([0, 2]);
+  });
+
+  it("FY-WEB-1439 an older agent's samples chart the card and say the job's own memory is not reported; a CPU job charts the machine's CPU; no samples says when they come", async () => {
+    const old = (sec: number) => gpuSample(sec, { replica_memory: null, replica_memory_code: "not_reported" });
+    systemServer(job(), [old(30), old(45)]);
+    let view = mount("/fine-tuning/ftjob-aaa111");
+    expect(await screen.findByText("This job's own GPU memory is not shown: the machine's agent does not report it (agents before 1.7.2).")).toBeTruthy();
+    const mem = panelOf(view.container, "GPU memory")!;
+    expect(within(mem).queryByRole("button", { name: /This job/ })).toBeNull();
+    expect(legendValue(mem, "Whole card in use")).toBe("30 GiB");
+    cleanup();
+    systemServer(job(), [gpuSample(30, { replica_memory: null, replica_memory_code: "pid_namespace" })]);
+    view = mount("/fine-tuning/ftjob-aaa111");
+    expect(await screen.findByText("This job's own GPU memory is not shown: the agent could not measure it (pid_namespace).")).toBeTruthy();
+    cleanup();
+    const cpu = (sec: number, u: number): SystemSample => ({ at: START + sec, device: "cpu", cpu_utilization: u });
+    systemServer(job(), [cpu(15, 40), cpu(30, 72)], [], { total: 5000, thinned: true });
+    view = mount("/fine-tuning/ftjob-aaa111");
+    await screen.findByRole("heading", { name: "System", level: 2 });
+    const c = await waitFor(() => panelOf(view.container, "CPU utilisation")!);
+    expect(within(within(c).getByRole("list", { name: "CPU utilisation legend" })).getByText("72%")).toBeTruthy();
+    expect(panelOf(view.container, "GPU memory")).toBeUndefined();
+    expect(screen.getByText("Showing 2 of 5,000 samples, spread evenly over the job's time.")).toBeTruthy();
+    cleanup();
+    systemServer(job(), []);
+    mount("/fine-tuning/ftjob-aaa111");
+    expect(await screen.findByText("Samples appear every 15 seconds once the job runs on a machine.")).toBeTruthy();
+    cleanup();
+    systemServer(job({ status: "succeeded", finished_at: NOW - 10 }), []);
+    mount("/fine-tuning/ftjob-aaa111");
+    expect(await screen.findByText("No system samples were recorded for this job.")).toBeTruthy();
+  });
+
+  // Training lines every 10 s, 512 tokens a step, 20 steps in all.
+  const line = (seq: number, step: number, at: number, tokens: number | null = step * 512): JobEvent =>
+    ev(seq, { type: "metrics", created_at: at, data: { step, total_steps: 20, train_loss: 1, valid_loss: null, tokens } });
+  const T = NOW - 100;
+
+  it("FY-WEB-1440 tokens per second and time left come from the last five training lines and show in a running job's status line", async () => {
+    // step 1 at -20 s (a slow first step), steps 2-6 at 10 … 50 s: the last five (steps 2-6) span 40 s, 2,048 tokens:
+    // 51.2 tokens/s; 14 steps left at 10 s. (All six would say 36.6 tokens/s.)
+    const evs = [1, 2, 3, 4, 5, 6].map((s) => line(s, s, s === 1 ? T - 20 : T + (s - 1) * 10)).reverse();
+    expect(pace(evs)).toEqual({ tokensPerSecond: 51.2, secondsLeft: 140 });
+    systemServer(job(), [], evs);
+    const { container } = mount("/fine-tuning/ftjob-aaa111");
+    expect(await screen.findByText("51 tokens/s")).toBeTruthy();
+    expect(screen.getByText("about 2 min 20 s left")).toBeTruthy();
+    expect(container.querySelector(".ft-status-line")?.textContent).toContain("51 tokens/s");
+    cleanup();
+    systemServer(job({ status: "succeeded", finished_at: NOW - 5 }), [], evs);
+    mount("/fine-tuning/ftjob-aaa111");
+    await screen.findByRole("list", { name: "Loss legend" });
+    expect(screen.queryByText(/tokens\/s/)).toBeNull();   // only while the job runs
+    expect(screen.queryByText(/left$/)).toBeNull();
+  });
+
+  it("FY-WEB-1441 pace starts again after a resume, keeps the newest of a repeated step, and is hidden when it cannot be worked out", () => {
+    // ran to step 8, resumed from step 5: only the lines from the resume on count (steps 5, 6, 7 at 100, 110, 130 s)
+    const resumed = [line(1, 6, T), line(2, 7, T + 10), line(3, 8, T + 20), line(4, 5, T + 100), line(5, 6, T + 110), line(6, 7, T + 130)];
+    expect(pace(resumed)).toEqual({ tokensPerSecond: 1024 / 30, secondsLeft: 13 * 15 });
+    // step 5 again at 50 s (a report that repeats a stored line): it replaces the first, so the window is steps 1-5
+    // over 0-50 s; counted twice it would push step 1 out of the window
+    const repeated = [1, 2, 3, 4, 5].map((s) => line(s, s, T + (s - 1) * 10)).concat([line(6, 5, T + 50)]);
+    expect(pace(repeated)).toEqual({ tokensPerSecond: 2048 / 50, secondsLeft: 15 * 12.5 });
+    expect(pace([line(1, 1, T)])).toEqual({ tokensPerSecond: null, secondsLeft: null });                  // one line
+    expect(pace([line(1, 1, T), line(2, 2, T)])).toEqual({ tokensPerSecond: null, secondsLeft: null });   // no time between
+    const older = [line(1, 1, T, null), line(2, 3, T + 20, null)];   // an agent before 1.8.1 counts no tokens
+    expect(pace(older)).toEqual({ tokensPerSecond: null, secondsLeft: 17 * 10 });
+    const updated = [line(1, 1, T, null), line(2, 3, T + 20)];   // the first line without a count: no rate from it
+    expect(pace(updated).tokensPerSecond).toBeNull();
+    const noTotal = [line(1, 1, T), line(2, 2, T + 10)].map((e) => ({ ...e, data: { ...e.data, total_steps: null } }) as JobEvent);
+    expect(pace(noTotal)).toEqual({ tokensPerSecond: 51.2, secondsLeft: null });
+    const done = [line(1, 19, T), line(2, 20, T + 10)];
+    expect(pace(done).secondsLeft).toBeNull();   // nothing left
   });
 });

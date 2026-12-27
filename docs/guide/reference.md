@@ -1913,7 +1913,8 @@ own. Anyone else gets 404 for it, as if it did not exist.
 | `GET /api/training/jobs` | `{"object": "list", "data": [...], "has_more"}`, newest first; `limit` (1-100, 20) and `after` (a job's id) |
 | `GET /api/training/jobs/{id}` | The job |
 | `POST /api/training/jobs/{id}/cancel` | Cancels a job that is not finished; answers the job |
-| `GET /api/training/jobs/{id}/events` | `{"object": "list", "data": [...], "has_more"}`, newest first; `limit` (1-100, 20) and `after` (an event's id) |
+| `GET /api/training/jobs/{id}/events` | `{"object": "list", "data": [...], "has_more"}`, newest first; `limit` (1-100, 20) and `after` (an event's id). Only `message` and `metrics` events |
+| `GET /api/training/jobs/{id}/system` | The job's system samples (below): `{"object": "list", "data": [...], "total", "thinned"}`, oldest first, at most 2,000; a longer job's are evenly thinned (the first and the last kept), `total` counts every stored sample |
 | `GET /api/training/trainers` | `{"object": "list", "data": [...]}`: the [trainer recipes](#trainer-recipes) a job may name, the built-in `trl-lora` first. Everyone signed in |
 | `GET /api/training/settings` | The training window: `{"run_window", "open", "opens_at"}` (below). Everyone signed in |
 | `PUT /api/training/settings` | `{"run_window": {"start": "HH:MM", "end": "HH:MM", "tz": "<time zone>"}}` or `{"run_window": null}`; answers like `GET`. Admins only |
@@ -1958,6 +1959,15 @@ edition). An event: `{object: "fine_tuning.job.event", id ("ftevent-<n>"), creat
 type (message, metrics), message, data}`. A `message` event's `data` carries `code` (`created`, `pending_approval`,
 `started`, `requeued`, `stopping`, `window_stopping`, `waiting`, `window_waiting`, `no_trainer`, `finished`, `failed`,
 `recipe_gone`, `base_gone`, `cancelled`) and the values in its message, for a client that words it itself.
+
+**System samples** (1.8.1). While a job runs, the server keeps one sample of its machine every 15 seconds at most,
+from the heartbeats the agent already sends (no agent update): events of type `system`, which the events list never
+answers. Each item of `GET /api/training/jobs/{id}/system` is `{at, device, ...}`, `at` in Unix seconds (to the
+millisecond). A GPU job: `device` `gpu`, `gpus` (the cards the job holds: `[{key, index, used, total, utilization}]`,
+bytes and percent, null where the agent reports none) and `replica_memory` (the bytes the job's own processes hold on
+them), or `replica_memory: null` with `replica_memory_code` saying why (`not_reported`: the agent is older than 1.7.2;
+`no_reading`, or the agent's own code as on a deployment's page). A CPU job: `device` `cpu` and `cpu_utilization` (the
+whole machine's, in percent; agents report no process RAM).
 
 **Where and how a job runs.** Every 5 seconds the server places queued jobs, oldest first, on an online machine
 whose agent trains (1.8.1 and later: an older agent is never sent a job), on the job's team's machines when the team

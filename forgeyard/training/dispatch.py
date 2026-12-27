@@ -57,6 +57,7 @@ from forgeyard.machines.protocol import EXIT_PREEMPTED, FEATURE_TRAINING, TRAINI
 from forgeyard.training import jobs as tj
 from forgeyard.workloads.state import ENDED_STATES
 from forgeyard.training import adapters as trained
+from forgeyard.training import system
 from forgeyard.training import window as tw
 from forgeyard.training.recipes import METHOD_NAMES
 
@@ -168,6 +169,7 @@ def _finish(job: TrainingJob, status: str, error: Optional[dict] = None) -> None
     job.error = error
     job.finished_at = utcnow()
     _last_metrics.pop(job.id, None)
+    system.forget(job.id)
 
 
 def place(db: DbSession, job: TrainingJob) -> Optional[str]:
@@ -393,6 +395,7 @@ def tick(db: DbSession, now: Optional[datetime] = None) -> set[int]:
                                                         TrainingJob.workload_id.is_not(None))).all():
             changed.add(_drop_workload(db, job))
             _last_metrics.pop(job.id, None)
+            system.forget(job.id)
             _cleanup.add(job.id)
         if not is_open:
             changed |= tw.close(db, window, now)

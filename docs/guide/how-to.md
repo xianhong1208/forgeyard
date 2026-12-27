@@ -1542,6 +1542,13 @@ See [LoRA adapters through the API](reference.md#lora-adapters-through-the-api).
    filling while the job trains. **Smoothing** averages out the noise (the raw values stay as a faint line), **X axis**
    switches between step and epoch, a click on a legend item hides or shows its line, a drag across a chart zooms
    into that range (**Reset zoom** or a double click goes back), and hovering shows every line's value at a step.
+   While the job runs, its status line also shows **tokens per second** and **about … left**, worked out from the
+   last five metrics lines (hidden until there are two, or when the trainer reports no token counts or total steps).
+   Under the curves, **System** charts what the machine reports every 15 seconds, by minutes since the job started:
+   **GPU memory** (the job's own processes, the whole card in use, the card's total, and the memory estimate the job
+   was placed with) and **GPU utilisation**; a CPU job shows the machine's CPU utilisation instead (agents do not
+   report a process's RAM). The job's own GPU memory needs a 1.7.2 or later agent; with an older one the chart says it
+   is not reported and still draws the card. No agent update is needed for these charts.
    Below: the facts, the hyperparameters it runs with (each with its hint), the memory estimate, and the **Events**
    (where it started, why it waits, when a deployment or the training window stopped it and from which step it
    resumes). **Cancel job** stops it.

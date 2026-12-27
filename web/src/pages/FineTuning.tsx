@@ -8,7 +8,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from "reac
 
 import { useAuth } from "../auth";
 import { clockAt, PRESETS } from "./Batches";
-import { MetricCharts } from "../components/LossChart";
+import { MetricCharts, SystemCharts } from "../components/LossChart";
 import { TimeOfDay } from "../components/TimeOfDay";
 import { TimeZonePick, browserZone } from "../components/TimeZonePick";
 import { Notice, PageHeader } from "../components/ui";
@@ -18,14 +18,15 @@ import { exact, when } from "../lib/format";
 import { usePoll } from "../lib/poll";
 import {
   autoValue, canCompare, checkHp, COMPARE_MAX, COMPARE_MIN, compareHref, emptyJobForm, fillDefaults, finalLosses, formFromJob, HP_NAMES,
-  isFinished, jobBody, jobName, latestMetrics, lossPoints, seqOf, SEED_MAX, SUFFIX_RE, VLLM_RANKS,
+  isFinished, jobBody, jobName, latestMetrics, lossPoints, pace, seqOf, SEED_MAX, SUFFIX_RE, systemPoints, VLLM_RANKS,
   type DatasetRows, type DatasetsResponse, type EventsResponse, type FormProblems, type HpName, type JobEvent, type JobForm,
-  type EstimatePart, type JobsResponse, type JobStatus, type Trainer, type TrainersResponse, type TrainingDataset, type TrainingJob,
+  type EstimatePart, type JobsResponse, type SystemResponse, type JobStatus, type Trainer, type TrainersResponse, type TrainingDataset, type TrainingJob,
 } from "../lib/training";
 import type { CatalogResponse, TeamsResponse, User } from "../lib/types";
 import { useApi } from "../lib/useApi";
 
 const POLL_MS = 5000;
+const SYSTEM_POLL_MS = 15000;   // the server writes a system sample every 15 s at most (#603)
 const EVENT_PAGES = 50;      // at most 5,000 events read when a job's page opens (100 a page)
 const iso = (s: number | null | undefined) => (s ? new Date(s * 1000).toISOString() : null);
 const TONE: Record<JobStatus, string> = {
@@ -785,6 +786,8 @@ export function JobDetailPage() {
   const live = !!j && !isFinished(j.status);
   usePoll(live ? reload : NOOP, POLL_MS);
   const { events, error: eventsError, refresh } = useEvents(id, live);
+  const system = useApi<SystemResponse>(`/training/jobs/${encodeURIComponent(id)}/system`);
+  usePoll(live ? system.reload : NOOP, SYSTEM_POLL_MS);
   const sets = useApi<DatasetsResponse>("/training/datasets");
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -814,6 +817,9 @@ export function JobDetailPage() {
   const points = lossPoints(events);
   const { train: lastTrain, valid: lastValid } = finalLosses(points);
   const latest = latestMetrics(events);
+  // #603: tokens/s and time left while the job runs, worked out from the metrics lines; hidden when not computable
+  const speed = j.status === "running" ? pace(events) : { tokensPerSecond: null, secondsLeft: null };
+  const samples = system.data?.data ?? [];
   const waiting = (j.status === "queued" || j.status === "pending_approval") ? events.find((e) => e.type === "message") : undefined;
   const adapter = j.fine_tuned_model;
   const dataset = (ref: string | null) => (ref ? (names.get(ref) ?? <span className="mono">{ref}</span>) : "—");
@@ -866,7 +872,10 @@ export function JobDetailPage() {
         <Notice tone="error"><strong>{t("training.failed", { code: j.error.code })}</strong><pre className="ft-error">{j.error.message}</pre></Notice>
       )}
       {created && <Notice tone="ok"><strong>{t("training.next.title")}</strong> {t("training.next.body")}</Notice>}
-      <p className="ft-status-line"><JobStatusChip status={j.status} /> <span>{t(`training.statusHint.${j.status}`)}</span></p>
+      <p className="ft-status-line"><JobStatusChip status={j.status} /> <span>{t(`training.statusHint.${j.status}`)}</span>
+        {speed.tokensPerSecond !== null && <span className="ft-pace" data-pace="tokens">{t("training.pace.tokens", { rate: t.num(speed.tokensPerSecond, { maximumFractionDigits: speed.tokensPerSecond < 10 ? 1 : 0 }) })}</span>}
+        {speed.secondsLeft !== null && <span className="ft-pace" data-pace="left">{t("training.pace.left", { time: durationText(t, Math.round(speed.secondsLeft)) })}</span>}
+      </p>
       {waiting && <Notice><span className="ft-wait"><IconClockPause size={16} aria-hidden="true" /> {eventText(t, waiting)}</span></Notice>}
       {j.status === "succeeded" && adapter && <Notice tone="ok">{t.rich("training.succeeded", { name: <Link to={`/models/${encodeURIComponent(adapter)}`} className="mono">{adapter}</Link> })}</Notice>}
 
@@ -912,6 +921,18 @@ export function JobDetailPage() {
             <MetricCharts points={points} totalSteps={latest?.total_steps ?? null} />
           </>
         ) : <p className="ft-chart-empty muted">{isFinished(j.status) ? t("training.chart.none") : t("training.chart.soon")}</p>}
+      </section>
+
+      <section className="panel" aria-labelledby="ft-system">
+        <h2 id="ft-system">{t("training.system.section")}</h2>
+        {system.error && <Notice tone="error">{system.error}</Notice>}
+        {samples.length > 0 ? (
+          <>
+            <p className="muted small ft-chart-help">{t("training.system.help")}</p>
+            {system.data?.thinned && <p className="muted small">{t("training.system.thinned", { shown: t.num(samples.length), total: t.num(system.data.total) })}</p>}
+            <SystemCharts points={systemPoints(samples, j.started_at)} estimate={j.estimate?.device === "gpu" ? j.estimate.amount : null} />
+          </>
+        ) : <p className="ft-chart-empty muted">{isFinished(j.status) ? t("training.system.none") : t("training.system.soon")}</p>}
       </section>
 
       <div className="ft-two">

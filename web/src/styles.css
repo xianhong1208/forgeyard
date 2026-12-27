@@ -2364,6 +2364,9 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .ft-hp-hint { grid-column: 1 / -1; }
 .ft-chart-empty { margin: 0; padding: 36px 16px; text-align: center; border: 1px dashed var(--line); border-radius: 8px; background: var(--surface-2); }
 .ft-status-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 16px; color: var(--ink-2); }
+.ft-pace { font-family: var(--mono); font-size: 13px; white-space: nowrap; }   /* #603: tokens/s, time left */
+.ft-pace::before { content: "·"; margin-right: 10px; color: var(--muted); }
+.ft-system-note { margin: 0 0 8px; }
 .ft-advanced > summary { cursor: pointer; display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; padding: 2px 0; }
 .ft-advanced > summary::marker { color: var(--muted); }
 .ft-advanced-title { font-size: 17px; font-weight: 650; color: var(--ink); }

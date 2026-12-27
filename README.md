@@ -27,7 +27,8 @@ them where they fit, and every program calls them at `/v1` with an API key.
   adapter lands in the catalog and a deployment of the base serves it. Deployments come first: a job stops for one and
   resumes from its checkpoint. A training window keeps jobs to the hours you choose, such as nights. The console's
   Fine-tuning page uploads datasets, starts jobs, draws each job's training curves as it trains (loss, token accuracy,
-  perplexity, learning rate, gradient norm), and compares 2 to 8 jobs: their curves overlaid and their settings side by side.
+  perplexity, learning rate, gradient norm), its GPU memory and utilisation over time, tokens per second and the time
+  left, and compares 2 to 8 jobs: their curves overlaid and their settings side by side.
 - **Keys, limits and usage.** API keys with per-key limits, teams, usage and cost charts, GPU hours, a request log and
   Prometheus metrics.
 - **Local first, cloud when needed.** Requests spill to OpenAI, Anthropic, Gemini, Azure or OpenRouter only when local
