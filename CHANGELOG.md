@@ -112,6 +112,11 @@ version until 1.0.
   quotas, card reservations and dedicated machines apply to training jobs as to deployments. A refused job stays
   queued with the check's text; a job a `training_hold` hook holds now says the hook's reason as an event
   ("Held: ..."). Without an extension, nothing changes (FY-TRN-069).
+- Fine-tuning, a held running job stops (#582): each round the training dispatcher also asks `training_hold` about
+  the running preemptible jobs; one a hook holds (the enterprise edition's team training windows) is stopped as at the
+  training window's end (the trainer saves a checkpoint, the job goes back to the queue with "Back in the queue: held:
+  ...") and resumes once no hook holds it. A job an admin made not preemptible runs to its end. Without an extension,
+  nothing changes.
 
 ### Changed
 

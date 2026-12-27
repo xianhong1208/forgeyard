@@ -643,7 +643,8 @@ and the options weighed are on the issue.
 - **Extension hooks.** `training_admit(db, caller, job)` at creation: a refusal answers its status and code (quotas),
   `"hold"` stores the job as `pending_approval` (approval; the enterprise package moves it on). `training_hold(db,
   job, now)` in `startable`: a held job stays queued (schedules, per-team windows) and says the hook's reason as an
-  event, "Held: ..." (#582). The training dispatcher also asks `placement_check`, `placement_filter` and `gpu_filter`
+  event, "Held: ..." (#582); a running preemptible job a hook holds is stopped as at the training window's end and
+  goes back to the queue (`window.hold_running`; a non-preemptible job runs to its end). The training dispatcher also asks `placement_check`, `placement_filter` and `gpu_filter`
   about a queued job (#582), with a `Training` context (`forgeyard/training/dispatch.py`: `kind` "training", the
   job, `team_id`, `device`, `gpus` 1 or 0, `amount` the estimate, one replica, no deployment) and `Ask(adding=1)`, so
   a team's machine pools, card reservations and GPU quotas apply to its jobs unchanged; a refusal keeps the job
