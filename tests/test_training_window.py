@@ -125,6 +125,8 @@ def test_fy_trn_066_at_the_window_end_a_preemptible_job_stops_and_resumes_later(
     last = events(job)[-1]
     assert last.level == "warn" and last.message.startswith("Stopping: the training window closed at 08:00")
     assert "resumes from step 4" in last.message
+    assert {k: last.data[k] for k in ("code", "end", "start", "tz", "resume_step")} == \
+        {"code": "window_stopping", "end": "08:00", "start": "20:00", "tz": "Asia/Taipei", "resume_step": 4}   # #581
     tick_at(NEXT_DAY)
     assert job_row(job).status == "running"   # until the trainer has ended
     assert sum(m.startswith("Stopping:") for m in messages(job)) == 1
@@ -135,6 +137,9 @@ def test_fy_trn_066_at_the_window_end_a_preemptible_job_stops_and_resumes_later(
     assert (j.status, j.checkpoint_step, j.workload_id) == ("queued", 6, None)
     assert messages(job)[-2] == "Back in the queue: the training window closed; it resumes from step 6."
     assert messages(job)[-1] == "Waiting for the training window: it opens at 20:00 (Asia/Taipei)."
+    assert events(job)[-2].data == {"code": "requeued", "why": "window_closed", "resume_step": 6}   # #581
+    wait = events(job)[-1].data
+    assert (wait["code"], wait["opens"], wait["tz"]) == ("window_waiting", "20:00", "Asia/Taipei") and wait["opens_at"]
     tick_at(NIGHT)
     again = the_replica(job)
     assert again is not None and again.uid != r.uid and job_row(job).status == "running"

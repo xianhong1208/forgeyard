@@ -1520,6 +1520,41 @@ Only LoRA adapters from Hugging Face with `adapter_model.safetensors` are taken,
 `modules_to_save`, trained biases). Only the vLLM engine serves them; other engines refuse a deployment with adapters.
 See [LoRA adapters through the API](reference.md#lora-adapters-through-the-api).
 
+## Fine-tune a model
+
+(1.8.1) Train a LoRA or QLoRA adapter of a chat model on your own examples, on a machine whose agent trains (agent
+1.8.1 or later). Admins and operators open **Fine-tuning** in the menu:
+
+1. **Datasets → Upload a dataset**: a JSONL file with at least 10 examples, one a line, in the chat format
+   (`{"messages": [{"role": "user", ...}, {"role": "assistant", ...}]}`) or the alpaca format (`{"instruction",
+   "input", "output"}`, stored as chat). The server checks every line; a refused file names its first bad line.
+   **Preview** shows the first examples as they will be trained. Pick a team if the team should see the dataset.
+2. **Train on it** opens the new-job form with the dataset. **Basics**: the **Base model** (a safetensors chat model
+   from Hugging Face in the catalog), an optional **Validation dataset** (a validation loss after each epoch),
+   **LoRA** or **QLoRA**, and the **Epochs**. **Advanced settings** (closed until opened, or opened by a problem in
+   one of its fields): the **Trainer recipe** (the built-in `trl-lora`, or one an admin added), batch size, learning
+   rate multiplier, LoRA rank, alpha and dropout, the **Suffix** (part of the adapter's name), seed and team. Every
+   number starts at the recipe's value (alpha at twice the rank) and carries a one-line hint on what raising or
+   lowering it does; the numbers shown are the numbers sent. **Start training**.
+3. The job's page says what happens next, then shows its status in plain words and the **Training curves**: one
+   chart per metric the trainer reports (loss with training and validation lines, learning rate, gradient norm),
+   filling while the job trains. **Smoothing** averages out the noise (the raw values stay as a faint line), **X axis**
+   switches between step and epoch, a click on a legend item hides or shows its line, a drag across a chart zooms
+   into that range (**Reset zoom** or a double click goes back), and hovering shows every line's value at a step.
+   Below: the facts, the hyperparameters it runs with (each with its hint), the memory estimate, and the **Events**
+   (where it started, why it waits, when a deployment or the training window stopped it and from which step it
+   resumes). **Cancel job** stops it.
+4. When it has succeeded, the adapter is in the catalog as `<base>-<suffix>-<6 characters of the job id>`. **Deploy
+   the adapter** opens the deploy form with the base model and the adapter ticked; deploy it on vLLM as in [Serve LoRA
+   adapters](#serve-lora-adapters).
+
+**Create again** opens the form filled from a job (the numbers it ran with), to change one thing and train again. A
+job waits in the queue while no machine has room; a deployment that needs the machine stops a running job, which
+resumes later from its checkpoint, unless an admin ticked **Never stop this job for a deployment**. Admins set the
+**Training window** at the bottom of the Jobs tab (any time, or from–until in a time zone, with quick picks): outside
+it no job starts, and running jobs that can be paused save a checkpoint and continue when it opens; while it is
+closed the page says when it opens next. See [Fine-tuning through the API](reference.md#fine-tuning-through-the-api).
+
 ## Add a cloud provider
 
 Admins: open **Cloud → Providers**, choose **Add a provider**, pick OpenAI, Anthropic, Google

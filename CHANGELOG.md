@@ -54,6 +54,24 @@ version until 1.0.
   is room. Needs 1.8.1 agents, like every training job. A training replica's reservation now counts until its trainer
   logs its first step (before, it stopped counting a moment after the trainer started, before a CPU trainer had
   loaded the model, so a second CPU job could be placed into the same RAM).
+- Fine-tuning in the console (#41, #581): a **Fine-tuning** page in the menu, next to Usage, for admins and operators,
+  with the tabs Jobs and Datasets. Datasets: upload a chat or alpaca JSONL file (the server's refusal shows its line),
+  preview the first examples as stored, start a job from one, delete it. A new job is a form: dataset and an optional
+  validation dataset, a safetensors chat base model, LoRA or QLoRA and the epochs under Basics; the trainer recipe, the
+  other five hyperparameters, suffix, seed, team, and for admins "never stop this job for a deployment" under Advanced
+  settings. Every number starts at the recipe's value and has a one-line hint on what raising or lowering it does. A
+  job's page: what happens next, the status in plain words, cancel, training curves above the facts (one chart per
+  metric the trainer reports: loss, learning rate, gradient norm; smoothing, step or epoch on the x axis, legend items
+  that hide and show a line, drag to zoom, hover values), the event log (step lines on request), the hyperparameters
+  it ran with and their hints, its memory estimate, **Deploy the adapter** (the deploy form with the base model and
+  the adapter ticked), and **Create again** (the form filled from the job). A banner says when the training window is
+  closed; admins set the window on the page. In English and Traditional Chinese, server events and estimate parts
+  included. API additions for the console: `GET /api/training/datasets/{id}/rows?limit=` (1-20, default 5: the first
+  rows as stored, chat); the job's `estimate` (`{device, amount, parts, variant}` once placed, else `null`), each part
+  with a `key` and its numbers (`vars`); each training event's `data.code` and the values in its message.
+- Fine-tuning (#597): with a validation dataset the training loss is stored again. A report that ended with an
+  evaluation line used to restart the 10-second throttle, so almost no training line was kept; now every evaluation
+  line is stored and the newest training line of a report is stored once 10 s have passed.
 - Fine-tuning, the training window (#41, #580): an admin may let training jobs run only in some hours of the day,
   for the whole server: `PUT /api/training/settings` with `run_window` (`{"start": "HH:MM", "end": "HH:MM", "tz":
   "<time zone>"}`, or null for any time); `GET` for everyone signed in, with `open` and `opens_at`. Outside the window

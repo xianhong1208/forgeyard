@@ -57,6 +57,12 @@ def waiting(window: dict, now: datetime) -> str:
     return f"Waiting for the training window: it opens at {opens:%H:%M} ({window['tz']})."
 
 
+def waiting_data(window: dict, now: datetime) -> dict:
+    """The same in data, for the console's wording (#581)."""
+    return {"code": "window_waiting", "opens": f"{window_opens_at(window, now):%H:%M}", "tz": window["tz"],
+            "opens_at": window_opens_at(window, now).isoformat()}
+
+
 def close(db: DbSession, window: dict, now: datetime) -> set[int]:
     """The window is closed: stop every running preemptible job (as preempt.stop does). The machines to poke."""
     from forgeyard.machines.hub import hub
@@ -71,7 +77,9 @@ def close(db: DbSession, window: dict, now: datetime) -> set[int]:
             step = f" from step {job.checkpoint_step}" if job.checkpoint_step else " from its newest checkpoint"
             tj.add_event(db, job, f"Stopping: the training window closed at {window['end']} ({window['tz']}); the job "
                                   f"goes back to the queue and resumes{step} when it opens at {window['start']}.",
-                         level="warn", data={"stopped_for": STOPPED_FOR})
+                         level="warn", data={"stopped_for": STOPPED_FOR, "code": "window_stopping", "end": window["end"],
+                                             "start": window["start"], "tz": window["tz"],
+                                             "resume_step": job.checkpoint_step or None})
     return nodes
 
 

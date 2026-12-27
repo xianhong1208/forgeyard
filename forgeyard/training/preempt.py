@@ -77,5 +77,7 @@ def stop(db: DbSession, replicas: list[Replica], deployment: str, machine: str) 
         if job is not None:
             step = f" from step {job.checkpoint_step}" if job.checkpoint_step else ""
             tj.add_event(db, job, f"Stopping: deployment {deployment} needs {machine}; the job goes back to the "
-                                  f"queue and resumes{step or ' from its newest checkpoint'}.", level="warn")
+                                  f"queue and resumes{step or ' from its newest checkpoint'}.", level="warn",
+                         data={"code": "stopping", "deployment": deployment, "machine": machine,
+                               "resume_step": job.checkpoint_step or None})
     return nodes

@@ -1907,6 +1907,7 @@ own. Anyone else gets 404 for it, as if it did not exist.
 | `POST /api/training/datasets` | Upload a dataset: the body is the JSONL file; `?name=` (default: the file name), `?team=`, header `X-Filename`. Answers 201 with the dataset |
 | `GET /api/training/datasets` | `{"datasets": [...]}`, newest first |
 | `GET /api/training/datasets/{id}` | `{"dataset": {...}}` |
+| `GET /api/training/datasets/{id}/rows` | `{"object": "list", "data": [{"messages": [...]}, ...], "has_more"}`: the first rows as stored (an alpaca file's rows converted to chat); `limit` (1-20, 5). The console's preview |
 | `DELETE /api/training/datasets/{id}` | Deletes it and its file. Refused while a job that is not finished uses it |
 | `POST /api/training/jobs` | Make a job (below). Answers 201 with the job |
 | `GET /api/training/jobs` | `{"object": "list", "data": [...], "has_more"}`, newest first; `limit` (1-100, 20) and `after` (a job's id) |
@@ -1951,10 +1952,12 @@ above 0 up to 10, `lora_rank` one of 1, 8, 16, 32, 64, 128, 256, 320, 512 (the r
 
 A job is OpenAI's `fine_tuning.job`: `{id ("ftjob-..."), object, created_at, finished_at, model, fine_tuned_model,
 status, training_file, validation_file, hyperparameters, method, result_files, trained_tokens, error, seed, suffix,
-metadata, estimated_finish}`, plus `team`, `created_by`, `started_at`, `trainer` and `preemptible`. `status`: `queued`, `running`, `succeeded`,
+metadata, estimated_finish}`, plus `team`, `created_by`, `started_at`, `trainer`, `preemptible` and `estimate` (the memory the job was placed with: `{device, amount, parts, variant}`, each part `{label, bytes, detail, key, vars}`: `key` names the part and `vars` holds the numbers in `detail`; `null` until it first runs). `status`: `queued`, `running`, `succeeded`,
 `failed` or `cancelled`; `pending_approval` only when an extension holds new jobs for approval (the enterprise
 edition). An event: `{object: "fine_tuning.job.event", id ("ftevent-<n>"), created_at, level (info, warn, error),
-type (message, metrics), message, data}`.
+type (message, metrics), message, data}`. A `message` event's `data` carries `code` (`created`, `pending_approval`,
+`started`, `requeued`, `stopping`, `window_stopping`, `waiting`, `window_waiting`, `no_trainer`, `finished`, `failed`,
+`recipe_gone`, `base_gone`, `cancelled`) and the values in its message, for a client that words it itself.
 
 **Where and how a job runs.** Every 5 seconds the server places queued jobs, oldest first, on an online machine
 whose agent trains (1.8.1 and later: an older agent is never sent a job), on the job's team's machines when the team
