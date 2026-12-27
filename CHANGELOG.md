@@ -54,6 +54,8 @@ version until 1.0.
   is room. Needs 1.8.1 agents, like every training job. A training replica's reservation now counts until its trainer
   logs its first step (before, it stopped counting a moment after the trainer started, before a CPU trainer had
   loaded the model, so a second CPU job could be placed into the same RAM).
+- Fine-tuning (#592): a job keeps the device kind of its first attempt. A job stopped on a GPU waits for a GPU and
+  never resumes on the trainer's CPU variant, which is 1-2 orders of magnitude slower; its waiting reason says so.
 
 - Fine-tuning, first part (#41): training datasets and LoRA/QLoRA training jobs through the console API
   (`/api/training/datasets`, `/api/training/jobs`, with OpenAI's fine-tuning field names). A dataset is uploaded as
