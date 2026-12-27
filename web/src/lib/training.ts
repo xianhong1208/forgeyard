@@ -176,6 +176,26 @@ export function lossPoints(events: JobEvent[]): LossPoint[] {
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
+// The last training and validation loss a job reported (the job page's key number, the compare table's last rows).
+export function finalLosses(points: LossPoint[]): { train: number | null; valid: number | null } {
+  const last = (pick: (p: LossPoint) => number | null) => [...points].reverse().map(pick).find((v) => v !== null) ?? null;
+  return { train: last((p) => p.train), valid: last((p) => p.valid) };
+}
+
+// ---------------------------------------------------------------- comparing jobs (#599)
+// Tony, 2026-12-27: 2 to 8 jobs, ticked in the list; the first ticked is the baseline. The selection is the URL's
+// `jobs` (ids in order, comma-separated), so a comparison can be shared.
+export const COMPARE_MIN = 2;
+export const COMPARE_MAX = 8;
+export const canCompare = (count: number) => count >= COMPARE_MIN && count <= COMPARE_MAX;
+export const compareHref = (ids: string[]) => `/fine-tuning/compare?jobs=${ids.map(encodeURIComponent).join(",")}`;
+/** The ids in the URL's `jobs`, in order, each once. */
+export function compareIds(param: string | null): string[] {
+  return [...new Set((param ?? "").split(",").map((x) => x.trim()).filter(Boolean))];
+}
+/** A row of the compare table differs when its jobs do not all show the same value. */
+export const differs = (values: string[]) => new Set(values).size > 1;
+
 // The newest metrics event: where training is (step of total steps, epoch).
 export function latestMetrics(events: JobEvent[]): Partial<MetricsData> | null {
   let best: JobEvent | null = null;

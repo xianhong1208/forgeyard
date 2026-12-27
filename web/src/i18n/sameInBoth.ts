@@ -6,6 +6,7 @@ export const SAME_IN_BOTH: readonly string[] = [
   // is the value the API takes.
   "training.chart.axis.epoch",
   "training.chart.xEpoch",
+  "training.chart.epochHead",
   "training.event.gpus",
   "training.est.part.logits",
   "training.ds.format.chat",

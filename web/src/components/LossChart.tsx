@@ -5,6 +5,8 @@
 // that x range (Reset zoom, or a double click, goes back), hover or use the arrow keys for every line's value at a step,
 // and "Show the numbers" for the table. The x axis runs to the job's total steps once the trainer reports them, so a
 // running job's curve fills from the left. Drawn with the usage charts' parts (LineChart's look).
+// The compare page (#599) draws the same panels with one line per job (the first, the baseline, bolder) and one legend
+// above them that hides or shows a job in every panel.
 import { useId, useState, type KeyboardEvent, type PointerEvent } from "react";
 
 import { useT } from "../i18n/react";
@@ -19,32 +21,70 @@ const PAD = { top: 14, right: 14, bottom: 30 };
 const DRAG_PX = 8;   // a drag shorter than this is a click, not a zoom
 
 type Axis = "step" | "epoch";
-type Series = { id: string; name: string; slot: number; pick: (p: LossPoint) => number | null | undefined };
+// A line: the points it is drawn from (a job's), the value it takes from each, its colour slot, and the job's total
+// steps (the axis runs to the largest). On a job's page every line reads the same points; on the compare page (#599)
+// each line is one job's, and the baseline's is drawn bolder.
+type Series = {
+  id: string; name: string; slot: number; points: LossPoint[]; total: number | null;
+  pick: (p: LossPoint) => number | null | undefined; bold?: boolean;
+};
 type Panel = { id: string; title: string; yLabel: string; lines: Series[]; value: (v: number) => string; tick: (v: number) => string; wide?: boolean };
 
-export function MetricCharts({ points, totalSteps }: { points: LossPoint[]; totalSteps: number | null }) {
+/** One job on the compare page (#599): its name in the legend, its metrics as points, its total steps. */
+export type ChartRun = { id: string; name: string; points: LossPoint[]; totalSteps: number | null };
+
+// A job's page: `points` and `totalSteps`, one panel per metric with its own legend. The compare page: `runs`, the
+// first one the baseline; one line per job in every panel and one legend for all panels above them.
+export function MetricCharts(props: { points: LossPoint[]; totalSteps: number | null } | { runs: ChartRun[] }) {
   const t = useT();
   const [weight, setWeight] = useState(0);
   const [axis, setAxis] = useState<Axis>("step");
-  const hasEpoch = points.some((p) => typeof p.epoch === "number");
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+  const runs = "runs" in props ? props.runs : null;
+  const one = "runs" in props ? null : props;
+  const everyPoint = runs ? runs.flatMap((r) => r.points) : (one?.points ?? []);
+  const hasEpoch = everyPoint.some((p) => typeof p.epoch === "number");
   const shownAxis: Axis = hasEpoch ? axis : "step";
   const lossFmt = (v: number) => t.num(v, { maximumFractionDigits: 4 });
   const exp = (v: number) => (v === 0 ? "0" : v.toExponential(1));
+  const lossTick = (v: number) => t.num(v, { maximumFractionDigits: 3 });
+  const twoOrMore = (points: LossPoint[], pick: (p: LossPoint) => number | null | undefined) => points.filter((p) => typeof pick(p) === "number").length > 1;
   const panels: Panel[] = [];
-  const lossLines: Series[] = [{ id: "train", name: t("training.chart.train"), slot: 0, pick: (p) => p.train }];
-  if (points.some((p) => p.valid !== null)) lossLines.push({ id: "valid", name: t("training.chart.valid"), slot: 1, pick: (p) => p.valid });
-  panels.push({ id: "loss", title: t("training.chart.title"), yLabel: t("training.chart.yLoss"), lines: lossLines, value: lossFmt,
-    tick: (v) => t.num(v, { maximumFractionDigits: 3 }), wide: true });
-  const twoOrMore = (pick: (p: LossPoint) => number | null | undefined) => points.filter((p) => typeof pick(p) === "number").length > 1;
-  if (twoOrMore((p) => p.lr)) {
-    panels.push({ id: "lr", title: t("training.chart.lrTitle"), yLabel: t("training.chart.yLr"),
-      lines: [{ id: "lr", name: t("training.chart.lrName"), slot: 2, pick: (p) => p.lr }], value: (v) => v.toExponential(2), tick: exp });
+  if (runs) {
+    // A job that never reported this metric has no line in its panel (its colour stays its own in every panel).
+    const perRun = (pick: Series["pick"]): Series[] => runs.map((r, i) => ({ id: r.id, name: r.name, slot: i, points: r.points, total: r.totalSteps, pick, bold: i === 0 }))
+      .filter((s) => s.points.some((p) => typeof pick(p) === "number"));
+    panels.push({ id: "loss", title: t("training.chart.train"), yLabel: t("training.chart.yLoss"), lines: perRun((p) => p.train), value: lossFmt, tick: lossTick, wide: true });
+    if (everyPoint.some((p) => p.valid !== null)) {
+      panels.push({ id: "valid", title: t("training.chart.valid"), yLabel: t("training.chart.yLoss"), lines: perRun((p) => p.valid), value: lossFmt, tick: lossTick, wide: true });
+    }
+    if (runs.some((r) => twoOrMore(r.points, (p) => p.lr))) {
+      panels.push({ id: "lr", title: t("training.chart.lrTitle"), yLabel: t("training.chart.yLr"), lines: perRun((p) => p.lr), value: (v) => v.toExponential(2), tick: exp });
+    }
+    if (runs.some((r) => twoOrMore(r.points, (p) => p.grad))) {
+      panels.push({ id: "grad", title: t("training.chart.gradTitle"), yLabel: t("training.chart.yGrad"), lines: perRun((p) => p.grad), value: lossFmt, tick: lossTick });
+    }
+  } else if (one) {
+    const { points, totalSteps } = one;
+    const line = (id: string, name: string, slot: number, pick: Series["pick"]): Series => ({ id, name, slot, points, total: totalSteps, pick });
+    const lossLines: Series[] = [line("train", t("training.chart.train"), 0, (p) => p.train)];
+    if (points.some((p) => p.valid !== null)) lossLines.push(line("valid", t("training.chart.valid"), 1, (p) => p.valid));
+    panels.push({ id: "loss", title: t("training.chart.title"), yLabel: t("training.chart.yLoss"), lines: lossLines, value: lossFmt, tick: lossTick, wide: true });
+    if (twoOrMore(points, (p) => p.lr)) {
+      panels.push({ id: "lr", title: t("training.chart.lrTitle"), yLabel: t("training.chart.yLr"),
+        lines: [line("lr", t("training.chart.lrName"), 2, (p) => p.lr)], value: (v) => v.toExponential(2), tick: exp });
+    }
+    if (twoOrMore(points, (p) => p.grad)) {
+      panels.push({ id: "grad", title: t("training.chart.gradTitle"), yLabel: t("training.chart.yGrad"),
+        lines: [line("grad", t("training.chart.gradName"), 3, (p) => p.grad)], value: lossFmt, tick: lossTick });
+    }
   }
-  if (twoOrMore((p) => p.grad)) {
-    panels.push({ id: "grad", title: t("training.chart.gradTitle"), yLabel: t("training.chart.yGrad"),
-      lines: [{ id: "grad", name: t("training.chart.gradName"), slot: 3, pick: (p) => p.grad }], value: lossFmt,
-      tick: (v) => t.num(v, { maximumFractionDigits: 3 }) });
-  }
+  const toggle = (key: string) => setHidden((h) => {
+    const next = new Set(h);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    return next;
+  });
   const id = useId();
   return (
     <div className="mc">
@@ -65,49 +105,93 @@ export function MetricCharts({ points, totalSteps }: { points: LossPoint[]; tota
           </div>
         </div>
       </div>
-      <p className="muted small mc-howto">{t("training.chart.howto")}</p>
+      <p className="muted small mc-howto">{t(runs ? "training.compare.howto" : "training.chart.howto")}</p>
+      {runs && (
+        <ul className="lc-legend mc-legend mc-runs" aria-label={t("training.compare.legend")}>
+          {runs.map((r, i) => {
+            const off = hidden.has(r.id);
+            return (
+              <li key={r.id}>
+                <button type="button" className={`mc-key${off ? " off" : ""}${i === 0 ? " mc-key-base" : ""}`} aria-pressed={!off} onClick={() => toggle(r.id)}
+                  title={t(off ? "training.chart.showLine" : "training.chart.hideLine", { name: r.name })}>
+                  <span className="lc-key" style={{ borderColor: `var(--series-${i + 1})` }} aria-hidden="true" />
+                  <span className="lc-legend-name">{r.name}</span>
+                  {i === 0 && <span className="chip mc-base-tag">{t("training.compare.baseline")}</span>}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
       <div className="mc-grid">
-        {panels.map((p) => <StepChart key={`${p.id}-${shownAxis}`} panel={p} points={points.filter((x) => p.lines.some((s) => typeof s.pick(x) === "number"))}
-          totalSteps={totalSteps} axis={shownAxis} weight={weight} />)}
+        {panels.map((p) => <StepChart key={`${p.id}-${shownAxis}`} panel={p} axis={shownAxis} weight={weight}
+          shared={runs ? { hidden } : null} />)}
       </div>
     </div>
   );
 }
 
-function StepChart({ panel, points, totalSteps, axis, weight }: {
-  panel: Panel; points: LossPoint[]; totalSteps: number | null; axis: Axis; weight: number;
+// A stop of the crosshair: an x where a shown line has a point.
+type Stop = { x: number; p: LossPoint };
+
+function StepChart({ panel, axis, weight, shared }: {
+  panel: Panel; axis: Axis; weight: number;
+  // The compare page: which jobs are hidden is chosen in the legend above every panel.
+  shared: { hidden: ReadonlySet<string> } | null;
 }) {
   const t = useT();
   const [box, width] = useWidth();
   const [active, setActive] = useState<number | null>(null);
-  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+  const [ownHidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const [zoom, setZoom] = useState<[number, number] | null>(null);
   const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);
   const id = useId();
   const { title, yLabel, value: fmt, tick } = panel;
+  const hidden = shared ? shared.hidden : ownHidden;
   const narrow = width < NARROW;
   const height = narrow || !panel.wide ? SMALL : HEIGHT;
-  const series = panel.lines.filter((s) => !hidden.has(s.id));
+  // A job's page: every line reads the same points, so a stop is one step with each line's value at it. The compare
+  // page: each job has its own steps; at a stop each job shows its value at that x or the last one before it.
+  const onePoints = panel.lines.every((s) => s.points === panel.lines[0]?.points);
 
-  // x of a point on this axis; the end of the axis (the job's last step, or its last epoch, once known).
+  // x of a point on this axis; each line's points with a value, oldest first, smoothed over all of them (as W&B does).
   const xOf = (p: LossPoint) => (axis === "step" ? p.step : (p.epoch ?? null));
-  const all = points.filter((p) => xOf(p) !== null);
-  const lastPoint = all[all.length - 1];
-  const end = axis === "step"
-    ? Math.max(1, totalSteps ?? 0, lastPoint?.step ?? 0)
-    : Math.max(lastPoint?.epoch ?? 0, totalSteps && lastPoint?.step && lastPoint.epoch ? (lastPoint.epoch * totalSteps) / lastPoint.step : 0) || 1;
+  const has = new Map(panel.lines.map((s) => [s.id, s.points.filter((p) => xOf(p) !== null && typeof s.pick(p) === "number")]));
+  const pts = (s: Series) => has.get(s.id) ?? [];
+  const smoothed = new Map(panel.lines.map((s) => [s.id, smooth(pts(s).map((p) => s.pick(p) as number), weight)]));
+  // The end of the axis: the largest of the lines' last step (or total steps once known), or of their last epoch.
+  const ends = panel.lines.map((s) => {
+    const last = pts(s)[pts(s).length - 1];
+    if (axis === "step") return Math.max(s.total ?? 0, last?.step ?? 0);
+    return Math.max(last?.epoch ?? 0, s.total && last?.step && last.epoch ? (last.epoch * s.total) / last.step : 0);
+  });
+  const end = axis === "step" ? Math.max(1, ...ends) : (Math.max(0, ...ends) || 1);
   const [lo, hi] = zoom ?? [0, end];
 
-  // Smoothed values per series over every point it has (not only the zoomed ones), as W&B does.
-  const smoothed = new Map(panel.lines.map((s) => [s.id, smooth(all.map((p) => s.pick(p) ?? null), weight)]));
-  const raw = (i: number, s: Series) => all[i] ? (s.pick(all[i]) ?? null) : null;
-  // The steps in range where a visible line has a value (a hidden line's steps are not stops for the crosshair).
-  const shown = all.map((p, i) => ({ p, i, x: xOf(p)! }))
-    .filter((d) => d.x >= lo && d.x <= hi && series.some((s) => raw(d.i, s) !== null));
+  const series = panel.lines.filter((s) => !hidden.has(s.id));
+  const inRange = (s: Series) => pts(s).map((p, i) => ({ p, i, x: xOf(p)! })).filter((d) => d.x >= lo && d.x <= hi);
+  // The stops in range: the x values where a visible line has a value (a hidden line's steps are not stops).
+  const byX = new Map<number, LossPoint>();
+  for (const s of series) for (const d of inRange(s)) if (!byX.has(d.x)) byX.set(d.x, d.p);
+  const shown: Stop[] = [...byX.entries()].sort((a, b) => a[0] - b[0]).map(([x, p]) => ({ x, p }));
   const n = shown.length;
-  const val = (i: number, s: Series) => smoothed.get(s.id)?.[i] ?? null;
+  // The index (in the line's points) of a line's value at a stop: the point at that x; on the compare page the last
+  // point at or before it, as long as the line has not ended before it.
+  const at = (s: Series, x: number, exact = onePoints): number | null => {
+    const list = pts(s);
+    let best: number | null = null;
+    for (let i = 0; i < list.length; i++) {
+      const v = xOf(list[i])!;
+      if (v === x) return i;
+      if (v < x) best = i;
+    }
+    if (exact || best === null || best === list.length - 1) return null;
+    return best;
+  };
+  const raw = (s: Series, i: number | null) => (i === null ? null : (s.pick(pts(s)[i]) ?? null));
+  const val = (s: Series, i: number | null) => (i === null ? null : (smoothed.get(s.id)?.[i] ?? null));
 
-  const max = Math.max(0, ...shown.flatMap((d) => series.flatMap((s) => [raw(d.i, s) ?? 0, val(d.i, s) ?? 0])));
+  const max = Math.max(0, ...series.flatMap((s) => inRange(s).flatMap((d) => [raw(s, d.i) ?? 0, val(s, d.i) ?? 0])));
   const ticks = lossTicks(max, narrow ? 3 : 4);
   const top = ticks[ticks.length - 1];
   const tickText = ticks.map(tick);
@@ -127,17 +211,10 @@ function StepChart({ panel, points, totalSteps, axis, weight }: {
   });
   const xLabels = keepApart(spans, 14).map((k) => room[k]);
 
-  const path = (get: (i: number) => number | null) => {
-    let d = "";
-    let pen = false;
-    for (const s of shown) {
-      const v = get(s.i);
-      if (v === null) continue;   // validation loss comes only with evaluation steps: join the steps that have it
-      d += `${pen ? "L" : "M"}${x(s.x).toFixed(1)},${y(v).toFixed(1)}`;
-      pen = true;
-    }
-    return d;
-  };
+  // validation loss comes only with evaluation steps: the line joins the steps that have it
+  const path = (s: Series, get: (i: number) => number | null) => inRange(s)
+    .map((d) => [d.x, get(d.i)] as const).filter(([, v]) => v !== null)
+    .map(([px, v], k) => `${k ? "L" : "M"}${x(px).toFixed(1)},${y(v!).toFixed(1)}`).join("");
 
   const toData = (e: PointerEvent<SVGRectElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -167,9 +244,9 @@ function StepChart({ panel, points, totalSteps, axis, weight }: {
     const to = e.clientX - r.left;
     setDrag(null);
     if (Math.abs(to - drag.from) < DRAG_PX) return;
-    const at = (px: number) => lo + (Math.min(Math.max(px, 0), Math.max(1, r.width)) / Math.max(1, r.width)) * (hi - lo);
-    const a = at(Math.min(drag.from, to));
-    const b = at(Math.max(drag.from, to));
+    const at_ = (px: number) => lo + (Math.min(Math.max(px, 0), Math.max(1, r.width)) / Math.max(1, r.width)) * (hi - lo);
+    const a = at_(Math.min(drag.from, to));
+    const b = at_(Math.max(drag.from, to));
     if (b > a) {
       setZoom([a, b]);
       setActive(null);
@@ -177,8 +254,8 @@ function StepChart({ panel, points, totalSteps, axis, weight }: {
   };
   const keys = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!n) return;
-    const at = active ?? n - 1;
-    const next = e.key === "ArrowLeft" ? at - 1 : e.key === "ArrowRight" ? at + 1 : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : null;
+    const cur = active ?? n - 1;
+    const next = e.key === "ArrowLeft" ? cur - 1 : e.key === "ArrowRight" ? cur + 1 : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : null;
     if (next === null) {
       if (e.key === "Escape") setActive(null);
       return;
@@ -195,15 +272,19 @@ function StepChart({ panel, points, totalSteps, axis, weight }: {
 
   const a = active !== null && active < n ? shown[active] : null;
   const epochText = (p: LossPoint) => (typeof p.epoch === "number" ? ` · ${t("training.chart.epoch", { epoch: t.num(p.epoch, { maximumFractionDigits: 2 }) })}` : "");
-  const both = (i: number, s: Series) => {
-    const v = val(i, s);
-    const r0 = raw(i, s);
+  // The tooltip's title: the step (and its epoch) on a job's page; on the compare page the x of the stop alone, since
+  // each job reaches an epoch at its own step.
+  const stopTitle = (d: Stop) => onePoints ? t("training.chart.step", { step: t.num(d.p.step) }) + epochText(d.p)
+    : axis === "step" ? t("training.chart.step", { step: t.num(d.x) }) : t("training.chart.epochAt", { epoch: t.num(d.x, { maximumFractionDigits: 2 }) });
+  const both = (s: Series, i: number | null) => {
+    const v = val(s, i);
+    const r0 = raw(s, i);
     if (v === null) return "—";
     return weight > 0 && r0 !== null ? `${fmt(v)} (${fmt(r0)})` : fmt(v);
   };
   const readout = a ? t("training.chart.readout", {
-    step: t.num(a.p.step) + epochText(a.p),
-    values: series.map((s) => `${s.name} ${both(a.i, s)}`).join(t("usage.chart.join")),
+    step: onePoints ? t.num(a.p.step) + epochText(a.p) : stopTitle(a),
+    values: series.map((s) => `${s.name} ${both(s, at(s, a.x))}`).join(t("usage.chart.join")),
   }) : "";
   const tipLeft = a ? Math.min(Math.max(x(a.x), 100), width - 100) : 0;
   const colour = (s: Series) => `var(--series-${s.slot + 1})`;
@@ -229,14 +310,17 @@ function StepChart({ panel, points, totalSteps, axis, weight }: {
             <text key={v} className="lc-tick" x={x(v)} y={height - 8} textAnchor="middle">{xNum(v)}</text>
           ))}
           {a && <line className="lc-cross" x1={x(a.x)} x2={x(a.x)} y1={PAD.top} y2={PAD.top + plotH} />}
-          {series.map((s) => {
-            const with_ = shown.filter((d) => val(d.i, s) !== null);
+          {/* The baseline last, so it is drawn on top of the others. */}
+          {[...series].sort((p, q) => Number(!!p.bold) - Number(!!q.bold)).map((s) => {
+            const with_ = inRange(s).filter((d) => val(s, d.i) !== null);
+            const dot = a ? at(s, a.x) : null;
+            const dotX = dot === null ? null : xOf(pts(s)[dot]);
             return (
-              <g key={s.id} className="lc-line" data-series={s.id} style={{ stroke: colour(s) }}>
-                {weight > 0 && with_.length > 1 && <path className="mc-raw" d={path((i) => raw(i, s))} />}
-                {with_.length === 1 ? <circle cx={x(with_[0].x)} cy={y(val(with_[0].i, s)!)} r={4} style={{ fill: colour(s) }} />
-                  : <path className="mc-main" d={path((i) => val(i, s))} />}
-                {a && val(a.i, s) !== null && <circle className="lc-dot" cx={x(a.x)} cy={y(val(a.i, s)!)} r={4.5} style={{ fill: colour(s) }} />}
+              <g key={s.id} className={`lc-line${s.bold ? " mc-base" : ""}`} data-series={s.id} style={{ stroke: colour(s) }}>
+                {weight > 0 && with_.length > 1 && <path className="mc-raw" d={path(s, (i) => raw(s, i))} />}
+                {with_.length === 1 ? <circle cx={x(with_[0].x)} cy={y(val(s, with_[0].i)!)} r={s.bold ? 5 : 4} style={{ fill: colour(s) }} />
+                  : with_.length > 1 && <path className="mc-main" d={path(s, (i) => val(s, i))} />}
+                {dotX !== null && dotX >= lo && dotX <= hi && val(s, dot) !== null && <circle className="lc-dot" cx={x(dotX)} cy={y(val(s, dot)!)} r={4.5} style={{ fill: colour(s) }} />}
               </g>
             );
           })}
@@ -249,45 +333,49 @@ function StepChart({ panel, points, totalSteps, axis, weight }: {
         </svg>
         {a && (
           <div className="lc-tip" style={{ left: tipLeft }} aria-hidden="true">
-            <div className="lc-tip-title">{t("training.chart.step", { step: t.num(a.p.step) })}{epochText(a.p)}</div>
+            <div className="lc-tip-title">{stopTitle(a)}</div>
             {series.map((s) => (
               <div key={s.id} className="lc-tip-row"><span className="lc-swatch" style={{ background: colour(s) }} />
-                <span className="lc-tip-name">{s.name}</span><span className="lc-tip-value">{both(a.i, s)}</span></div>
+                <span className="lc-tip-name">{s.name}</span><span className="lc-tip-value">{both(s, at(s, a.x))}</span></div>
             ))}
           </div>
         )}
         <p id={`${id}-read`} className="sr-only" aria-live="polite">{readout}</p>
       </div>
       <p className="ft-axis ft-axis-x" aria-hidden="true">{t(axis === "step" ? "training.chart.xStep" : "training.chart.xEpoch")}</p>
-      <ul className="lc-legend mc-legend" aria-label={t("training.chart.legend", { title })}>
-        {panel.lines.map((s) => {
-          const off = hidden.has(s.id);
-          const list = smoothed.get(s.id) ?? [];
-          let latest: number | null = null;
-          for (let i = list.length - 1; i >= 0 && latest === null; i--) latest = list[i];
-          return (
-            <li key={s.id}>
-              <button type="button" className={`mc-key${off ? " off" : ""}`} aria-pressed={!off} onClick={() => toggle(s)}
-                title={t(off ? "training.chart.showLine" : "training.chart.hideLine", { name: s.name })}>
-                <span className="lc-key" style={{ borderColor: colour(s) }} aria-hidden="true" />
-                <span className="lc-legend-name">{s.name}</span>
-                {latest !== null && <span className="lc-legend-value">{fmt(latest)}</span>}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+      {!shared && (
+        <ul className="lc-legend mc-legend" aria-label={t("training.chart.legend", { title })}>
+          {panel.lines.map((s) => {
+            const off = hidden.has(s.id);
+            const list = smoothed.get(s.id) ?? [];
+            const latest = list.length ? list[list.length - 1] : null;
+            return (
+              <li key={s.id}>
+                <button type="button" className={`mc-key${off ? " off" : ""}`} aria-pressed={!off} onClick={() => toggle(s)}
+                  title={t(off ? "training.chart.showLine" : "training.chart.hideLine", { name: s.name })}>
+                  <span className="lc-key" style={{ borderColor: colour(s) }} aria-hidden="true" />
+                  <span className="lc-legend-name">{s.name}</span>
+                  {latest !== null && <span className="lc-legend-value">{fmt(latest)}</span>}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
       <details className="lc-numbers">
         <summary>{t("usage.chart.numbers")}</summary>
         <div className="table-wrap">
           <table className="table lc-table">
             <caption className="sr-only">{title}</caption>
-            <thead><tr><th scope="col">{t("training.chart.stepHead")}</th>{panel.lines.map((s) => <th key={s.id} scope="col">{s.name}</th>)}</tr></thead>
+            <thead><tr><th scope="col">{t(axis === "epoch" && !onePoints ? "training.chart.epochHead" : "training.chart.stepHead")}</th>{panel.lines.map((s) => <th key={s.id} scope="col">{s.name}</th>)}</tr></thead>
             <tbody>
               {shown.map((d) => (
-                <tr key={d.p.step}>
-                  <th scope="row" data-label={t("training.chart.stepHead")}>{t.num(d.p.step)}</th>
-                  {panel.lines.map((s) => <td key={s.id} data-label={s.name} className="num">{raw(d.i, s) === null ? "—" : fmt(raw(d.i, s)!)}</td>)}
+                <tr key={d.x}>
+                  <th scope="row" data-label={t("training.chart.stepHead")}>{onePoints ? t.num(d.p.step) : xNum(d.x)}</th>
+                  {panel.lines.map((s) => {
+                    const r0 = raw(s, at(s, d.x, true));
+                    return <td key={s.id} data-label={s.name} className="num">{r0 === null ? "—" : fmt(r0)}</td>;
+                  })}
                 </tr>
               )).reverse()}
             </tbody>
