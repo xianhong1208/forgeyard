@@ -665,11 +665,11 @@ describe("the charts' controls (as in Weights & Biases)", () => {
     expect(hp.querySelectorAll(".ft-hp-hint").length).toBe(6);
   });
 
-  it("FY-WEB-1428 the job page says what the job is first (model, data, method, time and person), then the curves; it says how long the job took", async () => {
-    // #602 (Tony, 2026-12-27): opening a job showed the chart before anything said what the job was.
+  it("FY-WEB-1428 the job page says what the job is first (its result, base and method, final loss and how long it took), with every setting one click away, then the curves", async () => {
+    // #602 (Tony, 2026-12-27): opening a job showed the chart before anything said what the job was; layout B chosen.
     localStorage.setItem(LANG_KEY, "zh-TW");
     const j = job({ status: "succeeded", fine_tuned_model: "smollm2-135m-sums-aaa111", started_at: NOW - 150, finished_at: NOW, trained_tokens: 20880 });
-    const evs = [metric(6, 12, 1.5), metric(5, 1, 1.84)];
+    const evs = [metric(7, 12, 0.19, 1.4377), metric(6, 12, 1.5), metric(5, 1, 1.84)];
     server(OPA, (url) => {
       if (url === "/api/training/jobs/ftjob-aaa111") return { status: 200, body: j };
       if (url === "/api/training/datasets") return { status: 200, body: { datasets: [dataset()] } };
@@ -677,17 +677,20 @@ describe("the charts' controls (as in Weights & Biases)", () => {
       return undefined;
     });
     mount("/fine-tuning/ftjob-aaa111");
-    const summary = (await screen.findByRole("heading", { name: "這次訓練" })).closest("section") as HTMLElement;
+    const summary = await screen.findByRole("region", { name: "這次訓練" });
     const chart = screen.getByRole("heading", { name: "訓練曲線" }).closest("section") as HTMLElement;
     expect(summary.compareDocumentPosition(chart) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();   // summary above the curves
-    expect(within(summary).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["模型", "資料", "方法", "時間與建立者"]);
-    const model = summary.querySelector('[data-group="model"]') as HTMLElement;
-    expect(within(model).getByText("smollm2-135m-sums-aaa111")).toBeTruthy();
-    const data = summary.querySelector('[data-group="data"]') as HTMLElement;
-    expect(within(data).getByText("20,880")).toBeTruthy();
-    const time = summary.querySelector('[data-group="time"]') as HTMLElement;
-    expect(within(time).getByText("總共花了")).toBeTruthy();
-    expect(within(time).getByText("2 分 30 秒")).toBeTruthy();
+    const key = (k: string) => summary.querySelector(`[data-key="${k}"]`) as HTMLElement;
+    expect(within(key("result")).getByText("smollm2-135m-sums-aaa111")).toBeTruthy();
+    expect(key("base").textContent).toContain("LoRA");
+    expect(within(key("loss")).getByText("最後的 loss（訓練／驗證）")).toBeTruthy();
+    expect(key("loss").textContent).toContain("0.190 / 1.438");
+    expect(within(key("time")).getByText("總共花了")).toBeTruthy();
+    expect(within(key("time")).getByText("2 分 30 秒")).toBeTruthy();
+    // every setting, in four groups, behind "完整設定"
+    const more = within(summary).getByText("完整設定").closest("details") as HTMLElement;
+    expect(within(more).getAllByRole("heading", { level: 3, hidden: true }).map((h) => h.textContent)).toEqual(["模型", "資料", "方法", "時間與建立者"]);
+    expect(within(more.querySelector('[data-group="data"]') as HTMLElement).getByText("20,880")).toBeTruthy();
     // the explanation of loss comes before the charts, so a reader knows what they look at
     const help = within(chart).getByText(/Loss 代表模型的回答/);
     expect(help.compareDocumentPosition(chart.querySelector("svg") as Element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
