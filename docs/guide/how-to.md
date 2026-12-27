@@ -1555,6 +1555,15 @@ resumes later from its checkpoint, unless an admin ticked **Never stop this job 
 it no job starts, and running jobs that can be paused save a checkpoint and continue when it opens; while it is
 closed the page says when it opens next. See [Fine-tuning through the API](reference.md#fine-tuning-through-the-api).
 
+**Compare jobs**: tick 2 to 8 jobs in the Jobs list and press **Compare**. The first job ticked is the baseline. The
+compare page overlays the jobs' training loss, validation loss, learning rate and gradient norm, one colour per job
+and the baseline bolder, with the same smoothing, zoom and axis controls as a job's page; a click on a job in the
+legend hides or shows it in every chart. **Settings side by side** puts each job's model, data, method,
+hyperparameters, duration and final losses in a column: a row whose values differ is marked, a value that differs
+from the baseline is highlighted, and **Only differences** hides the rest. The jobs are in the page's address, so the
+link opens the same comparison for anyone who may see those jobs; a job they may not see is named in a notice
+instead.
+
 ## Add a cloud provider
 
 Admins: open **Cloud → Providers**, choose **Add a provider**, pick OpenAI, Anthropic, Google
