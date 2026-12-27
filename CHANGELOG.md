@@ -130,6 +130,8 @@ version until 1.0.
   what ran on each kind of machine to `docs/verified-hardware.md`, and the "What's new" sections are in this file.
 ### Fixed
 
+- A training job whose base-model download is cancelled (preempted or cancelled) now says "the training job was
+  stopped" or "removed", not "the deployment" (#609). Agent change; 1.8.1 agents.
 - Backups now hold the training dataset files (#575). An archive held the database rows of the datasets but not
   their files under `data/datasets/`, so after a restore the rows pointed at missing files and jobs using them could
   not start. The archive now carries the file of every dataset that is not deleted, as it does for batch files;
