@@ -250,6 +250,8 @@ export default {
   "training.event.window_waiting": "等待訓練時段：{opens}（{tz}）開始。",
   "training.event.window_stopping": "停止中：訓練時段在 {end}（{tz}）結束，工作回到佇列，等 {start} 時段開始{resume}。",
   "training.event.why.window_closed": "訓練時段結束了",
+  "training.event.why.held": "它被暫緩",
+  "training.event.hold_stopping": "停止中：{reason}；工作回到佇列，不再暫緩時繼續{resume}。",
   "training.events.title": "事件",
   "training.events.steps": "顯示每一步的紀錄",
   "training.events.none": "還沒有事件。",
