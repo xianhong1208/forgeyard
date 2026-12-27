@@ -99,6 +99,7 @@ ROUTES = {
         ("POST", "/api/users/{user_id}/password-link"), ("POST", "/api/users/{user_id}/sign-out"),
         ("POST", "/api/users/{user_id}/mfa-reset"), ("POST", "/api/teams"), ("PATCH", "/api/teams/{name}"),
         ("DELETE", "/api/teams/{name}"), ("PUT", "/api/requests/settings"), ("PUT", "/api/batches/settings"),
+        ("PUT", "/api/training/settings"),
         ("POST", "/api/notify/channels"), ("PATCH", "/api/notify/channels/{channel_id}"),
         ("DELETE", "/api/notify/channels/{channel_id}"), ("POST", "/api/notify/channels/{channel_id}/test"),
         ("PATCH", "/api/notify/kinds/{kind}"), ("POST", "/api/notify/alerts/{alert_id}/mute"),
