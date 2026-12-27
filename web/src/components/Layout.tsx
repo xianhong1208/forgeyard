@@ -53,6 +53,8 @@ export function Layout() {
     // #407: one entry for Usage and its tabs Request log (/requests, 1.6.3 #40) and Batches (/batches, 1.6.6 #192),
     // which keep their addresses; for everyone (each person sees what Usage shows them).
     { to: "/usage", label: t("shell.nav.usage"), also: ["/requests", "/batches"] },
+    // 1.8.1 (#581): fine-tuning, next to Usage's Batches, for those who train (admins and operators).
+    ...(admin || user?.is_operator ? [{ to: "/fine-tuning", label: t("shell.nav.fineTuning") }] : []),
     ...(showTeams ? [{ to: "/teams", label: t("shell.nav.teams") }] : []),
     ...(admin
       ? [

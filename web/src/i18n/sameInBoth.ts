@@ -2,6 +2,17 @@
 // product and vendor names, units, protocol words. The parity test lets these through; every other zh-TW value
 // must contain Chinese, so an English string pasted in by mistake (or left untranslated) fails it.
 export const SAME_IN_BOTH: readonly string[] = [
+  // 1.8.1 (#581): dataset formats, chat roles and LoRA's own words as the API and Hugging Face write them; "auto"
+  // is the value the API takes.
+  "training.ds.format.chat",
+  "training.ds.format.alpaca",
+  "training.role.system",
+  "training.role.user",
+  "training.role.assistant",
+  "training.form.auto",
+  "training.hp.lora_rank",
+  "training.hp.lora_alpha",
+  "training.hp.lora_dropout",
   "fleet.machineKind.nvidia",
   "fleet.machineKind.amd-gpu",
   "fleet.machineKind.amd-apu",

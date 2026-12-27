@@ -29,6 +29,9 @@ reader plainly with 你, never 您.
 | export / load an image (docker save / load) | 匯出 / 載入 | |
 | deployment / deploy | 部署 | |
 | LoRA adapter | LoRA adapter | Kept in English, like agent: the word on Hugging Face and in vLLM. Its base model: 基礎模型. |
+| fine-tuning / training job / dataset | 微調 / 訓練工作 / 資料集 | 1.8.1 (#581). A job on its own page is 工作. |
+| trainer recipe / hyperparameter / validation dataset | 訓練配方 / 超參數 / 驗證資料集 | |
+| loss, epoch, checkpoint, rank, alpha, dropout | loss、epoch、checkpoint、rank、alpha、dropout | Kept in English, as in the trainers' logs. |
 | replica | 副本 | Only a replica. A copy of something else is 複本 (a cloned provider, a copied engine). |
 | workload | workload | Kept in English (the guide does). |
 | app (deprecated) | 應用程式 | |

@@ -2,7 +2,8 @@
 names of OpenAI's fine-tuning API. No /v1 endpoint: training is an operator's action in the console.
 
 - `POST /api/training/datasets` (the body is the file; `?name=`, `?team=`, `X-Filename`), `GET /api/training/datasets`,
-  `GET` and `DELETE /api/training/datasets/{id}`: forgeyard/training/datasets.py.
+  `GET` and `DELETE /api/training/datasets/{id}`, `GET /api/training/datasets/{id}/rows` (the first rows as stored,
+  for the console's preview): forgeyard/training/datasets.py.
 - `POST /api/training/jobs`, `GET /api/training/jobs`, `GET /api/training/jobs/{id}`, `POST …/{id}/cancel`,
   `GET …/{id}/events`: forgeyard/training/jobs.py.
 
@@ -128,6 +129,15 @@ def list_datasets(caller: Caller = Depends(current), db: DbSession = Depends(get
 def get_dataset(public_id: str, caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
     d = _dataset(db, caller, public_id)
     return {"dataset": dataset_out(d, _teams(db, [d.team_id]).get(d.team_id))}
+
+
+@router.get("/datasets/{public_id}/rows")
+def dataset_rows(public_id: str, limit: int = Query(default=ds.PREVIEW_ROWS, ge=1, le=ds.PREVIEW_MAX),
+                 caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
+    """The dataset's first rows as stored (chat, after an alpaca file's conversion), for the console's preview."""
+    d = _dataset(db, caller, public_id)
+    rows = ds.first_rows(d.path, limit + 1)
+    return {"object": "list", "data": rows[:limit], "has_more": len(rows) > limit}
 
 
 @router.delete("/datasets/{public_id}")

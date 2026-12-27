@@ -32,6 +32,7 @@ import { OldProviders, OldRoute, RouteDetailPage } from "./pages/RouteDetail";
 import { RegisterPage } from "./pages/Register";
 import { RequestsPage } from "./pages/Requests";
 import { BatchDetailPage, BatchesPage } from "./pages/Batches";
+import { FineTuningPage, JobDetailPage, NewJobPage } from "./pages/FineTuning";
 import { SetPasswordPage } from "./pages/SetPassword";
 import { OldDeploy, OldDeployment, ServingPage } from "./pages/Serving";
 import { SetupPage } from "./pages/Setup";
@@ -117,6 +118,10 @@ export default function App() {
         <Route path="/requests" element={<RequestsPage />} />
         <Route path="/batches" element={<BatchesPage />} />
         <Route path="/batches/:id" element={<BatchDetailPage />} />
+        {/* 1.8.1 (#581): fine-tuning, jobs and datasets; the training API answers each person with what they may see. */}
+        <Route path="/fine-tuning" element={<FineTuningPage />} />
+        <Route path="/fine-tuning/new" element={<NewJobPage />} />
+        <Route path="/fine-tuning/:id" element={<JobDetailPage />} />
         {/* 1.6.1 (#190): teams; the API answers each person with what they may see. */}
         <Route path="/teams" element={<TeamsPage />} />
         <Route path="/teams/:name" element={<TeamPage />} />

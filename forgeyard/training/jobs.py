@@ -188,7 +188,9 @@ def job_out(job: TrainingJob, files: dict[int, str], team: Optional[dict], model
             "result_files": [], "trained_tokens": job.trained_tokens, "error": job.error, "seed": job.seed,
             "suffix": job.suffix, "metadata": job.meta or None, "estimated_finish": None,
             "team": team, "created_by": job.created_by, "started_at": ts(job.started_at),
-            "trainer": job.recipe, "preemptible": job.preemptible}
+            "trainer": job.recipe, "preemptible": job.preemptible,
+            # 1.8.1 (#581): the memory the job was placed with (device, amount, parts), null until it first runs.
+            "estimate": job.estimate or None}
 
 
 def event_out(ev: TrainingEvent) -> dict:
