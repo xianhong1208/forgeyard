@@ -27,6 +27,13 @@ decides: exit 0 succeeded; exit 75 (EXIT_PREEMPTED: the trainer saved and stoppe
 `checkpoint_step`; anything else failed, with the agent's reason and the end of the log. A cancelled job's workload is
 removed (the agent stops the trainer, waiting `stop_grace`). Each finished or stopped attempt's workload is removed.
 
+**Extensions** (1.8.1, #582; forgeyard/extensions.py). The placement hooks a deployment is asked are asked about a
+job too, with a `Training` context (below) for each device kind the job's variants try: `placement_check` once per
+round and device (`Ask(adding=1)`: a job that runs adds one replica; a refusal keeps it queued with the check's text),
+`placement_filter` over its candidate machines (one left out says NOT_ALLOWED), and `gpu_filter` over a machine's cards
+for a GPU variant (the job gets only the cards left). So a team's machine pools, card reservations and GPU-hour quotas
+apply to its jobs as to its deployments. A queued job a `training_hold` hook holds says the hook's reason (HELD).
+
 **GPU hours.** A training replica counts like a deployment's (workloads/gpu_hours.py), in rows with deployment_id 0
 and the job's id in training_job_id.
 """
@@ -37,6 +44,7 @@ import asyncio
 import logging
 import time
 from datetime import datetime
+from dataclasses import dataclass
 from typing import Optional
 
 from sqlalchemy import select
@@ -54,6 +62,9 @@ log = logging.getLogger("forgeyard")
 RUNTIME = "training"
 TICK_SECONDS = 5.0
 METRICS_EVERY = 10.0      # seconds between two stored metrics events of one job
+NOT_ALLOWED = "not one of the machines this job may use"
+NO_CARDS = "none of the GPUs it may use here"
+HELD = "Held: "
 LOG_LINES = 20            # the end of the trainer's log kept in a failed job's error
 
 # {job id: monotonic time of its last stored metrics event}: per server, so after a restart the next line is stored.
@@ -87,6 +98,29 @@ def _render(job: TrainingJob, trainer, variant, resolved: dict, amount: int, nod
     resources = {"gpus": {"count": 1, "vendor": variant.when.vendor, "vram": amount}} if variant.gpu else {}
     return {"name": workload_name(job), "kind": "task", "runtime": runtime, "env": {**trainer.env, **variant.env},
             "resources": resources, "restart": "never", "retries": 0, "machine_id": node.id}
+
+
+@dataclass(frozen=True)
+class Training:
+    """What a placement hook is asked about a training job (1.8.1, #582): the fields of a deployment's context
+    (forgeyard.models.catalog.Context) the hooks read, as the job would run on one variant: one replica, `gpus` whole
+    cards (`share` exclusive) on a GPU variant, none on a CPU one, `amount` the training estimate. `kind` tells a hook
+    it is a job (a deployment's context has no `kind`); `job` is the TrainingJob row; `deployment` is None."""
+    job: TrainingJob
+    team_id: Optional[int]
+    device: str           # gpu | cpu
+    gpus: int
+    amount: int
+    kind: str = "training"
+    share: str = "exclusive"
+    replicas: int = 1
+    machine_id: Optional[int] = None
+    deployment: None = None
+
+
+def context(job: TrainingJob, variant, amount: int) -> Training:
+    return Training(job=job, team_id=job.team_id, device="gpu" if variant.gpu else "cpu",
+                    gpus=1 if variant.gpu else 0, amount=amount)
 
 
 def _matches(node: Node, variant) -> bool:
@@ -136,6 +170,7 @@ def _finish(job: TrainingJob, status: str, error: Optional[dict] = None) -> None
 def place(db: DbSession, job: TrainingJob) -> Optional[str]:
     """Place one queued job: None once it runs (or failed for good), else why it waits (the caller is under the
     placement lock and commits)."""
+    from forgeyard import extensions
     from forgeyard.models.catalog import model_block
     from forgeyard.models.estimate import EstimateError
     from forgeyard.training import estimate, recipes
@@ -154,6 +189,9 @@ def place(db: DbSession, job: TrainingJob) -> Optional[str]:
     reasons: list[str] = []
     kept = (job.estimate or {}).get("device")   # set by an earlier attempt: the job keeps that device kind (#592)
     nodes = _candidates(db, job)
+    hooks = extensions.registry
+    refused: dict[str, Optional[str]] = {}       # device kind -> a placement check's text (None: allowed)
+    allowed: dict[str, set[int]] = {}            # device kind -> the machines the placement filters keep
     for node in nodes:
         tried = False
         for variant in trainer.variants:
@@ -171,8 +209,27 @@ def place(db: DbSession, job: TrainingJob) -> Optional[str]:
                 _finish(job, tj.FAILED, {"code": "estimate_failed", "message": str(e), "param": "model"})
                 tj.add_event(db, job, f"Failed: {e}", level="error")
                 return None
+            ctx = context(job, variant, est.amount)
+            if ctx.device not in refused:
+                why = hooks.placement_refused(db, ctx, extensions.Ask(adding=1)) if hooks.placement_checks else None
+                refused[ctx.device] = why[1] if why else None
+                if hooks.placement_filters:
+                    allowed[ctx.device] = {n.id for n in hooks.allowed_nodes(db, ctx, nodes)}
+            if refused[ctx.device]:
+                reasons.append(refused[ctx.device])
+                continue
+            if ctx.device in allowed and node.id not in allowed[ctx.device]:
+                reasons.append(f"{node.name}: {NOT_ALLOWED}")
+                continue
+            only = None
+            if variant.gpu and hooks.gpu_filters:
+                left, said = hooks.allowed_gpus(db, ctx, node, [a for a in node.accelerators if placement.is_gpu(a)])
+                if not left:
+                    reasons.append(f"{node.name} ({variant.name}): {said or NO_CARDS}")
+                    continue
+                only = {a.key for a in left}
             spec = _render(job, trainer, variant, resolved, est.amount, node)
-            gpus, why = placement.fit(db, node, WorkloadSpec.model_validate(spec))
+            gpus, why = placement.fit(db, node, WorkloadSpec.model_validate(spec), only=only)
             if gpus is not None and not variant.gpu:
                 why = _ram_problem(db, node, est.amount)
                 gpus = None if why else gpus
@@ -203,7 +260,7 @@ def place(db: DbSession, job: TrainingJob) -> Optional[str]:
             reasons.append(f"{node.name}: no variant of {trainer.name} runs {job.method.upper()} on its hardware")
     if not nodes:
         return "no online machine has an agent that trains (update the agents to this Forgeyard version)"
-    return "; ".join(reasons)[:400]
+    return "; ".join(dict.fromkeys(reasons))[:400]
 
 
 # ------------------------------------------------------------------ following
@@ -318,16 +375,15 @@ def tick(db: DbSession, now: Optional[datetime] = None) -> set[int]:
                               .order_by(TrainingJob.id)).all():
             changed.add(follow(db, job))
         db.flush()
-        for job in tj.startable(db, now):
+        for job, held in tj.queued(db, now):
+            if held is not None:
+                _say(db, job, f"{HELD}{held}")
+                continue
             why = place(db, job) if is_open else None
             if job.status == tj.RUNNING:
                 changed.add(job.node_id)
             elif why is not None or not is_open:
-                last = db.scalar(select(TrainingEvent.message).where(TrainingEvent.job_id == job.id)
-                                 .order_by(TrainingEvent.seq.desc()).limit(1))
-                text = f"Waiting for a machine: {why}" if is_open else tw.waiting(window, now)
-                if last != text[:1000]:
-                    tj.add_event(db, job, text)
+                _say(db, job, f"Waiting for a machine: {why}" if is_open else tw.waiting(window, now))
             db.flush()
         db.commit()
     for job_id in list(_cleanup):   # an adapter uploaded by a job that did not succeed (after the commit)
@@ -335,6 +391,14 @@ def tick(db: DbSession, now: Optional[datetime] = None) -> set[int]:
         trained.remove(job_id)
     changed.discard(None)
     return changed
+
+
+def _say(db: DbSession, job: TrainingJob, text: str) -> None:
+    """An event saying why the job waits, unless its last event says the same."""
+    last = db.scalar(select(TrainingEvent.message).where(TrainingEvent.job_id == job.id)
+                     .order_by(TrainingEvent.seq.desc()).limit(1))
+    if last != text[:1000]:
+        tj.add_event(db, job, text)
 
 
 def tick_and_poke(db: DbSession) -> set[int]:

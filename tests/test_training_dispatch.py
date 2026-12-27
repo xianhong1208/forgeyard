@@ -713,3 +713,155 @@ def test_fy_trn_042_the_agent_refuses_a_bad_training_block_and_stops_a_trainer_w
             sup.records[rid] = rec
             asyncio.run(sup._remove(rec))
     assert rt.stops == [120, 10.0]
+
+
+# ------------------------------------------------------------------ extension hooks at placement (#582)
+def team_job(people) -> str:  # noqa: F811
+    d = upload(people.opa, body(TEN), team="ml").json()["id"]
+    r = new_job(people.opa, d, team="ml")
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def team_id(name: str = "ml") -> int:
+    from forgeyard.db import Team
+
+    db = new_session()
+    try:
+        return db.scalar(select(Team.id).where(Team.name == name))
+    finally:
+        db.close()
+
+
+def test_fy_trn_069_without_an_extension_a_job_is_placed_as_before(people):  # noqa: F811
+    """FY-TRN-069 (rule 1: no extension, nothing changes): no placement or hold hook registered, a team's queued job
+    runs on the first machine that trains, on a whole GPU, and its events say only that it was created and started."""
+    from forgeyard import extensions
+
+    reg = extensions.registry
+    assert reg.placement_checks == reg.placement_filters == reg.gpu_filters == reg.training_holds == []
+    a, _ = training_node("a", gpus=True)
+    training_node("b", gpus=True)
+    job = team_job(people)
+    assert tick() == {a}
+    j, r = job_row(job), the_replica(job)
+    assert (j.status, j.node_id) == ("running", a) and len(r.gpus) == 1
+    assert [e.message.split(":")[0].split(" (")[0] for e in events(job)] == ["Job created", "Started on a"]
+
+
+def test_fy_trn_070_a_placement_check_keeps_a_job_queued_with_its_text(people):  # noqa: F811
+    """FY-TRN-070: the training dispatcher asks every placement check about a queued job with a training context
+    (kind "training", the job, its team, the device of the variant tried, one whole card or none, the estimate, one
+    replica, no deployment) and Ask(adding=1); a refusal keeps the job queued, with the check's text as its event once
+    (not again each round, nor once per machine); a check that raises allows; once no check refuses, the job runs."""
+    from forgeyard import extensions
+
+    training_node("cpu-one")
+    training_node("cpu-two")
+    job = team_job(people)
+    asked = []
+    verdict = {"now": ("gpu_hours_exhausted", "Team ml has used its 10 GPU hours for 2026-12.")}
+
+    def check(db, ctx, ask):
+        asked.append((ctx.kind, ctx.job.public_id, ctx.team_id, ctx.device, ctx.gpus, ctx.share, ctx.amount,
+                      ctx.replicas, ctx.machine_id, ctx.deployment, ask.adding, ask.replacing))
+        return verdict["now"]
+
+    extensions.registry.placement_check(lambda db, ctx, ask: 1 / 0)
+    extensions.registry.placement_check(check)
+    assert tick() == set() and tick() == set()
+    j = job_row(job)
+    assert j.status == "queued" and j.workload_id is None
+    said = [e.message for e in events(job)]
+    assert said[-1] == "Waiting for a machine: Team ml has used its 10 GPU hours for 2026-12."
+    assert said.count(said[-1]) == 1
+    kind, pid, team, device, gpus, share, amount, replicas, machine, dep, adding, replacing = asked[0]
+    assert (kind, pid, team, device, gpus, share, replicas, machine, dep, adding, replacing) == \
+        ("training", job, team_id(), "cpu", 0, "exclusive", 1, None, None, 1, False)
+    assert amount > 0
+    verdict["now"] = None
+    assert tick() != set()
+    assert job_row(job).status == "running" and the_replica(job).vram == amount
+
+
+def test_fy_trn_071_a_placement_filter_keeps_a_job_off_machines(people):  # noqa: F811
+    """FY-TRN-071: a machine filter gets the job's training context and its candidate machines; the job runs only on a
+    machine it keeps, and waits saying "not one of the machines this job may use" for each one left out when none is
+    kept. A filter that raises keeps every machine."""
+    from forgeyard import extensions
+
+    a, _ = training_node("a")
+    b, _ = training_node("b")
+    job = team_job(people)
+    seen = []
+    keep = {"ids": set()}
+
+    def only(db, ctx, nodes):
+        seen.append((ctx.kind, ctx.team_id, sorted(n.name for n in nodes)))
+        return [n for n in nodes if n.id in keep["ids"]]
+
+    extensions.registry.placement_filter(lambda db, ctx, nodes: 1 / 0)
+    extensions.registry.placement_filter(only)
+    tick()
+    assert job_row(job).status == "queued"
+    assert events(job)[-1].message == ("Waiting for a machine: a: not one of the machines this job may use; "
+                                       "b: not one of the machines this job may use")
+    assert seen[0] == ("training", team_id(), ["a", "b"])
+    keep["ids"] = {b}
+    assert tick() == {b} and job_row(job).node_id == b
+
+
+def test_fy_trn_072_a_gpu_filter_gives_a_job_only_the_cards_left(people):  # noqa: F811
+    """FY-TRN-072: on a GPU variant the job's machine's cards go through every GPU filter with the training context:
+    the job gets only a card the filters kept, and waits on their room rather than take another; a machine left with
+    none says the filter's reason, or "none of the GPUs it may use here"."""
+    from forgeyard import extensions
+
+    node, _ = training_node("gpu", gpus=True)
+    job = team_job(people)
+    db = new_session()
+    try:   # it ran on a GPU before (#592): it never falls back to the CPU variant, so the filter alone decides
+        db.scalar(select(TrainingJob).where(TrainingJob.public_id == job)).estimate = {"device": "gpu"}
+        db.commit()
+    finally:
+        db.close()
+    answer = {"now": lambda cards: ([], "its GPUs here are reserved for another team")}
+    devices = []
+
+    def gf(db, ctx, n, cards):
+        devices.append((ctx.kind, ctx.device, ctx.gpus))
+        return answer["now"](cards)
+
+    extensions.registry.gpu_filter(gf)
+    tick()
+    assert job_row(job).status == "queued"
+    assert "gpu (cuda): its GPUs here are reserved for another team" in events(job)[-1].message
+    answer["now"] = lambda cards: []
+    tick()
+    assert "gpu (cuda): none of the GPUs it may use here" in events(job)[-1].message
+    # Only #4 has room for the job (the A100 machine's other cards are mostly in use): kept #5 alone, it waits on #5's
+    # room rather than taking #4; kept #4 and #5, it gets #4.
+    answer["now"] = lambda cards: [c for c in cards if c.index == 5]
+    assert tick() == set()
+    assert "gpu (cuda): GPU #5 has " in events(job)[-1].message and job_row(job).status == "queued"
+    answer["now"] = lambda cards: [c for c in cards if c.index in (4, 5)]
+    assert tick() == {node}
+    assert [g["index"] for g in the_replica(job).gpus] == [4] and ("training", "gpu", 1) in devices
+
+
+def test_fy_trn_073_a_held_job_says_why_and_runs_once_released(people):  # noqa: F811
+    """FY-TRN-073: a queued job a training_hold hook holds is not placed, and its event says "Held: " and the hook's
+    reason once while the hold lasts; the next round after the hook stops holding it, it runs."""
+    from forgeyard import extensions
+
+    node, _ = training_node("a")
+    job = team_job(people)
+    hold = {"why": "team ml trains 22:00-06:00 UTC"}
+    extensions.registry.training_hold(lambda db, j, now: hold["why"])
+    assert tick() == set() and tick() == set()
+    j = job_row(job)
+    assert j.status == "queued" and j.workload_id is None
+    said = [e.message for e in events(job)]
+    assert said[-1] == "Held: team ml trains 22:00-06:00 UTC" and said.count(said[-1]) == 1
+    hold["why"] = None
+    assert tick() == {node} and job_row(job).status == "running"
