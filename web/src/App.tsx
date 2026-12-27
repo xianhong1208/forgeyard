@@ -33,6 +33,7 @@ import { RegisterPage } from "./pages/Register";
 import { RequestsPage } from "./pages/Requests";
 import { BatchDetailPage, BatchesPage } from "./pages/Batches";
 import { FineTuningPage, JobDetailPage, NewJobPage } from "./pages/FineTuning";
+import { ComparePage } from "./pages/FineTuningCompare";
 import { SetPasswordPage } from "./pages/SetPassword";
 import { OldDeploy, OldDeployment, ServingPage } from "./pages/Serving";
 import { SetupPage } from "./pages/Setup";
@@ -121,6 +122,7 @@ export default function App() {
         {/* 1.8.1 (#581): fine-tuning, jobs and datasets; the training API answers each person with what they may see. */}
         <Route path="/fine-tuning" element={<FineTuningPage />} />
         <Route path="/fine-tuning/new" element={<NewJobPage />} />
+        <Route path="/fine-tuning/compare" element={<ComparePage />} />
         <Route path="/fine-tuning/:id" element={<JobDetailPage />} />
         {/* 1.6.1 (#190): teams; the API answers each person with what they may see. */}
         <Route path="/teams" element={<TeamsPage />} />

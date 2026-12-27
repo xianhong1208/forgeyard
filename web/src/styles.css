@@ -32,6 +32,9 @@
   --series-4: #eda100;
   --series-5: #e87ba4;
   --series-6: #6250d6;
+  /* 1.8.1 (#599): up to eight jobs on the compare page. */
+  --series-7: #8c5a2b;
+  --series-8: #0e8a9a;
   --series-other: #8a96a2;
   --mark-plate: #121a22;
   --mark-ink: #f2f5f8;
@@ -2308,6 +2311,50 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .mc-key:focus-visible { outline: 2px solid var(--heat); outline-offset: 1px; }
 .mc-key.off { opacity: 0.45; }
 .mc-key.off .lc-legend-name { text-decoration: line-through; }
+/* The compare page (#599): one legend for every chart, the baseline's line bolder and on top. */
+.mc-runs { margin: 0 0 14px; }
+.mc-runs li { min-width: 0; max-width: 100%; }
+/* No percentage max-width on the button: Chrome then counts its min-content as 0 and the flex item shrinks mid-word. */
+.mc-runs .mc-key { text-align: left; }
+/* break-word, not anywhere: a short name keeps its width; a long one wraps at its hyphens. */
+.mc-runs .lc-legend-name { min-width: 0; overflow-wrap: break-word; }
+.mc-key-base .lc-key { border-top-width: 5px; }
+.mc-key-base .lc-legend-name { font-weight: 600; color: var(--ink); }
+.mc-base-tag { flex: none; font-size: 11px; }
+.lc-line.mc-base path.mc-main { stroke-width: 3.5; }
+/* Comparing jobs (#599): the list's tick boxes, and the compare page's table, which scrolls inside its own box. */
+.ft-bar-actions { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
+.ft-table .ft-pick { width: 36px; padding-right: 0; }
+.ft-pick-box { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.ft-pick-box input { width: 16px; height: 16px; margin: 0; accent-color: var(--heat); }
+.ft-pick-text { display: none; font-size: 13px; color: var(--ink-2); }
+@media (max-width: 760px) {
+  .ft-table td.ft-pick { width: 100%; padding-bottom: 0; }
+  .ft-pick-text { display: inline; }
+}
+.cmp-head { display: flex; justify-content: space-between; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
+.cmp-head h2 { margin: 0; }
+.cmp-head .check-line { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; }
+.cmp-missing { margin: 6px 0 0; padding-left: 20px; }
+.cmp-wrap { max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.cmp-wrap:focus-visible { outline: 2px solid var(--heat); outline-offset: 2px; }
+.cmp-table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 13px; }
+.cmp-table th, .cmp-table td { padding: 8px 12px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; }
+.cmp-table thead th { border-top: 0; vertical-align: bottom; min-width: 9rem; max-width: 16rem; }
+.cmp-table td { min-width: 9rem; max-width: 16rem; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12.5px; }
+.cmp-table .cmp-label { position: sticky; left: 0; z-index: 1; background: var(--surface); min-width: 8.5rem; max-width: 12rem;
+  font-weight: 500; color: var(--ink-2); box-shadow: 1px 0 0 var(--line); }
+.cmp-job { font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.cmp-swatch { display: block; width: 22px; height: 4px; border-radius: 2px; margin-bottom: 6px; }
+.cmp-base .cmp-swatch { height: 6px; }
+.cmp-base .mc-base-tag { margin-top: 4px; }
+.cmp-status { margin-top: 6px; }
+.cmp-group th { position: sticky; left: 0; background: var(--surface-2); font-size: 12px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: 0.04em; color: var(--muted); }
+.cmp-diff th.cmp-label { color: var(--ink); box-shadow: inset 3px 0 0 var(--heat), 1px 0 0 var(--line); }
+.cmp-mark { display: inline-block; margin-left: 8px; padding: 0 6px; border-radius: 4px; background: var(--heat-soft); color: var(--heat-ink);
+  font-size: 11px; font-weight: 600; }
+.cmp-off { background: var(--heat-soft); font-weight: 600; }
 .ft-hp-list { margin: 0; display: grid; gap: 0; }
 .ft-hp-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 0; border-top: 1px solid var(--line); }
 .ft-hp-row:first-child { border-top: 0; }

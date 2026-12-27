@@ -69,6 +69,13 @@ version until 1.0.
   included. API additions for the console: `GET /api/training/datasets/{id}/rows?limit=` (1-20, default 5: the first
   rows as stored, chat); the job's `estimate` (`{device, amount, parts, variant}` once placed, else `null`), each part
   with a `key` and its numbers (`vars`); each training event's `data.code` and the values in its message.
+- Fine-tuning, compare jobs (#599): tick 2 to 8 jobs in the Jobs list and press **Compare**. The compare page
+  (`/fine-tuning/compare?jobs=<id>,<id>,...`, so the link can be shared) overlays training loss, validation loss,
+  learning rate and gradient norm, one colour per job, in the job page's charts (smoothing, zoom, step or epoch); the
+  first job ticked is the baseline and is drawn bolder; one legend names every job and hides or shows it in every
+  chart. A table puts model, data, method, hyperparameters, duration and final losses side by side, marks the rows
+  that differ and highlights values that differ from the baseline; **Only differences** hides the rest. A job the
+  viewer cannot load is named in a notice. Console only: it reads the existing job and events endpoints.
 - Fine-tuning, the job page reads top to bottom (#602): first what the job is, in four groups (model; data; method;
   time and who created it, with how long the job took or has run so far), then the curves with their explanation
   above them, then the hyperparameters and the memory estimate, then the events.

@@ -10,7 +10,7 @@ import App from "../App";
 import { durationText, jobDuration } from "./FineTuning";
 import { AuthProvider } from "../auth";
 import { LANG_KEY } from "../i18n/lang";
-import { lossPoints, lossTicks, rangeTicks, smooth, type JobEvent, type TrainingDataset, type TrainingJob } from "../lib/training";
+import { compareHref, compareIds, lossPoints, lossTicks, rangeTicks, smooth, type JobEvent, type TrainingDataset, type TrainingJob } from "../lib/training";
 
 const OWNER = { id: 1, username: "owner", email: null, role: "admin", status: "active", is_owner: true, has_password: true, created_at: "2026-12-01T00:00:00Z", last_login_at: null };
 const OPA = { ...OWNER, id: 2, username: "opa", role: "user", is_owner: false, is_operator: true, pool_operator: false };
@@ -817,3 +817,164 @@ describe("the training window", () => {
   });
 });
 
+
+// #599 (Tony, 2026-12-27): tick 2 to 8 jobs in the list and press Compare; the first ticked is the baseline, drawn
+// bolder; curves overlaid one colour per job; settings side by side with differing rows marked; the selection in the URL.
+describe("comparing jobs", () => {
+  const HP = { n_epochs: 2, batch_size: 4, learning_rate_multiplier: 1, lora_rank: 8, lora_alpha: 16, lora_dropout: 0.05 };
+  const done = (id: string, over: Partial<TrainingJob> = {}) => job({ id, suffix: `run-${id.slice(6)}`, status: "succeeded", finished_at: NOW - 100,
+    started_at: NOW - 400, hyperparameters: { ...HP }, ...over });
+  const curve = (base: number, valid: boolean): JobEvent[] => [4, 3, 2, 1].map((step) =>
+    metric(10 + step, step, base - step / 10, valid && step % 2 === 0 ? base - step / 10 + 0.1 : null));
+  // A server with these jobs (and their events); any other job id answers 404 like the API does for a job one may not see.
+  const compareServer = (jobs: TrainingJob[], events: Record<string, JobEvent[]> = {}) => server(OPA, (url) => {
+    if (url === "/api/training/jobs") return { status: 200, body: list(jobs) };
+    if (url === "/api/training/datasets") return { status: 200, body: { datasets: [dataset(), dataset({ id: "ds-chat", name: "Chat set" })] } };
+    for (const j of jobs) {
+      if (url === `/api/training/jobs/${j.id}`) return { status: 200, body: j };
+      if (url.startsWith(`/api/training/jobs/${j.id}/events`)) return { status: 200, body: list(events[j.id] ?? curve(2, false)) };
+    }
+    return undefined;
+  });
+
+  it("FY-WEB-1430 Compare is enabled only with 2 to 8 jobs ticked, and opens them in the order they were ticked", async () => {
+    const jobs = Array.from({ length: 9 }, (_, i) => done(`ftjob-j${i + 1}`));
+    compareServer(jobs);
+    mount("/fine-tuning");
+    const table = await screen.findByRole("table");
+    const compare = screen.getByRole("button", { name: "Compare" });
+    const tick = (n: number) => fireEvent.click(within(table).getByRole("checkbox", { name: `Compare run-j${n}` }));
+    expect((compare as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Tick 2 to 8 jobs to compare them.")).toBeTruthy();
+    tick(3);
+    expect((compare as HTMLButtonElement).disabled).toBe(true);   // one job: nothing to compare with
+    tick(1);
+    expect((compare as HTMLButtonElement).disabled).toBe(false);
+    for (const n of [2, 4, 5, 6, 7, 8]) tick(n);
+    expect((compare as HTMLButtonElement).disabled).toBe(false);   // eight
+    tick(9);
+    expect((compare as HTMLButtonElement).disabled).toBe(true);    // nine: over the limit
+    expect(screen.getByText("9 ticked: compare at most 8 at a time.")).toBeTruthy();
+    for (const n of [9, 2, 4, 5, 6, 7, 8]) tick(n);                // untick back to j3 then j1
+    expect((compare as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(compare);
+    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/fine-tuning/compare?jobs=ftjob-j3,ftjob-j1"));
+  });
+
+  it("FY-WEB-1431 the compare page draws one line per job in every chart, the baseline (first ticked) bolder, with one legend naming each job", async () => {
+    const jobs = [done("ftjob-a1"), done("ftjob-b2"), done("ftjob-c3")];
+    compareServer(jobs, { "ftjob-a1": curve(2, true), "ftjob-b2": curve(3, true), "ftjob-c3": curve(2.5, false) });
+    const { container } = mount("/fine-tuning/compare?jobs=ftjob-b2,ftjob-a1,ftjob-c3");
+    expect(await screen.findByRole("heading", { name: "Compare jobs", level: 1 })).toBeTruthy();
+    const legend = await screen.findByRole("list", { name: "Jobs" });
+    const names = within(legend).getAllByRole("button").map((b) => b.querySelector(".lc-legend-name")?.textContent);
+    expect(names).toEqual(["run-b2", "run-a1", "run-c3"]);
+    expect(within(legend).getAllByText("baseline")).toHaveLength(1);
+    expect(within(legend).getAllByRole("button")[0].textContent).toContain("baseline");
+    const panels = [...container.querySelectorAll(".mc-panel")] as HTMLElement[];
+    expect(panels.map((p) => p.querySelector("h3")?.textContent)).toEqual(["Training loss", "Validation loss", "Learning rate", "Gradient norm"]);
+    const train = panels[0];
+    expect([...train.querySelectorAll(".lc-line")].map((g) => g.getAttribute("data-series")).sort()).toEqual(["ftjob-a1", "ftjob-b2", "ftjob-c3"]);
+    expect([...container.querySelectorAll(".lc-line.mc-base")].map((g) => g.getAttribute("data-series"))).toEqual(["ftjob-b2", "ftjob-b2", "ftjob-b2", "ftjob-b2"]);
+    expect(panels[1].querySelectorAll(".lc-line").length).toBe(2);   // c3 has no validation loss
+    expect(screen.queryByRole("list", { name: "Loss legend" })).toBeNull();   // one legend for all charts, not one each
+    // The tooltip at the newest step reads every job's value there.
+    const plot = within(train).getByRole("group", { name: /^Training loss by step/ });
+    fireEvent.focus(plot);
+    const tip = train.querySelector(".lc-tip") as HTMLElement;
+    expect(within(tip).getByText("Step 4")).toBeTruthy();
+    expect(within(tip).getByText("2.6")).toBeTruthy();   // b2: 3 - 0.4
+    expect(within(tip).getByText("1.6")).toBeTruthy();   // a1: 2 - 0.4
+    expect(within(tip).getByText("2.1")).toBeTruthy();   // c3: 2.5 - 0.4
+    // Hiding a job in the legend takes it out of every chart.
+    fireEvent.click(within(legend).getByRole("button", { name: /run-a1/ }));
+    for (const p of panels) expect(p.querySelector('[data-series="ftjob-a1"]')).toBeNull();
+    expect(train.querySelector('[data-series="ftjob-b2"]')).toBeTruthy();
+  });
+
+  it("FY-WEB-1432 the settings table marks the rows that differ, and Only differences hides the rows that are equal", async () => {
+    const jobs = [done("ftjob-a1"), done("ftjob-b2", { hyperparameters: { ...HP, lora_rank: 16 }, training_file: "ds-chat" })];
+    compareServer(jobs);
+    mount("/fine-tuning/compare?jobs=ftjob-a1,ftjob-b2");
+    const box = (await screen.findByRole("heading", { name: "Settings side by side" })).closest("section") as HTMLElement;
+    const rowOf = (label: string) => within(box).queryByRole("rowheader", { name: new RegExp(`^${label}`) })?.closest("tr") ?? null;
+    expect(rowOf("Base model")!.className).not.toContain("cmp-diff");
+    expect(within(rowOf("Base model")!).getAllByText("smollm2-135m")).toHaveLength(2);
+    expect(rowOf("LoRA rank")!.className).toContain("cmp-diff");
+    expect(within(rowOf("LoRA rank")!).getByText("differs")).toBeTruthy();
+    expect(within(rowOf("LoRA rank")!).getByText("16").className).toBe("cmp-off");   // differs from the baseline's 8
+    expect(within(rowOf("LoRA rank")!).getByText("8").className).toBe("");
+    expect(rowOf("Training dataset")!.className).toContain("cmp-diff");
+    expect(within(rowOf("Training dataset")!).getByText("Chat set")).toBeTruthy();
+    expect(rowOf("Epochs")!.className).not.toContain("cmp-diff");
+    expect(screen.getByText("Rows that differ: 2. A value that differs from the baseline is highlighted.")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Only differences"));
+    expect(rowOf("Base model")).toBeNull();
+    expect(rowOf("Epochs")).toBeNull();
+    expect(rowOf("LoRA rank")).toBeTruthy();
+    expect(rowOf("Training dataset")).toBeTruthy();
+    expect(within(box).queryByRole("rowheader", { name: "Model" })).toBeNull();   // a group with no differing row goes too
+    fireEvent.click(screen.getByLabelText("Only differences"));
+    expect(rowOf("Base model")).toBeTruthy();
+  });
+
+  it("FY-WEB-1433 the selection round-trips through the URL: ids in order, each once, the first the baseline", async () => {
+    expect(compareIds("ftjob-b2,ftjob-a1")).toEqual(["ftjob-b2", "ftjob-a1"]);
+    expect(compareIds(" ftjob-b2 ,,ftjob-a1,ftjob-b2")).toEqual(["ftjob-b2", "ftjob-a1"]);
+    expect(compareIds(null)).toEqual([]);
+    const ids = ["ftjob-c3", "ftjob-a1", "ftjob-b2"];
+    const href = compareHref(ids);
+    expect(href).toBe("/fine-tuning/compare?jobs=ftjob-c3,ftjob-a1,ftjob-b2");
+    expect(compareIds(new URL(href, "https://x").searchParams.get("jobs"))).toEqual(ids);
+    compareServer([done("ftjob-a1"), done("ftjob-b2"), done("ftjob-c3")]);
+    mount(href);
+    const legend = await screen.findByRole("list", { name: "Jobs" });
+    expect(within(legend).getAllByRole("button").map((b) => b.querySelector(".lc-legend-name")?.textContent)).toEqual(["run-c3", "run-a1", "run-b2"]);
+    const heads = within(screen.getByRole("heading", { name: "Settings side by side" }).closest("section") as HTMLElement).getAllByRole("columnheader").slice(1);
+    expect(heads.map((h) => within(h).getByRole("link").textContent)).toEqual(["run-c3", "run-a1", "run-b2"]);
+    expect(within(heads[0]).getByText("baseline")).toBeTruthy();
+    expect(within(heads[0]).getByRole("link").getAttribute("href")).toBe("/fine-tuning/ftjob-c3");
+  });
+
+  it("FY-WEB-1434 a job the viewer cannot load is reported by id, the others are still compared; a link with too few or too many jobs says so", async () => {
+    compareServer([done("ftjob-a1"), done("ftjob-b2")]);
+    mount("/fine-tuning/compare?jobs=ftjob-a1,ftjob-hidden,ftjob-b2");
+    expect(await screen.findByText("Jobs not shown: 1. Each was not found, or you may not see it.")).toBeTruthy();
+    expect(screen.getByText("ftjob-hidden")).toBeTruthy();
+    const legend = await screen.findByRole("list", { name: "Jobs" });
+    expect(within(legend).getAllByRole("button")).toHaveLength(2);
+    cleanup();
+    compareServer([done("ftjob-a1")]);
+    mount("/fine-tuning/compare?jobs=ftjob-a1,ftjob-gone");
+    expect(await screen.findByText("Only one job could be loaded, so there is nothing to compare it with.")).toBeTruthy();
+    cleanup();
+    const fetch = compareServer([done("ftjob-a1")]);
+    mount("/fine-tuning/compare?jobs=ftjob-a1");
+    expect(await screen.findByText("Comparing needs 2 to 8 jobs; this link names 1. Tick the jobs in the Fine-tuning list.")).toBeTruthy();
+    cleanup();
+    mount(`/fine-tuning/compare?jobs=${Array.from({ length: 9 }, (_, i) => `ftjob-x${i}`).join(",")}`);
+    expect(await screen.findByText("Comparing needs 2 to 8 jobs; this link names 9. Tick the jobs in the Fine-tuning list.")).toBeTruthy();
+    expect(fetch.mock.calls.some(([u]) => String(u).startsWith("/api/training/jobs/ftjob-x"))).toBe(false);
+  });
+
+  it("FY-WEB-1435 in Chinese, the list's Compare control and the compare page read in Chinese", async () => {
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    const jobs = [done("ftjob-a1"), done("ftjob-b2", { hyperparameters: { ...HP, n_epochs: 3 } })];
+    compareServer(jobs);
+    mount("/fine-tuning");
+    const table = await screen.findByRole("table");
+    expect(screen.getByText("勾選 2 到 8 個工作就能比較。")).toBeTruthy();
+    fireEvent.click(within(table).getByRole("checkbox", { name: "勾選 run-b2 來比較" }));
+    fireEvent.click(within(table).getByRole("checkbox", { name: "勾選 run-a1 來比較" }));
+    expect(screen.getByText("已勾選 2 個，第一個勾選的是基準。")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "比較" }));
+    expect(await screen.findByRole("heading", { name: "比較訓練工作", level: 1 })).toBeTruthy();
+    expect(await screen.findByText("共 2 個工作，基準是 run-b2（第一個勾選的，線條較粗）。")).toBeTruthy();
+    const legend = await screen.findByRole("list", { name: "訓練工作" });
+    expect(within(legend).getByText("基準")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "設定對照" })).toBeTruthy();
+    expect(screen.getByLabelText("只看不同處")).toBeTruthy();
+    expect(screen.getByText("不同")).toBeTruthy();
+    expect(screen.getByText("有 1 列不同；和基準不同的值會特別標示。")).toBeTruthy();
+  });
+});

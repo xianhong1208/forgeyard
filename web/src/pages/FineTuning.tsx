@@ -2,7 +2,7 @@
 // again from a job), and a job's page with its loss curve, events, hyperparameters and estimate, cancel and "deploy
 // the adapter". What each person sees and may do is the training API's (forgeyard/training/access.py): admins every
 // job and dataset, a team's operators and managers the team's, everyone else their own.
-import { IconArrowLeft, IconClockPause, IconPlus, IconRefresh, IconRepeat, IconRocket, IconTrash, IconUpload } from "@tabler/icons-react";
+import { IconArrowLeft, IconChartLine, IconClockPause, IconPlus, IconRefresh, IconRepeat, IconRocket, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 
@@ -17,8 +17,8 @@ import { api, ApiError, errorText, notifyUnauthorized } from "../lib/api";
 import { exact, when } from "../lib/format";
 import { usePoll } from "../lib/poll";
 import {
-  autoValue, checkHp, emptyJobForm, fillDefaults, formFromJob, HP_NAMES, isFinished, jobBody, jobName, latestMetrics, lossPoints, seqOf,
-  SEED_MAX, SUFFIX_RE, VLLM_RANKS,
+  autoValue, canCompare, checkHp, COMPARE_MAX, COMPARE_MIN, compareHref, emptyJobForm, fillDefaults, finalLosses, formFromJob, HP_NAMES,
+  isFinished, jobBody, jobName, latestMetrics, lossPoints, seqOf, SEED_MAX, SUFFIX_RE, VLLM_RANKS,
   type DatasetRows, type DatasetsResponse, type EventsResponse, type FormProblems, type HpName, type JobEvent, type JobForm,
   type EstimatePart, type JobsResponse, type JobStatus, type Trainer, type TrainersResponse, type TrainingDataset, type TrainingJob,
 } from "../lib/training";
@@ -35,7 +35,7 @@ const TONE: Record<JobStatus, string> = {
 // Who may make datasets and jobs: admins, and operators of the shared pool or of a team (the API's can_run_workloads).
 const canTrain = (u: User | null) => u?.role === "admin" || !!u?.is_operator;
 
-function JobStatusChip({ status }: { status: JobStatus }) {
+export function JobStatusChip({ status }: { status: JobStatus }) {
   const t = useT();
   return <span className={`chip chip-tone-${TONE[status] ?? "off"} ft-status`}>{t.maybe(`training.status.${status}`, status)}</span>;
 }
@@ -175,6 +175,9 @@ function JobsTab({ may }: { may: boolean }) {
   const [older, setOlder] = useState<TrainingJob[]>([]);
   const [more, setMore] = useState<boolean | null>(null);
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  // #599: the jobs ticked for comparing, in the order they were ticked (the first is the baseline).
+  const [picked, setPicked] = useState<string[]>([]);
+  const navigate = useNavigate();
   usePoll(reload, POLL_MS);
   const first = data?.data ?? [];
   const seen = new Set(first.map((j) => j.id));
@@ -204,11 +207,27 @@ function JobsTab({ may }: { may: boolean }) {
     }
   };
 
+  const pick = (id: string, on: boolean) => setPicked((had) => (on ? [...had.filter((x) => x !== id), id] : had.filter((x) => x !== id)));
+  const ready = canCompare(picked.length);
+  const pickedSays = picked.length === 0 ? t("training.compare.pickHint", { min: COMPARE_MIN, max: COMPARE_MAX })
+    : picked.length > COMPARE_MAX ? t("training.compare.tooMany", { count: t.num(picked.length), max: COMPARE_MAX })
+      : picked.length < COMPARE_MIN ? t("training.compare.oneMore", { min: COMPARE_MIN })
+        : t("training.compare.picked", { count: t.num(picked.length) });
+
   return (
     <>
       <div className="ft-bar">
         <p className="muted small">{t("training.jobs.lead")}</p>
-        <button type="button" className="btn btn-small" onClick={reload}><IconRefresh size={15} aria-hidden="true" /> {t("training.refresh")}</button>
+        <div className="ft-bar-actions">
+          {rows.length > 1 && (
+            <>
+              <span className="muted small ft-picked" aria-live="polite">{pickedSays}</span>
+              <button type="button" className="btn btn-small" disabled={!ready} onClick={() => navigate(compareHref(picked))}>
+                <IconChartLine size={15} aria-hidden="true" /> {t("training.compare.button")}</button>
+            </>
+          )}
+          <button type="button" className="btn btn-small" onClick={reload}><IconRefresh size={15} aria-hidden="true" /> {t("training.refresh")}</button>
+        </div>
       </div>
       {error && <Notice tone="error">{error}</Notice>}
       {message && <Notice tone={message.tone}>{message.text}</Notice>}
@@ -217,6 +236,7 @@ function JobsTab({ may }: { may: boolean }) {
           <table className="table ft-table">
             <thead>
               <tr>
+                <th className="ft-pick"><span className="sr-only">{t("training.compare.col")}</span></th>
                 <th>{t("training.col.job")}</th><th>{t("training.col.status")}</th><th>{t("training.col.dataset")}</th>
                 <th>{t("training.col.by")}</th><th>{t("training.col.created")}</th><th>{t("training.col.finished")}</th><th><span className="sr-only">{t("training.col.actions")}</span></th>
               </tr>
@@ -224,6 +244,13 @@ function JobsTab({ may }: { may: boolean }) {
             <tbody>
               {rows.map((j) => (
                 <tr key={j.id}>
+                  <td className="ft-pick">
+                    <label className="ft-pick-box">
+                      <input type="checkbox" checked={picked.includes(j.id)} onChange={(e) => pick(j.id, e.target.checked)}
+                        aria-label={t("training.compare.tick", { name: jobName(j) })} />
+                      <span className="ft-pick-text" aria-hidden="true">{t("training.compare.col")}</span>
+                    </label>
+                  </td>
                   <td data-label={t("training.col.job")}>
                     <div><Link to={`/fine-tuning/${encodeURIComponent(j.id)}`} className="ft-job-link">{jobName(j)}</Link>
                       <div className="muted small mono">{j.model}{j.fine_tuned_model ? ` → ${j.fine_tuned_model}` : ""}</div></div>
@@ -238,7 +265,7 @@ function JobsTab({ may }: { may: boolean }) {
                   </td>
                 </tr>
               ))}
-              {rows.length === 0 && <tr><td colSpan={7} className="muted">{may ? t("training.jobs.none") : t("training.jobs.noneViewer")}</td></tr>}
+              {rows.length === 0 && <tr><td colSpan={8} className="muted">{may ? t("training.jobs.none") : t("training.jobs.noneViewer")}</td></tr>}
             </tbody>
           </table>
         </div>
@@ -651,7 +678,7 @@ function JobFormView({ initial }: { initial: JobForm }) {
 
 // ---------------------------------------------------------------- one job
 // Every event when the page opens (newest first, 100 a page), then the newest page each round while the job runs.
-async function readEvents(id: string, all: boolean): Promise<JobEvent[]> {
+export async function readEvents(id: string, all: boolean): Promise<JobEvent[]> {
   const got: JobEvent[] = [];
   let after: string | null = null;
   for (let page = 0; page < (all ? EVENT_PAGES : 1); page++) {
@@ -785,8 +812,7 @@ export function JobDetailPage() {
   const may = canTrain(user);
   const names = new Map((sets.data?.datasets ?? []).map((d) => [d.id, d.name]));
   const points = lossPoints(events);
-  const lastTrain = [...points].reverse().find((p) => p.train !== null)?.train ?? null;
-  const lastValid = [...points].reverse().find((p) => p.valid !== null)?.valid ?? null;
+  const { train: lastTrain, valid: lastValid } = finalLosses(points);
   const latest = latestMetrics(events);
   const waiting = (j.status === "queued" || j.status === "pending_approval") ? events.find((e) => e.type === "message") : undefined;
   const adapter = j.fine_tuned_model;
