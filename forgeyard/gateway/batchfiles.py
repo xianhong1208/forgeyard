@@ -52,7 +52,6 @@ import hashlib
 import json
 import logging
 import os
-import re
 import secrets
 import string
 import threading
@@ -61,7 +60,6 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session as DbSession
@@ -75,6 +73,7 @@ from forgeyard.db import Batch, BatchFile, ServerSetting, as_utc, new_session, u
 from forgeyard.gateway import multipart
 from forgeyard.gateway.errors import GatewayError
 from forgeyard.gateway.keys import KeyCaller
+from forgeyard.runwindow import check_run_window, window_open, window_opened, window_opens_at  # noqa: F401
 
 log = logging.getLogger("forgeyard.gateway")
 
@@ -162,61 +161,6 @@ def load_settings(db: DbSession) -> FileSettings:
                         storage_gb=gb if _int_in(gb, 1, MAX_STORAGE_GB) else DEFAULT_STORAGE_GB,
                         max_window_days=window if _int_in(window, 1, MAX_WINDOW_DAYS) else DEFAULT_WINDOW_DAYS,
                         run_window=run if check_run_window(run) is None else None)
-
-
-_HHMM = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
-
-
-def check_run_window(value) -> Optional[str]:
-    """Why `value` is not a run window ({"start": "HH:MM", "end": "HH:MM", "tz": a time zone name}, start and end
-    different), or None. None itself (always) is fine."""
-    if value is None:
-        return None
-    if not isinstance(value, dict) or set(value) != {"start", "end", "tz"}:
-        return "run_window: {\"start\": \"HH:MM\", \"end\": \"HH:MM\", \"tz\": \"UTC\"}, or null for always"
-    start, end, tz = value["start"], value["end"], value["tz"]
-    if not all(isinstance(x, str) and _HHMM.fullmatch(x) for x in (start, end)):
-        return "run_window: start and end as HH:MM, e.g. 20:00 and 08:00"
-    if start == end:
-        return "run_window: the start and the end must differ"
-    try:
-        if not isinstance(tz, str) or not tz or len(tz) > 64:
-            raise ValueError
-        ZoneInfo(tz)
-    except (ValueError, ZoneInfoNotFoundError):
-        return "run_window: tz must be a time zone name, e.g. Asia/Taipei or UTC"
-    return None
-
-
-def window_open(window: Optional[dict], now: datetime) -> bool:
-    """Whether batch lines may start at `now` (aware): always without a window; else from its start (included) to its
-    end (left out), on the window's own clock, over midnight when the end is before the start."""
-    if window is None:
-        return True
-    local = now.astimezone(ZoneInfo(window["tz"]))
-    cur = local.hour * 60 + local.minute
-    start, end = (int(window[k][:2]) * 60 + int(window[k][3:]) for k in ("start", "end"))
-    return start <= cur < end if start < end else (cur >= start or cur < end)
-
-
-def window_opened(window: Optional[dict], now: datetime) -> Optional[datetime]:
-    """When the run window's current opening began (aware, on the window's clock), or None without a window and
-    outside it. A batch wakes its asleep deployment at most once per opening (batches.Dispatcher._wake_once)."""
-    if window is None or not window_open(window, now):
-        return None
-    local = now.astimezone(ZoneInfo(window["tz"]))
-    start = local.replace(hour=int(window["start"][:2]), minute=int(window["start"][3:]), second=0, microsecond=0)
-    return start if start <= local else start - timedelta(days=1)
-
-
-def window_opens_at(window: Optional[dict], now: datetime) -> Optional[datetime]:
-    """When the run window next opens (aware, on the window's clock) while it is closed at `now`; None without a
-    window and inside it. The console's Batches page says a waiting batch waits for it (forgeyard/api/batches.py)."""
-    if window is None or window_open(window, now):
-        return None
-    local = now.astimezone(ZoneInfo(window["tz"]))
-    start = local.replace(hour=int(window["start"][:2]), minute=int(window["start"][3:]), second=0, microsecond=0)
-    return start if start > local else start + timedelta(days=1)
 
 
 def save_settings(db: DbSession, new: FileSettings, by: str) -> None:

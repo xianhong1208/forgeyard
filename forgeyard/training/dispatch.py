@@ -36,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import select
@@ -46,6 +47,7 @@ from forgeyard.machines.protocol import EXIT_PREEMPTED, FEATURE_TRAINING, TRAINI
 from forgeyard.training import jobs as tj
 from forgeyard.workloads.state import ENDED_STATES
 from forgeyard.training import adapters as trained
+from forgeyard.training import window as tw
 
 log = logging.getLogger("forgeyard")
 
@@ -254,8 +256,9 @@ def follow(db: DbSession, job: TrainingJob) -> Optional[int]:
         tj.add_event(db, job, f"The job has finished: the adapter is in the catalog as {m.name}.",
                      data={"model": m.name, "model_id": m.id})
         return node
-    if preempted:
-        return _requeue(db, job, "a deployment needed its machine")
+    if preempted:   # by a deployment (#579) or the training window's end (#580)
+        return _requeue(db, job, "the training window closed" if tw.stopped_by_window(db, job)
+                        else "a deployment needed its machine")
     if r.exit_code == EXIT_PREEMPTED:
         return _requeue(db, job, "the trainer was stopped")
     reason = r.reason or f"exited with code {r.exit_code}"
@@ -293,30 +296,36 @@ def progress(db: DbSession, r: Replica, report: dict, *, final: bool) -> None:
         _last_metrics[job.id] = now
 
 
-def tick(db: DbSession) -> set[int]:
-    """One round: remove cancelled jobs' workloads, follow running jobs, place startable ones. Commits; returns the
-    machines whose desired state changed."""
+def tick(db: DbSession, now: Optional[datetime] = None) -> set[int]:
+    """One round: remove cancelled jobs' workloads, stop preemptible jobs while the training window is closed, follow
+    running jobs, place startable ones (only inside the window). Commits; returns the machines whose desired state
+    changed."""
     from forgeyard.workloads import placement
 
     changed: set[int] = set()
+    now = now or utcnow()
     with placement.locked(db):
+        window = tw.load(db)
+        is_open = tw.window_open(window, now)
         for job in db.scalars(select(TrainingJob).where(TrainingJob.status == tj.CANCELLED,
                                                         TrainingJob.workload_id.is_not(None))).all():
             changed.add(_drop_workload(db, job))
             _last_metrics.pop(job.id, None)
             _cleanup.add(job.id)
+        if not is_open:
+            changed |= tw.close(db, window, now)
         for job in db.scalars(select(TrainingJob).where(TrainingJob.status == tj.RUNNING)
                               .order_by(TrainingJob.id)).all():
             changed.add(follow(db, job))
         db.flush()
-        for job in tj.startable(db):
-            why = place(db, job)
+        for job in tj.startable(db, now):
+            why = place(db, job) if is_open else None
             if job.status == tj.RUNNING:
                 changed.add(job.node_id)
-            elif why is not None:
+            elif why is not None or not is_open:
                 last = db.scalar(select(TrainingEvent.message).where(TrainingEvent.job_id == job.id)
                                  .order_by(TrainingEvent.seq.desc()).limit(1))
-                text = f"Waiting for a machine: {why}"
+                text = f"Waiting for a machine: {why}" if is_open else tw.waiting(window, now)
                 if last != text[:1000]:
                     tj.add_event(db, job, text)
             db.flush()
