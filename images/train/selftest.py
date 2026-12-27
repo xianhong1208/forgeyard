@@ -98,6 +98,8 @@ def main() -> int:
         lines = [json.loads(x) for x in (out / "metrics.jsonl").read_text().splitlines()]
         check([x["step"] for x in lines] == list(range(1, 13)) and all("loss" in x for x in lines),
               "metrics.jsonl has steps 1 to 12, each with a loss")
+        check(all(0 <= x.get("mean_token_accuracy", -1) <= 1 and x.get("num_tokens", 0) > 0 for x in lines),
+              "each line carries TRL's token accuracy (0 to 1) and its token count (#604)")
         result = json.loads((out / "result.json").read_text())
         check(result["steps"] == 12 and result["trained_tokens"] > 0, "result.json counts 12 steps and the tokens")
 

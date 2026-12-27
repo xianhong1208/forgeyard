@@ -124,7 +124,8 @@ def _step(value: Any) -> Optional[int]:
     return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 10**9 else None
 
 
-METRIC_KEYS = ("epoch", "loss", "learning_rate", "grad_norm", "eval_loss", "at")
+METRIC_KEYS = ("epoch", "loss", "learning_rate", "grad_norm", "eval_loss", "at",
+               "mean_token_accuracy", "eval_mean_token_accuracy", "num_tokens")   # the last three: 1.8.1 (#604)
 
 
 def _training(value: Any) -> Optional[dict]:

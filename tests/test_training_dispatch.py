@@ -942,3 +942,21 @@ def test_fy_trn_073_a_held_job_says_why_and_runs_once_released(people):  # noqa:
     assert events(job)[-1].data == {"code": "held", "reason": "team ml trains 22:00-06:00 UTC"}   # worded by the console
     hold["why"] = None
     assert tick() == {node} and job_row(job).status == "running"
+
+
+def test_fy_trn_085_token_accuracy_and_tokens_are_stored_with_each_metrics_line(people):  # noqa: F811
+    """FY-TRN-085 (#604): the trainer's token accuracy (training and evaluation) and its token count reach the stored
+    metrics event as token_accuracy, valid_token_accuracy and tokens; a value that is not a finite number is dropped
+    (None); an older agent's line without them stores None, so the console shows no line rather than zero."""
+    node, _ = training_node("trainer")
+    job = a_job(people)
+    tick()
+    uid = the_replica(job).uid
+    report(node, uid, state="running", training={"metrics": [
+        metrics(4, eval_loss=1.5, mean_token_accuracy=0.61, eval_mean_token_accuracy=0.55, num_tokens=4096)]})
+    report(node, uid, state="running", training={"metrics": [metrics(9, eval_loss=1.4, mean_token_accuracy="0.7", num_tokens=float("nan"))]})
+    report(node, uid, state="exited", exit_code=1, final=True, training={"metrics": [metrics(12)]})
+    got = {e.data["step"]: e.data for e in events(job, "metrics")}
+    assert (got[4]["token_accuracy"], got[4]["valid_token_accuracy"], got[4]["tokens"]) == (0.61, 0.55, 4096)
+    assert (got[9]["token_accuracy"], got[9]["tokens"]) == (None, None)
+    assert (got[12]["token_accuracy"], got[12]["valid_token_accuracy"], got[12]["tokens"]) == (None, None, None)
