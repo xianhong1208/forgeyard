@@ -2256,10 +2256,18 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .ft-upload-go { align-self: end; padding-bottom: 2px; }
 .ft-adapter { margin-top: 14px; }
 .ft-form .panel h2 { margin-bottom: 4px; }
-.ft-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 16px 24px; }
-.ft-group { min-width: 0; }
-.ft-group h3 { font-size: 13px; margin: 0 0 8px; color: var(--muted, inherit); text-transform: none; }
-.ft-group .facts { display: grid; gap: 8px; }
+.ft-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.ft-group { min-width: 0; padding: 14px 18px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); }
+.ft-group h3 { font-size: 14px; margin: 0 0 6px; text-transform: none; }
+.ft-group .facts { display: block; }
+.ft-group .req-fact { display: grid; grid-template-columns: 9em minmax(0, 1fr); gap: 12px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--line); }
+.ft-group .req-fact:first-child { border-top: 0; }
+.ft-group .req-fact dd { font-size: 14px; }
+.ft-nowrap { white-space: nowrap; }
+@media (max-width: 760px) {
+  .ft-groups { grid-template-columns: minmax(0, 1fr); }
+  .ft-group .req-fact { grid-template-columns: 7.5em minmax(0, 1fr); }
+}
 .ft-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 20px; margin-bottom: 20px; }
 .ft-two > .panel { margin: 0; min-width: 0; }
 .ft-parts td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }

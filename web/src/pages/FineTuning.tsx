@@ -813,9 +813,9 @@ export function JobDetailPage() {
     ] },
     { key: "time", title: t("training.group.time"), facts: [
       [t("training.field.by"), owner(t, j)],
-      [t("training.field.created"), exact(iso(j.created_at))],
-      [t("training.field.started"), j.started_at ? exact(iso(j.started_at)) : "—"],
-      [t("training.field.finished"), j.finished_at ? exact(iso(j.finished_at)) : "—"],
+      [t("training.field.created"), <span className="ft-nowrap">{exact(iso(j.created_at))}</span>],
+      [t("training.field.started"), j.started_at ? <span className="ft-nowrap">{exact(iso(j.started_at))}</span> : "—"],
+      [t("training.field.finished"), j.finished_at ? <span className="ft-nowrap">{exact(iso(j.finished_at))}</span> : "—"],
       [took.running ? t("training.field.runningFor") : t("training.field.took"), took.seconds === null ? "—" : durationText(t, took.seconds)],
     ] },
   ];
