@@ -49,6 +49,12 @@ export function MetricCharts(props: { points: LossPoint[]; totalSteps: number | 
   const exp = (v: number) => (v === 0 ? "0" : v.toExponential(1));
   const lossTick = (v: number) => t.num(v, { maximumFractionDigits: 3 });
   const twoOrMore = (points: LossPoint[], pick: (p: LossPoint) => number | null | undefined) => points.filter((p) => typeof pick(p) === "number").length > 1;
+  // #604: token accuracy as a percentage; perplexity worked out here as exp(loss), never stored
+  const pct = (v: number) => t.num(v, { style: "percent", maximumFractionDigits: 1 });
+  const pctTick = (v: number) => t.num(v, { style: "percent", maximumFractionDigits: 0 });
+  const ppl = (loss: number | null | undefined) => (typeof loss === "number" ? Math.exp(loss) : null);
+  const pplFmt = (v: number) => t.num(v, { maximumFractionDigits: 2 });
+  const pplTick = (v: number) => t.num(v, { maximumFractionDigits: 1 });
   const panels: Panel[] = [];
   if (runs) {
     // A job that never reported this metric has no line in its panel (its colour stays its own in every panel).
@@ -64,6 +70,12 @@ export function MetricCharts(props: { points: LossPoint[]; totalSteps: number | 
     if (runs.some((r) => twoOrMore(r.points, (p) => p.grad))) {
       panels.push({ id: "grad", title: t("training.chart.gradTitle"), yLabel: t("training.chart.yGrad"), lines: perRun((p) => p.grad), value: lossFmt, tick: lossTick });
     }
+    if (runs.some((r) => twoOrMore(r.points, (p) => p.acc))) {
+      panels.push({ id: "acc", title: t("training.chart.accTrainTitle"), yLabel: t("training.chart.yAcc"), lines: perRun((p) => p.acc), value: pct, tick: pctTick });
+    }
+    if (runs.some((r) => twoOrMore(r.points, (p) => p.train))) {
+      panels.push({ id: "ppl", title: t("training.chart.pplTrainTitle"), yLabel: t("training.chart.yPpl"), lines: perRun((p) => ppl(p.train)), value: pplFmt, tick: pplTick });
+    }
   } else if (one) {
     const { points, totalSteps } = one;
     const line = (id: string, name: string, slot: number, pick: Series["pick"]): Series => ({ id, name, slot, points, total: totalSteps, pick });
@@ -77,6 +89,16 @@ export function MetricCharts(props: { points: LossPoint[]; totalSteps: number | 
     if (twoOrMore(points, (p) => p.grad)) {
       panels.push({ id: "grad", title: t("training.chart.gradTitle"), yLabel: t("training.chart.yGrad"),
         lines: [line("grad", t("training.chart.gradName"), 3, (p) => p.grad)], value: lossFmt, tick: lossTick });
+    }
+    if (twoOrMore(points, (p) => p.acc) || twoOrMore(points, (p) => p.vacc)) {
+      const accLines = [line("acc", t("training.chart.trainName"), 0, (p) => p.acc)];
+      if (points.some((p) => typeof p.vacc === "number")) accLines.push(line("vacc", t("training.chart.validName"), 1, (p) => p.vacc));
+      panels.push({ id: "acc", title: t("training.chart.accTitle"), yLabel: t("training.chart.yAcc"), lines: accLines, value: pct, tick: pctTick });
+    }
+    if (twoOrMore(points, (p) => p.train)) {
+      const pplLines = [line("ppl", t("training.chart.trainName"), 0, (p) => ppl(p.train))];
+      if (points.some((p) => p.valid !== null)) pplLines.push(line("vppl", t("training.chart.validName"), 1, (p) => ppl(p.valid)));
+      panels.push({ id: "ppl", title: t("training.chart.pplTitle"), yLabel: t("training.chart.yPpl"), lines: pplLines, value: pplFmt, tick: pplTick });
     }
   }
   const toggle = (key: string) => setHidden((h) => {

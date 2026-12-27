@@ -34,6 +34,8 @@ export type JobsResponse = { object: "list"; data: TrainingJob[]; has_more: bool
 export type MetricsData = {
   step: number; total_steps: number | null; train_loss: number | null; valid_loss: number | null; epoch: number | null;
   learning_rate: number | null; grad_norm: number | null;
+  // 1.8.1 (#604): the trainer's token accuracy (0 to 1) and tokens seen; null or absent from older agents.
+  token_accuracy?: number | null; valid_token_accuracy?: number | null; tokens?: number | null;
 };
 export type JobEvent = {
   object: "fine_tuning.job.event"; id: string; created_at: number; level: "info" | "warn" | "error";
@@ -154,24 +156,31 @@ export function jobBody(f: JobForm, admin: boolean): Record<string, unknown> {
 }
 
 // ---------------------------------------------------------------- the loss curve
-export type LossPoint = { step: number; train: number | null; valid: number | null; lr?: number | null; grad?: number | null; epoch?: number | null };
+export type LossPoint = {
+  step: number; train: number | null; valid: number | null; lr?: number | null; grad?: number | null; epoch?: number | null;
+  acc?: number | null; vacc?: number | null;   // token accuracy, training and validation (#604)
+};
 
 // The metrics events as points by step, oldest first. A step can come in two events (the training line and the
 // evaluation line of the same step) and again after a resume from a checkpoint: each loss keeps its newest value.
 export function lossPoints(events: JobEvent[]): LossPoint[] {
-  const byStep = new Map<number, { step: number; train: number | null; valid: number | null; lr: number | null; grad: number | null; epoch: number | null; tSeq: number; vSeq: number }>();
+  type Acc = { step: number; train: number | null; valid: number | null; lr: number | null; grad: number | null; epoch: number | null;
+    acc: number | null; vacc: number | null; tSeq: number; vSeq: number };
+  const byStep = new Map<number, Acc>();
   for (const e of events) {
     if (e.type !== "metrics" || !e.data || typeof e.data.step !== "number") continue;
     const seq = seqOf(e);
-    const p = byStep.get(e.data.step) ?? { step: e.data.step, train: null, valid: null, lr: null, grad: null, epoch: null, tSeq: -1, vSeq: -1 };
+    const p = byStep.get(e.data.step) ?? { step: e.data.step, train: null, valid: null, lr: null, grad: null, epoch: null, acc: null, vacc: null, tSeq: -1, vSeq: -1 };
     const train = num(e.data.train_loss);
     const valid = num(e.data.valid_loss);
-    if (train !== null && seq > p.tSeq) Object.assign(p, { train, tSeq: seq, lr: num(e.data.learning_rate) ?? p.lr, grad: num(e.data.grad_norm) ?? p.grad });
+    if (train !== null && seq > p.tSeq) Object.assign(p, { train, tSeq: seq, lr: num(e.data.learning_rate) ?? p.lr, grad: num(e.data.grad_norm) ?? p.grad,
+      acc: num(e.data.token_accuracy) ?? p.acc });
     if (p.epoch === null || seq >= Math.max(p.tSeq, p.vSeq)) p.epoch = num(e.data.epoch) ?? p.epoch;
-    if (valid !== null && seq > p.vSeq) Object.assign(p, { valid, vSeq: seq });
+    if (valid !== null && seq > p.vSeq) Object.assign(p, { valid, vSeq: seq, vacc: num(e.data.valid_token_accuracy) ?? p.vacc });
     byStep.set(e.data.step, p);
   }
-  return [...byStep.values()].sort((a, b) => a.step - b.step).map(({ step, train, valid, lr, grad, epoch }) => ({ step, train, valid, lr, grad, epoch }));
+  return [...byStep.values()].sort((a, b) => a.step - b.step).map(({ step, train, valid, lr, grad, epoch, acc, vacc }) => ({ step, train, valid, lr, grad, epoch,
+      ...(acc !== null && { acc }), ...(vacc !== null && { vacc }) }));   // absent, not null, from an older agent
 }
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
