@@ -539,6 +539,11 @@ describe("the charts' controls (as in Weights & Biases)", () => {
     expect(within(legend).getByText("1.2")).toBeTruthy();   // raw: the newest training loss (step 4)
     expect(container.querySelectorAll(".mc-raw").length).toBe(0);
     expect(screen.getByText("off")).toBeTruthy();
+    const plain = within(lossPanel()).getByRole("group", { name: /^Loss by step/ });
+    fireEvent.focus(plain);
+    fireEvent.keyDown(plain, { key: "ArrowLeft" });   // step 3 without smoothing: the raw value alone
+    expect(within(lossPanel().querySelector(".lc-tip") as HTMLElement).getByText("0.8")).toBeTruthy();
+    fireEvent.blur(plain);
     fireEvent.change(screen.getByLabelText("Smoothing"), { target: { value: "0.5" } });
     // Training loss 2.0, 1.6, 0.8, 1.2 at weight 0.5: last 1, 1.3, 1.05, 1.125; shown 2, 1.7333, 1.2, 1.2 (1.125 / 0.9375).
     expect(within(legend).getByText("1.2")).toBeTruthy();
@@ -652,6 +657,95 @@ describe("the charts' controls (as in Weights & Biases)", () => {
     fireEvent.change(screen.getByLabelText("訓練配方"), { target: { value: "lab-cpu" } });
     expect(screen.getByText("Our own CPU recipe.")).toBeTruthy();
     expect(screen.getByRole("option", { name: "Lab CPU" })).toBeTruthy();
+  });
+});
+
+describe("the training window", () => {
+  const OPENS = Date.UTC(2026, 11, 27, 12, 0) / 1000;   // 20:00 in Asia/Taipei
+  const page = (user: Record<string, unknown>, first: unknown, puts: unknown[] = [], answer?: Reply) => {
+    let settings = first;   // what a GET answers: the last saved window
+    return server(user, (url, init) => {
+      if (url === "/api/training/jobs") return { status: 200, body: list([]) };
+      if (url === "/api/training/datasets") return { status: 200, body: { datasets: [] } };
+      if (url === "/api/training/settings" && init?.method === "PUT") {
+        const b = JSON.parse(String(init.body));
+        puts.push(b);
+        if (answer) return answer;
+        settings = { run_window: b.run_window, open: true, opens_at: null };
+        return { status: 200, body: settings };
+      }
+      if (url === "/api/training/settings") return { status: 200, body: settings };
+      return undefined;
+    });
+  };
+
+  it("FY-WEB-1424 a closed window shows when training runs and when it opens; an open or absent window shows nothing", async () => {
+    const win = { start: "20:00", end: "08:00", tz: "Asia/Taipei" };
+    page(OPA, { run_window: win, open: false, opens_at: OPENS });
+    mount("/fine-tuning");
+    expect(await screen.findByText(/^Training runs between 20:00 and 08:00 \(Asia\/Taipei\); the window opens next at 20:00/)).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Training window" })).toBeNull();   // the setting is for admins
+    for (const settings of [{ run_window: win, open: true, opens_at: null }, { run_window: null, open: true, opens_at: null }]) {
+      cleanup();
+      vi.unstubAllGlobals();
+      page(OPA, settings);
+      mount("/fine-tuning");
+      expect(await screen.findByText("No training jobs yet. Upload a dataset on the Datasets tab, then start a job from it.")).toBeTruthy();
+      expect(screen.queryByText(/^Training runs between/)).toBeNull();
+    }
+  });
+
+  it("FY-WEB-1425 an admin sets the window from a quick pick and a time zone, sees it in words, saves it, and sees a refusal", async () => {
+    const puts: unknown[] = [];
+    page(OWNER, { run_window: null, open: true, opens_at: null }, puts);
+    mount("/fine-tuning");
+    const box = (await screen.findByRole("heading", { name: "Training window" })).closest("section") as HTMLElement;
+    expect(within(box).getByText(/^Outside these hours no job starts; running jobs that can be paused save a checkpoint/)).toBeTruthy();
+    expect(within(box).getByText("Training jobs may run at any time.")).toBeTruthy();
+    expect((within(box).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(box).getByRole("button", { name: "Set hours" }));
+    expect((within(box).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(within(box).getByRole("button", { name: "Any time" }));   // back to what is saved: nothing to save
+    expect((within(box).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(box).getByRole("button", { name: "Set hours" }));
+    fireEvent.click(within(box).getByRole("button", { name: "Small hours 00:00–06:00" }));
+    fireEvent.change(within(box).getByLabelText("Time zone"), { target: { value: "UTC" } });
+    expect(within(box).getByText(/^Training jobs run between 00:00 and 06:00 \(UTC\): 6 h a day\./)).toBeTruthy();
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    expect(await within(box).findByText("Saved the training window.")).toBeTruthy();
+    expect(puts).toEqual([{ run_window: { start: "00:00", end: "06:00", tz: "UTC" } }]);
+    fireEvent.click(within(box).getByRole("button", { name: "Any time" }));
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(puts).toHaveLength(2));
+    expect(puts[1]).toEqual({ run_window: null });
+    cleanup();
+    vi.unstubAllGlobals();
+    page(OWNER, { run_window: null, open: true, opens_at: null }, [],
+      { status: 422, body: { detail: { code: "bad_run_window", message: "start and end must differ", field: "run_window" } } });
+    mount("/fine-tuning");
+    const again = (await screen.findByRole("heading", { name: "Training window" })).closest("section") as HTMLElement;
+    fireEvent.click(within(again).getByRole("button", { name: "Set hours" }));
+    fireEvent.click(within(again).getByRole("button", { name: "Save" }));
+    expect(await within(again).findByText("start and end must differ")).toBeTruthy();
+  });
+
+  it("FY-WEB-1426 a job waiting for the window and one stopped by it read in Chinese", async () => {
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    const evs = [
+      ev(4, { message: "Waiting for the training window: it opens at 20:00 (Asia/Taipei).", data: { code: "window_waiting", opens: "20:00", tz: "Asia/Taipei", opens_at: "x" } }),
+      ev(3, { level: "warn", message: "Back in the queue: the training window closed; it resumes from step 6.", data: { code: "requeued", why: "window_closed", resume_step: 6 } }),
+      ev(2, { level: "warn", message: "Stopping: ...", data: { code: "window_stopping", end: "08:00", start: "20:00", tz: "Asia/Taipei", resume_step: 4 } }),
+    ];
+    server(OPA, (url) => {
+      if (url === "/api/training/jobs/ftjob-aaa111") return { status: 200, body: job({ status: "queued" }) };
+      if (url === "/api/training/datasets") return { status: 200, body: { datasets: [dataset()] } };
+      if (url.startsWith("/api/training/jobs/ftjob-aaa111/events")) return { status: 200, body: list(evs) };
+      return undefined;
+    });
+    mount("/fine-tuning/ftjob-aaa111");
+    expect(await screen.findAllByText("等待訓練時段：20:00（Asia/Taipei）開始。")).toHaveLength(2);   // the notice and the log
+    expect(screen.getByText("回到佇列：訓練時段結束了，從第 6 步接續。")).toBeTruthy();
+    expect(screen.getByText("停止中：訓練時段在 08:00（Asia/Taipei）結束，工作回到佇列，等 20:00 時段開始，從第 4 步接續。")).toBeTruthy();
   });
 });
 

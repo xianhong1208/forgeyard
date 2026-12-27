@@ -1952,10 +1952,12 @@ above 0 up to 10, `lora_rank` one of 1, 8, 16, 32, 64, 128, 256, 320, 512 (the r
 
 A job is OpenAI's `fine_tuning.job`: `{id ("ftjob-..."), object, created_at, finished_at, model, fine_tuned_model,
 status, training_file, validation_file, hyperparameters, method, result_files, trained_tokens, error, seed, suffix,
-metadata, estimated_finish}`, plus `team`, `created_by`, `started_at`, `trainer`, `preemptible` and `estimate` (the memory the job was placed with: `{device, amount, parts, variant}`; `null` until it first runs). `status`: `queued`, `running`, `succeeded`,
+metadata, estimated_finish}`, plus `team`, `created_by`, `started_at`, `trainer`, `preemptible` and `estimate` (the memory the job was placed with: `{device, amount, parts, variant}`, each part `{label, bytes, detail, key, vars}`: `key` names the part and `vars` holds the numbers in `detail`; `null` until it first runs). `status`: `queued`, `running`, `succeeded`,
 `failed` or `cancelled`; `pending_approval` only when an extension holds new jobs for approval (the enterprise
 edition). An event: `{object: "fine_tuning.job.event", id ("ftevent-<n>"), created_at, level (info, warn, error),
-type (message, metrics), message, data}`.
+type (message, metrics), message, data}`. A `message` event's `data` carries `code` (`created`, `pending_approval`,
+`started`, `requeued`, `stopping`, `window_stopping`, `waiting`, `window_waiting`, `no_trainer`, `finished`, `failed`,
+`recipe_gone`, `base_gone`, `cancelled`) and the values in its message, for a client that words it itself.
 
 **Where and how a job runs.** Every 5 seconds the server places queued jobs, oldest first, on an online machine
 whose agent trains (1.8.1 and later: an older agent is never sent a job), on the job's team's machines when the team

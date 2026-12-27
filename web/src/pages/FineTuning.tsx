@@ -7,7 +7,10 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 
 import { useAuth } from "../auth";
+import { clockAt, PRESETS } from "./Batches";
 import { MetricCharts } from "../components/LossChart";
+import { TimeOfDay } from "../components/TimeOfDay";
+import { TimeZonePick, browserZone } from "../components/TimeZonePick";
 import { Notice, PageHeader } from "../components/ui";
 import { useT, type Translator } from "../i18n/react";
 import { api, ApiError, errorText, notifyUnauthorized } from "../lib/api";
@@ -58,13 +61,110 @@ export function FineTuningPage() {
   const [search] = useSearchParams();
   const tab = search.get("tab") === "datasets" ? "datasets" : "jobs";
   const may = canTrain(user);
+  const settings = useApi<TrainingSettings>("/training/settings");
   return (
     <>
       <PageHeader index={t("training.index")} title={t("training.title")} lead={t("training.lead")}
         actions={may && tab === "jobs" ? <Link className="btn btn-primary" to="/fine-tuning/new"><IconPlus size={16} aria-hidden="true" /> {t("training.newJob")}</Link> : undefined} />
+      <WindowBanner settings={settings.data} />
       <Tabs current={tab} />
       {tab === "jobs" ? <JobsTab may={may} /> : <DatasetsTab may={may} />}
+      {tab === "jobs" && user?.role === "admin" && settings.data && <WindowSettings saved={settings.data} onSaved={settings.reload} />}
     </>
+  );
+}
+
+// ---------------------------------------------------------------- the training window (#580)
+type RunWindow = { start: string; end: string; tz: string };
+type TrainingSettings = { run_window: RunWindow | null; open: boolean; opens_at: number | null };
+
+// While the window is closed: when training runs and when it next opens (also on the viewer's clock when that differs).
+// Nothing when there is no window or it is open.
+function WindowBanner({ settings }: { settings: TrainingSettings | null }) {
+  const t = useT();
+  const win = settings?.run_window;
+  if (!settings || !win || settings.open || settings.opens_at === null) return null;
+  const there = clockAt(settings.opens_at, win.tz);
+  const here = clockAt(settings.opens_at, browserZone());
+  const vars = { start: win.start, end: win.end, tz: win.tz, time: there };
+  return (
+    <Notice><span className="ft-wait"><IconClockPause size={16} aria-hidden="true" />
+      {here === there ? t("training.window.closed", vars) : t("training.window.closedLocal", { ...vars, local: here })}</span></Notice>
+  );
+}
+
+function windowSays(t: Translator, win: RunWindow | null): string {
+  if (!win) return t("training.window.anyTime");
+  const mins = (x: string) => Number(x.slice(0, 2)) * 60 + Number(x.slice(3));
+  const [a, b] = [mins(win.start), mins(win.end)];
+  const hours = t.num(((b - a + 1440) % 1440) / 60, { maximumFractionDigits: 2 });
+  return t(b < a ? "training.window.overnight" : "training.window.sameDay", { start: win.start, end: win.end, tz: win.tz, hours });
+}
+
+// Admins: the training window, edited as the Batches page edits batches' run window.
+function WindowSettings({ saved, onSaved }: { saved: TrainingSettings; onSaved: () => void }) {
+  const t = useT();
+  const [draft, setDraft] = useState<{ run_window: RunWindow | null } | null>(null);
+  const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const win = draft ? draft.run_window : saved.run_window;
+  const changed = draft !== null && JSON.stringify(draft.run_window) !== JSON.stringify(saved.run_window);
+  const setWin = (w: Partial<RunWindow>) => setDraft({ run_window: { start: "20:00", end: "08:00", tz: browserZone(), ...win, ...w } });
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!draft) return;
+    setBusy(true);
+    try {
+      await api("/training/settings", { method: "PUT", body: draft });
+      setMessage({ tone: "ok", text: t("training.window.saved") });
+      setDraft(null);
+      onSaved();
+    } catch (err) {
+      setMessage({ tone: "error", text: errorText(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="panel req-settings ft-window" aria-labelledby="ft-window-title">
+      <h2 id="ft-window-title">{t("training.window.title")}</h2>
+      <p className="muted small">{t("training.window.lead")}</p>
+      {message && <Notice tone={message.tone}>{message.text}</Notice>}
+      <form onSubmit={(e) => void save(e)} className="req-settings-form batch-settings">
+        <div className="field">
+          <span className="field-label" id="ft-window-label">{t("training.window.when")}</span>
+          <div className="segmented" role="group" aria-labelledby="ft-window-label">
+            <button type="button" className={win ? "" : "on"} aria-pressed={!win} onClick={() => setDraft({ run_window: null })}>{t("batches.settings.anyTimeChoice")}</button>
+            <button type="button" className={win ? "on" : ""} aria-pressed={!!win} onClick={() => setWin({})}>{t("batches.settings.setHours")}</button>
+          </div>
+        </div>
+        {win && (
+          <>
+            <div className="batch-presets" role="group" aria-label={t("batches.settings.presets")}>
+              <span className="muted small">{t("batches.settings.presets")}</span>
+              {PRESETS.map(([key, start, end]) => (
+                <button key={key} type="button" className="btn btn-small" aria-pressed={win.start === start && win.end === end}
+                  onClick={() => setWin({ start, end })}>{t(key, { start, end })}</button>
+              ))}
+            </div>
+            <div className="batch-window">
+              <TimeOfDay id="ft-window-from" label={t("batches.settings.from")} value={win.start} onChange={(start) => setWin({ start })} />
+              <TimeOfDay id="ft-window-until" label={t("batches.settings.until")} value={win.end} onChange={(end) => setWin({ end })} />
+              <div className="field batch-tz">
+                <label htmlFor="ft-window-tz">{t("batches.settings.tz")}</label>
+                <TimeZonePick id="ft-window-tz" value={win.tz} onChange={(tz) => setWin({ tz })} />
+                <p className="field-hint">{t("batches.settings.tzHint")}</p>
+              </div>
+            </div>
+          </>
+        )}
+        <p className="batch-window-says" aria-live="polite">{windowSays(t, win)}{changed && <span className="muted"> {t("batches.settings.notSaved")}</span>}</p>
+        <div className="row-gap">
+          <button type="submit" className="btn btn-primary btn-small" disabled={!changed || busy}>{t("batches.settings.save")}</button>
+          {changed && <button type="button" className="btn btn-quiet btn-small" onClick={() => setDraft(null)}>{t("common.cancel")}</button>}
+        </div>
+      </form>
+    </section>
   );
 }
 
@@ -588,8 +688,9 @@ function useEvents(id: string, live: boolean) {
 const NOOP = () => {};
 
 // Server-made text in the reader's language (as the console does for other server events): a training event by
-// its data.code, an estimate part by its key, a built-in recipe by its name. Anything without a known key (a custom
-// recipe's own words, a free-form reason from the agent) is shown as the server wrote it.
+// its data.code, an estimate part by its key, a built-in recipe by its name (a custom recipe cannot take a built-in
+// name, so it keeps its own words). Anything without a known key (a free-form reason from the agent) is shown as the
+// server wrote it.
 function eventText(t: Translator, e: JobEvent): string {
   const d = (e.data ?? {}) as Record<string, unknown>;
   const code = typeof d.code === "string" ? d.code : null;
@@ -601,7 +702,8 @@ function eventText(t: Translator, e: JobEvent): string {
   return t.maybe(`training.event.${code}`, e.message, {
     method: str("method").toUpperCase(), base: str("base"), rows: typeof d.rows === "number" ? t.num(d.rows) : str("rows"),
     machine: str("machine"), trainer: str("trainer"), variant: str("variant"), gpus, resume, why, model: str("model"),
-    reason: str("reason"), name: str("name"), deployment: str("deployment"),
+    reason: str("reason"), name: str("name"), deployment: str("deployment"), start: str("start"), end: str("end"),
+    tz: str("tz"), opens: str("opens"),
   });
 }
 
@@ -621,11 +723,11 @@ function partDetail(t: Translator, p: EstimatePart): string {
 }
 
 function recipeTitle(t: Translator, r: Trainer): string {
-  return r.builtin ? t.maybe(`training.recipe.${r.name}.title`, r.title || r.name) : (r.title || r.name);
+  return t.maybe(`training.recipe.${r.name}.title`, r.title || r.name);
 }
 
 function recipeDescription(t: Translator, r: Trainer): string | null {
-  return r.builtin ? t.maybe(`training.recipe.${r.name}.description`, r.description ?? "") || null : r.description;
+  return t.maybe(`training.recipe.${r.name}.description`, r.description ?? "") || null;
 }
 
 export function JobDetailPage() {
