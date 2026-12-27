@@ -53,7 +53,7 @@ from urllib.parse import quote, urlsplit
 from forgeyard.agent import relay as relay_client
 from forgeyard.agent.watchdog import Watchdog
 from forgeyard.models import cache_keys, fetch, sources
-from forgeyard.machines.protocol import ADAPTER_NAME_RE, MAX_ADAPTERS
+from forgeyard.machines.protocol import ADAPTER_FILES, ADAPTER_NAME_RE, MAX_ADAPTERS, TRAINED_KIND, TRAINING_PATH
 
 log = logging.getLogger("forgeyard.agent")
 
@@ -219,13 +219,34 @@ def _adapters(items, local_dirs: list[str]) -> list[dict]:
         raise CacheError("bad adapter list")
     out = []
     for a in items:
-        if not isinstance(a, dict) or a.get("kind") != "hf" or a.get("adapters") is not None:
-            raise CacheError("an adapter comes from Hugging Face")
+        if not isinstance(a, dict) or a.get("kind") not in ("hf", TRAINED_KIND) or a.get("adapters") is not None:
+            raise CacheError("an adapter comes from Hugging Face or from a training job")
         name = str(a.get("name") or "")
         if not ADAPTER_NAME_RE.match(name):
             raise CacheError(f"bad adapter name {name[:40]!r}")
-        out.append({"name": name, **validate_model({k: v for k, v in a.items() if k != "name"}, local_dirs)})
+        rest = {k: v for k, v in a.items() if k != "name"}
+        out.append({"name": name, **(_trained(rest) if a["kind"] == TRAINED_KIND else validate_model(rest, local_dirs))})
     return out
+
+
+TRAINED_PATH_RE = re.compile(re.escape(TRAINING_PATH) + r"/adapter/[0-9]{1,12}")
+
+
+def _trained(a: dict) -> dict:
+    """1.8.1 (#578): an adapter a training job made, fetched from the server: its path there and its two files, each
+    with its size and SHA-256."""
+    path = str(a.get("path") or "")
+    if not TRAINED_PATH_RE.fullmatch(path):
+        raise CacheError("bad path for a trained adapter")
+    files = []
+    for f in a.get("files") or []:
+        if not isinstance(f, dict) or not _hex(f.get("sha256"), 64) \
+                or not isinstance(f.get("size"), int) or isinstance(f.get("size"), bool) or f["size"] < 0:
+            raise CacheError("bad file list for a trained adapter")
+        files.append({"path": f["path"], "size": f["size"], "sha256": f["sha256"].lower()})
+    if sorted(f["path"] for f in files) != sorted(ADAPTER_FILES):
+        raise CacheError("a trained adapter has adapter_config.json and adapter_model.safetensors")
+    return {"kind": TRAINED_KIND, "file": None, "path": path, "files": files}
 
 
 def _check(cancel: Optional[threading.Event]) -> None:
@@ -319,7 +340,7 @@ class ModelCache:
                    for d, sha16, name in self._engine_dirs()]
         partial = self._partials()
         partial_bytes = sum(n for _, n in partial)
-        used = sum(tree_bytes(self.root / d) for d in ("hub", "url", "engines")) + sum(
+        used = sum(tree_bytes(self.root / d) for d in ("hub", "url", "engines", "trained")) + sum(
             n for p, n in partial if p.parent == self.root / ".partial")
         return _fit({"models": models, "engines_detail": engines, "used_bytes": used, "partial_bytes": partial_bytes,
                      "partial_files": len(partial)})
@@ -512,6 +533,9 @@ class ModelCache:
     def is_cached(self, model: dict) -> bool:
         if model["kind"] == "local":
             return True
+        if model["kind"] == TRAINED_KIND:
+            d = self.root / sources.trained_dir(model)
+            return all((d / f["path"]).is_file() for f in model["files"])
         if model["kind"] == "hf":
             m = self.root / sources.hf_dir(model["repo"]) / MANIFEST_DIR / f"{model['revision']}.json"
             try:
@@ -666,6 +690,11 @@ class ModelCache:
                 raise CacheError(f"{p / model['file']} does not exist on this machine")
             return self.paths(model)
         key = sources.cache_key(model)
+        if model["kind"] == TRAINED_KIND:
+            with self._locked(key, cancel), self._shared("partial", cancel):
+                if not self.is_cached(model):
+                    self._download_trained(model, progress, cancel)
+            return self.paths(model)
         with self._locked(key, cancel), self._shared("partial", cancel), self._shared(self._files_lock(model), cancel):
             if not self.is_cached(model):
                 if model["kind"] == "hf":
@@ -673,6 +702,46 @@ class ModelCache:
                 else:
                     self._download_url(model, progress, cancel, relay, via)
         return self.paths(model)
+
+    def _download_trained(self, model: dict, progress: Progress, cancel: threading.Event) -> None:
+        """1.8.1 (#578): a trained adapter's files from the server (training/agentapi.py), each checked against its
+        size and SHA-256, into trained/<id>/ (files 0644: the engine runs as another account)."""
+        client = self.relay_client
+        if client is None:
+            raise CacheError("this agent has no connection to the server to fetch the adapter from")
+        d = self.root / sources.trained_dir(model)
+        for p in (d.parent, d):
+            p.mkdir(exist_ok=True)
+            os.chmod(p, 0o755)
+        total = sum(f["size"] for f in model["files"])
+        self._check_space(total)
+        done = 0
+        for f in model["files"]:
+            _check(cancel)
+            part = self.root / ".partial" / f"{f['sha256']}.trained.part"
+            h = hashlib.sha256()
+            try:
+                resp = client.open(f"{model['path']}/{f['path']}")
+            except (fetch.FetchError, relay_client.RelayRefused, relay_client.RelayBusy) as e:
+                raise CacheError(f"could not fetch {f['path']} of the adapter from the server: {e}") from None
+            try:
+                with open(part, "wb") as fh:
+                    while chunk := resp.read1(CHUNK):
+                        _check(cancel)
+                        h.update(chunk)
+                        fh.write(chunk)
+                        done += len(chunk)
+                        progress("model", min(done, total), total, None)
+            except OSError as e:
+                part.unlink(missing_ok=True)
+                raise CacheError(f"could not fetch {f['path']} of the adapter from the server: {e}") from None
+            finally:
+                resp.close()
+            if part.stat().st_size != f["size"] or h.hexdigest() != f["sha256"]:
+                part.unlink(missing_ok=True)
+                raise CacheError(f"{f['path']} of the adapter does not match its SHA-256")
+            os.chmod(part, 0o644)
+            os.replace(part, d / f["path"])
 
     def _download_hf(self, model: dict, token: Optional[str], progress: Progress, cancel: threading.Event,
                      relay: Optional[dict] = None, via: Optional[Callable[[str], None]] = None) -> None:

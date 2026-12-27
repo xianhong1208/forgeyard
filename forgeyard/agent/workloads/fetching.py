@@ -84,7 +84,8 @@ class Fetching:
                 rec.paths = await asyncio.to_thread(self.models.ensure_model, rec.model, token=self.tokens.get(rec.id),
                                                     progress=progress, cancel=cancel, relay=relays.get("model"),
                                                     via=via)
-                # 1.7.2 (#471): its LoRA adapters beside it, directly from Hugging Face (never through the relay).
+                # 1.7.2 (#471): its LoRA adapters beside it, directly from Hugging Face (never through the relay); 1.8.1
+                # (#578): an adapter a training job made, from the server.
                 found = []
                 for a in rec.model.get("adapters") or []:
                     found.append(await asyncio.to_thread(self.models.ensure_model, a, token=self.tokens.get(rec.id),

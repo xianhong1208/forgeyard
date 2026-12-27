@@ -27,6 +27,7 @@ from forgeyard.machines.protocol import EXIT_PREEMPTED, FEATURE_TRAINING, TRAINI
 from forgeyard.training import dispatch
 from forgeyard.workloads import gpu_hours, placement, state
 from tests.test_training import TEN, body, new_job, people, upload  # noqa: F401  (fixture)
+from tests.model_helpers import safetensors_bytes
 from tests.waits import wait_until
 from tests.workload_helpers import PROCESS_OK, fixture
 
@@ -130,6 +131,29 @@ def a_job(people, **extra) -> str:  # noqa: F811
     return r.json()["id"]
 
 
+def weights(rank: int = 16) -> bytes:
+    """adapter_model.safetensors with one LoRA tensor of Qwen3-4B's width."""
+    header = {"base_model.model.model.layers.0.self_attn.q_proj.lora_A.weight":
+              {"dtype": "BF16", "shape": [rank, 2560], "data_offsets": [0, 64]}}
+    return safetensors_bytes(header, bytes(64))
+
+
+def send(client, cred: str, uid: str, name: str, data: bytes, **headers):
+    return client.post(f"{TRAINING_PATH}/{uid}/adapter/{name}", content=data,
+                       headers={"Authorization": f"Bearer {cred}", **headers})
+
+
+def sent_adapter(client, cred: str, uid: str, config: dict | None = None, data: bytes | None = None) -> None:
+    """What the agent sends after an exit 0 (#578): both files, each answered with its size and SHA-256."""
+    from tests.test_lora_adapters import adapter_config
+
+    for name, raw in (("adapter_config.json", json.dumps(config or adapter_config()).encode()),
+                      ("adapter_model.safetensors", weights() if data is None else data)):
+        r = send(client, cred, uid, name, raw)
+        assert r.status_code == 200, r.text
+        assert r.json() == {"size": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+
+
 # ------------------------------------------------------------------ the server
 def test_fy_trn_030_a_job_runs_only_where_the_agent_trains(people):  # noqa: F811
     """FY-TRN-030: a queued job waits, saying why, while the only machine's agent does not train (before 1.8.1); once a
@@ -219,12 +243,12 @@ def metrics(step: int, total: int = 30, **extra) -> dict:
             "grad_norm": 0.5, "eval_loss": None, "at": 1.0, **extra}
 
 
-def test_fy_trn_032_progress_becomes_throttled_events_and_exit_0_succeeds(people):  # noqa: F811
+def test_fy_trn_032_progress_becomes_throttled_events_and_exit_0_succeeds(people, client):  # noqa: F811
     """FY-TRN-032: metrics lines from the agent become `metrics` events with OpenAI's names (step, train_loss,
     valid_loss): one per 10 seconds of a job at most, plus every line with an evaluation loss, plus the last one when
     the trainer ends; the checkpoint step and the trained tokens are kept. Exit 0: the job succeeded, finished_at set,
     its workload removed and the machine told."""
-    node, _ = training_node("trainer")
+    node, cred = training_node("trainer")
     job = a_job(people)
     tick()
     uid = the_replica(job).uid
@@ -237,6 +261,7 @@ def test_fy_trn_032_progress_becomes_throttled_events_and_exit_0_succeeds(people
     assert job_row(job).status == "running"   # a trainer still running is left alone
     assert got[1]["valid_loss"] == 1.5 and got[0]["train_loss"] == pytest.approx(1.98)
     assert events(job, "metrics")[0].message == "Step 2/30, loss 1.9800"
+    sent_adapter(client, cred, uid)
     report(node, uid, state="exited", exit_code=0, final=True,
            training={"metrics": [metrics(30)], "checkpoint_step": 30,
                      "result": {"steps": 30, "train_loss": 1.7, "trained_tokens": 1234}})
@@ -388,17 +413,32 @@ open(os.path.join(out, "checkpoints", "checkpoint-3", "trainer_state.json"), "w"
 if mode == 2:
     sys.exit(75)
 os.makedirs(os.path.join(out, "adapter"), exist_ok=True)
+if job.get("write_adapter"):
+    json.dump({"peft_type": "LORA", "r": 8, "base_model_name_or_path": job["base_repo"]},
+              open(os.path.join(out, "adapter", "adapter_config.json"), "w"))
+    open(os.path.join(out, "adapter", "adapter_model.safetensors"), "wb").write(b"\x10" + bytes(7) + b"{}" * 8)
 json.dump({"steps": 3, "train_loss": 1.8, "trained_tokens": len(rows) * 7, "model": args["--model"]},
           open(os.path.join(out, "result.json"), "w"))
 '''
 
 
 class FakeRelay:
-    """The server's side of the dataset fetch: what `open` serves per path."""
+    """The server's side: what `open` serves per path; what `post` stored (answering its size and SHA-256, or
+    `answer`)."""
 
-    def __init__(self, files: dict[str, bytes]):
+    def __init__(self, files: dict[str, bytes], answer: dict | None = None):
         self.files = files
         self.asked: list[str] = []
+        self.posted: dict[str, bytes] = {}
+        self.answer = answer
+        self.tries = 0
+
+    def post(self, path: str, chunks, length: int) -> dict:
+        raw = b"".join(chunks)
+        assert len(raw) == length
+        self.tries += 1
+        self.posted[path] = raw
+        return self.answer or {"size": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
 
     def open(self, path: str):
         import io
@@ -428,7 +468,8 @@ def agent(tmp_path: Path, relay: FakeRelay):
     return Supervisor(tmp_path / "state", {"process": rt}, models=models, tick=0.05), models
 
 
-def training_replica(tmp_path: Path, data: bytes, *, epochs: int = 1, sha: str | None = None) -> dict:
+def training_replica(tmp_path: Path, data: bytes, *, epochs: int = 1, sha: str | None = None,
+                     adapter: bool = True) -> dict:
     trainer = tmp_path / "trainer.py"
     trainer.write_text(FAKE_TRAINER)
     base = tmp_path / "base"
@@ -443,7 +484,8 @@ def training_replica(tmp_path: Path, data: bytes, *, epochs: int = 1, sha: str |
             "training": {"job": "ftjob-abc123", "stop_grace": 30,
                          "files": [{"name": "train.jsonl", "sha256": sha or hashlib.sha256(data).hexdigest(),
                                     "size": len(data), "path": f"{TRAINING_PATH}/{'t1' * 8}/train.jsonl"}],
-                         "job_json": {"method": "lora", "hyperparameters": {"n_epochs": epochs}, "base_repo": "x/y"}}}
+                         "job_json": {"method": "lora", "hyperparameters": {"n_epochs": epochs}, "base_repo": "x/y",
+                                      "write_adapter": adapter}}}
 
 
 async def _run(sup, rep: dict, keep: list[str] | None = None) -> dict:

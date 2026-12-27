@@ -135,8 +135,17 @@ def url_filename(url: str) -> str:
     return name
 
 
+def trained_dir(model: dict) -> str:
+    """1.8.1 (#578): where an adapter a training job made goes in the cache, `trained/<24 hex>`: named by its files'
+    SHA-256, so the same files are fetched once and other files never land in the same place."""
+    shas = ",".join(str(f["sha256"]) for f in model["files"])
+    return "trained/" + hashlib.sha256(shas.encode()).hexdigest()[:24]
+
+
 def cache_key(model: dict) -> str:
     """One string per cached thing (source + revision): what agents report as cached."""
+    if model["kind"] == "trained":
+        return trained_dir(model)
     if model["kind"] == "hf":
         base = f"{hf_dir(model['repo'])}@{model['revision']}"
         # One file of a repository with several GGUF files is cached on its own.
@@ -161,6 +170,9 @@ def layout(model: dict) -> dict:
     if kind == "url":
         base = url_dir(model["url"])
         return {"mount": base, "path": base, "file": f"{base}/{url_filename(model['url'])}", "hub": "hub"}
+    if kind == "trained":
+        base = trained_dir(model)
+        return {"mount": base, "path": base, "file": None, "hub": None}
     if kind == "local":
         p = posixpath.normpath(model["path"])
         f = model.get("file")

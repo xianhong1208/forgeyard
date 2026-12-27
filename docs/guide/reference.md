@@ -1969,6 +1969,17 @@ then `metrics` events (`data`: `step`, `total_steps`, `train_loss`, `valid_loss`
 reason and the last 20 lines of the trainer's log. Cancelling a running job stops its trainer (after the recipe's
 `stop_grace`). A job's GPU time (a CPU job's RAM time) is counted in the usage rows as `training job <id>`.
 
+**The adapter.** When the trainer exits 0 the agent sends the adapter to the server (`POST
+/agent/v1/training/<replica>/adapter/<file>`), which keeps it in `data_dir/adapters/` and adds it to the model catalog
+for the job's base: task `adapter`, `kind` `trained`, named `<base>-<suffix or ft>-<6 characters of the job id>` (for
+example `smollm2-135m-sums-ab12cd`). Only then is the job `succeeded`; its `fine_tuned_model` is that name while the
+entry is in the catalog, and its last event says so. Deploy it like any adapter: a vLLM deployment of the base with
+`adapters: [{"model": "<name>"}]` serves it at `/v1` under its served name. The machine fetches it from the server
+(`GET /agent/v1/training/adapter/<model id>/<file>`, its machine credential), so it does not need Hugging Face for it;
+only machines whose agent trains (1.8.1 and later) are places for such a deployment. A trained adapter cannot be
+downloaded ahead (`trained_adapter`); removing it from the catalog removes its files. Backups do not include
+`data_dir/adapters/` yet.
+
 The audit log records `training.dataset_uploaded`, `training.dataset_deleted`, `training.job_created` and
 `training.job_cancelled`.
 
@@ -1990,6 +2001,11 @@ The audit log records `training.dataset_uploaded`, `training.dataset_deleted`, `
 | 422 | `unsupported_method`, `invalid_hyperparameter` | A method other than supervised LoRA or QLoRA; a hyperparameter that is unknown or out of its range (`param` names it) |
 | 422 | `method_not_supported` | The trainer does not list the adapter (`lora` or `qlora`) in its `methods` |
 | 422 | `invalid_suffix`, `invalid_seed`, `invalid_metadata`, `invalid_after` | A field outside the limits above; an `after` that is not an event's id |
+
+A failed job's `error.code`: `training_failed` (the trainer exited with another code, or the adapter could not be sent),
+`adapter_missing` (the trainer succeeded but the adapter is not on the server), `adapter_invalid` (an adapter vLLM would
+not serve for the base: not LoRA, DoRA, trained on another model, weights that are not safetensors), `not_found` (its
+trainer recipe or base model was removed), `estimate_failed` (the base lacks the sizes the estimate needs).
 
 ## Teams through the API
 
@@ -2129,6 +2145,7 @@ most 20 per machine.
 | 409 | `nothing_to_download` | No machine can take it; `skipped` lists each with its `state` and `reason` |
 | 409 | `download_finished` | Cancel of a download that already ended |
 | 422 | `local_model` | A local model is a directory on the machines: there is nothing to download |
+| 422 | `trained_adapter` | An adapter made by a training job: a machine fetches it from the server when a deployment serves it |
 | 422 | `recipe_not_compatible`, `bad_fetch_via` | The recipe does not serve the model; a `fetch_via` that is not one of the three |
 | 422 | `model_or_engine` | (1.5.2) Neither a model nor an engine named, or `engine: false` without a model |
 | 404 | `not_found` | No such model, machine or download |

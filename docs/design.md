@@ -705,8 +705,32 @@ and the options weighed are on the issue.
 - **GPU hours**: training replicas are metered like deployments' replicas, in rows with deployment_id 0 and the job's
   id in `training_job_id` (the slot of 0036); the usage page groups them per job.
 
-**Next parts:** the adapter landing in the catalog and its deployment (#578), preemption by serving and resume (#579),
-the training window (#580), the console (#581).
+**Fourth part: the adapter (#578).**
+
+- **Upload** (`training/agentapi.py`): when the trainer exits 0, the agent POSTs `adapter_config.json` and
+  `adapter_model.safetensors` from `out/adapter` to `/agent/v1/training/<replica>/adapter/<file>` (its credential,
+  Content-Length; three tries a file) and checks the size and SHA-256 the server answers, before it reports the
+  replica ended; a failed upload fails the replica with the reason. The server takes it only for a training replica
+  of that machine, not ended, of a running job, and only with room on its disk (a 1 GiB margin); each file goes
+  through a `.part` into `data_dir/adapters/<job id>/` (0600 files, 0700 folders).
+- **Landing** (`training/adapters.py`): the dispatcher turns a replica that exited 0 into a catalog entry: model kind
+  `trained` (beside `hf`, `url`, `local`), task `adapter`, `base_model_id` the job's base, `meta.files` the two files
+  with sizes and SHA-256, `meta.training_job` and `meta.training_job_id`, source `trained://<job>`. Its checks are
+  1.7.2's (`models/adapters.py` summary and base_problem: LoRA that vLLM loads, trained on the base's repository)
+  plus a safetensors header with tensors. The name is `<base>-<suffix or ft>-<6 characters of the job id>`, cut to
+  64 characters, made unique. `training_jobs.adapter_model_id` (0036) points at it; the API's `fine_tuned_model` is
+  its name while it is in the catalog. A check that fails fails the job (`adapter_missing`, `adapter_invalid`); a job
+  that does not succeed has its uploaded files removed after the dispatcher's round commits.
+- **Serving**: a deployment of the base adds it like any adapter (routes, vLLM's `--lora-modules`, the estimate's
+  slots). Its model block is `{kind: trained, name, path: /agent/v1/training/adapter/<model id>, files}`; the agent
+  fetches each file from the server into `<model cache>/trained/<24 hex of the files' SHA-256>` (0644 in 0755) and
+  checks it, once per content. The server serves a file only to a machine with a replica (wanted, not ended) whose
+  model block names that adapter. An agent before 1.8.1 refuses any adapter that is not from Hugging Face, so the
+  scheduler places a deployment with a trained adapter only on machines with the feature `training`. Trained adapters
+  are not offered for downloads ahead (`trained_adapter`); removing the catalog entry removes the folder. Not yet in
+  backups (they hold `datasets/` since #575).
+
+**Next parts:** preemption by serving and resume (#579), the training window (#580), the console (#581).
 
 ## Gateway and API keys
 

@@ -662,9 +662,14 @@ def remove_model(model_id: int, caller: Caller = Depends(require_admin), db: DbS
 
     # Its downloads ahead of a deployment (1.4) go with it (ON DELETE CASCADE); their agents stop them.
     downloading = {r.node_id for r in prefetch.active_rows(db, model_id=m.id)}
+    from forgeyard.training import adapters as trained
+
+    trained_job = trained.job_of_model(m)   # 1.8.1 (#578): a trained adapter's files go with it
     db.delete(m)
     audit.record(db, "model.removed", actor=caller.user, target=name, ip=caller.ip, model_id=model_id)
     db.commit()
+    if trained_job is not None:
+        trained.remove(trained_job)
     for node_id in downloading:
         hub.poke(node_id)
     return {"ok": True}
