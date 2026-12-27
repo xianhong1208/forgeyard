@@ -1529,13 +1529,17 @@ See [LoRA adapters through the API](reference.md#lora-adapters-through-the-api).
    (`{"messages": [{"role": "user", ...}, {"role": "assistant", ...}]}`) or the alpaca format (`{"instruction",
    "input", "output"}`, stored as chat). The server checks every line; a refused file names its first bad line.
    **Preview** shows the first examples as they will be trained. Pick a team if the team should see the dataset.
-2. **Train on it** opens the new-job form with the dataset. Choose the **Base model** (a safetensors chat model from
-   Hugging Face in the catalog), the **Trainer recipe** (the built-in `trl-lora`, or one an admin added) and **LoRA**
-   or **QLoRA**. Leave a hyperparameter empty for the recipe's value, shown in its field. A **Validation dataset** adds
-   a validation loss after each epoch. The **Suffix** goes into the adapter's name. **Start training**.
-3. The job's page shows its status, the **Loss** chart by step, filling while the job trains, and the **Events**
-   (where it started, why it waits, when a deployment stopped it and from which step it resumes). **Cancel job**
-   stops it.
+2. **Train on it** opens the new-job form with the dataset. **Basics**: the **Base model** (a safetensors chat model
+   from Hugging Face in the catalog), an optional **Validation dataset** (a validation loss after each epoch),
+   **LoRA** or **QLoRA**, and the **Epochs**. **Advanced settings** (closed until opened, or opened by a problem in
+   one of its fields): the **Trainer recipe** (the built-in `trl-lora`, or one an admin added), batch size, learning
+   rate multiplier, LoRA rank, alpha and dropout, the **Suffix** (part of the adapter's name), seed and team. Every
+   number starts at the recipe's value (alpha at twice the rank) and carries a one-line hint on what raising or
+   lowering it does; the numbers shown are the numbers sent. **Start training**.
+3. The job's page says what happens next, then shows its status in plain words, the **Loss** chart by step
+   (training and validation loss, filling while the job trains, with a hint on how to read it) and the learning
+   rate when the trainer reports it, the facts, the hyperparameters it runs with, and the **Events** (where it
+   started, why it waits, when a deployment stopped it and from which step it resumes). **Cancel job** stops it.
 4. When it has succeeded, the adapter is in the catalog as `<base>-<suffix>-<6 characters of the job id>`. **Deploy
    the adapter** opens the deploy form with the base model and the adapter ticked; deploy it on vLLM as in [Serve LoRA
    adapters](#serve-lora-adapters).

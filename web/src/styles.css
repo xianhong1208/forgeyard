@@ -2260,6 +2260,18 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .ft-two > .panel { margin: 0; min-width: 0; }
 .ft-parts td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ft-progress { margin: -4px 0 10px; color: var(--ink-2); }
+.ft-axis { margin: 0; font-size: 12px; color: var(--muted); }
+.ft-axis-y { margin-bottom: 4px; }
+.ft-axis-x { text-align: center; margin-top: 2px; }
+.ft-chart-help { margin: 10px 0 0; max-width: 72ch; }
+.ft-chart-sub { margin: 22px 0 6px; font-size: 15px; }
+.ft-chart-empty { margin: 0; padding: 36px 16px; text-align: center; border: 1px dashed var(--line); border-radius: 8px; background: var(--surface-2); }
+.ft-status-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 16px; color: var(--ink-2); }
+.ft-advanced > summary { cursor: pointer; display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; padding: 2px 0; }
+.ft-advanced > summary::marker { color: var(--muted); }
+.ft-advanced-title { font-size: 17px; font-weight: 650; color: var(--ink); }
+.ft-advanced[open] > summary { margin-bottom: 14px; }
+.ft-recipe-fixed { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
 .ft-wait { display: inline-flex; align-items: flex-start; gap: 6px; overflow-wrap: anywhere; }
 .ft-wait svg { flex: none; margin-top: 2px; }
 .ft-error { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12px; max-height: 16em; overflow: auto; }

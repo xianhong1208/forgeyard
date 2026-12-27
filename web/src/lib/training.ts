@@ -43,6 +43,8 @@ export type EventsResponse = { object: "list"; data: JobEvent[]; has_more: boole
 export type Trainer = {
   name: string; title: string | null; description: string | null; methods: ("lora" | "qlora")[]; builtin: boolean;
   defaults: { n_epochs: number; batch_size: number; learning_rate: number; lora_rank: number; lora_alpha: number; lora_dropout: number };
+  // What the recipe fixes for every job (not settable per job): rows per forward pass, tokens per row, checkpoint age.
+  micro_batch?: number; max_length?: number; save_minutes?: number;
 };
 export type TrainersResponse = { object: "list"; data: Trainer[] };
 
@@ -96,6 +98,23 @@ export type JobForm = {
 export const emptyHp = (): Record<HpName, string> => ({ n_epochs: "", batch_size: "", learning_rate_multiplier: "", lora_rank: "", lora_alpha: "", lora_dropout: "" });
 export const emptyJobForm = (): JobForm => ({ training_file: "", validation_file: "", model: "", trainer: "", adapter: "lora", hp: emptyHp(), suffix: "", seed: "", team: "", preemptible: true });
 
+// The form's hyperparameters filled with a trainer recipe's values where the person has not typed one (`keep`:
+// the fields they typed). LoRA alpha follows the rank when the recipe leaves it at 0 (twice the rank).
+export function fillDefaults(hp: Record<HpName, string>, tr: Trainer | undefined, keep: ReadonlySet<HpName>): Record<HpName, string> {
+  if (!tr) return hp;
+  const out = { ...hp };
+  for (const n of HP_NAMES) {
+    if (keep.has(n)) continue;
+    if (n === "lora_alpha" && !tr.defaults.lora_alpha) {
+      const rank = Number(out.lora_rank) || tr.defaults.lora_rank;
+      out[n] = String(2 * rank);
+    } else {
+      out[n] = String(autoValue(n, tr));
+    }
+  }
+  return out;
+}
+
 // "Create again from this job" (OpenAI's rerun): the same datasets, base, trainer, method, numbers, suffix, seed
 // and team. A job that ran answers its hyperparameters as the numbers it ran with.
 export function formFromJob(j: TrainingJob): JobForm {
@@ -135,23 +154,24 @@ export function jobBody(f: JobForm, admin: boolean): Record<string, unknown> {
 }
 
 // ---------------------------------------------------------------- the loss curve
-export type LossPoint = { step: number; train: number | null; valid: number | null };
+export type LossPoint = { step: number; train: number | null; valid: number | null; lr?: number | null; epoch?: number | null };
 
 // The metrics events as points by step, oldest first. A step can come in two events (the training line and the
 // evaluation line of the same step) and again after a resume from a checkpoint: each loss keeps its newest value.
 export function lossPoints(events: JobEvent[]): LossPoint[] {
-  const byStep = new Map<number, { step: number; train: number | null; valid: number | null; tSeq: number; vSeq: number }>();
+  const byStep = new Map<number, { step: number; train: number | null; valid: number | null; lr: number | null; epoch: number | null; tSeq: number; vSeq: number }>();
   for (const e of events) {
     if (e.type !== "metrics" || !e.data || typeof e.data.step !== "number") continue;
     const seq = seqOf(e);
-    const p = byStep.get(e.data.step) ?? { step: e.data.step, train: null, valid: null, tSeq: -1, vSeq: -1 };
+    const p = byStep.get(e.data.step) ?? { step: e.data.step, train: null, valid: null, lr: null, epoch: null, tSeq: -1, vSeq: -1 };
     const train = num(e.data.train_loss);
     const valid = num(e.data.valid_loss);
-    if (train !== null && seq > p.tSeq) Object.assign(p, { train, tSeq: seq });
+    if (train !== null && seq > p.tSeq) Object.assign(p, { train, tSeq: seq, lr: num(e.data.learning_rate) ?? p.lr });
+    if (p.epoch === null || seq >= Math.max(p.tSeq, p.vSeq)) p.epoch = num(e.data.epoch) ?? p.epoch;
     if (valid !== null && seq > p.vSeq) Object.assign(p, { valid, vSeq: seq });
     byStep.set(e.data.step, p);
   }
-  return [...byStep.values()].sort((a, b) => a.step - b.step).map(({ step, train, valid }) => ({ step, train, valid }));
+  return [...byStep.values()].sort((a, b) => a.step - b.step).map(({ step, train, valid, lr, epoch }) => ({ step, train, valid, lr, epoch }));
 }
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);

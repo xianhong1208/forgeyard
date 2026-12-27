@@ -4,17 +4,17 @@
 // job and dataset, a team's operators and managers the team's, everyone else their own.
 import { IconArrowLeft, IconClockPause, IconPlus, IconRefresh, IconRepeat, IconRocket, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 
 import { useAuth } from "../auth";
-import { LossChart } from "../components/LossChart";
+import { LearningRateChart, LossChart } from "../components/LossChart";
 import { Notice, PageHeader } from "../components/ui";
 import { useT, type Translator } from "../i18n/react";
 import { api, ApiError, errorText, notifyUnauthorized } from "../lib/api";
 import { exact, when } from "../lib/format";
 import { usePoll } from "../lib/poll";
 import {
-  autoValue, checkHp, emptyJobForm, formFromJob, HP_NAMES, isFinished, jobBody, jobName, latestMetrics, lossPoints, seqOf,
+  autoValue, checkHp, emptyJobForm, fillDefaults, formFromJob, HP_NAMES, isFinished, jobBody, jobName, latestMetrics, lossPoints, seqOf,
   SEED_MAX, SUFFIX_RE, VLLM_RANKS,
   type DatasetRows, type DatasetsResponse, type EventsResponse, type FormProblems, type HpName, type JobEvent, type JobForm,
   type JobsResponse, type JobStatus, type TrainersResponse, type TrainingDataset, type TrainingJob,
@@ -355,6 +355,9 @@ const PARAM_FIELD: Record<string, string> = {
   trainer: "ft-trainer", "method.supervised.adapter": "ft-adapter", preemptible: "ft-preemptible", team: "ft-team",
 };
 
+const ADVANCED_HP: HpName[] = ["batch_size", "learning_rate_multiplier", "lora_rank", "lora_alpha", "lora_dropout"];
+const ADVANCED_FIELDS = new Set<string>(["ft-trainer", "ft-suffix", "ft-seed", "ft-team", "ft-preemptible", ...ADVANCED_HP.map((n) => `ft-hp-${n}`)]);
+
 function JobFormView({ initial }: { initial: JobForm }) {
   const t = useT();
   const navigate = useNavigate();
@@ -365,14 +368,22 @@ function JobFormView({ initial }: { initial: JobForm }) {
   const trainers = useApi<TrainersResponse>("/training/trainers");
   const teams = useApi<TeamsResponse>("/teams");
   const [f, setF] = useState<JobForm>(initial);
+  // The hyperparameters the person typed (or that came from the job for "Create again"); the others show the
+  // trainer recipe's values and follow it when another recipe is chosen.
+  const [typed, setTyped] = useState<Set<HpName>>(() => new Set(HP_NAMES.filter((n) => initial.hp[n] !== "")));
   const [problems, setProblems] = useState<FormProblems>({});
   const [error, setError] = useState<{ text: string; field: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
   const set = <K extends keyof JobForm>(k: K, v: JobForm[K]) => setF((x) => ({ ...x, [k]: v }));
-  const setHp = (n: HpName, v: string) => setF((x) => ({ ...x, hp: { ...x.hp, [n]: v } }));
+  const setHp = (n: HpName, v: string) => {
+    setF((x) => ({ ...x, hp: { ...x.hp, [n]: v } }));
+    setTyped((had) => new Set(had).add(n));
+  };
   const bases = (cat.data?.models ?? []).filter((m) => m.task === "chat" && m.format === "safetensors");
   const trainerList = trainers.data?.data ?? [];
   const trainer = trainerList.find((x) => x.name === f.trainer) ?? trainerList[0];
+  const hp = fillDefaults(f.hp, trainer, typed);
   const datasets = sets.data?.datasets ?? [];
   const chosen = datasets.find((d) => d.id === f.training_file);
   const mine = (teams.data?.teams ?? []).filter((x) => admin || x.my_role === "operator" || x.my_role === "manager");
@@ -385,7 +396,7 @@ function JobFormView({ initial }: { initial: JobForm }) {
     const seed = f.seed.trim();
     if (seed && !(/^\d+$/.test(seed) && Number(seed) <= SEED_MAX)) p.seed = t("training.form.badSeed", { max: t.num(SEED_MAX) });
     for (const n of HP_NAMES) {
-      const v = checkHp(n, f.hp[n]);
+      const v = checkHp(n, hp[n]);
       if (typeof v === "object") p[n] = v.key === "training.form.hpRank" ? t(v.key, { ranks: VLLM_RANKS.join(", ") }) : t(v.key, { lo: t.num(v.lo), hi: t.num(v.hi) });
     }
     return p;
@@ -395,26 +406,50 @@ function JobFormView({ initial }: { initial: JobForm }) {
     const p = check();
     setProblems(p);
     setError(null);
-    if (Object.keys(p).length) return;
+    if (Object.keys(p).length) {
+      if (Object.keys(p).some((k) => ADVANCED_FIELDS.has(k === "suffix" || k === "seed" ? `ft-${k}` : `ft-hp-${k}`))) setAdvanced(true);
+      return;
+    }
     setBusy(true);
     try {
-      const job = await api<TrainingJob>("/training/jobs", { method: "POST", body: jobBody({ ...f, trainer: trainer?.name ?? f.trainer }, admin) });
-      navigate(`/fine-tuning/${encodeURIComponent(job.id)}`);
+      const job = await api<TrainingJob>("/training/jobs", { method: "POST", body: jobBody({ ...f, hp, trainer: trainer?.name ?? f.trainer }, admin) });
+      navigate(`/fine-tuning/${encodeURIComponent(job.id)}`, { state: { created: true } });
     } catch (err) {
       const param = err instanceof ApiError && typeof err.detail.param === "string" ? err.detail.param : null;
-      setError({ text: errorText(err), field: param ? (PARAM_FIELD[param] ?? (HP_NAMES.includes(param as HpName) ? `ft-hp-${param}` : null)) : null });
+      const field = param ? (PARAM_FIELD[param] ?? (HP_NAMES.includes(param as HpName) ? `ft-hp-${param}` : null)) : null;
+      setError({ text: errorText(err), field });
+      if (field && ADVANCED_FIELDS.has(field)) setAdvanced(true);
       setBusy(false);
     }
   };
   const bad = (id: string) => error?.field === id;
   const hint = (id: string, text: string | undefined) => (text ? <p className="field-error" id={`${id}-err`}>{text}</p> : bad(id) ? <p className="field-error" id={`${id}-err`}>{error!.text}</p> : null);
   const invalid = (id: string, text: string | undefined) => (text || bad(id) ? { "aria-invalid": true, "aria-describedby": `${id}-err` } : {});
+  const hpField = (n: HpName) => {
+    const id = `ft-hp-${n}`;
+    const auto = autoValue(n, trainer);
+    return (
+      <div key={n} className="field">
+        <label htmlFor={id}>{t(`training.hp.${n}`)}</label>
+        {n === "lora_rank" ? (
+          <select id={id} value={hp[n]} onChange={(e) => setHp(n, e.target.value)} {...invalid(id, problems[n])}>
+            {!VLLM_RANKS.includes(Number(hp[n])) && <option value={hp[n]}>{hp[n] || t("training.form.auto")}</option>}
+            {VLLM_RANKS.map((r) => <option key={r} value={String(r)}>{r}</option>)}
+          </select>
+        ) : (
+          <input id={id} inputMode="decimal" className="mono" value={hp[n]} placeholder={auto === null ? t("training.form.auto") : t("training.form.autoIs", { value: t.num(auto) })}
+            onChange={(e) => setHp(n, e.target.value)} {...invalid(id, problems[n])} />
+        )}
+        {hint(id, problems[n]) ?? <p className="field-hint">{t(`training.hpHint.${n}`)}{auto !== null && typed.has(n) && hp[n] !== String(auto) ? ` ${t("training.form.recipeValue", { value: t.num(auto) })}` : ""}</p>}
+      </div>
+    );
+  };
 
   return (
     <form className="wl-form ft-form" onSubmit={(e) => void submit(e)} aria-label={t("training.form.title")} noValidate>
       {error && <Notice tone="error">{error.text}</Notice>}
-      <section className="panel">
-        <h2>{t("training.form.data")}</h2>
+      <section className="panel" aria-labelledby="ft-basic">
+        <h2 id="ft-basic">{t("training.form.basic")}</h2>
         <div className="grid-2">
           <div className="field">
             <label htmlFor="ft-train">{t("training.form.dataset")}</label>
@@ -423,8 +458,8 @@ function JobFormView({ initial }: { initial: JobForm }) {
               {datasets.map((d) => <option key={d.id} value={d.id}>{d.name} · {t("training.form.rows", { rows: t.num(d.rows) })}</option>)}
               {f.training_file && sets.data && !chosen && <option value={f.training_file}>{f.training_file}</option>}
             </select>
-            {hint("ft-train", problems.training_file) ?? (chosen ? <p className="field-hint">{t.maybe(`training.ds.format.${chosen.format}`, chosen.format)} · {t.bytes(chosen.bytes)}</p>
-              : sets.data && datasets.length === 0 ? <p className="field-hint"><Link to="/fine-tuning?tab=datasets">{t("training.form.uploadFirst")}</Link></p> : null)}
+            {hint("ft-train", problems.training_file) ?? (chosen ? <p className="field-hint">{t("training.form.datasetHint")} {t.maybe(`training.ds.format.${chosen.format}`, chosen.format)} · {t.bytes(chosen.bytes)}</p>
+              : sets.data && datasets.length === 0 ? <p className="field-hint"><Link to="/fine-tuning?tab=datasets">{t("training.form.uploadFirst")}</Link></p> : <p className="field-hint">{t("training.form.datasetHint")}</p>)}
           </div>
           <div className="field">
             <label htmlFor="ft-valid">{t("training.form.validation")}</label>
@@ -434,12 +469,6 @@ function JobFormView({ initial }: { initial: JobForm }) {
             </select>
             {hint("ft-valid", undefined) ?? <p className="field-hint">{t("training.form.validationHint")}</p>}
           </div>
-        </div>
-      </section>
-
-      <section className="panel">
-        <h2>{t("training.form.modelTrainer")}</h2>
-        <div className="grid-2">
           <div className="field">
             <label htmlFor="ft-model">{t("training.form.base")}</label>
             <select id="ft-model" value={f.model} onChange={(e) => set("model", e.target.value)} {...invalid("ft-model", problems.model)}>
@@ -449,13 +478,7 @@ function JobFormView({ initial }: { initial: JobForm }) {
             </select>
             {hint("ft-model", problems.model) ?? <p className="field-hint">{cat.data && bases.length === 0 ? t("training.form.noBase") : t("training.form.baseHint")}</p>}
           </div>
-          <div className="field">
-            <label htmlFor="ft-trainer">{t("training.form.trainer")}</label>
-            <select id="ft-trainer" value={trainer?.name ?? ""} onChange={(e) => set("trainer", e.target.value)} {...invalid("ft-trainer", undefined)}>
-              {trainerList.map((x) => <option key={x.name} value={x.name}>{x.title || x.name}{x.builtin ? ` · ${t("training.form.builtin")}` : ""}</option>)}
-            </select>
-            {hint("ft-trainer", undefined) ?? (trainer?.description ? <p className="field-hint">{trainer.description}</p> : null)}
-          </div>
+          {hpField("n_epochs")}
         </div>
         <div className="field ft-adapter">
           <span className="field-label" id="ft-adapter-label">{t("training.form.method")}</span>
@@ -472,35 +495,17 @@ function JobFormView({ initial }: { initial: JobForm }) {
         </div>
       </section>
 
-      <section className="panel">
-        <h2>{t("training.form.hp")}</h2>
-        <p className="muted small">{t("training.form.hpLead")}</p>
-        <div className="grid-3">
-          {HP_NAMES.map((n) => {
-            const id = `ft-hp-${n}`;
-            const auto = autoValue(n, trainer);
-            const placeholder = auto === null ? t("training.form.auto") : t("training.form.autoIs", { value: t.num(auto) });
-            return (
-              <div key={n} className="field">
-                <label htmlFor={id}>{t(`training.hp.${n}`)}</label>
-                {n === "lora_rank" ? (
-                  <select id={id} value={f.hp[n]} onChange={(e) => setHp(n, e.target.value)} {...invalid(id, problems[n])}>
-                    <option value="">{placeholder}</option>
-                    {VLLM_RANKS.map((r) => <option key={r} value={String(r)}>{r}</option>)}
-                  </select>
-                ) : (
-                  <input id={id} inputMode="decimal" className="mono" value={f.hp[n]} placeholder={placeholder} onChange={(e) => setHp(n, e.target.value)} {...invalid(id, problems[n])} />
-                )}
-                {hint(id, problems[n])}
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      <section className="panel">
-        <h2>{t("training.form.more")}</h2>
-        <div className="grid-3">
+      <details className="panel ft-advanced" open={advanced} onToggle={(e) => setAdvanced(e.currentTarget.open)}>
+        <summary><span className="ft-advanced-title">{t("training.form.advanced")}</span> <span className="muted small">{t("training.form.advancedSummary")}</span></summary>
+        <div className="grid-2">
+          <div className="field">
+            <label htmlFor="ft-trainer">{t("training.form.trainer")}</label>
+            <select id="ft-trainer" value={trainer?.name ?? ""} onChange={(e) => set("trainer", e.target.value)} {...invalid("ft-trainer", undefined)}>
+              {trainerList.map((x) => <option key={x.name} value={x.name}>{x.title || x.name}{x.builtin ? ` · ${t("training.form.builtin")}` : ""}</option>)}
+            </select>
+            {hint("ft-trainer", undefined) ?? <p className="field-hint">{trainer?.description || t("training.form.trainerHint")}</p>}
+          </div>
+          {ADVANCED_HP.map(hpField)}
           <div className="field">
             <label htmlFor="ft-suffix">{t("training.form.suffix")}</label>
             <input id="ft-suffix" className="mono" value={f.suffix} maxLength={64} onChange={(e) => set("suffix", e.target.value)} {...invalid("ft-suffix", problems.suffix)} />
@@ -531,7 +536,10 @@ function JobFormView({ initial }: { initial: JobForm }) {
             <p className="field-hint">{t("training.form.preemptibleHint")}</p>
           </div>
         )}
-      </section>
+        {trainer?.micro_batch && trainer.max_length && (
+          <p className="muted small ft-recipe-fixed">{t("training.form.recipeFixed", { name: trainer.title || trainer.name, micro: t.num(trainer.micro_batch), max: t.num(trainer.max_length), save: t.num(trainer.save_minutes ?? 15) })}</p>
+        )}
+      </details>
 
       <div className="form-foot">
         <p className="muted small">{t("training.form.foot")}</p>
@@ -591,6 +599,7 @@ export function JobDetailPage() {
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [steps, setSteps] = useState(false);
+  const created = (useLocation().state as { created?: boolean } | null)?.created === true;
   const back = <p className="crumb"><Link to="/fine-tuning"><IconArrowLeft size={14} aria-hidden="true" /> {t("training.back")}</Link></p>;
   if (!j) {
     return <>{back}<PageHeader index={t("training.index")} title={t("training.title")} />
@@ -654,14 +663,10 @@ export function JobDetailPage() {
       {j.status === "failed" && j.error && (
         <Notice tone="error"><strong>{t("training.failed", { code: j.error.code })}</strong><pre className="ft-error">{j.error.message}</pre></Notice>
       )}
+      {created && <Notice tone="ok"><strong>{t("training.next.title")}</strong> {t("training.next.body")}</Notice>}
+      <p className="ft-status-line"><JobStatusChip status={j.status} /> <span>{t(`training.statusHint.${j.status}`)}</span></p>
       {waiting && <Notice><span className="ft-wait"><IconClockPause size={16} aria-hidden="true" /> {waiting.message}</span></Notice>}
       {j.status === "succeeded" && adapter && <Notice tone="ok">{t.rich("training.succeeded", { name: <Link to={`/models/${encodeURIComponent(adapter)}`} className="mono">{adapter}</Link> })}</Notice>}
-
-      <section className="panel">
-        <dl className="facts batch-facts">
-          {facts.map(([k, v]) => <div key={k} className="req-fact"><dt>{k}</dt><dd>{v}</dd></div>)}
-        </dl>
-      </section>
 
       <section className="panel" aria-labelledby="ft-loss">
         <h2 id="ft-loss">{t("training.chart.title")}</h2>
@@ -672,8 +677,19 @@ export function JobDetailPage() {
             {typeof latest.learning_rate === "number" && <> · {t("training.chart.lr", { lr: latest.learning_rate.toExponential(2) })}</>}
           </p>
         )}
-        {points.length > 0 ? <LossChart points={points} totalSteps={latest?.total_steps ?? null} />
-          : <p className="muted small">{j.status === "running" ? t("training.chart.soon") : t("training.chart.none")}</p>}
+        {points.length > 0 ? (
+          <>
+            <LossChart points={points} totalSteps={latest?.total_steps ?? null} />
+            <p className="muted small ft-chart-help">{t("training.chart.help")}</p>
+            {points.filter((p) => p.lr != null).length > 1 && <><h3 className="ft-chart-sub">{t("training.chart.lrTitle")}</h3><LearningRateChart points={points} totalSteps={latest?.total_steps ?? null} /></>}
+          </>
+        ) : <p className="ft-chart-empty muted">{isFinished(j.status) ? t("training.chart.none") : t("training.chart.soon")}</p>}
+      </section>
+
+      <section className="panel">
+        <dl className="facts batch-facts">
+          {facts.map(([k, v]) => <div key={k} className="req-fact"><dt>{k}</dt><dd>{v}</dd></div>)}
+        </dl>
       </section>
 
       <div className="ft-two">
@@ -682,7 +698,7 @@ export function JobDetailPage() {
           <dl className="facts">
             {HP_NAMES.map((n) => <div key={n} className="req-fact"><dt>{t(`training.hp.${n}`)}</dt><dd className="mono">{j.hyperparameters?.[n] === "auto" ? t("training.form.auto") : String(j.hyperparameters?.[n] ?? "—")}</dd></div>)}
           </dl>
-          {!j.started_at && <p className="muted small">{t("training.hpAuto")}</p>}
+          {HP_NAMES.some((n) => j.hyperparameters?.[n] === "auto") && <p className="muted small">{t("training.hpAuto")}</p>}
         </section>
         <section className="panel" aria-labelledby="ft-est">
           <h2 id="ft-est">{t("training.est.title")}</h2>

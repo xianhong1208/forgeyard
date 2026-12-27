@@ -57,10 +57,11 @@ version until 1.0.
 - Fine-tuning in the console (#41, #581): a **Fine-tuning** page in the menu, next to Usage, for admins and operators,
   with the tabs Jobs and Datasets. Datasets: upload a chat or alpaca JSONL file (the server's refusal shows its line),
   preview the first examples as stored, start a job from one, delete it. A new job is a form: dataset and an optional
-  validation dataset, a safetensors chat base model, the trainer recipe, LoRA or QLoRA, the six hyperparameters (empty
-  is auto; each field shows the recipe's value), suffix, seed, team, and for admins "never stop this job for a
-  deployment". A job's page: status, cancel, a loss chart by step (training and validation loss) that fills while the
-  job runs, the event log (step lines on request), the hyperparameters it ran with, its memory estimate, **Deploy the
+  validation dataset, a safetensors chat base model, LoRA or QLoRA and the epochs under Basics; the trainer recipe, the
+  other five hyperparameters, suffix, seed, team, and for admins "never stop this job for a deployment" under Advanced
+  settings. Every number starts at the recipe's value and has a one-line hint on what raising or lowering it does. A
+  job's page: what happens next, the status in plain words, cancel, a loss chart by step (training and validation
+  loss, axis labels, hover values, a reading hint) and a learning-rate chart above the facts, the event log (step lines on request), the hyperparameters it ran with, its memory estimate, **Deploy the
   adapter** (the deploy form with the base model and the adapter ticked), and **Create again** (the form filled from
   the job). In English and Traditional Chinese. API additions for the console: `GET
   /api/training/datasets/{id}/rows?limit=` (1-20, default 5: the first rows as stored, chat) and the job's
