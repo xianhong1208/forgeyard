@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useLocation } from "react-router";
 
 import App from "../App";
+import { durationText, jobDuration } from "./FineTuning";
 import { AuthProvider } from "../auth";
 import { LANG_KEY } from "../i18n/lang";
 import { lossPoints, lossTicks, rangeTicks, smooth, type JobEvent, type TrainingDataset, type TrainingJob } from "../lib/training";
@@ -662,6 +663,45 @@ describe("the charts' controls (as in Weights & Biases)", () => {
     const hp = screen.getByRole("heading", { name: "超參數" }).closest("section") as HTMLElement;
     expect(within(hp).getByText("整份資料集要讀幾遍。次數越多，模型越貼近你的範例；太多則會開始照抄訓練資料。")).toBeTruthy();
     expect(hp.querySelectorAll(".ft-hp-hint").length).toBe(6);
+  });
+
+  it("FY-WEB-1428 the job page says what the job is first (model, data, method, time and person), then the curves; it says how long the job took", async () => {
+    // #602 (Tony, 2026-12-27): opening a job showed the chart before anything said what the job was.
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    const j = job({ status: "succeeded", fine_tuned_model: "smollm2-135m-sums-aaa111", started_at: NOW - 150, finished_at: NOW, trained_tokens: 20880 });
+    const evs = [metric(6, 12, 1.5), metric(5, 1, 1.84)];
+    server(OPA, (url) => {
+      if (url === "/api/training/jobs/ftjob-aaa111") return { status: 200, body: j };
+      if (url === "/api/training/datasets") return { status: 200, body: { datasets: [dataset()] } };
+      if (url.startsWith("/api/training/jobs/ftjob-aaa111/events")) return { status: 200, body: list(evs) };
+      return undefined;
+    });
+    mount("/fine-tuning/ftjob-aaa111");
+    const summary = (await screen.findByRole("heading", { name: "這次訓練" })).closest("section") as HTMLElement;
+    const chart = screen.getByRole("heading", { name: "訓練曲線" }).closest("section") as HTMLElement;
+    expect(summary.compareDocumentPosition(chart) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();   // summary above the curves
+    expect(within(summary).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["模型", "資料", "方法", "時間與建立者"]);
+    const model = summary.querySelector('[data-group="model"]') as HTMLElement;
+    expect(within(model).getByText("smollm2-135m-sums-aaa111")).toBeTruthy();
+    const data = summary.querySelector('[data-group="data"]') as HTMLElement;
+    expect(within(data).getByText("20,880")).toBeTruthy();
+    const time = summary.querySelector('[data-group="time"]') as HTMLElement;
+    expect(within(time).getByText("總共花了")).toBeTruthy();
+    expect(within(time).getByText("2 分 30 秒")).toBeTruthy();
+    // the explanation of loss comes before the charts, so a reader knows what they look at
+    const help = within(chart).getByText(/Loss 代表模型的回答/);
+    expect(help.compareDocumentPosition(chart.querySelector("svg") as Element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("FY-WEB-1429 a running job says how long it has run so far; durations read in seconds, minutes, or hours", () => {
+    const t0 = Date.parse("2026-12-27T00:00:00Z");
+    expect(jobDuration({ started_at: null, finished_at: null }, t0)).toEqual({ seconds: null, running: false });
+    expect(jobDuration({ started_at: t0 / 1000 - 3725, finished_at: null }, t0)).toEqual({ seconds: 3725, running: true });
+    expect(jobDuration({ started_at: t0 / 1000 - 45, finished_at: t0 / 1000 }, t0 + 999_000)).toEqual({ seconds: 45, running: false });
+    const en = (k: string, v?: Record<string, string>) => `${k}:${JSON.stringify(v)}`;
+    expect(durationText(en as never, 45)).toBe('training.duration.s:{"s":"45"}');
+    expect(durationText(en as never, 150)).toBe('training.duration.m:{"m":"2","s":"30"}');
+    expect(durationText(en as never, 3725)).toBe('training.duration.h:{"h":"1","m":"02"}');
   });
 
   it("FY-WEB-1423 the built-in recipe's title and description are in Chinese; a custom recipe keeps its own words", async () => {
