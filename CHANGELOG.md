@@ -106,6 +106,12 @@ version until 1.0.
   outside the forwarding route. Without the enterprise package, or on one server, nothing changes: the same
   502 `upstream_unreachable` as before (FY-FWD-001 passes on the code before this change too). The how-to "Several
   servers behind a load balancer" describes `FORGEYARD_INTERNAL_URL` instead of the limit.
+- Fine-tuning, placement hooks (#582): the training dispatcher asks the extension interface's `placement_check`,
+  `placement_filter` and `gpu_filter` about a queued job, with a training context (`ctx.kind` "training", the job,
+  its team, the device of the variant tried, one whole card or none, the estimate), so the enterprise edition's team
+  quotas, card reservations and dedicated machines apply to training jobs as to deployments. A refused job stays
+  queued with the check's text; a job a `training_hold` hook holds now says the hook's reason as an event
+  ("Held: ..."). Without an extension, nothing changes (FY-TRN-069).
 
 ### Changed
 

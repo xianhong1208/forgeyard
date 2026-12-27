@@ -211,6 +211,7 @@ export default {
   "training.event.base_gone": "Failed: the base model {name} no longer exists.",
   "training.event.waiting": "Waiting for a machine: {reason}",
   "training.event.no_trainer": "Waiting for a machine: no online machine has an agent that trains (update the agents to this Forgeyard version).",
+  "training.event.held": "Held: {reason}",
   "training.event.cancelled": "Job cancelled.",
   "training.event.resume": ", resuming from step {step}",
   "training.event.gpus": ", GPU {cards}",

@@ -386,7 +386,7 @@ describe("a job's page", () => {
 
   it("FY-WEB-1409 a running job draws its loss curve from every page of metrics events, with progress and the event log", async () => {
     const newest = [metric(9, 20, 0.85, 0.9), metric(8, 14, 0.93), ev(7, { message: "Back in the queue: the trainer was stopped; it resumes from step 10.", level: "warn" })];
-    const older = [metric(6, 12, 1.5), metric(5, 1, 1.84), ev(4, { message: "Started on gpu-box (trl-lora cuda)." }), ev(1, { message: "Job created: LORA on smollm2-135m with 40 examples." })];
+    const older = [metric(6, 12, 1.5), metric(5, 1, 1.84), ev(4, { message: "Started on gpu-box (trl-lora cuda)." }), ev(1, { message: "Job created: LoRA on smollm2-135m with 40 examples." })];
     const fetch = jobServer(OPA, job(), [newest, older]);
     const { container } = mount("/fine-tuning/ftjob-aaa111");
     expect(await screen.findByRole("heading", { name: "sums" })).toBeTruthy();
@@ -640,7 +640,7 @@ describe("the charts' controls (as in Weights & Biases)", () => {
       ev(5, { level: "warn", message: "Back in the queue: a deployment needed its machine; it resumes from step 10.", data: { code: "requeued", why: "deployment", resume_step: 10 } }),
       ev(4, { message: "Started on gpu-box (trl-lora cuda, GPU #1, #4).", data: { code: "started", machine: "gpu-box", trainer: "trl-lora", variant: "cuda", gpus: [1, 4], resume_step: null } }),
       ev(3, { message: "Something an older server said." }),
-      ev(1, { message: "Job created: LORA on smollm2-135m with 40 examples.", data: { code: "created", method: "lora", base: "smollm2-135m", rows: 40 } }),
+      ev(1, { message: "Job created: LoRA on smollm2-135m with 40 examples.", data: { code: "created", method: "lora", base: "smollm2-135m", rows: 40 } }),
     ];
     server(OPA, (url) => {
       if (url === "/api/training/jobs/ftjob-aaa111") return { status: 200, body: j };
@@ -649,7 +649,7 @@ describe("the charts' controls (as in Weights & Biases)", () => {
       return undefined;
     });
     mount("/fine-tuning/ftjob-aaa111");
-    expect(await screen.findByText("已建立工作：在 smollm2-135m 上用 LORA 訓練，共 40 筆範例。")).toBeTruthy();
+    expect(await screen.findByText("已建立工作：在 smollm2-135m 上用 LoRA 訓練，共 40 筆範例。")).toBeTruthy();
     expect(screen.getByText("已在 gpu-box 開始（trl-lora cuda，GPU #1, #4）。")).toBeTruthy();
     expect(screen.getByText("回到佇列：有部署需要它的機器，從第 10 步接續。")).toBeTruthy();
     expect(screen.getByText("工作已完成：adapter 已加進目錄，名稱是 smollm2-135m-sums-aaa111。")).toBeTruthy();

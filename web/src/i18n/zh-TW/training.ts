@@ -211,6 +211,7 @@ export default {
   "training.event.base_gone": "失敗：基礎模型 {name} 已不存在。",
   "training.event.waiting": "等待機器：{reason}",
   "training.event.no_trainer": "等待機器：目前沒有上線的機器有能訓練的 agent（請把 agent 更新到這個 Forgeyard 版本）。",
+  "training.event.held": "暫緩：{reason}",
   "training.event.cancelled": "工作已取消。",
   "training.event.resume": "，從第 {step} 步接續",
   "training.event.gpus": "，GPU {cards}",

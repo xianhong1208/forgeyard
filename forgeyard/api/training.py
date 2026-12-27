@@ -30,6 +30,7 @@ from forgeyard import audit, extensions, teams as tm
 from forgeyard.api.deps import Caller, current, fail, require_admin
 from forgeyard.db import CatalogModel, Dataset, Team, TrainingEvent, TrainingJob, get_db, new_session, utcnow
 from forgeyard.training import access, datasets as ds, jobs as tj, window as tw
+from forgeyard.training.recipes import METHOD_NAMES
 
 router = APIRouter(prefix="/api/training", tags=["training"])
 
@@ -263,7 +264,7 @@ def create_job(body: JobIn, caller: Caller = Depends(current), db: DbSession = D
     if trainer is None:
         raise fail(404, "trainer_not_found", f"No trainer recipe {body.trainer!r}.", param="trainer")
     if adapter not in trainer.methods:
-        raise fail(422, "method_not_supported", f"The trainer {trainer.name} does not train {adapter.upper()} "
+        raise fail(422, "method_not_supported", f"The trainer {trainer.name} does not train {METHOD_NAMES.get(adapter, adapter)} "
                                                 f"(it trains {', '.join(m.upper() for m in trainer.methods)}).",
                    param="method.supervised.adapter")
     files = {}
@@ -290,7 +291,7 @@ def create_job(body: JobIn, caller: Caller = Depends(current), db: DbSession = D
         job.status = tj.PENDING_APPROVAL
     db.add(job)
     db.flush()
-    tj.add_event(db, job, f"Job created: {adapter.upper()} on {base.name} with {files['training_file'].rows} "
+    tj.add_event(db, job, f"Job created: {METHOD_NAMES.get(adapter, adapter)} on {base.name} with {files['training_file'].rows} "
                           "examples.", data={"code": "created", "method": adapter, "base": base.name,
                                             "rows": files["training_file"].rows})
     if job.status == tj.PENDING_APPROVAL:

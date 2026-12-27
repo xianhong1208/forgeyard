@@ -158,15 +158,20 @@ def cancel(db: DbSession, job: TrainingJob) -> None:
     add_event(db, job, "Job cancelled.", data={"code": "cancelled"})
 
 
-def startable(db: DbSession, now: Optional[datetime] = None) -> list[TrainingJob]:
-    """The queued jobs the training dispatcher may place now, oldest first: those no extension holds
-    (`training_hold`, per-team schedules and windows). The seam for the dispatcher (a later phase)."""
+def queued(db: DbSession, now: Optional[datetime] = None) -> list[tuple[TrainingJob, Optional[str]]]:
+    """The queued jobs, oldest first, each with why an extension holds it now (`training_hold`: per-team schedules and
+    windows), or None. The training dispatcher places the ones not held and says the others' reasons (1.8.1, #582)."""
     from forgeyard import extensions
 
     now = now or utcnow()
     rows = db.scalars(select(TrainingJob).where(TrainingJob.status == QUEUED)
                       .order_by(TrainingJob.created_at, TrainingJob.id)).all()
-    return [j for j in rows if extensions.registry.training_held(db, j, now) is None]
+    return [(j, extensions.registry.training_held(db, j, now)) for j in rows]
+
+
+def startable(db: DbSession, now: Optional[datetime] = None) -> list[TrainingJob]:
+    """The queued jobs the training dispatcher may place now, oldest first: those no extension holds."""
+    return [j for j, held in queued(db, now) if held is None]
 
 
 # ------------------------------------------------------------------ answers

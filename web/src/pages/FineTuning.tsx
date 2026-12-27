@@ -700,11 +700,16 @@ function eventText(t: Translator, e: JobEvent): string {
   const gpus = Array.isArray(d.gpus) && d.gpus.length ? t("training.event.gpus", { cards: d.gpus.map((g) => `#${g}`).join(", ") }) : "";
   const why = code === "requeued" ? t.maybe(`training.event.why.${str("why")}`, str("why")) : "";
   return t.maybe(`training.event.${code}`, e.message, {
-    method: str("method").toUpperCase(), base: str("base"), rows: typeof d.rows === "number" ? t.num(d.rows) : str("rows"),
+    method: methodName(str("method")), base: str("base"), rows: typeof d.rows === "number" ? t.num(d.rows) : str("rows"),
     machine: str("machine"), trainer: str("trainer"), variant: str("variant"), gpus, resume, why, model: str("model"),
     reason: str("reason"), name: str("name"), deployment: str("deployment"), start: str("start"), end: str("end"),
     tz: str("tz"), opens: str("opens"),
   });
+}
+
+/** LoRA / QLoRA as written in the papers; anything else as the server sent it. */
+export function methodName(m: string): string {
+  return ({ lora: "LoRA", qlora: "QLoRA" } as Record<string, string>)[m.toLowerCase()] ?? m;
 }
 
 function partLabel(t: Translator, p: EstimatePart): string {
