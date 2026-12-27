@@ -247,3 +247,20 @@ def test_fy_dlc_007_reported_progress_never_passes_the_total(tmp_path):
     sup.cancels.pop("r1")
     sup._progress("r1", "model", 1, 2, None)  # a late report after the download ended: ignored
     assert rec.download["done"] == int(12.93 * gib)
+
+
+def test_fy_dlc_008_a_cancelled_training_download_names_the_training_job(tmp_path):
+    """FY-DLC-008 (#609): a training replica taken away while its base model downloads says the training job was
+    removed, not the deployment; a deployment's replica keeps its wording."""
+    sup = Supervisor(tmp_path / "state", {}, tick=0.05)
+    model = {"source": "hf", "repo": "acme/base"}
+    sup.records["t1"] = Record(id="t1", generation=1, workload="train-ftjob-1", ordinal=0, kind="task",
+                               runtime="process", spec={}, model=model, training={"job": "ftjob-1"})
+    sup.records["d1"] = Record(id="d1", generation=1, workload="chat", ordinal=0, kind="service",
+                               runtime="process", spec={}, model=model)
+    for rid in ("t1", "d1"):
+        sup.cancels[rid] = threading.Event()
+    sup.desired = {}
+    sup._cancel_unwanted()
+    assert sup.cancels["t1"].is_set() and sup.cancelled["t1"] == "cancelled: the training job was removed"
+    assert sup.cancels["d1"].is_set() and sup.cancelled["d1"] == "cancelled: the deployment was removed"

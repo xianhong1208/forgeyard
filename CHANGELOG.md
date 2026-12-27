@@ -133,6 +133,8 @@ version until 1.0.
   what ran on each kind of machine to `docs/verified-hardware.md`, and the "What's new" sections are in this file.
 ### Fixed
 
+- A training job whose base-model download is cancelled (preempted or cancelled) now says "the training job was
+  stopped" or "removed", not "the deployment" (#609). Agent change; 1.8.1 agents.
 - An agent given a desired list that takes a replica away while that replica's start is still running (its process
   already up) and wants another in its place started the other one at once, beside the old one (#598). Its rule is
   stops before starts; the replica being started was skipped as busy and not counted as a stop. It now is: the new
