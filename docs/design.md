@@ -757,7 +757,24 @@ and the options weighed are on the issue.
   CPU job's estimate counts in the RAM (a second job or a deployment cannot take it), and releasing the job credits
   nothing back.
 
-**Next parts:** the training window (#580), the console (#581).
+**Sixth part: the training window (#580).**
+
+- **The setting**: `training.run_window`, a `server_settings` row like `batch.run_window` (no migration), checked and
+  evaluated by the same helpers, now in `forgeyard/runwindow.py` (batches import them from there). A missing row or a
+  stored value that is not a window means always, so a server that never sets it behaves as before. Community, like
+  batches' window (#41 decisions 3 and 8); per-team windows and per-job schedules stay behind `training_hold`.
+- **API**: `GET /api/training/settings` for everyone signed in (`run_window`, `open`, `opens_at`), `PUT` for admins
+  (the batch settings' permission), audited as `training.settings_changed`.
+- **The round** (`training/dispatch.py` `tick`, now with an injectable `now`): the window is read once per round under
+  the placement lock. While it is closed, `training/window.py` `close` stops every replica `preempt.releasable`
+  returns (running preemptible jobs) with `state.stop`, as a deployment's preemption does, and gives each job a `warn`
+  event whose `data.stopped_for` is `window`; a stopped workload is no longer releasable, so a job is stopped once.
+  `follow` requeues it as for #579 and reads that event to say why. No job is placed; each startable job gets
+  `Waiting for the training window: it opens at …` (written only when it is not already the job's newest event).
+  When the window opens, the jobs are placed as usual and resume from `checkpoint_step`. A non-preemptible job is not
+  releasable and runs to its end.
+
+**Next part:** the console (#581).
 
 ## Gateway and API keys
 

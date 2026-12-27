@@ -153,6 +153,7 @@ export default {
   "admin.action.training.dataset_deleted": "Training dataset deleted",
   "admin.action.training.job_created": "Training job created",
   "admin.action.training.job_cancelled": "Training job cancelled",
+  "admin.action.training.settings_changed": "Training window changed",
   "admin.action.request_log.settings_changed": "Request log settings changed",
   "admin.action.request_log.downloaded": "Request log downloaded",
   "admin.action.notify.channel_created": "Notification channel added",

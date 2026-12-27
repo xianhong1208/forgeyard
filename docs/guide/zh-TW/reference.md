@@ -1347,6 +1347,8 @@ vLLM 啟動時會加上 `--enable-lora --max-loras <adapter 數> --max-lora-rank
 | `POST /api/training/jobs/{id}/cancel` | 取消尚未結束的工作；回傳工作 |
 | `GET /api/training/jobs/{id}/events` | `{"object": "list", "data": [...], "has_more"}`，新的在前；`limit`（1-100，預設 20）與 `after`（事件 id） |
 | `GET /api/training/trainers` | `{"object": "list", "data": [...]}`：訓練工作可以指定的[訓練配方](#trainer-recipes)，內建的 `trl-lora` 在最前面。登入的人都可以 |
+| `GET /api/training/settings` | 訓練時段：`{"run_window", "open", "opens_at"}`（見下方）。登入的人都可以 |
+| `PUT /api/training/settings` | `{"run_window": {"start": "HH:MM", "end": "HH:MM", "tz": "<時區>"}}` 或 `{"run_window": null}`；回應和 `GET` 相同。只有管理員可以 |
 
 **資料集。** 每行一個 JSON 物件，整個檔案用同一種格式；空白行會略過。*Chat*，OpenAI 的格式：`{"messages": [{"role": "system", "content": "..."}, {"role": "user", ...}, {"role": "assistant", ...}]}`。system 訊息只能放在第一則；之後 user 和 assistant 輪流，從 user 開始，至少要有一則 assistant。只保留 `role` 和 `content`。*Alpaca*：`{"instruction", "input", "output", "system"}`，`input` 和 `system` 可省略；上傳時會轉成 chat（system 訊息、user 的一輪：instruction，下一行接 input，然後 output 是 assistant 的一輪）。一個檔案至少 10 筆範例，最大 200 MiB。存成 chat JSONL 放在資料目錄（`datasets/`，只有伺服器的帳號讀得到）。
 
@@ -1373,7 +1375,9 @@ curl -s --cacert forgeyard-ca.pem -b fy.cookies -H "X-Forgeyard: 1" -H "X-Filena
 
 **服務優先。** 執行中的工作預設可被搶占，除非管理員建立時設了 `preemptible: false`。部署的副本在任何機器都放不下時（新部署、增加副本、部署從睡眠喚醒或重新放置），伺服器會把可搶占工作占用的空間算進來：在這些工作停下後它會選的那台機器上，停掉最少、且最新開始的工作（損失的進度最少），直到副本放得下。副本當下就放到那台機器；它的 `placed` 事件會列出被停掉的工作，估算預覽中每個放置的副本也會列出（`stops_training`，只限你看得到的機器）。每個被停的工作會有一則 `warn` 事件（`Stopping: deployment <name> needs <machine>; ...`），訓練程式有配方的 `stop_grace` 可以存 checkpoint，agent 等訓練程式結束後才啟動服務副本。接著工作回到 `queued`（`Back in the queue: a deployment needed its machine; it resumes from step <n>`），並從 checkpoint 接續：等那台機器有空間時在原機器上，或在另一台放得下的機器或變體上（資料集會重新下載；checkpoint 留在原機器，所以在別台機器接續時會從頭開始）。`preemptible: false` 的工作不會被這樣停掉；需要它空間的部署和其他放不下的部署一樣，等待或被拒絕。
 
-稽核紀錄會記下 `training.dataset_uploaded`、`training.dataset_deleted`、`training.job_created` 和 `training.job_cancelled`。
+**訓練時段。** 管理員可以限制整台伺服器只在一天中的某些時段訓練，例如晚上：`PUT /api/training/settings` 送出 `{"run_window": {"start": "20:00", "end": "08:00", "tz": "Asia/Taipei"}}`（沒給 `tz` 就是 `UTC`；結束時間早於開始時間時會跨過午夜；送 `null` 取消時段）。沒有設定時段時，工作隨時都能執行。`GET` 會回 `run_window`、現在是否 `open`，以及時段關閉時的 `opens_at`（Unix 秒）。時段外不會啟動任何工作：排隊中的工作會有一則事件 `Waiting for the training window: it opens at <HH:MM> (<tz>).`。時段結束時，每個執行中、可被搶占的工作會有一則 `warn` 事件（`Stopping: the training window closed at <HH:MM> (<tz>); ...`），訓練程式有 `stop_grace` 可以存 checkpoint，接著工作回到 `queued`（`Back in the queue: the training window closed; it resumes from step <n>`），等時段再次開始時從那個 checkpoint 接續。`preemptible: false` 的工作會一直跑到結束。
+
+稽核紀錄會記下 `training.dataset_uploaded`、`training.dataset_deleted`、`training.job_created`、`training.job_cancelled` 和 `training.settings_changed`（時段變更前後的值）。
 
 | 狀態 | `code` | 時機 |
 |---|---|---|
@@ -1391,6 +1395,7 @@ curl -s --cacert forgeyard-ca.pem -b fy.cookies -H "X-Forgeyard: 1" -H "X-Filena
 | 409 | `dataset_in_use` | 刪除還有未結束工作在用的資料集（`jobs` 列出那些工作） |
 | 409 | `job_finished` | 取消已成功、已失敗或已取消的工作 |
 | 422 | `model_not_trainable` | 基礎模型不是來自 Hugging Face 的 safetensors 對話模型 |
+| 422 | `bad_run_window` | `run_window` 不是開始與結束不同、時區正確的 `{"start": "HH:MM", "end": "HH:MM", "tz"}`，也不是 null |
 | 422 | `unsupported_method`、`invalid_hyperparameter` | 方法不是 supervised 的 LoRA 或 QLoRA；超參數不認得或超出範圍（`param` 指出是哪一個） |
 | 422 | `method_not_supported` | 訓練配方的 `methods` 沒有列出這個 adapter（`lora` 或 `qlora`） |
 | 422 | `invalid_suffix`、`invalid_seed`、`invalid_metadata`、`invalid_after` | 欄位超出上面的限制；`after` 不是事件 id |

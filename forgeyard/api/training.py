@@ -5,6 +5,10 @@ names of OpenAI's fine-tuning API. No /v1 endpoint: training is an operator's ac
   `GET` and `DELETE /api/training/datasets/{id}`: forgeyard/training/datasets.py.
 - `POST /api/training/jobs`, `GET /api/training/jobs`, `GET /api/training/jobs/{id}`, `POST …/{id}/cancel`,
   `GET …/{id}/events`: forgeyard/training/jobs.py.
+- `GET /api/training/settings` (anyone signed in) and `PUT` (admins): the training window (1.8.1, #580),
+  `run_window`: `{"start": "HH:MM", "end": "HH:MM", "tz": "<time zone>"}` (tz UTC when left out), or null for any
+  time; the answer adds `open` (now) and `opens_at` (Unix seconds, while it is closed). A change is in the audit log
+  (`training.settings_changed`). What the window does: forgeyard/training/window.py.
 
 Who sees and acts on what: forgeyard/training/access.py. Times are Unix seconds, as OpenAI's.
 """
@@ -22,9 +26,9 @@ from sqlalchemy.orm import Session as DbSession
 from starlette.concurrency import run_in_threadpool
 
 from forgeyard import audit, extensions, teams as tm
-from forgeyard.api.deps import Caller, current, fail
+from forgeyard.api.deps import Caller, current, fail, require_admin
 from forgeyard.db import CatalogModel, Dataset, Team, TrainingEvent, TrainingJob, get_db, new_session, utcnow
-from forgeyard.training import access, datasets as ds, jobs as tj
+from forgeyard.training import access, datasets as ds, jobs as tj, window as tw
 
 router = APIRouter(prefix="/api/training", tags=["training"])
 
@@ -154,6 +158,34 @@ def list_trainers(_: Caller = Depends(current), db: DbSession = Depends(get_db))
     from forgeyard.training import recipes as trainers
 
     return {"object": "list", "data": [trainers.trainer_out(t) for t in trainers.all_trainers(db).values()]}
+
+
+# ------------------------------------------------------------------ the training window (1.8.1, #580)
+class SettingsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    run_window: Any
+
+
+@router.get("/settings")
+def get_training_settings(_: Caller = Depends(current), db: DbSession = Depends(get_db)):
+    return tw.out(tw.load(db), utcnow())
+
+
+@router.put("/settings")
+def set_training_settings(body: SettingsIn, caller: Caller = Depends(require_admin), db: DbSession = Depends(get_db)):
+    window = body.run_window
+    if isinstance(window, dict) and "tz" not in window:
+        window = {**window, "tz": "UTC"}
+    if why := tw.check_run_window(window):
+        raise fail(422, "bad_run_window", why, field="run_window")
+    before = tw.load(db)
+    if window != before:
+        tw.save(db, window, caller.user.username)
+        audit.record(db, "training.settings_changed", actor=caller.user, ip=caller.ip, before={"run_window": before},
+                     after={"run_window": window})
+        db.commit()
+    return tw.out(window, utcnow())
 
 
 # ------------------------------------------------------------------ jobs
