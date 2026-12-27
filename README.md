@@ -25,8 +25,8 @@ them where they fit, and every program calls them at `/v1` with an API key.
   `/v1`, plus Anthropic's Messages API and OpenAI's Responses and Batch APIs.
 - **Fine-tuning on your machines.** LoRA and QLoRA jobs from a chat dataset on NVIDIA, AMD or CPU machines; the
   adapter lands in the catalog and a deployment of the base serves it. Deployments come first: a job stops for one and
-  resumes from its checkpoint. The console's Fine-tuning page uploads datasets, starts jobs and draws each job's loss
-  curve as it trains.
+  resumes from its checkpoint. A training window keeps jobs to the hours you choose, such as nights. The console's
+  Fine-tuning page uploads datasets, starts jobs and draws each job's training curves as it trains.
 - **Keys, limits and usage.** API keys with per-key limits, teams, usage and cost charts, GPU hours, a request log and
   Prometheus metrics.
 - **Local first, cloud when needed.** Requests spill to OpenAI, Anthropic, Gemini, Azure or OpenRouter only when local

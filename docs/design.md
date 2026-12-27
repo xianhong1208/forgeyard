@@ -761,7 +761,24 @@ and the options weighed are on the issue.
   CPU job's estimate counts in the RAM (a second job or a deployment cannot take it), and releasing the job credits
   nothing back.
 
-**The console (#581).** One Fine-tuning page (`web/src/pages/FineTuning.tsx`) beside Usage in the menu, for admins
+**Sixth part: the training window (#580).**
+
+- **The setting**: `training.run_window`, a `server_settings` row like `batch.run_window` (no migration), checked and
+  evaluated by the same helpers, now in `forgeyard/runwindow.py` (batches import them from there). A missing row or a
+  stored value that is not a window means always, so a server that never sets it behaves as before. Community, like
+  batches' window (#41 decisions 3 and 8); per-team windows and per-job schedules stay behind `training_hold`.
+- **API**: `GET /api/training/settings` for everyone signed in (`run_window`, `open`, `opens_at`), `PUT` for admins
+  (the batch settings' permission), audited as `training.settings_changed`.
+- **The round** (`training/dispatch.py` `tick`, now with an injectable `now`): the window is read once per round under
+  the placement lock. While it is closed, `training/window.py` `close` stops every replica `preempt.releasable`
+  returns (running preemptible jobs) with `state.stop`, as a deployment's preemption does, and gives each job a `warn`
+  event whose `data.stopped_for` is `window`; a stopped workload is no longer releasable, so a job is stopped once.
+  `follow` requeues it as for #579 and reads that event to say why. No job is placed; each startable job gets
+  `Waiting for the training window: it opens at …` (written only when it is not already the job's newest event).
+  When the window opens, the jobs are placed as usual and resume from `checkpoint_step`. A non-preemptible job is not
+  releasable and runs to its end.
+
+**Seventh part: the console (#581).** One Fine-tuning page (`web/src/pages/FineTuning.tsx`) beside Usage in the menu, for admins
 and operators (`is_operator`); what each person sees is what the API answers them. Tabs Jobs and Datasets (upload
 with the request body as the file, as the API takes it; a preview from `GET …/datasets/{id}/rows`, the first rows as
 stored, at most 20); a new-job form that checks each field against the API's ranges before sending and puts a refusal
@@ -770,8 +787,6 @@ newest page every 5 s while the job is not finished; the loss chart is built fro
 reported again after a resume keeps its newest values) with the usage charts' parts, its x axis running to
 `total_steps`. The job answers the memory `estimate` it was placed with. "Deploy the adapter" opens the deploy form
 with `?model=<base>&adapter=<adapter>` (1.7.2's flow); "Create again" fills the form from the job.
-
-**Next part:** the training window (#580).
 
 ## Gateway and API keys
 

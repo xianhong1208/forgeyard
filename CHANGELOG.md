@@ -60,12 +60,25 @@ version until 1.0.
   validation dataset, a safetensors chat base model, LoRA or QLoRA and the epochs under Basics; the trainer recipe, the
   other five hyperparameters, suffix, seed, team, and for admins "never stop this job for a deployment" under Advanced
   settings. Every number starts at the recipe's value and has a one-line hint on what raising or lowering it does. A
-  job's page: what happens next, the status in plain words, cancel, a loss chart by step (training and validation
-  loss, axis labels, hover values, a reading hint) and a learning-rate chart above the facts, the event log (step lines on request), the hyperparameters it ran with, its memory estimate, **Deploy the
-  adapter** (the deploy form with the base model and the adapter ticked), and **Create again** (the form filled from
-  the job). In English and Traditional Chinese. API additions for the console: `GET
-  /api/training/datasets/{id}/rows?limit=` (1-20, default 5: the first rows as stored, chat) and the job's
-  `estimate` (`{device, amount, parts, variant}` once placed, else `null`).
+  job's page: what happens next, the status in plain words, cancel, training curves above the facts (one chart per
+  metric the trainer reports: loss, learning rate, gradient norm; smoothing, step or epoch on the x axis, legend items
+  that hide and show a line, drag to zoom, hover values), the event log (step lines on request), the hyperparameters
+  it ran with and their hints, its memory estimate, **Deploy the adapter** (the deploy form with the base model and
+  the adapter ticked), and **Create again** (the form filled from the job). A banner says when the training window is
+  closed; admins set the window on the page. In English and Traditional Chinese, server events and estimate parts
+  included. API additions for the console: `GET /api/training/datasets/{id}/rows?limit=` (1-20, default 5: the first
+  rows as stored, chat); the job's `estimate` (`{device, amount, parts, variant}` once placed, else `null`), each part
+  with a `key` and its numbers (`vars`); each training event's `data.code` and the values in its message.
+- Fine-tuning (#597): with a validation dataset the training loss is stored again. A report that ended with an
+  evaluation line used to restart the 10-second throttle, so almost no training line was kept; now every evaluation
+  line is stored and the newest training line of a report is stored once 10 s have passed.
+- Fine-tuning, the training window (#41, #580): an admin may let training jobs run only in some hours of the day,
+  for the whole server: `PUT /api/training/settings` with `run_window` (`{"start": "HH:MM", "end": "HH:MM", "tz":
+  "<time zone>"}`, or null for any time); `GET` for everyone signed in, with `open` and `opens_at`. Outside the window
+  no job starts and a queued job's event says when it opens; when it closes, running preemptible jobs save a
+  checkpoint, go back to the queue and resume when it opens again; a job with `preemptible: false` runs to its end.
+  Stored as the server setting `training.run_window`: no migration, and without it nothing changes. The audit log
+  records `training.settings_changed`. Batches' run window now uses the same code (`forgeyard/runwindow.py`).
 - Fine-tuning (#592): a job keeps the device kind of its first attempt. A job stopped on a GPU waits for a GPU and
   never resumes on the trainer's CPU variant, which is 1-2 orders of magnitude slower; its waiting reason says so.
 

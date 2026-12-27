@@ -1915,6 +1915,8 @@ own. Anyone else gets 404 for it, as if it did not exist.
 | `POST /api/training/jobs/{id}/cancel` | Cancels a job that is not finished; answers the job |
 | `GET /api/training/jobs/{id}/events` | `{"object": "list", "data": [...], "has_more"}`, newest first; `limit` (1-100, 20) and `after` (an event's id) |
 | `GET /api/training/trainers` | `{"object": "list", "data": [...]}`: the [trainer recipes](#trainer-recipes) a job may name, the built-in `trl-lora` first. Everyone signed in |
+| `GET /api/training/settings` | The training window: `{"run_window", "open", "opens_at"}` (below). Everyone signed in |
+| `PUT /api/training/settings` | `{"run_window": {"start": "HH:MM", "end": "HH:MM", "tz": "<time zone>"}}` or `{"run_window": null}`; answers like `GET`. Admins only |
 
 **Datasets.** One JSON object per line, every line in one format; blank lines are skipped. *Chat*, OpenAI's format:
 `{"messages": [{"role": "system", "content": "..."}, {"role": "user", ...}, {"role": "assistant", ...}]}`. A system
@@ -1995,8 +1997,18 @@ on another machine or variant that fits (its dataset is fetched again; the check
 a job resumed elsewhere starts over). A job with `preemptible: false` is never stopped this way; a deployment that
 would need its room waits or is refused like any deployment that does not fit.
 
-The audit log records `training.dataset_uploaded`, `training.dataset_deleted`, `training.job_created` and
-`training.job_cancelled`.
+**The training window.** An admin may limit training to some hours of the day for the whole server, for example
+nights: `PUT /api/training/settings` with `{"run_window": {"start": "20:00", "end": "08:00", "tz": "Asia/Taipei"}}`
+(`tz` is `UTC` when left out; the window runs over midnight when the end is before the start; `null` removes it).
+Without a window jobs run at any time. `GET` answers `run_window`, `open` (now) and `opens_at` (Unix seconds, while it
+is closed). Outside the window no job starts: a queued job has an event `Waiting for the training window: it opens at
+<HH:MM> (<tz>).` When the window closes, each running preemptible job gets a `warn` event (`Stopping: the training
+window closed at <HH:MM> (<tz>); ...`), its trainer gets `stop_grace` to save a checkpoint, and the job goes back to
+`queued` (`Back in the queue: the training window closed; it resumes from step <n>`); it resumes from that checkpoint
+when the window opens again. A job with `preemptible: false` runs to its end.
+
+The audit log records `training.dataset_uploaded`, `training.dataset_deleted`, `training.job_created`,
+`training.job_cancelled` and `training.settings_changed` (the window, before and after).
 
 | Status | `code` | When |
 |---|---|---|
@@ -2014,6 +2026,7 @@ The audit log records `training.dataset_uploaded`, `training.dataset_deleted`, `
 | 409 | `dataset_in_use` | Deleting a dataset that a job that is not finished uses (`jobs` names them) |
 | 409 | `job_finished` | Cancelling a job that has succeeded, failed or been cancelled |
 | 422 | `model_not_trainable` | The base is not a safetensors chat model from Hugging Face |
+| 422 | `bad_run_window` | `run_window` is not `{"start": "HH:MM", "end": "HH:MM", "tz"}` with a different start and end and a known time zone, or null |
 | 422 | `unsupported_method`, `invalid_hyperparameter` | A method other than supervised LoRA or QLoRA; a hyperparameter that is unknown or out of its range (`param` names it) |
 | 422 | `method_not_supported` | The trainer does not list the adapter (`lora` or `qlora`) in its `methods` |
 | 422 | `invalid_suffix`, `invalid_seed`, `invalid_metadata`, `invalid_after` | A field outside the limits above; an `after` that is not an event's id |
