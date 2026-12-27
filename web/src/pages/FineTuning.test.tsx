@@ -578,6 +578,27 @@ describe("the charts' controls (as in Weights & Biases)", () => {
     expect(within(lossPanel()).queryByText("Training step")).toBeNull();
   });
 
+  it("FY-WEB-1427 with a line hidden, its own steps are no longer stops: the crosshair lands where a shown line has a value", async () => {
+    const evalOnly = ev(9, { type: "metrics", data: { step: 3, total_steps: 20, train_loss: null, valid_loss: 0.9, epoch: 0.3 } });
+    server(OPA, (url) => {
+      if (url === "/api/training/jobs/ftjob-aaa111") return { status: 200, body: job() };
+      if (url === "/api/training/datasets") return { status: 200, body: { datasets: [dataset()] } };
+      if (url.startsWith("/api/training/jobs/ftjob-aaa111/events")) return { status: 200, body: list([evalOnly, metric(8, 2, 1.6), metric(7, 1, 2.0)]) };
+      return undefined;
+    });
+    mount("/fine-tuning/ftjob-aaa111");
+    const legend = await screen.findByRole("list", { name: "Loss legend" });
+    const rows = () => lossPanel().querySelectorAll(".lc-table tbody tr").length;
+    expect(rows()).toBe(3);
+    fireEvent.click(within(legend).getByRole("button", { name: /Validation loss/ }));
+    expect(rows()).toBe(2);
+    const plot = within(lossPanel()).getByRole("group", { name: /^Loss by step/ });
+    fireEvent.focus(plot);   // the newest stop: step 2, where the training loss is
+    const tip = lossPanel().querySelector(".lc-tip") as HTMLElement;
+    expect(within(tip).getByText("Step 2 · epoch 0.2")).toBeTruthy();
+    expect(within(tip).getByText("1.6")).toBeTruthy();
+  });
+
   it("FY-WEB-1421 dragging across a chart zooms into that range; Reset zoom and a double click go back", async () => {
     chartPage();
     await screen.findByRole("list", { name: "Loss legend" });

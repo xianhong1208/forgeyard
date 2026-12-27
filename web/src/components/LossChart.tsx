@@ -100,9 +100,11 @@ function StepChart({ panel, points, totalSteps, axis, weight }: {
 
   // Smoothed values per series over every point it has (not only the zoomed ones), as W&B does.
   const smoothed = new Map(panel.lines.map((s) => [s.id, smooth(all.map((p) => s.pick(p) ?? null), weight)]));
-  const shown = all.map((p, i) => ({ p, i, x: xOf(p)! })).filter((d) => d.x >= lo && d.x <= hi);
-  const n = shown.length;
   const raw = (i: number, s: Series) => all[i] ? (s.pick(all[i]) ?? null) : null;
+  // The steps in range where a visible line has a value (a hidden line's steps are not stops for the crosshair).
+  const shown = all.map((p, i) => ({ p, i, x: xOf(p)! }))
+    .filter((d) => d.x >= lo && d.x <= hi && series.some((s) => raw(d.i, s) !== null));
+  const n = shown.length;
   const val = (i: number, s: Series) => smoothed.get(s.id)?.[i] ?? null;
 
   const max = Math.max(0, ...shown.flatMap((d) => series.flatMap((s) => [raw(d.i, s) ?? 0, val(d.i, s) ?? 0])));
