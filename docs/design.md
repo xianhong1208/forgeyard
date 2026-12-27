@@ -648,10 +648,39 @@ and the options weighed are on the issue.
   dispatcher of the next part calls it each round, places a job as a task workload on cards no serving replica
   reserves, sets `running`, and stops the workload of a job cancelled while running.
 
-**Next parts:** the trainer image and its runner (job.json in, metrics.jsonl and a PEFT directory out, exit 75 on
-preemption), the agent's `training` feature (dataset and output mounts, metrics forwarded, the adapter uploaded),
-the memory estimate, preemption by serving and `training.run_window`, the adapter landing in the catalog with a
-`forgeyard://adapter/<id>` source, and the console pages.
+**Second part: the trainer (#576).**
+
+- **Image** (`images/train`): python 3.13 slim (pinned by digest) with torch 2.14.1 from PyTorch's index (+cpu,
+  +cu130, +rocm7.2), transformers, PEFT, TRL, accelerate, datasets and bitsandbytes, pinned with hashes
+  (`compile.sh`); no model inside, no network at run time, an unprivileged user. Licences: torch BSD-3-Clause, the
+  Hugging Face libraries Apache-2.0, bitsandbytes MIT. Built per variant by `publish-images.yml`; CI's `train-image`
+  job runs `selftest.py` (a real CPU run on a tiny random Qwen2: a LoRA run, SIGTERM then exit 75 with a checkpoint,
+  the resume) in the pinned venv and in the CPU image. Layering on the pinned vLLM image (the research's size idea)
+  was not taken: it would tie the trainer's torch to vLLM's, and the AMD and CPU builds have no such base.
+- **The contract** (`images/train/forgeyard_train.py`): `--job <in>/job.json --model <base> --data <in> --out <out>`.
+  In (read-only): `job.json` (method, resolved hyperparameters, `base_repo`, micro-batch, max length, seed,
+  `save_minutes`) and `train.jsonl` (`valid.jsonl`). Out (writable, kept between attempts): `checkpoints/`,
+  `metrics.jsonl` (one line per logged step: step, total_steps, epoch, loss, learning_rate, grad_norm, eval_loss,
+  at), `adapter/` (adapter_config.json, adapter_model.safetensors) and `result.json` (steps, train_loss,
+  trained_tokens). Exit 0: the adapter is there; 75: stopped by SIGTERM, with a checkpoint when training had begun;
+  else failed. The adapter config is rewritten to what 1.7.2 checks: `base_model_name_or_path` = the base's repo,
+  `modules_to_save` none, target modules by short name. A custom trainer recipe may run any program that keeps this
+  contract.
+- **Recipe kind `trainer`** (`forgeyard/training/recipes.py`): separate from the engine recipes, so nothing that
+  deploys ever sees one. Fields: `methods`, `defaults` (what "auto" means: 3 epochs, batch 16, lr 2e-4 times the
+  multiplier, rank 16, alpha twice the rank, dropout 0.05), `micro_batch`, `max_length`, `save_minutes`,
+  `stop_grace`, `estimate` overheads, `args` with `{model_path}`, `{job_in}`, `{job_out}` (rendered as
+  `${MODEL_PATH}`, `${TRAIN_IN}`, `${TRAIN_OUT}` for the agent), and variants (`forgeyard_image: train | train-cuda |
+  train-rocm`, the image at the server's version, or `image`, or an installed `command`), each with the methods it
+  cannot run (`unsupported`). Custom trainer recipes are stored with the custom engine recipes (`kind: trainer` in the
+  YAML) and left out of every engine list.
+- **Estimate** (`forgeyard/training/estimate.py`): base weights (as stored; NF4 for QLoRA's linear layers; float32 on
+  a CPU) + LoRA parameters with their gradients and AdamW state (16 bytes each, 10 with 8-bit AdamW) + activations
+  (gradient checkpointing on GPUs) + float32 logits and their gradients + the recipe's overhead. Not calibrated yet:
+  #583 measures the peak on the lab GPUs.
+
+**Next parts:** the dispatcher and the agent's `training` feature (#577), the adapter landing in the catalog and its
+deployment (#578), preemption by serving and resume (#579), the training window (#580), the console (#581).
 
 ## Gateway and API keys
 

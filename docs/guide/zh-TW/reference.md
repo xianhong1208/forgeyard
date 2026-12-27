@@ -1331,7 +1331,7 @@ vLLM 啟動時會加上 `--enable-lora --max-loras <adapter 數> --max-lora-rank
 
 ## 透過 API 微調模型
 
-（1.8.1 第一部分）訓練資料集與 LoRA/QLoRA 訓練工作，欄位名稱沿用 OpenAI 微調 API。這個版本會檢查、儲存、列出和取消訓練工作；把工作排到機器上執行，要等 1.8.1 稍後的訓練映像檔和 agent 的訓練功能。沒有 `/v1/fine_tuning` 端點：這些是主控台的請求，使用主控台的工作階段，寫入時加上 `X-Forgeyard: 1` 標頭。時間是 Unix 秒數。
+（1.8.1 第一部分）訓練資料集與 LoRA/QLoRA 訓練工作，欄位名稱沿用 OpenAI 微調 API。訓練工作會被檢查、儲存、列出和取消，每個工作都指定要由哪個[訓練配方](#trainer-recipes)執行；把工作排到機器上執行，要等 1.8.1 稍後 agent 的訓練功能。沒有 `/v1/fine_tuning` 端點：這些是主控台的請求，使用主控台的工作階段，寫入時加上 `X-Forgeyard: 1` 標頭。時間是 Unix 秒數。
 
 **誰可以用。** 管理員和 operator 可以訓練，跟部署一樣（[團隊](concepts.md#teams)）。資料集或訓練工作屬於一個團隊（`team`，團隊名稱：由管理員和該團隊的 operator、manager 建立），沒指定團隊就屬於建立的人（管理員和 operator）。管理員看得到全部；團隊的 operator 和 manager 看得到團隊的；個人看得到自己的。其他人會得到 404，就像它不存在一樣。
 
@@ -1346,6 +1346,7 @@ vLLM 啟動時會加上 `--enable-lora --max-loras <adapter 數> --max-lora-rank
 | `GET /api/training/jobs/{id}` | 這個工作 |
 | `POST /api/training/jobs/{id}/cancel` | 取消尚未結束的工作；回傳工作 |
 | `GET /api/training/jobs/{id}/events` | `{"object": "list", "data": [...], "has_more"}`，新的在前；`limit`（1-100，預設 20）與 `after`（事件 id） |
+| `GET /api/training/trainers` | `{"object": "list", "data": [...]}`：訓練工作可以指定的[訓練配方](#trainer-recipes)，內建的 `trl-lora` 在最前面。登入的人都可以 |
 
 **資料集。** 每行一個 JSON 物件，整個檔案用同一種格式；空白行會略過。*Chat*，OpenAI 的格式：`{"messages": [{"role": "system", "content": "..."}, {"role": "user", ...}, {"role": "assistant", ...}]}`。system 訊息只能放在第一則；之後 user 和 assistant 輪流，從 user 開始，至少要有一則 assistant。只保留 `role` 和 `content`。*Alpaca*：`{"instruction", "input", "output", "system"}`，`input` 和 `system` 可省略；上傳時會轉成 chat（system 訊息、user 的一輪：instruction，下一行接 input，然後 output 是 assistant 的一輪）。一個檔案至少 10 筆範例，最大 200 MiB。存成 chat JSONL 放在資料目錄（`datasets/`，只有伺服器的帳號讀得到）。
 
@@ -1356,7 +1357,7 @@ curl -s --cacert forgeyard-ca.pem -b fy.cookies -H "X-Forgeyard: 1" -H "X-Filena
   --data-binary @sql.jsonl "$SERVER/api/training/datasets?name=sql-answers&team=ml"
 ```
 
-**訓練工作。** 請求欄位：`model`（基礎模型：目錄模型的名稱或 id，必須是來自 Hugging Face 的 safetensors 對話模型）、`training_file` 與可省略的 `validation_file`（資料集 id）、`suffix`（1-64 個英文字母、數字、`.`、`_`、`-`）、`seed`（0 到 2147483647；省略時隨機）、`metadata`（最多 16 組文字）、`team`，以及 `method`：
+**訓練工作。** 請求欄位：`model`（基礎模型：目錄模型的名稱或 id，必須是來自 Hugging Face 的 safetensors 對話模型）、`training_file` 與可省略的 `validation_file`（資料集 id）、`suffix`（1-64 個英文字母、數字、`.`、`_`、`-`）、`seed`（0 到 2147483647；省略時隨機）、`metadata`（最多 16 組文字）、`team`、`trainer`（[訓練配方](#trainer-recipes)；預設 `trl-lora`），以及 `method`：
 
 ```json
 {"type": "supervised", "supervised": {"adapter": "qlora", "hyperparameters": {"n_epochs": 3, "lora_rank": 16}}}
@@ -1364,7 +1365,7 @@ curl -s --cacert forgeyard-ca.pem -b fy.cookies -H "X-Forgeyard: 1" -H "X-Filena
 
 `adapter` 是 `lora`（16 位元基礎模型，預設）或 `qlora`（4 位元基礎模型）。每個超參數可以是 `"auto"`（預設：工作開始時由訓練程式決定）或一個值：`n_epochs` 1-50、`batch_size` 1-256、`learning_rate_multiplier` 大於 0、最多 10、`lora_rank` 為 1、8、16、32、64、128、256、320、512 其中之一（vLLM 支援的 rank）、`lora_alpha` 1-1024、`lora_dropout` 0-0.5。
 
-工作就是 OpenAI 的 `fine_tuning.job`：`{id（"ftjob-..."）, object, created_at, finished_at, model, fine_tuned_model, status, training_file, validation_file, hyperparameters, method, result_files, trained_tokens, error, seed, suffix, metadata, estimated_finish}`，另外加上 `team`、`created_by` 和 `started_at`。`status`：`queued`、`running`、`succeeded`、`failed` 或 `cancelled`；只有在擴充套件把新工作留待核准時（企業版）才會出現 `pending_approval`。事件：`{object: "fine_tuning.job.event", id（"ftevent-<n>"）, created_at, level（info、warn、error）, type（message、metrics）, message, data}`。
+工作就是 OpenAI 的 `fine_tuning.job`：`{id（"ftjob-..."）, object, created_at, finished_at, model, fine_tuned_model, status, training_file, validation_file, hyperparameters, method, result_files, trained_tokens, error, seed, suffix, metadata, estimated_finish}`，另外加上 `team`、`created_by`、`started_at` 和 `trainer`。`status`：`queued`、`running`、`succeeded`、`failed` 或 `cancelled`；只有在擴充套件把新工作留待核准時（企業版）才會出現 `pending_approval`。事件：`{object: "fine_tuning.job.event", id（"ftevent-<n>"）, created_at, level（info、warn、error）, type（message、metrics）, message, data}`。
 
 稽核紀錄會記下 `training.dataset_uploaded`、`training.dataset_deleted`、`training.job_created` 和 `training.job_cancelled`。
 
@@ -1379,10 +1380,12 @@ curl -s --cacert forgeyard-ca.pem -b fy.cookies -H "X-Forgeyard: 1" -H "X-Filena
 | 413 | `file_too_large` | 超過 200 MiB |
 | 403 | `forbidden`、`not_team_operator` | 不是管理員或 operator；不是指定團隊的 operator |
 | 404 | `team_not_found`、`dataset_not_found`、`job_not_found`、`model_not_found` | 沒有這個團隊（或你不在其中）、你看得到的資料集、工作或目錄模型 |
+| 404 | `trainer_not_found` | 沒有這個名稱的訓練配方 |
 | 409 | `dataset_in_use` | 刪除還有未結束工作在用的資料集（`jobs` 列出那些工作） |
 | 409 | `job_finished` | 取消已成功、已失敗或已取消的工作 |
 | 422 | `model_not_trainable` | 基礎模型不是來自 Hugging Face 的 safetensors 對話模型 |
 | 422 | `unsupported_method`、`invalid_hyperparameter` | 方法不是 supervised 的 LoRA 或 QLoRA；超參數不認得或超出範圍（`param` 指出是哪一個） |
+| 422 | `method_not_supported` | 訓練配方的 `methods` 沒有列出這個 adapter（`lora` 或 `qlora`） |
 | 422 | `invalid_suffix`、`invalid_seed`、`invalid_metadata`、`invalid_after` | 欄位超出上面的限制；`after` 不是事件 id |
 
 ## 透過 API 管理團隊
@@ -1922,6 +1925,29 @@ Variant 的欄位：`name`、`when`（`vendor`：`nvidia`、`amd` 或 `cpu`；`a
 
 影片配方（1.3）有一個 `video` 區塊：`request: vllm-omni`（vLLM-Omni 的非同步工作）和 `frames_step`（4：推論引擎做 k x 4 + 1 格）。它只提供 `video` 任務，以 `openai-videos` 提供，它的 `{keep_seconds}` 佔位符是部署的 `keep_minutes` 再加一小時。
 
+### 訓練配方
+
+（1.8.1）訓練配方（`kind: trainer`）說明[訓練工作](#fine-tuning-through-the-api)怎麼執行。它不是推論引擎：部署不能指定它，引擎清單也不會顯示它。內建的是 `trl-lora`（Forgeyard 的訓練映像檔，TRL 與 PEFT）；自訂的訓練配方和自訂引擎配方一樣透過 `/api/recipes` 新增、修改和刪除，YAML 裡寫 `kind: trainer`。配方的類別不能改（`422 kind_changed`）；還有未結束的訓練工作指定它時不能刪除（`409 recipe_in_use`，`jobs` 列出那些工作）。
+
+| 欄位 | 內容 |
+|---|---|
+| `name`、`title`、`description` | 和引擎配方相同 |
+| `methods` | 它能訓練的 adapter：`lora`、`qlora` |
+| `defaults` | `"auto"` 代表的值：`n_epochs`（3）、`batch_size`（16）、`learning_rate`（2e-4，再乘上工作的 `learning_rate_multiplier`）、`lora_rank`（16）、`lora_alpha`（0：rank 的兩倍）、`lora_dropout`（0.05） |
+| `micro_batch`、`max_length`、`save_minutes` | 裝置上每一步的範例數（其餘用梯度累積）、每筆範例的 token 數、兩次 checkpoint 之間的分鐘數 |
+| `stop_grace` | 要求訓練程式停止後，等多少秒才強制結束，讓它來得及存 checkpoint（120） |
+| `estimate` | `overhead` 和 `cpu_overhead`，加進記憶體估算 |
+| `args`、`env` | 程式的參數與環境變數；`args` 可以使用 `{model_path}`、`{job_in}` 和 `{job_out}` |
+| `variants` | 和引擎配方相同（`when`、`runtime`、`image` 或 `command`、`entrypoint`、`env`），另外有 `forgeyard_image`（`train`、`train-cuda`、`train-rocm`：伺服器版本的 Forgeyard 訓練映像檔）與 `unsupported`（這個變體不能訓練的方法） |
+
+程式讀取 `{job_in}/job.json`（方法、決定好的超參數、`base_repo`、`micro_batch`、`max_length`、`seed`、`save_minutes`）和 `train.jsonl`（以及 `valid.jsonl`），寫入 `{job_out}`：`checkpoints/`、`metrics.jsonl`（每個記錄的 step 一行：`step`、`total_steps`、`epoch`、`loss`、`learning_rate`、`grad_norm`、`eval_loss`、`at`）、`adapter/`（`adapter_config.json`、`adapter_model.safetensors`）和 `result.json`。exit 0：adapter 已寫好；75：收到 SIGTERM 而停止，若已開始訓練則留下 checkpoint；其他：失敗。
+
+| `trl-lora` 變體 | 執行環境 | 映像檔 |
+|---|---|---|
+| `cuda` | NVIDIA，compute capability 7.0 以上，驅動程式 580 以上 | `docker.io/tonyhuang1101/forgeyard-train:<伺服器版本>-cuda`（torch +cu130） |
+| `rocm` | AMD（只支援 LoRA） | `…/forgeyard-train:<伺服器版本>-rocm`（torch +rocm7.2） |
+| `cpu` | x86_64 與 aarch64 的容器（只支援 LoRA；速度慢，適合小模型與測試） | `…/forgeyard-train:<伺服器版本>` |
+
 ### 內建配方的新版本
 
 1.5.2（#95）。`POST /api/engine-updates/check`（管理員）會立刻向每個內建配方自己的映像檔儲存庫查詢（`GET /v2/<repo>/tags/list`，並跟著 `Link: rel="next"` 往下讀：GHCR 每頁回 1,000 個標籤；對候選標籤用 `HEAD` 取得 digest，Docker Hub 不把它算成一次拉取），以及 GitHub 的發布版本（匿名：每個位址每小時 60 次；一次檢查大約用 5 次）。它走伺服器的模型來源規則（https 和公開位址；`MODEL_ALLOW_PRIVATE_HOSTS`），每個請求最多 20 秒、整體最多 90 秒，每個儲存庫最多讀 30 頁標籤。就算某個 registry 失敗，它也會回 200 和結果（那個推論引擎標成 `could_not_check`）；另一個檢查正在進行時回 409 `check_running`。`vision` 配方不檢查。
@@ -2028,7 +2054,7 @@ Variant 的欄位：`name`、`when`（`vendor`：`nvidia`、`amd` 或 `cpu`；`a
 
 ## 容器映像檔
 
-每個版本都會在 Docker Hub 發布兩個映像檔，由 CI 從該版本的 tag 建置（還有視覺伺服器的 `docker.io/tonyhuang1101/forgeyard-vision`，`X.Y.Z` 與 `X.Y.Z-cuda`，由 `vision` 配方以 digest 固定）：
+每個版本都會在 Docker Hub 發布兩個映像檔，由 CI 從該版本的 tag 建置（還有視覺伺服器的 `docker.io/tonyhuang1101/forgeyard-vision`，`X.Y.Z` 與 `X.Y.Z-cuda`，由 `vision` 配方以 digest 固定；以及 1.8.1 起訓練程式的 `docker.io/tonyhuang1101/forgeyard-train`，`X.Y.Z`、`X.Y.Z-cuda` 與 `X.Y.Z-rocm`，由 `trl-lora` [訓練配方](#trainer-recipes)指定）：
 
 | 映像檔 | 內容 | 平台 |
 |---|---|---|

@@ -3,7 +3,7 @@
     DOCKERHUB_USERNAME=… DOCKERHUB_TOKEN=… python3 scripts/dockerhub_check.py
 
 Asks Docker Hub's token service (https://auth.docker.io/token, the first step of every `docker push`) for
-pull and push on the three published repositories (server, agent, vision, under DOCKERHUB_NAMESPACE in
+pull and push on the four published repositories (server, agent, vision, trainer, under DOCKERHUB_NAMESPACE in
 forgeyard/install/images.py), with the secrets as Basic credentials. The answer is a JWT whose `access` claim
 lists the actions granted on each repository (https://distribution.github.io/distribution/spec/auth/jwt/);
 a read-only access token, or one for another account, is granted `pull` only. Nothing is pushed and no
@@ -41,7 +41,8 @@ FIX = ("re-enter both repository secrets (Settings → Secrets and variables →
 
 def repositories(namespace: str) -> list[str]:
     ns = namespace.strip()
-    return [f"{ns}/{r}" for r in (images.SERVER_REPOSITORY, images.AGENT_REPOSITORY, images.VISION_REPOSITORY)]
+    return [f"{ns}/{r}" for r in (images.SERVER_REPOSITORY, images.AGENT_REPOSITORY, images.VISION_REPOSITORY,
+                                       images.TRAIN_REPOSITORY)]
 
 
 def token_url(repos: list[str]) -> str:

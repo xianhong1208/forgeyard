@@ -185,7 +185,8 @@ def job_out(job: TrainingJob, files: dict[int, str], team: Optional[dict]) -> di
                                                                                     "hyperparameters": sup}},
             "result_files": [], "trained_tokens": job.trained_tokens, "error": job.error, "seed": job.seed,
             "suffix": job.suffix, "metadata": job.meta or None, "estimated_finish": None,
-            "team": team, "created_by": job.created_by, "started_at": ts(job.started_at)}
+            "team": team, "created_by": job.created_by, "started_at": ts(job.started_at),
+            "trainer": job.recipe}
 
 
 def event_out(ev: TrainingEvent) -> dict:

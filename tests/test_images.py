@@ -259,6 +259,10 @@ def test_fy_pub_001_tags_and_when_to_push():
                                   "docker.io/forgeyard/forgeyard-agent:latest")
     assert full["server_repository"] == "docker.io/forgeyard/forgeyard"
     assert full["server_tags"].split(",")[0] == "docker.io/forgeyard/forgeyard:1.2.0"
+    # 1.8.1 (#576): the trainer image, CPU under the plain tags, -cuda and -rocm after each.
+    assert full["train_tags"].split(",") == [f"docker.io/forgeyard/forgeyard-train:{t}" for t in ("1.2.0", "1.2", "latest")]
+    assert full["train_cuda_tags"].split(",")[0] == "docker.io/forgeyard/forgeyard-train:1.2.0-cuda"
+    assert full["train_rocm_tags"].split(",")[-1] == "docker.io/forgeyard/forgeyard-train:latest-rocm"
     no_secrets = plan.plan("1.2.0", "forgeyard", "tag", "v1.2.0", False)
     assert no_secrets["push"] == "false" and no_secrets["reason"].startswith("secrets not configured, skipped push")
     assert "DOCKERHUB_USERNAME and DOCKERHUB_TOKEN" in no_secrets["reason"]
@@ -433,8 +437,8 @@ def test_fy_pub_007_the_docker_hub_login_workflow():
 
 def test_fy_pub_008_the_check_asks_docker_hub_for_push_and_never_prints_a_secret(monkeypatch, capsys, tmp_path):
     """FY-PUB-008: scripts/dockerhub_check.py asks auth.docker.io for pull,push on the server, agent and
-    vision repositories under the namespace, with the secrets as Basic credentials; it passes only when the
-    token's `access` claim grants push on all three, fails on refused credentials (401) or a missing push
+    vision repositories (1.8.1: and the trainer's) under the namespace, with the secrets as Basic credentials; it passes only when the
+    token's `access` claim grants push on all four, fails on refused credentials (401) or a missing push
     (a read-only token), warns and passes without the secrets or when the token says nothing, and never
     prints the username or the token."""
     import base64
@@ -445,10 +449,11 @@ def test_fy_pub_008_the_check_asks_docker_hub_for_push_and_never_prints_a_secret
     chk = _check_module()
     monkeypatch.setattr(chk.images, "DOCKERHUB_NAMESPACE", "acmeorg")
     repos = chk.repositories("acmeorg")
-    assert repos == ["acmeorg/forgeyard", "acmeorg/forgeyard-agent", "acmeorg/forgeyard-vision"]
+    assert repos == ["acmeorg/forgeyard", "acmeorg/forgeyard-agent", "acmeorg/forgeyard-vision",
+                     "acmeorg/forgeyard-train"]
     url = chk.token_url(repos)
     assert url.startswith("https://auth.docker.io/token?service=registry.docker.io&")
-    assert url.count("&scope=repository%3Aacmeorg%2Fforgeyard") == 3 and url.count("%3Apull%2Cpush") == 3
+    assert url.count("&scope=repository%3Aacmeorg%2Fforgeyard") == 4 and url.count("%3Apull%2Cpush") == 4
 
     def access(actions_for: dict[str, list[str]]) -> str:
         return _jwt({"access": [{"type": "repository", "name": n, "actions": a} for n, a in actions_for.items()]})

@@ -8,6 +8,20 @@ version until 1.0.
 
 ### Added
 
+- Fine-tuning, the trainer (#41, #576): Forgeyard's own trainer image (`images/train`, published as
+  `docker.io/tonyhuang1101/forgeyard-train`: X.Y.Z for the CPU, X.Y.Z-cuda for NVIDIA, X.Y.Z-rocm for AMD) runs one
+  LoRA or QLoRA job with TRL's SFTTrainer and PEFT (bitsandbytes for QLoRA). Its program reads the job and the
+  dataset, writes one line of metrics per step, saves a checkpoint at least every 15 minutes, exits 75 with a
+  checkpoint when it is stopped and resumes from it at the next start, and writes an adapter that 1.7.2's adapter
+  checks accept (the base's repository, no `modules_to_save`, the linear layers only). Trainer recipes are a new
+  recipe kind (`kind: trainer`); the built-in `trl-lora` runs the image (QLoRA on NVIDIA; LoRA on NVIDIA, AMD and
+  CPUs). Admins can add custom trainer recipes through the recipes API; they are never offered as engines. A job takes
+  `trainer` (default `trl-lora`); `GET /api/training/trainers` lists them; new error codes `trainer_not_found` (404)
+  and `method_not_supported` (422). The memory a job needs is estimated from the base's config and the job's numbers
+  (not yet calibrated on hardware). Licences: torch BSD-3-Clause; transformers, PEFT, TRL, accelerate, datasets
+  Apache-2.0; bitsandbytes MIT. Releases build and push the three trainer images; the Docker Hub token must be allowed
+  to push to `forgeyard-train` too. Jobs do not run on machines yet: that comes with the dispatcher (#577).
+
 - Fine-tuning, first part (#41): training datasets and LoRA/QLoRA training jobs through the console API
   (`/api/training/datasets`, `/api/training/jobs`, with OpenAI's fine-tuning field names). A dataset is uploaded as
   chat JSONL (OpenAI's `messages`) or alpaca, which is converted to chat; each line is checked as it arrives and the

@@ -255,7 +255,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: hadolint both Dockerfiles
         run: |
-          for f in Dockerfile.server Dockerfile.agent images/vision/Dockerfile; do
+          for f in Dockerfile.server Dockerfile.agent images/vision/Dockerfile images/train/Dockerfile; do
             echo "$f"
             docker run --rm -i "$HADOLINT" < "$f"
           done
@@ -343,3 +343,31 @@ jobs:
         run: images/vision/smoke.sh forgeyard-vision:ci /tmp/tiny-models
       - name: Image size
         run: docker image ls forgeyard-vision:ci
+
+  # Forgeyard's trainer (images/train, 1.8.1, #41): the real training run on a CPU (images/train/selftest.py: a LoRA run,
+  # a run stopped with SIGTERM that exits 75 with a checkpoint, its resume), in its pinned CPU dependencies and in the
+  # CPU build of the image. The CUDA and ROCm builds are made only by publish-images.yml.
+  train-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: shellcheck the build helper
+        run: shellcheck images/train/compile.sh
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.13"
+      - name: The trainer run for real (its pinned CPU dependencies)
+        run: |
+          python -m venv /tmp/train
+          /tmp/train/bin/pip install --disable-pip-version-check --require-hashes \
+            --extra-index-url https://download.pytorch.org/whl/cpu -r images/train/requirements-cpu.txt
+          timeout --signal=ABRT --kill-after=60s 20m /tmp/train/bin/python -X faulthandler images/train/selftest.py
+      - name: Build the trainer image (CPU)
+        run: docker build -t forgeyard-train:ci --build-arg VARIANT=cpu images/train
+      - name: The trainer run for real in the image
+        run: |
+          timeout --signal=ABRT --kill-after=60s 20m docker run --rm --entrypoint /opt/train/bin/python \
+            forgeyard-train:ci /app/selftest.py
+      - name: Image size
+        run: docker image ls forgeyard-train:ci

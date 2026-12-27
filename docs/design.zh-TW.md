@@ -353,7 +353,14 @@ Forgeyard 提供已經存在的 LoRA adapter（不負責訓練）。2026-12-23 �
 - **擴充套件 hook。** 建立時呼叫 `training_admit(db, caller, job)`：拒絕就回傳它的狀態和代碼（配額），`"hold"` 會把工作存成 `pending_approval`（核准；由企業版套件推進）。`startable` 裡呼叫 `training_hold(db, job, now)`：被擋住的工作維持排隊（排程、各團隊時段）。沒有擴充套件時，每個工作都是排隊中且可以開始。訓練稽核紀錄（`training.*`）不需要 hook 就會進入稽核匯出。
 - **接口。** `jobs.startable(db, now)` 回傳沒有被 hook 擋住、排隊中的工作，舊的在前。下一部分的訓練排程器每一輪都會呼叫它，把工作當成 task workload 放到沒有被服務副本保留的卡上，設為 `running`，並停止在執行中被取消的工作的 workload。
 
-**之後的部分：** 訓練映像檔和它的 runner（輸入 job.json，輸出 metrics.jsonl 和 PEFT 目錄，被搶占時 exit 75）、agent 的 `training` 功能（資料集與輸出的掛載、轉送 metrics、上傳 adapter）、記憶體估算、服務的搶占與 `training.run_window`、以 `forgeyard://adapter/<id>` 來源把 adapter 放進目錄，以及主控台頁面。
+**第二部分：訓練程式（#576）。**
+
+- **映像檔**（`images/train`）：python 3.13 slim（以 digest 固定），加上從 PyTorch 索引安裝的 torch 2.14.1（+cpu、+cu130、+rocm7.2），以及 transformers、PEFT、TRL、accelerate、datasets 和 bitsandbytes，全部以雜湊值固定（`compile.sh`）；裡面不放模型，執行時不需要網路，以非特權使用者執行。授權：torch 為 BSD-3-Clause，Hugging Face 的套件為 Apache-2.0，bitsandbytes 為 MIT。每個變體由 `publish-images.yml` 建置；CI 的 `train-image` 工作會在固定版本的 venv 與 CPU 映像檔裡執行 `selftest.py`（在一個很小的隨機 Qwen2 上真的在 CPU 訓練：一次 LoRA 訓練、送 SIGTERM 後以 exit 75 留下 checkpoint、再接續訓練）。研究中提到疊在固定版本的 vLLM 映像檔上以節省空間，這次沒有採用：那會把訓練用的 torch 綁在 vLLM 的版本上，而 AMD 與 CPU 版也沒有這樣的基底。
+- **約定**（`images/train/forgeyard_train.py`）：`--job <in>/job.json --model <base> --data <in> --out <out>`。輸入（唯讀）：`job.json`（方法、已決定的超參數、`base_repo`、micro-batch、最大長度、seed、`save_minutes`）與 `train.jsonl`（`valid.jsonl`）。輸出（可寫，多次嘗試之間保留）：`checkpoints/`、`metrics.jsonl`（每個記錄的 step 一行：step、total_steps、epoch、loss、learning_rate、grad_norm、eval_loss、at）、`adapter/`（adapter_config.json、adapter_model.safetensors）以及 `result.json`（steps、train_loss、trained_tokens）。exit 0：adapter 已寫好；75：收到 SIGTERM 而停止，若已開始訓練則留下 checkpoint；其他：失敗。adapter 設定會改寫成 1.7.2 檢查的樣子：`base_model_name_or_path` 為基礎模型的 repo、沒有 `modules_to_save`、target modules 用短名稱。自訂的訓練 recipe 可以執行任何遵守這個約定的程式。
+- **recipe 類別 `trainer`**（`forgeyard/training/recipes.py`）：與引擎 recipe 分開，部署相關的程式永遠看不到它。欄位：`methods`、`defaults`（"auto" 代表的值：3 個 epoch、batch 16、學習率 2e-4 乘上倍數、rank 16、alpha 為 rank 的兩倍、dropout 0.05）、`micro_batch`、`max_length`、`save_minutes`、`stop_grace`、`estimate` 的額外用量、含 `{model_path}`、`{job_in}`、`{job_out}` 的 `args`（給 agent 時轉成 `${MODEL_PATH}`、`${TRAIN_IN}`、`${TRAIN_OUT}`），以及各個變體（`forgeyard_image: train | train-cuda | train-rocm`，即伺服器版本的映像檔，或 `image`，或已安裝的 `command`），每個變體可以列出它不能跑的方法（`unsupported`）。自訂的訓練 recipe 和自訂的引擎 recipe 存在一起（YAML 裡寫 `kind: trainer`），並且不會出現在任何引擎清單中。
+- **估算**（`forgeyard/training/estimate.py`）：基礎模型權重（照儲存的格式；QLoRA 的線性層為 NF4；CPU 上為 float32）+ LoRA 參數加上梯度與 AdamW 狀態（每個 16 bytes，8-bit AdamW 為 10）+ 激活值（GPU 上使用 gradient checkpointing）+ float32 的 logits 與其梯度 + recipe 的額外用量。尚未校正：#583 會在實驗室 GPU 上量測峰值。
+
+**之後的部分：** 排程器與 agent 的 `training` 功能（#577）、adapter 放進目錄並部署（#578）、服務搶占與接續訓練（#579）、訓練時段（#580）、主控台（#581）。
 
 ## Gateway 與 API key
 

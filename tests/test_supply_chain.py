@@ -74,7 +74,7 @@ def test_fy_supply_004_the_publish_jobs_log_out_after_pushing():
     the smoke tests run. Since 1.7.1 (#470) one step may come between: signing, which stores the signature on Docker
     Hub and so needs the login."""
     jobs = _publish_jobs()
-    assert len(jobs) == 2
+    assert len(jobs) == 3   # the server and agent, the vision server, (1.8.1) the trainer
     for steps in jobs:
         last_push = max(i for i, s in enumerate(steps) if "push: ${{ steps.plan.outputs.push" in s)
         logout = [i for i, s in enumerate(steps) if "run: docker logout" in s]
@@ -89,7 +89,7 @@ def test_fy_supply_005_every_pushed_image_is_signed_and_verified_as_documented()
     """FY-SUPPLY-005 (1.7.1, #470): each publish job signs every digest it pushes with cosign (keyless) and, logged
     out, verifies it with the identity SECURITY.md gives; cosign is installed before the login; only the publishing
     jobs may ask for an OIDC token."""
-    pushed_by_job = [["agent", "server"], ["vision", "vision_cuda"]]
+    pushed_by_job = [["agent", "server"], ["vision", "vision_cuda"], ["train", "train_cuda", "train_rocm"]]
     for steps, pushed in zip(_publish_jobs(), pushed_by_job):
         login = next(i for i, s in enumerate(steps) if "docker/login-action" in s)
         install = [i for i, s in enumerate(steps) if "sigstore/cosign-installer@" in s]
@@ -104,7 +104,7 @@ def test_fy_supply_005_every_pushed_image_is_signed_and_verified_as_documented()
         assert sign.count("cosign sign --yes") == len(pushed)
         assert "cosign verify" in verify and "--certificate-oidc-issuer https://token.actions.githubusercontent.com" in verify
     text = PUBLISH.read_text()
-    assert len(re.findall(r"(?m)^      id-token: write$", text)) == 2 and not re.search(r"(?m)^permissions:\n(  .*\n)*  id-token", text)
+    assert len(re.findall(r"(?m)^      id-token: write$", text)) == 3 and not re.search(r"(?m)^permissions:\n(  .*\n)*  id-token", text)
     for path in WORKFLOWS:
         if path != PUBLISH:
             assert "id-token" not in path.read_text(), path.name
