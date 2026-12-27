@@ -14,7 +14,7 @@ from sqlalchemy import select
 from tests.test_training import TEN, body, chat_row, new_job, people, upload  # noqa: F401  (people: a fixture)
 
 
-def test_fy_trn_080_a_datasets_first_rows_as_stored(people):
+def test_fy_trn_080_a_datasets_first_rows_as_stored(people):  # noqa: F811
     """FY-TRN-080: the preview answers the first rows as the trainer reads them: alpaca rows as chat messages, in the
     file's order; five by default, `limit` up to 20 with `has_more`; a limit out of range answers 422."""
     c = people.opa
@@ -37,7 +37,7 @@ def test_fy_trn_080_a_datasets_first_rows_as_stored(people):
         assert c.get(f"/api/training/datasets/{d['id']}/rows", params={"limit": bad}).status_code == 422
 
 
-def test_fy_trn_081_only_who_sees_a_dataset_reads_its_rows(people):
+def test_fy_trn_081_only_who_sees_a_dataset_reads_its_rows(people):  # noqa: F811
     """FY-TRN-081: the rows follow who sees the dataset: its maker and an admin read them; a user who does not see it
     and anyone after it was deleted get 404 dataset_not_found, as for the dataset itself."""
     d = upload(people.opa, body(TEN)).json()
@@ -51,7 +51,7 @@ def test_fy_trn_081_only_who_sees_a_dataset_reads_its_rows(people):
     assert r.status_code == 404 and r.json()["detail"]["code"] == "dataset_not_found"
 
 
-def test_fy_trn_082_a_job_answers_the_estimate_it_was_placed_with(people):
+def test_fy_trn_082_a_job_answers_the_estimate_it_was_placed_with(people):  # noqa: F811
     """FY-TRN-082: a queued job that never ran answers `estimate` null; once the dispatcher placed it with an estimate
     (device, amount, parts, variant), GET, the list and cancel answer that estimate."""
     c = people.opa
