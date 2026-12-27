@@ -65,6 +65,8 @@ version until 1.0.
   the job). In English and Traditional Chinese. API additions for the console: `GET
   /api/training/datasets/{id}/rows?limit=` (1-20, default 5: the first rows as stored, chat) and the job's
   `estimate` (`{device, amount, parts, variant}` once placed, else `null`).
+- Fine-tuning (#592): a job keeps the device kind of its first attempt. A job stopped on a GPU waits for a GPU and
+  never resumes on the trainer's CPU variant, which is 1-2 orders of magnitude slower; its waiting reason says so.
 
 - Fine-tuning, first part (#41): training datasets and LoRA/QLoRA training jobs through the console API
   (`/api/training/datasets`, `/api/training/jobs`, with OpenAI's fine-tuning field names). A dataset is uploaded as

@@ -380,6 +380,7 @@ Forgeyard 提供已經存在的 LoRA adapter（不負責訓練）。2026-12-23 �
 - **何時**：`scheduler.place_replica`（部署副本的每次放置：建立、擴充、喚醒、重新放置）與 `scheduler.preview` 只在 `choose` 找不到位置時呼叫 `preempt.room`。它把這些副本放進 placement 的 `release`（不算它們的保留量，並把它們現在用的記憶體加回來）重新評估，取 `choose` 會選的那台機器，再依開始時間由新到舊加入該機器上可釋放的副本，直到 `evaluate_node` 放得下：停的工作最少、損失的進度最少。不會動到其他機器上的工作。
 - **停止**：`preempt.stop` 用和手動 Stop 相同的方式停止每個 workload（`state.stop`）：副本從機器的 desired state 消失，而同一份 desired state 也帶著服務副本，所以一次 poke 兩件事都會做。agent 一定先做完所有停止再啟動任何副本（`Supervisor.reconcile_once`），所以服務副本會等訓練程式收到 SIGTERM、在 `stop_grace` 內存好並結束後才啟動；不需要另外加閘門。`desired.training_jobs` 仍列出這個工作，所以它的目錄和 checkpoint 會保留。agent 回報被移除的訓練副本時（`state: stopped`）也帶上 `training`，伺服器因此知道訓練程式停下前存的 checkpoint 在哪一步。
 - **回到佇列**（`training/dispatch.py` 的 `follow`）：workload 不再要執行的工作，在副本結束時（final，或完整狀態回報裡沒有它而變成 `stopped`）就結束這次執行；exit 0 且 `exited` 仍算成功，其他情況帶著 `checkpoint_step` 回到 `queued`。服務副本一放置就占住那張卡，所以下一輪不會把工作放回去；之後仍優先回到同一台機器。
+- **同一種裝置**（#592，Tony 2026-12-27 決定）：跑過的工作會沿用上一次的裝置種類（`job.estimate.device`）。`dispatch.place` 會跳過另一種裝置的 variant，所以在 GPU 上被停掉的工作只會等 GPU，不會改到 CPU variant 接續（float32，慢 1 到 2 個數量級，而且整段時間都占著 RAM）；等待原因會說明這一點。
 - **預覽**：會停掉工作的副本帶有 `stops_training`（工作的公開 id）；呼叫者看不到的機器，`plan_for` 會拿掉這個欄位。
 - **訓練程式的保留量**（`workloads/state.py` 的 apply_status）：沒有健康檢查的副本一執行就算 ready，機器再次回報記憶體後，它的保留量就不再另外計算。訓練程式的記憶體要到第一步才會長到位，所以訓練副本要等狀態回報帶有 metrics 才算 ready。在那之前，CPU 工作的估算值一直記在 RAM 上（第二個工作或部署拿不走），停掉它時也不會加回任何空間。
 
