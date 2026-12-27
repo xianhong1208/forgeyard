@@ -405,7 +405,7 @@ describe("a job's page", () => {
     const rows = within(lossTable).getAllByRole("row").slice(1).map((r) => r.querySelector("th")?.textContent);
     expect(rows).toEqual(["20", "14", "12", "1"]);
     expect(screen.getByText("Loss (lower is better)")).toBeTruthy();
-    expect(screen.getAllByText("Training step")).toHaveLength(3);   // loss, learning rate and gradient norm, one x axis each
+    expect(screen.getAllByText("Training step")).toHaveLength(4);   // loss, learning rate, gradient norm, perplexity
     expect(screen.getByRole("list", { name: "Gradient norm legend" })).toBeTruthy();
     expect(screen.getByText(/^Loss measures how far the model's answers are from your examples/)).toBeTruthy();
     const lr = await screen.findByRole("list", { name: "Learning rate legend" });
@@ -421,6 +421,30 @@ describe("a job's page", () => {
     expect(screen.getByRole("button", { name: "Cancel job" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Deploy the adapter" })).toBeNull();
     expect(screen.getByText("Worked out when the job is placed on a machine.")).toBeTruthy();
+  });
+
+  it("FY-WEB-1436 token accuracy is charted as a percentage for training and validation, and perplexity as exp(loss); a job from an older agent has no accuracy chart", async () => {
+    // #604: the trainer reports token accuracy (0 to 1); perplexity is worked out in the console, never stored.
+    const acc = (seq: number, step: number, loss: number, a: number, valid: number | null = null, va: number | null = null) => {
+      const e = metric(seq, step, loss, valid);
+      return { ...e, data: { ...e.data, token_accuracy: a, valid_token_accuracy: va, tokens: step * 512 } } as JobEvent;
+    };
+    jobServer(OPA, job(), [[acc(9, 20, 0.85, 0.62, 0.9, 0.555), acc(8, 14, 0.93, 0.6), acc(6, 12, 1.5, 0.41), acc(5, 1, 1.84, 0.2)]]);
+    mount("/fine-tuning/ftjob-aaa111");
+    const accLegend = await screen.findByRole("list", { name: "Token accuracy legend" });
+    expect(within(accLegend).getByText("Training")).toBeTruthy();
+    expect(within(accLegend).getByText("62%")).toBeTruthy();
+    expect(within(accLegend).getByText("Validation")).toBeTruthy();
+    expect(within(accLegend).getByText("55.5%")).toBeTruthy();
+    expect(screen.getByText("Share of next tokens guessed right (higher is better)")).toBeTruthy();
+    const ppl = screen.getByRole("list", { name: "Perplexity legend" });
+    expect(within(ppl).getByText("2.34")).toBeTruthy();   // exp(0.85)
+    expect(within(ppl).getByText("2.46")).toBeTruthy();   // exp(0.9)
+    cleanup();
+    jobServer(OPA, job(), [[metric(9, 20, 0.85, 0.9), metric(8, 14, 0.93), metric(6, 12, 1.5)]]);
+    mount("/fine-tuning/ftjob-aaa111");
+    expect(await screen.findByRole("list", { name: "Perplexity legend" })).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Token accuracy legend" })).toBeNull();
   });
 
   it("FY-WEB-1410 a succeeded job links its adapter to the catalog and the deploy form, and shows its estimate", async () => {
@@ -872,10 +896,10 @@ describe("comparing jobs", () => {
     expect(within(legend).getAllByText("baseline")).toHaveLength(1);
     expect(within(legend).getAllByRole("button")[0].textContent).toContain("baseline");
     const panels = [...container.querySelectorAll(".mc-panel")] as HTMLElement[];
-    expect(panels.map((p) => p.querySelector("h3")?.textContent)).toEqual(["Training loss", "Validation loss", "Learning rate", "Gradient norm"]);
+    expect(panels.map((p) => p.querySelector("h3")?.textContent)).toEqual(["Training loss", "Validation loss", "Learning rate", "Gradient norm", "Training perplexity"]);
     const train = panels[0];
     expect([...train.querySelectorAll(".lc-line")].map((g) => g.getAttribute("data-series")).sort()).toEqual(["ftjob-a1", "ftjob-b2", "ftjob-c3"]);
-    expect([...container.querySelectorAll(".lc-line.mc-base")].map((g) => g.getAttribute("data-series"))).toEqual(["ftjob-b2", "ftjob-b2", "ftjob-b2", "ftjob-b2"]);
+    expect([...container.querySelectorAll(".lc-line.mc-base")].map((g) => g.getAttribute("data-series"))).toEqual(["ftjob-b2", "ftjob-b2", "ftjob-b2", "ftjob-b2", "ftjob-b2"]);
     expect(panels[1].querySelectorAll(".lc-line").length).toBe(2);   // c3 has no validation loss
     expect(screen.queryByRole("list", { name: "Loss legend" })).toBeNull();   // one legend for all charts, not one each
     // The tooltip at the newest step reads every job's value there.
@@ -976,5 +1000,25 @@ describe("comparing jobs", () => {
     expect(screen.getByLabelText("只看不同處")).toBeTruthy();
     expect(screen.getByText("不同")).toBeTruthy();
     expect(screen.getByText("有 1 列不同；和基準不同的值會特別標示。")).toBeTruthy();
+  });
+
+  it("FY-WEB-1437 the compare page charts each job's training token accuracy and perplexity; a job that reported no accuracy has no line there", async () => {
+    const withAcc = (base: number, a: number): JobEvent[] => curve(base, false).map((e) =>
+      ({ ...e, data: { ...e.data, token_accuracy: a + (e.data?.step as number) / 100 } }) as JobEvent);
+    const jobs = [done("ftjob-a1"), done("ftjob-b2"), done("ftjob-c3")];
+    compareServer(jobs, { "ftjob-a1": withAcc(2, 0.5), "ftjob-b2": withAcc(3, 0.3), "ftjob-c3": curve(2.5, false) });
+    const { container } = mount("/fine-tuning/compare?jobs=ftjob-b2,ftjob-a1,ftjob-c3");
+    await screen.findByRole("list", { name: "Jobs" });
+    const panel = (title: string) => ([...container.querySelectorAll(".mc-panel")] as HTMLElement[]).find((p) => p.querySelector("h3")?.textContent === title) as HTMLElement;
+    const acc = panel("Training token accuracy");
+    expect([...acc.querySelectorAll(".lc-line")].map((g) => g.getAttribute("data-series")).sort()).toEqual(["ftjob-a1", "ftjob-b2"]);
+    fireEvent.focus(within(acc).getByRole("group", { name: /^Training token accuracy by step/ }));
+    const tip = acc.querySelector(".lc-tip") as HTMLElement;
+    expect(within(tip).getByText("34%")).toBeTruthy();   // b2 at step 4: 0.3 + 0.04
+    expect(within(tip).getByText("54%")).toBeTruthy();   // a1 at step 4: 0.5 + 0.04
+    const ppl = panel("Training perplexity");
+    expect(ppl.querySelectorAll(".lc-line").length).toBe(3);
+    fireEvent.focus(within(ppl).getByRole("group", { name: /^Training perplexity by step/ }));
+    expect(within(ppl.querySelector(".lc-tip") as HTMLElement).getByText("4.95")).toBeTruthy();   // a1: exp(2 - 0.4)
   });
 });

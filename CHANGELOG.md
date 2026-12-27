@@ -76,6 +76,12 @@ version until 1.0.
   chart. A table puts model, data, method, hyperparameters, duration and final losses side by side, marks the rows
   that differ and highlights values that differ from the baseline; **Only differences** hides the rest. A job the
   viewer cannot load is named in a notice. Console only: it reads the existing job and events endpoints.
+- Fine-tuning, token accuracy and perplexity (#604): the trainer also writes TRL's `mean_token_accuracy`,
+  `eval_mean_token_accuracy` and `num_tokens` to each metrics line; the server keeps them in the `metrics` events as
+  `token_accuracy`, `valid_token_accuracy` and `tokens`. The job page charts token accuracy (training and validation,
+  as a percentage) and perplexity (exp of the loss, worked out in the console, never stored); the compare page charts
+  each job's training token accuracy and perplexity. Lines from an older agent or trainer carry none of the new
+  values and show no accuracy chart. Needs the new trainer image; the agent passes the values through unchanged.
 - Fine-tuning, the job page reads top to bottom (#602): first what the job is, in four groups (model; data; method;
   time and who created it, with how long the job took or has run so far), then the curves with their explanation
   above them, then the hyperparameters and the memory estimate, then the events.

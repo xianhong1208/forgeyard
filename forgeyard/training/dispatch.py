@@ -368,7 +368,8 @@ def progress(db: DbSession, r: Replica, report: dict, *, final: bool) -> None:
             continue
         data = {"step": m["step"], "total_steps": m.get("total_steps"), "train_loss": m.get("loss"),
                 "valid_loss": m.get("eval_loss"), "epoch": m.get("epoch"), "learning_rate": m.get("learning_rate"),
-                "grad_norm": m.get("grad_norm")}
+                "grad_norm": m.get("grad_norm"), "token_accuracy": m.get("mean_token_accuracy"),   # 1.8.1 (#604)
+                "valid_token_accuracy": m.get("eval_mean_token_accuracy"), "tokens": m.get("num_tokens")}
         total = f"/{m['total_steps']}" if m.get("total_steps") else ""
         loss = f", loss {m['loss']:.4f}" if m.get("loss") is not None else ""
         tj.add_event(db, job, f"Step {m['step']}{total}{loss}", type="metrics", data=data)

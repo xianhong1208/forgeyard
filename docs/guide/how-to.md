@@ -1537,7 +1537,8 @@ See [LoRA adapters through the API](reference.md#lora-adapters-through-the-api).
    number starts at the recipe's value (alpha at twice the rank) and carries a one-line hint on what raising or
    lowering it does; the numbers shown are the numbers sent. **Start training**.
 3. The job's page says what happens next, then shows its status in plain words and the **Training curves**: one
-   chart per metric the trainer reports (loss with training and validation lines, learning rate, gradient norm),
+   chart per metric the trainer reports (loss with training and validation lines, learning rate, gradient norm,
+   token accuracy — the share of next tokens the model guessed right — and perplexity, worked out as exp(loss)),
    filling while the job trains. **Smoothing** averages out the noise (the raw values stay as a faint line), **X axis**
    switches between step and epoch, a click on a legend item hides or shows its line, a drag across a chart zooms
    into that range (**Reset zoom** or a double click goes back), and hovering shows every line's value at a step.
@@ -1556,7 +1557,8 @@ it no job starts, and running jobs that can be paused save a checkpoint and cont
 closed the page says when it opens next. See [Fine-tuning through the API](reference.md#fine-tuning-through-the-api).
 
 **Compare jobs**: tick 2 to 8 jobs in the Jobs list and press **Compare**. The first job ticked is the baseline. The
-compare page overlays the jobs' training loss, validation loss, learning rate and gradient norm, one colour per job
+compare page overlays the jobs' training loss, validation loss, learning rate, gradient norm, training token accuracy
+and training perplexity, one colour per job
 and the baseline bolder, with the same smoothing, zoom and axis controls as a job's page; a click on a job in the
 legend hides or shows it in every chart. **Settings side by side** puts each job's model, data, method,
 hyperparameters, duration and final losses in a column: a row whose values differ is marked, a value that differs

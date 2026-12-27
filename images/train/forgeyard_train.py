@@ -173,7 +173,9 @@ def main(argv: list[str] | None = None) -> int:
                 self.tokens = int(logs["num_tokens"])   # TRL's count of the tokens trained on so far
             line = {"step": state.global_step, "total_steps": state.max_steps or total_steps,
                     "epoch": round(float(state.epoch or 0), 4), "at": round(time.time(), 3)}
-            for key in ("loss", "learning_rate", "grad_norm", "eval_loss"):
+            # 1.8.1 (#604): TRL's token accuracy (top-1 match on the labelled tokens) and its token count too
+            for key in ("loss", "learning_rate", "grad_norm", "eval_loss", "mean_token_accuracy", "eval_mean_token_accuracy",
+                        "num_tokens"):
                 if isinstance(logs.get(key), (int, float)):
                     line[key] = float(logs[key])
             if len(line) > 4:
