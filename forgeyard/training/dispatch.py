@@ -7,7 +7,8 @@ machines (as deployments, models/scheduler.team_scope), trying the machine of it
 is there). On that machine the trainer recipe's variants are tried in order: the first one that matches a card (or
 the CPU), trains the job's method, and fits, runs it. A GPU variant takes one whole card (`share: exclusive`) that has
 the training estimate free (forgeyard/training/estimate.py); a CPU variant reserves the estimate in the machine's RAM
-pool, as a CPU model replica does. The fit is
+pool, as a CPU model replica does. A job that ran before keeps the device kind of that attempt (#592): a job stopped on
+a GPU waits for a GPU and never resumes on the CPU variant, whose steps are 1-2 orders of magnitude slower. The fit is
 the workloads' own (placement.fit: the runtime, the machine's image rules, ports, cards, memory), under the placement
 lock, so a deployment and a job never take the same room.
 
@@ -151,11 +152,16 @@ def place(db: DbSession, job: TrainingJob) -> Optional[str]:
         return None
     resolved = recipes.resolve(trainer, job.hyperparameters)
     reasons: list[str] = []
+    kept = (job.estimate or {}).get("device")   # set by an earlier attempt: the job keeps that device kind (#592)
     nodes = _candidates(db, job)
     for node in nodes:
         tried = False
         for variant in trainer.variants:
             if job.method in variant.unsupported or not _matches(node, variant):
+                continue
+            if kept and kept != ("gpu" if variant.gpu else "cpu"):
+                reasons.append(f"{node.name} ({variant.name}): the job ran on a {kept.upper()} before and waits for one")
+                tried = True
                 continue
             tried = True
             try:

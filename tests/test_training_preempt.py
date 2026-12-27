@@ -389,3 +389,38 @@ def test_fy_trn_057_the_agent_starts_serving_only_after_the_trainer_is_gone(tmp_
     assert saw == "True" and removed["state"] == "stopped" and removed["training"]["checkpoint_step"] == 7
     saw, _ = _swap(tmp_path / "cpu", [], [])
     assert saw == "True"
+
+
+def test_fy_trn_063_a_job_stopped_on_a_gpu_never_resumes_on_the_cpu(people):  # noqa: F811
+    """FY-TRN-063 (#592, Tony 2026-12-27: option 1): a job keeps the device kind of its first attempt. A job stopped
+    on the only allowed GPU of a machine whose RAM could hold the CPU variant waits in the queue while the deployment
+    holds the card, and resumes on the GPU once it is free, never on the CPU."""
+    node, _ = gpu_node("gpu")
+    db = new_session()
+    try:
+        cpu = next(a for a in db.get(Node, node).accelerators if a.vendor == "cpu")
+        cpu.vram_free = cpu.vram_total   # room for the CPU variant's estimate
+        db.commit()
+    finally:
+        db.close()
+    job = a_job(people)
+    tick()
+    uid = running(node, job)
+    assert job_row(job).estimate["device"] == "gpu"
+    deploy(people.owner, "chat", **CHAT)
+    rep = replica_row("chat")
+    report(node, uid, state="failed", exit_code=75, final=True, training={"metrics": [], "checkpoint_step": 5})
+    tick()
+    tick()
+    j = job_row(job)
+    assert (j.status, j.workload_id) == ("queued", None)
+    assert the_replica(job) is None
+    assert "ran on a GPU before and waits for one" in events(job)[-1].message
+    dep = people.owner.get("/api/deployments").json()["deployments"][0]["id"]
+    assert people.owner.delete(f"/api/deployments/{dep}").status_code == 200
+    report(node, rep.uid, state="exited", exit_code=0, final=True)
+    tick()
+    again = the_replica(job)
+    assert again is not None and again.node_id == node and [g["index"] for g in again.gpus] == [4]
+    assert job_row(job).estimate["device"] == "gpu"
+    assert "resuming from step 5" in events(job)[-1].message

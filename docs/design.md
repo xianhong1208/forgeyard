@@ -749,6 +749,10 @@ and the options weighed are on the issue.
   replica is ended (final, or `stopped` when a full status no longer has it); exit 0 and `exited` still succeeds,
   anything else goes back to `queued` with its `checkpoint_step`. The serving replica holds the card from the moment
   it is placed, so the job cannot be placed back onto it in the next round; it prefers the same machine later.
+- **The same device kind** (#592, Tony 2026-12-27): a job that ran before keeps the device kind of that attempt
+  (`job.estimate.device`). `dispatch.place` skips the variants of the other kind, so a job stopped on a GPU waits for
+  a GPU and never resumes on the CPU variant (float32, 1-2 orders of magnitude slower, holding the RAM the whole
+  time); its waiting reason says so.
 - **Preview**: each placed replica that would stop jobs carries `stops_training` (public job ids); `plan_for` drops it
   for a machine the caller does not see.
 - **A trainer's reservation** (`workloads/state.py` apply_status): a replica without a health check is ready, so its
