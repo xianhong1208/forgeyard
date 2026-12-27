@@ -428,12 +428,15 @@ class Supervisor(Lifecycle, Fetching, HealthChecks, KeyGuards, Admin, Training):
             self._start_due(now, restarts_only=True)  # keep adopted services alive; nothing new yet
             return
 
+        leaving = False   # an unwanted replica with an operation in flight (its start): stopped once that returns
         for rec in list(self.records.values()):
             want = self.desired.get(rec.id)
             unwanted = want is None or want.get("generation") != rec.generation
             if rec.id in self.ops:
-                if unwanted and rec.id in self.cancels:
-                    self._cancel_unwanted()  # a download or pull nobody wants any more
+                if unwanted:
+                    leaving = True
+                    if rec.id in self.cancels:
+                        self._cancel_unwanted()  # a download or pull nobody wants any more
                 continue
             if unwanted:
                 self.stopping.add(rec.id)
@@ -461,8 +464,11 @@ class Supervisor(Lifecycle, Fetching, HealthChecks, KeyGuards, Admin, Training):
                 if rid not in self.records and rid not in self.desired and container is not None:
                     log.info("Removing container %s: nothing wants replica %s any more.", owned["name"], rid[:12])
                     await asyncio.to_thread(container.remove_name, owned["name"])
-        if self.stopping:
-            return  # stops first; starts on a later round, once every stop has finished
+        if self.stopping or leaving:
+            # Stops first; starts on a later round, once every stop has finished. (#598) That includes a replica
+            # taken away while its own start was still running: its process may already be up on the GPU or CPU
+            # the new replicas need.
+            return
         if self.engine_cache_due:
             self.engine_cache_due = False
             await self._prune_engine_caches()
