@@ -115,6 +115,11 @@ version until 1.0.
   quotas, card reservations and dedicated machines apply to training jobs as to deployments. A refused job stays
   queued with the check's text; a job a `training_hold` hook holds now says the hook's reason as an event
   ("Held: ..."). Without an extension, nothing changes (FY-TRN-069).
+- Fine-tuning, a held running job stops (#582): each round the training dispatcher also asks `training_hold` about
+  the running preemptible jobs; one a hook holds (the enterprise edition's team training windows) is stopped as at the
+  training window's end (the trainer saves a checkpoint, the job goes back to the queue with "Back in the queue: held:
+  ...") and resumes once no hook holds it. A job an admin made not preemptible runs to its end. Without an extension,
+  nothing changes.
 
 ### Changed
 
@@ -128,6 +133,12 @@ version until 1.0.
   what ran on each kind of machine to `docs/verified-hardware.md`, and the "What's new" sections are in this file.
 ### Fixed
 
+- An agent given a desired list that takes a replica away while that replica's start is still running (its process
+  already up) and wants another in its place started the other one at once, beside the old one (#598). Its rule is
+  stops before starts; the replica being started was skipped as busy and not counted as a stop. It now is: the new
+  replicas start once the old one has been stopped and removed, and its status says it stopped.
+- Tests: the stand-in proxy of FY-FRONT-001 read a TLS record with no data (the server's session tickets) with a
+  blocking read, so a client slow to send its request got "Connection reset by peer" after 5 s (#595).
 - Backups now hold the training dataset files (#575). An archive held the database rows of the datasets but not
   their files under `data/datasets/`, so after a restore the rows pointed at missing files and jobs using them could
   not start. The archive now carries the file of every dataset that is not deleted, as it does for batch files;

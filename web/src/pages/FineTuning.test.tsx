@@ -637,6 +637,8 @@ describe("the charts' controls (as in Weights & Biases)", () => {
     const j = job({ status: "succeeded", fine_tuned_model: "smollm2-135m-sums-aaa111", finished_at: NOW, estimate: est,
       hyperparameters: { n_epochs: 2, batch_size: 4, learning_rate_multiplier: 1, lora_rank: 8, lora_alpha: 16, lora_dropout: 0.05 } });
     const evs = [
+      ev(8, { level: "warn", message: "Back in the queue: it is held; it resumes from step 6.", data: { code: "requeued", why: "held", resume_step: 6 } }),
+      ev(7, { level: "warn", message: "Stopping: team ml trains 20:00-08:00 (Asia/Taipei); ...", data: { code: "hold_stopping", stopped_for: "hold", reason: "team ml trains 20:00-08:00 (Asia/Taipei)", resume_step: 4 } }),
       ev(6, { message: "The job has finished: the adapter is in the catalog as smollm2-135m-sums-aaa111.", data: { code: "finished", model: "smollm2-135m-sums-aaa111", model_id: 9 } }),
       ev(5, { level: "warn", message: "Back in the queue: a deployment needed its machine; it resumes from step 10.", data: { code: "requeued", why: "deployment", resume_step: 10 } }),
       ev(4, { message: "Started on gpu-box (trl-lora cuda, GPU #1, #4).", data: { code: "started", machine: "gpu-box", trainer: "trl-lora", variant: "cuda", gpus: [1, 4], resume_step: null } }),
@@ -655,6 +657,8 @@ describe("the charts' controls (as in Weights & Biases)", () => {
     expect(screen.getByText("回到佇列：有部署需要它的機器，從第 10 步接續。")).toBeTruthy();
     expect(screen.getByText("工作已完成：adapter 已加進目錄，名稱是 smollm2-135m-sums-aaa111。")).toBeTruthy();
     expect(screen.getByText("Something an older server said.")).toBeTruthy();   // no code: as the server wrote it
+    expect(screen.getByText("停止中：team ml trains 20:00-08:00 (Asia/Taipei)；工作回到佇列，不再暫緩時繼續，從第 4 步接續。")).toBeTruthy();   // #582
+    expect(screen.getByText("回到佇列：它被暫緩，從第 6 步接續。")).toBeTruthy();
     const box = screen.getByRole("heading", { name: "記憶體估算" }).closest("section") as HTMLElement;
     expect(within(box).getByText("基礎模型權重")).toBeTruthy();
     expect(within(box).getByText("0.13 B 個參數，float32")).toBeTruthy();

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import threading
 import time
 
 import pytest
@@ -11,6 +12,7 @@ from forgeyard.agent.workloads.process import ProcessRuntime
 from forgeyard.agent.workloads.records import RecordStore
 from forgeyard.agent.workloads.supervisor import Supervisor
 from tests.leaks import kill_group
+from tests.waits import wait_until
 from tests.workload_helpers import FakeDocker, alive, container, converge, desired, gpus_of, replica, service, task
 
 A100 = gpus_of("nvidia-a100x8")
@@ -515,3 +517,43 @@ def test_fy_sup_019_a_container_engine_keeps_its_plain_reason(tmp_path):
         assert LOADER_SAYS in sup.tails["t1"]
 
     asyncio.run(scenario())
+
+
+def test_fy_sup_020_a_replica_taken_away_while_it_starts_stops_before_the_next_starts(tmp_path):
+    """FY-SUP-020 (#598): the desired list takes a replica away while its start is still running (its process is
+    already up) and wants another in its place: the other starts only once the first has exited, and the status
+    says the first stopped."""
+    sup, rt = make(tmp_path)
+    entered, release = threading.Event(), threading.Event()
+    first: dict = {}
+    first_alive_at_next_start = []
+    real_start = rt.start
+
+    def start(rec, *args):
+        if rec.id == "r2":
+            first_alive_at_next_start.append(alive(first["pid"]))
+        real_start(rec, *args)
+        if rec.id == "r1":
+            first["pid"] = rec.pid
+            entered.set()
+            release.wait(30)   # timing: released by the scenario below; the bound only keeps a broken test from hanging
+
+    rt.start = start
+
+    async def scenario():
+        sup.set_desired(desired(replica("r1", sleeper("a")), revision=1))
+        await sup.reconcile_once()
+        await asyncio.to_thread(wait_until, entered.is_set, "the first replica's process to start")
+        sup.set_desired(desired(replica("r2", sleeper("b")), revision=2))
+        await sup.reconcile_once()   # the first one's start has not returned yet
+        release.set()
+        await converge(sup, lambda s: "r1" not in s.records and "r2" in s.records and s.records["r2"].state == "running")
+        assert first_alive_at_next_start == [False] and not alive(first["pid"])
+        report = sup.take_report()
+        assert ("r1", "stopped") in [(r["id"], r["state"]) for r in report["replicas"]]
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        release.set()
+        reap_all(rt)

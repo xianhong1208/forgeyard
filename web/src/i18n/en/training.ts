@@ -265,6 +265,8 @@ export default {
   "training.event.window_waiting": "Waiting for the training window: it opens at {opens} ({tz}).",
   "training.event.window_stopping": "Stopping: the training window closed at {end} ({tz}); the job goes back to the queue and continues when it opens at {start}{resume}.",
   "training.event.why.window_closed": "the training window closed",
+  "training.event.why.held": "it is held",
+  "training.event.hold_stopping": "Stopping: {reason}; the job goes back to the queue and continues when it is no longer held{resume}.",
   "training.events.title": "Events",
   "training.events.steps": "Show step lines",
   "training.events.none": "No events yet.",
