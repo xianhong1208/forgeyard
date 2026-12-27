@@ -712,6 +712,21 @@ export function methodName(m: string): string {
   return ({ lora: "LoRA", qlora: "QLoRA" } as Record<string, string>)[m.toLowerCase()] ?? m;
 }
 
+/** How long the job ran (finished - started), or has run so far; null before it starts. */
+export function jobDuration(j: Pick<TrainingJob, "started_at" | "finished_at">, now: number = Date.now()): { seconds: number | null; running: boolean } {
+  const start = j.started_at ? Date.parse(iso(j.started_at) ?? "") : NaN;
+  if (Number.isNaN(start)) return { seconds: null, running: false };
+  const end = j.finished_at ? Date.parse(iso(j.finished_at) ?? "") : now;
+  return { seconds: Math.max(0, Math.round((end - start) / 1000)), running: !j.finished_at };
+}
+
+/** "45 s", "2 min 30 s", "3 h 05 min" in the reader's words. */
+export function durationText(t: Translator, seconds: number): string {
+  if (seconds < 60) return t("training.duration.s", { s: String(seconds) });
+  if (seconds < 3600) return t("training.duration.m", { m: String(Math.floor(seconds / 60)), s: String(seconds % 60).padStart(2, "0") });
+  return t("training.duration.h", { h: String(Math.floor(seconds / 3600)), m: String(Math.floor((seconds % 3600) / 60)).padStart(2, "0") });
+}
+
 function partLabel(t: Translator, p: EstimatePart): string {
   return p.key ? t.maybe(`training.est.part.${p.key}`, p.label) : p.label;
 }
@@ -770,28 +785,41 @@ export function JobDetailPage() {
   const may = canTrain(user);
   const names = new Map((sets.data?.datasets ?? []).map((d) => [d.id, d.name]));
   const points = lossPoints(events);
+  const lastTrain = [...points].reverse().find((p) => p.train !== null)?.train ?? null;
+  const lastValid = [...points].reverse().find((p) => p.valid !== null)?.valid ?? null;
   const latest = latestMetrics(events);
   const waiting = (j.status === "queued" || j.status === "pending_approval") ? events.find((e) => e.type === "message") : undefined;
   const adapter = j.fine_tuned_model;
   const dataset = (ref: string | null) => (ref ? (names.get(ref) ?? <span className="mono">{ref}</span>) : "—");
-  const facts: [string, ReactNode][] = [
-    [t("training.field.status"), <JobStatusChip status={j.status} />],
-    [t("training.field.base"), <Link to={`/models/${encodeURIComponent(j.model)}`} className="mono">{j.model}</Link>],
-    [t("training.field.adapter"), adapter ? <Link to={`/models/${encodeURIComponent(adapter)}`} className="mono">{adapter}</Link>
-      : <span className="muted">{j.status === "succeeded" ? t("training.adapterGone") : t("training.adapterNotYet")}</span>],
-    [t("training.field.dataset"), dataset(j.training_file)],
-    [t("training.field.validation"), dataset(j.validation_file)],
-    [t("training.field.trainer"), <><code>{j.trainer}</code> · {(j.method?.supervised?.adapter ?? "lora") === "qlora" ? "QLoRA" : "LoRA"}</>],
-    [t("training.field.by"), owner(t, j)],
-    [t("training.field.created"), exact(iso(j.created_at))],
-    [t("training.field.started"), j.started_at ? exact(iso(j.started_at)) : "—"],
-    [t("training.field.finished"), j.finished_at ? exact(iso(j.finished_at)) : "—"],
-    [t("training.field.tokens"), j.trained_tokens !== null ? t.num(j.trained_tokens) : "—"],
-    [t("training.field.seed"), <span className="mono">{j.seed}</span>],
-    [t("training.field.preemptible"), j.preemptible ? t("training.preemptible.yes") : t("training.preemptible.no")],
-    ...(j.metadata && Object.keys(j.metadata).length
-      ? [[t("training.field.metadata"), <span className="mono small">{Object.entries(j.metadata).map(([k, v]) => `${k}=${v}`).join(", ")}</span>] as [string, ReactNode]]
-      : []),
+  const method = (j.method?.supervised?.adapter ?? "lora") === "qlora" ? "QLoRA" : "LoRA";
+  const took = jobDuration(j);
+  // #602 (Tony, 2026-12-27): what the job is comes first, in four small groups, then the curves.
+  const groups: { key: string; title: string; facts: [string, ReactNode][] }[] = [
+    { key: "model", title: t("training.group.model"), facts: [
+      [t("training.field.base"), <Link to={`/models/${encodeURIComponent(j.model)}`} className="mono">{j.model}</Link>],
+      [t("training.field.adapter"), adapter ? <Link to={`/models/${encodeURIComponent(adapter)}`} className="mono">{adapter}</Link>
+        : <span className="muted">{j.status === "succeeded" ? t("training.adapterGone") : t("training.adapterNotYet")}</span>],
+    ] },
+    { key: "data", title: t("training.group.data"), facts: [
+      [t("training.field.dataset"), dataset(j.training_file)],
+      [t("training.field.validation"), dataset(j.validation_file)],
+      [t("training.field.tokens"), j.trained_tokens !== null ? t.num(j.trained_tokens) : "—"],
+    ] },
+    { key: "method", title: t("training.group.method"), facts: [
+      [t("training.field.trainer"), <><code>{j.trainer}</code> · {method}</>],
+      [t("training.field.preemptible"), j.preemptible ? t("training.preemptible.yes") : t("training.preemptible.no")],
+      ...(j.metadata && Object.keys(j.metadata).length
+        ? [[t("training.field.metadata"), <span className="mono small">{Object.entries(j.metadata).map(([k, v]) => `${k}=${v}`).join(", ")}</span>] as [string, ReactNode]]
+        : []),
+      [t("training.field.seed"), <span className="mono">{j.seed}</span>],
+    ] },
+    { key: "time", title: t("training.group.time"), facts: [
+      [t("training.field.by"), owner(t, j)],
+      [t("training.field.created"), <span className="ft-nowrap">{exact(iso(j.created_at))}</span>],
+      [t("training.field.started"), j.started_at ? <span className="ft-nowrap">{exact(iso(j.started_at))}</span> : "—"],
+      [t("training.field.finished"), j.finished_at ? <span className="ft-nowrap">{exact(iso(j.finished_at))}</span> : "—"],
+      [took.running ? t("training.field.runningFor") : t("training.field.took"), took.seconds === null ? "—" : durationText(t, took.seconds)],
+    ] },
   ];
   const shown = events.filter((e) => steps || e.type !== "metrics");
   return (
@@ -816,6 +844,33 @@ export function JobDetailPage() {
       {waiting && <Notice><span className="ft-wait"><IconClockPause size={16} aria-hidden="true" /> {eventText(t, waiting)}</span></Notice>}
       {j.status === "succeeded" && adapter && <Notice tone="ok">{t.rich("training.succeeded", { name: <Link to={`/models/${encodeURIComponent(adapter)}`} className="mono">{adapter}</Link> })}</Notice>}
 
+      {/* #602 (Tony, 2026-12-27, layout B): the four numbers a reader asks first, then every setting on demand. */}
+      <section className="ft-summary" aria-label={t("training.summary")}>
+        <div className="ft-keys">
+          <div className="ft-key" data-key="result"><div className="k">{t("training.key.result")}</div>
+            <div className="v mono" title={adapter ?? undefined}>{adapter ?? t(`training.status.${j.status}`)}</div></div>
+          <div className="ft-key" data-key="base"><div className="k">{t("training.key.base")}</div>
+            <div className="v" title={`${j.model} · ${method}`}><span className="mono">{j.model}</span> · {method}</div></div>
+          <div className="ft-key" data-key="loss"><div className="k">{lastValid !== null ? t("training.key.lossBoth") : t("training.key.loss")}</div>
+            <div className="v mono">{lastTrain === null ? "—" : lastTrain.toFixed(3)}{lastValid !== null && <> / {lastValid.toFixed(3)}</>}</div></div>
+          <div className="ft-key" data-key="time"><div className="k">{took.running ? t("training.field.runningFor") : t("training.field.took")}</div>
+            <div className="v">{took.seconds === null ? "—" : durationText(t, took.seconds)}</div></div>
+        </div>
+        <details className="panel ft-more">
+          <summary>{t("training.key.more")}</summary>
+          <div className="ft-groups">
+            {groups.map((g) => (
+              <div key={g.key} className="ft-group" data-group={g.key}>
+                <h3>{g.title}</h3>
+                <dl className="facts">
+                  {g.facts.map(([k, v]) => <div key={k} className="req-fact"><dt>{k}</dt><dd>{v}</dd></div>)}
+                </dl>
+              </div>
+            ))}
+          </div>
+        </details>
+      </section>
+
       <section className="panel" aria-labelledby="ft-loss">
         <h2 id="ft-loss">{t("training.chart.section")}</h2>
         {latest?.step !== undefined && (
@@ -827,16 +882,10 @@ export function JobDetailPage() {
         )}
         {points.length > 0 ? (
           <>
-            <MetricCharts points={points} totalSteps={latest?.total_steps ?? null} />
             <p className="muted small ft-chart-help">{t("training.chart.help")}</p>
+            <MetricCharts points={points} totalSteps={latest?.total_steps ?? null} />
           </>
         ) : <p className="ft-chart-empty muted">{isFinished(j.status) ? t("training.chart.none") : t("training.chart.soon")}</p>}
-      </section>
-
-      <section className="panel">
-        <dl className="facts batch-facts">
-          {facts.map(([k, v]) => <div key={k} className="req-fact"><dt>{k}</dt><dd>{v}</dd></div>)}
-        </dl>
       </section>
 
       <div className="ft-two">

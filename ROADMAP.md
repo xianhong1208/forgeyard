@@ -778,7 +778,7 @@ the rest one release at a time.
 |---|---|
 | **1.8.0: high availability** *(enterprise edition)* | **More than one server:** limits, budgets and the balancer share their state in PostgreSQL (no other service to install), and one server is elected to schedule, so the gateway keeps answering when a server stops (#196). A community server refuses to start next to another one on the same database. Released as 1.8.0rc1. |
 | **1.8.1: fine-tuning** | A first-class **single-machine LoRA / QLoRA fine-tune**: pick a base model, upload a dataset, train with sensible defaults and a loss curve, then **deploy the adapter in one click** on vLLM (details below; #41). *Enterprise edition:* team GPU-hour quotas and machine pools for training jobs, approval before a job runs, scheduled jobs, export of training audit events. *Enterprise edition, high-availability follow-up:* forwarding between servers, so tunnel-only machines and the console's agent actions work through any server (#547). |
-| **1.8.2: live alerts** | **Alerts streamed live** to the console and the apps, as they happen (#479). *Enterprise edition:* on-call schedules, escalation when an alert is not acknowledged, per-team alert rules and quiet hours, on top of notification routing. |
+| **1.8.2: live alerts** | **Alerts streamed live** to the console and the apps, as they happen (#479). Sample outputs of a fine-tuning job at each checkpoint (#605). *Enterprise edition:* on-call schedules, escalation when an alert is not acknowledged, per-team alert rules and quiet hours, on top of notification routing. |
 | **1.9.0: dev environments and agent updates** | **Jupyter or VS Code on a GPU machine**, handed back when you are done, with admin caps and audit entries (#38; planned for 1.7.3 until 2026-12-17). **Update an agent from the console:** one machine, or all of them one at a time stopping at the first failure, with a health check, automatic rollback, history, audit events and a per-machine opt-out (#555; agents from 1.8.0 and earlier need one last manual update). *Enterprise edition:* team quotas and machine pools for environments, per-team policy (idle and lifetime caps, egress allowlist, allowed images), scheduled stops, an admin opening an environment as its owner with a written reason and an audit entry, export of environment audit events; for agent updates, a canary, waves by pool, team or label, maintenance windows, approval by a second admin, following the server version automatically, and rollout reports in the audit export. |
 
 Reinforcement learning, robotics and graph learning are not planned as model types: they are
@@ -794,7 +794,9 @@ on NVIDIA and AMD cards:
 2. upload a dataset, chat JSONL or alpaca (converted to chat), checked on upload;
 3. a recipe chooses the trainer, Forgeyard's own image on TRL and PEFT, and sensible defaults;
 4. a training memory estimate places the job;
-5. a loss curve and logs show progress;
+5. charts in the style of Weights & Biases show progress: loss, validation loss, learning rate and gradient norm,
+   smoothing and zoom (#581); then GPU memory, utilisation, throughput and time left (#603), token accuracy and
+   perplexity (#604); comparing jobs follows (#599);
 6. the adapter is uploaded to the server and **deployed in one click** on any machine with
    1.7.2's adapter support, so one card serves many fine-tuned variants.
 
@@ -805,6 +807,7 @@ Other model types are separate items in Later; multi-machine distributed trainin
 
 ## Later, when there is a need
 
+- **A fine-tuning job's checkpoints**: list them and deploy a chosen one, not only the last (#606).
 - **Kubernetes and other larger platforms** (below).
 - **A desktop app** that connects to a Forgeyard server (#480) and **the console on a phone** as an installable web
   app (#481). Both free; connected to a community server they have the basic features, and an enterprise licence on

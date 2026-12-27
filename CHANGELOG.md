@@ -69,6 +69,9 @@ version until 1.0.
   included. API additions for the console: `GET /api/training/datasets/{id}/rows?limit=` (1-20, default 5: the first
   rows as stored, chat); the job's `estimate` (`{device, amount, parts, variant}` once placed, else `null`), each part
   with a `key` and its numbers (`vars`); each training event's `data.code` and the values in its message.
+- Fine-tuning, the job page reads top to bottom (#602): first what the job is, in four groups (model; data; method;
+  time and who created it, with how long the job took or has run so far), then the curves with their explanation
+  above them, then the hyperparameters and the memory estimate, then the events.
 - Fine-tuning (#597): with a validation dataset the training loss is stored again. A report that ended with an
   evaluation line used to restart the 10-second throttle, so almost no training line was kept; now every evaluation
   line is stored and the newest training line of a report is stored once 10 s have passed.
