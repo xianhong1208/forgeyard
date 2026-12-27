@@ -642,8 +642,13 @@ and the options weighed are on the issue.
   unique index), and `add_to_row` relies on the index to refuse a second insert by another server.
 - **Extension hooks.** `training_admit(db, caller, job)` at creation: a refusal answers its status and code (quotas),
   `"hold"` stores the job as `pending_approval` (approval; the enterprise package moves it on). `training_hold(db,
-  job, now)` in `startable`: a held job stays queued (schedules, per-team windows). Without an extension every job is
-  queued and startable. Training audit records (`training.*`) reach the audit export with no hook.
+  job, now)` in `startable`: a held job stays queued (schedules, per-team windows) and says the hook's reason as an
+  event, "Held: ..." (#582). The training dispatcher also asks `placement_check`, `placement_filter` and `gpu_filter`
+  about a queued job (#582), with a `Training` context (`forgeyard/training/dispatch.py`: `kind` "training", the
+  job, `team_id`, `device`, `gpus` 1 or 0, `amount` the estimate, one replica, no deployment) and `Ask(adding=1)`, so
+  a team's machine pools, card reservations and GPU quotas apply to its jobs unchanged; a refusal keeps the job
+  queued with the check's text, and a running job is never asked again. Without an extension every job is queued and
+  startable. Training audit records (`training.*`) reach the audit export with no hook.
 - **The seam.** `jobs.startable(db, now)` answers the queued jobs, oldest first, that no hook holds. The training
   dispatcher of the next part calls it each round, places a job as a task workload on cards no serving replica
   reserves, sets `running`, and stops the workload of a job cancelled while running.

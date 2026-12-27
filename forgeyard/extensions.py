@@ -15,9 +15,9 @@ and `register(reg)`, which calls the registration methods below. The server logs
 |---|---|---|
 | `router(APIRouter)` | create_app, after the community routers | no route |
 | `migrations(path)` | migrate.upgrade(): the path joins Alembic's version locations; `upgrade heads` | `heads` = `head` |
-| `placement_filter(fn(db, ctx, nodes) -> nodes)` | scheduler.evaluate(): machines left out are refused with a reason | every machine |
-| `gpu_filter(fn(db, ctx, node, cards) -> cards or (cards, reason))` (1.7.1, #465) | scheduler.evaluate_node(): the GPUs of a machine (Accelerator rows, already on the machine's GPU allowlist and the deployment's GPU choice) the deployment may use; the others are never picked, and a machine left with none says the filter's reason, or "none of the GPUs it may use here" | every card |
-| `placement_check(fn(db, ctx, ask) -> None or (code, text))` | scheduler.preview() (deploy, edit, trials, model pages), scheduler.place_replica() (start, wake, restart, move, new replicas), autoscale's room check | allowed |
+| `placement_filter(fn(db, ctx, nodes) -> nodes)` | scheduler.evaluate(): machines left out are refused with a reason; (1.8.1, #582) the training dispatcher, over a job's machines | every machine |
+| `gpu_filter(fn(db, ctx, node, cards) -> cards or (cards, reason))` (1.7.1, #465) | scheduler.evaluate_node(): the GPUs of a machine (Accelerator rows, already on the machine's GPU allowlist and the deployment's GPU choice) the deployment may use; the others are never picked, and a machine left with none says the filter's reason, or "none of the GPUs it may use here"; (1.8.1, #582) the training dispatcher, for a job's GPU variant | every card |
+| `placement_check(fn(db, ctx, ask) -> None or (code, text))` | scheduler.preview() (deploy, edit, trials, model pages), scheduler.place_replica() (start, wake, restart, move, new replicas), autoscale's room check; (1.8.1, #582) the training dispatcher, before it places a queued job (a refusal keeps it queued with the text) | allowed |
 | `gateway_check(fn(caller, route) -> None or (status, code, text[, extra]))` | the gateway, before the key's rate limits and before routing (forward(), video jobs) | allowed |
 | `usage_observer(fn(rows))` | the usage recorder, after each write: the counts it added | — |
 | `findings(fn(advisor_ctx) -> findings)` | the setup advisor | none |
@@ -78,8 +78,14 @@ ignored: admitted, oldest first, not held.
 (`forgeyard.api.deps.Caller`) and the TrainingJob row about to be stored (its team, base model, dataset, method and
 hyperparameters; no id yet). A refusal (status 400-599) wins over "hold" from another hook. `training_hold` gets the
 queued TrainingJob. Both run in a worker thread and may read the database; a hook that raises is logged and ignored:
-admitted, not held. A job the extension holds as `pending_approval` is moved on by the extension itself (status
-`queued`, or `cancelled` with its `finished_at`). Training audit records are `training.*` (`audit.rows_after`).
+admitted, not held; a held job's reason becomes a job event ("Held: <reason>", once while it lasts). A job the extension
+holds as `pending_approval` is moved on by the extension itself (status `queued`, or `cancelled` with its
+`finished_at`). Training audit records are `training.*` (`audit.rows_after`). The training dispatcher asks
+`placement_check`, `placement_filter` and `gpu_filter` about a job (1.8.1, #582) with a `ctx` that is a
+`forgeyard.training.dispatch.Training`: `ctx.kind` "training", `ctx.job` the TrainingJob, `ctx.team_id`, `ctx.device`
+(the variant tried: gpu or cpu), `ctx.gpus` (1 or 0), `ctx.share` "exclusive", `ctx.amount` (the training estimate),
+`ctx.replicas` 1, `ctx.machine_id` and `ctx.deployment` None; `ask` is `Ask(adding=1)`. A running job is never asked
+again, so a check never stops one.
 
 **Identity** (1.6.8, #336). `sso_resolve` gets the IdentityProvider row and the ID token's verified claims; an
 answer that is a User row of the same session (one the hook added is flushed) gets the provider account linked to it
