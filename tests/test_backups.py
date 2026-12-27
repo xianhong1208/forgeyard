@@ -845,3 +845,118 @@ def test_fy_bak_017_a_dataset_file_missing_when_the_backup_runs_is_named_and_an_
     with make_client() as c2:
         owner = sign_in(c2, *OWNER)
         assert [p["name"] for p in owner.get("/api/providers").json()["providers"]] == ["p1"]
+
+
+# ------------------------------------------------------------------ trained adapters (#590)
+ADAPTER_BYTES = {"adapter_config.json": b'{"peft_type": "LORA", "r": 8}', "adapter_model.safetensors": b"\x08" * 64}
+
+
+def server_with_trained_adapter(job_id: int = 42):
+    """server_with_data, the catalog's acceptance models and a trained adapter in the catalog (model kind "trained",
+    meta naming training job `job_id` and its two files' sizes and SHA-256) with its files in data/adapters/<job id>/.
+    Also a folder of adapter files no catalog entry names. Returns the client (started) and the files' SHA-256."""
+    import hashlib
+
+    from forgeyard.db import CatalogModel
+    from forgeyard.training import adapters
+    from tests.test_scheduler import seed_catalog
+
+    c, _ = server_with_data()
+    seed_catalog()
+    sha = {}
+    for job in (job_id, job_id + 1):   # job_id + 1: files on disk that no catalog entry names
+        d = adapters.ensure_folder(job)
+        for name, body in ADAPTER_BYTES.items():
+            (d / name).write_bytes(body)
+            os.chmod(d / name, 0o600)
+            sha[name] = hashlib.sha256(body).hexdigest()
+    db = new_session()
+    try:
+        base = db.scalar(select(CatalogModel).where(CatalogModel.name == "qwen3-4b"))
+        db.add(CatalogModel(name="qwen3-4b-sql", source=f"trained://{job_id}", kind="trained", format="safetensors",
+                            task="adapter", engine_args={}, size_bytes=1, base_model_id=base.id,
+                            meta={"training_job_id": job_id, "training_job": "ftjob-x",
+                                  "files": [{"path": n, "size": len(b), "sha256": sha[n]} for n, b in ADAPTER_BYTES.items()]}))
+        db.commit()
+    finally:
+        db.close()
+    return c, sha
+
+
+@sqlite_only
+def test_fy_bak_018_a_backup_carries_trained_adapters_and_a_restore_puts_them_where_the_server_serves_them(
+        tmp_path, monkeypatch):
+    """FY-BAK-018 (#590): an archive holds both files of every trained adapter in the catalog (`files/adapters/<job
+    id>/<file>`, SHA-256 in the manifest), not adapter files no catalog entry names; the live-database reading
+    (PostgreSQL's path) names the same files. A data folder that already has `adapters/` is refused without --force.
+    Restored into an empty data folder, each file is back in the folder the server serves deployments from
+    (training/adapters.folder), with the SHA-256 the catalog entry records, file 0600 and folders 0700."""
+    import hashlib
+
+    from forgeyard.db import CatalogModel
+    from forgeyard.training import adapters
+
+    c, sha = server_with_trained_adapter(42)
+    try:
+        want = ["adapters/42/adapter_config.json", "adapters/42/adapter_model.safetensors"]
+        assert make._read_live(get_settings())["adapters"] == want
+        r = run_now(c)
+        assert r["ok"] and r["detail"]["missing_adapter_files"] == 0, r
+        path = get_settings().backup_path / r["file"]
+    finally:
+        c.__exit__(None, None, None)
+    opened = restore.open_file(path, passphrase=PASS, dest=tmp_path / "opened")
+    members = {f["member"]: f["sha256"] for f in opened.manifest["files"]}
+    assert {m: v for m, v in members.items() if m.startswith("files/adapters/")} == {
+        "files/adapters/42/adapter_config.json": sha["adapter_config.json"],
+        "files/adapters/42/adapter_model.safetensors": sha["adapter_model.safetensors"]}
+    assert opened.manifest["missing_adapter_files"] == []
+
+    in_the_way = tmp_path / "in-the-way"
+    (in_the_way / "adapters").mkdir(parents=True)
+    move_to(monkeypatch, in_the_way)
+    with pytest.raises(restore.RestoreRefused, match="adapters"):
+        restore.restore(path, passphrase=PASS)
+
+    move_to(monkeypatch, tmp_path / "new-data")
+    restore.restore(path, passphrase=PASS)
+    served = adapters.folder(42)
+    assert sorted(p.name for p in served.iterdir()) == sorted(ADAPTER_BYTES)
+    assert not adapters.folder(43).exists()
+    db = new_session()
+    try:
+        entry = db.scalar(select(CatalogModel).where(CatalogModel.name == "qwen3-4b-sql"))
+        for f in entry.meta["files"]:
+            stored = served / f["path"]
+            assert hashlib.sha256(stored.read_bytes()).hexdigest() == f["sha256"]
+            assert stat.S_IMODE(stored.stat().st_mode) == 0o600
+    finally:
+        db.close()
+    assert stat.S_IMODE(served.stat().st_mode) == 0o700
+    assert stat.S_IMODE(served.parent.stat().st_mode) == 0o700
+
+
+@sqlite_only
+def test_fy_bak_019_a_trained_adapter_file_missing_when_the_backup_runs_is_named_and_counted(tmp_path, caplog):
+    """FY-BAK-019 (#590): a trained adapter whose weights are gone from disk when the backup runs: the archive still
+    holds its config, the manifest's `missing_adapter_files` names the weights, the run counts 1 and `forgeyard
+    backup` logs it; `restore --check` exits 1 with a warning naming one adapter file."""
+    from forgeyard.training import adapters
+
+    c, _ = server_with_trained_adapter(42)
+    try:
+        (adapters.folder(42) / "adapter_model.safetensors").unlink()
+        r = run_now(c)
+        assert r["ok"] and r["detail"]["missing_adapter_files"] == 1, r
+        path = get_settings().backup_path / r["file"]
+    finally:
+        c.__exit__(None, None, None)
+    m = restore.open_file(path, passphrase=PASS, dest=tmp_path / "m").manifest
+    assert m["missing_adapter_files"] == ["adapters/42/adapter_model.safetensors"]
+    assert "files/adapters/42/adapter_config.json" in {f["member"] for f in m["files"]}
+    report = restore.rehearse(path, passphrase=PASS)
+    assert report.code == 1 and any("1 trained adapter file" in w for w in report.warnings), report
+    reset_engine()
+    caplog.clear()
+    assert cli.main(["backup", "--passphrase-file", str(_pass_file(tmp_path))]) == 0
+    assert "1 trained adapter file(s) the catalog names were not on disk" in caplog.text
