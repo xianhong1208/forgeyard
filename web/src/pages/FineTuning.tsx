@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 
 import { useAuth } from "../auth";
-import { LearningRateChart, LossChart } from "../components/LossChart";
+import { MetricCharts } from "../components/LossChart";
 import { Notice, PageHeader } from "../components/ui";
 import { useT, type Translator } from "../i18n/react";
 import { api, ApiError, errorText, notifyUnauthorized } from "../lib/api";
@@ -17,7 +17,7 @@ import {
   autoValue, checkHp, emptyJobForm, fillDefaults, formFromJob, HP_NAMES, isFinished, jobBody, jobName, latestMetrics, lossPoints, seqOf,
   SEED_MAX, SUFFIX_RE, VLLM_RANKS,
   type DatasetRows, type DatasetsResponse, type EventsResponse, type FormProblems, type HpName, type JobEvent, type JobForm,
-  type JobsResponse, type JobStatus, type TrainersResponse, type TrainingDataset, type TrainingJob,
+  type EstimatePart, type JobsResponse, type JobStatus, type Trainer, type TrainersResponse, type TrainingDataset, type TrainingJob,
 } from "../lib/training";
 import type { CatalogResponse, TeamsResponse, User } from "../lib/types";
 import { useApi } from "../lib/useApi";
@@ -501,9 +501,9 @@ function JobFormView({ initial }: { initial: JobForm }) {
           <div className="field">
             <label htmlFor="ft-trainer">{t("training.form.trainer")}</label>
             <select id="ft-trainer" value={trainer?.name ?? ""} onChange={(e) => set("trainer", e.target.value)} {...invalid("ft-trainer", undefined)}>
-              {trainerList.map((x) => <option key={x.name} value={x.name}>{x.title || x.name}{x.builtin ? ` · ${t("training.form.builtin")}` : ""}</option>)}
+              {trainerList.map((x) => <option key={x.name} value={x.name}>{recipeTitle(t, x)}{x.builtin ? ` · ${t("training.form.builtin")}` : ""}</option>)}
             </select>
-            {hint("ft-trainer", undefined) ?? <p className="field-hint">{trainer?.description || t("training.form.trainerHint")}</p>}
+            {hint("ft-trainer", undefined) ?? <p className="field-hint">{(trainer && recipeDescription(t, trainer)) || t("training.form.trainerHint")}</p>}
           </div>
           {ADVANCED_HP.map(hpField)}
           <div className="field">
@@ -537,7 +537,7 @@ function JobFormView({ initial }: { initial: JobForm }) {
           </div>
         )}
         {trainer?.micro_batch && trainer.max_length && (
-          <p className="muted small ft-recipe-fixed">{t("training.form.recipeFixed", { name: trainer.title || trainer.name, micro: t.num(trainer.micro_batch), max: t.num(trainer.max_length), save: t.num(trainer.save_minutes ?? 15) })}</p>
+          <p className="muted small ft-recipe-fixed">{t("training.form.recipeFixed", { name: recipeTitle(t, trainer), micro: t.num(trainer.micro_batch), max: t.num(trainer.max_length), save: t.num(trainer.save_minutes ?? 15) })}</p>
         )}
       </details>
 
@@ -586,6 +586,47 @@ function useEvents(id: string, live: boolean) {
   return { events, error, refresh };
 }
 const NOOP = () => {};
+
+// Server-made text in the reader's language (as the console does for other server events): a training event by
+// its data.code, an estimate part by its key, a built-in recipe by its name. Anything without a known key (a custom
+// recipe's own words, a free-form reason from the agent) is shown as the server wrote it.
+function eventText(t: Translator, e: JobEvent): string {
+  const d = (e.data ?? {}) as Record<string, unknown>;
+  const code = typeof d.code === "string" ? d.code : null;
+  if (!code || e.type !== "message") return e.message;
+  const str = (k: string) => (d[k] === null || d[k] === undefined ? "" : String(d[k]));
+  const resume = typeof d.resume_step === "number" ? t("training.event.resume", { step: t.num(d.resume_step) }) : "";
+  const gpus = Array.isArray(d.gpus) && d.gpus.length ? t("training.event.gpus", { cards: d.gpus.map((g) => `#${g}`).join(", ") }) : "";
+  const why = code === "requeued" ? t.maybe(`training.event.why.${str("why")}`, str("why")) : "";
+  return t.maybe(`training.event.${code}`, e.message, {
+    method: str("method").toUpperCase(), base: str("base"), rows: typeof d.rows === "number" ? t.num(d.rows) : str("rows"),
+    machine: str("machine"), trainer: str("trainer"), variant: str("variant"), gpus, resume, why, model: str("model"),
+    reason: str("reason"), name: str("name"), deployment: str("deployment"),
+  });
+}
+
+function partLabel(t: Translator, p: EstimatePart): string {
+  return p.key ? t.maybe(`training.est.part.${p.key}`, p.label) : p.label;
+}
+
+function partDetail(t: Translator, p: EstimatePart): string {
+  if (!p.key || !p.detail) return p.detail ?? "";
+  const v = p.vars ?? {};
+  const n = (k: string, digits = 0) => (typeof v[k] === "number" ? t.num(v[k] as number, { maximumFractionDigits: digits }) : "");
+  return t.maybe(`training.est.detail.${p.key}`, p.detail, {
+    billions: typeof v.params === "number" ? t.num((v.params as number) / 1e9, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "",
+    millions: typeof v.params === "number" ? t.num((v.params as number) / 1e6, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : "",
+    per: n("per"), layers: n("layers"), rows: n("rows"), tokens: n("tokens"), vocab: n("vocab"),
+  });
+}
+
+function recipeTitle(t: Translator, r: Trainer): string {
+  return r.builtin ? t.maybe(`training.recipe.${r.name}.title`, r.title || r.name) : (r.title || r.name);
+}
+
+function recipeDescription(t: Translator, r: Trainer): string | null {
+  return r.builtin ? t.maybe(`training.recipe.${r.name}.description`, r.description ?? "") || null : r.description;
+}
 
 export function JobDetailPage() {
   const t = useT();
@@ -665,11 +706,11 @@ export function JobDetailPage() {
       )}
       {created && <Notice tone="ok"><strong>{t("training.next.title")}</strong> {t("training.next.body")}</Notice>}
       <p className="ft-status-line"><JobStatusChip status={j.status} /> <span>{t(`training.statusHint.${j.status}`)}</span></p>
-      {waiting && <Notice><span className="ft-wait"><IconClockPause size={16} aria-hidden="true" /> {waiting.message}</span></Notice>}
+      {waiting && <Notice><span className="ft-wait"><IconClockPause size={16} aria-hidden="true" /> {eventText(t, waiting)}</span></Notice>}
       {j.status === "succeeded" && adapter && <Notice tone="ok">{t.rich("training.succeeded", { name: <Link to={`/models/${encodeURIComponent(adapter)}`} className="mono">{adapter}</Link> })}</Notice>}
 
       <section className="panel" aria-labelledby="ft-loss">
-        <h2 id="ft-loss">{t("training.chart.title")}</h2>
+        <h2 id="ft-loss">{t("training.chart.section")}</h2>
         {latest?.step !== undefined && (
           <p className="ft-progress small">
             {latest.total_steps ? t("training.chart.stepOf", { step: t.num(latest.step), total: t.num(latest.total_steps) }) : t("training.chart.step", { step: t.num(latest.step) })}
@@ -679,9 +720,8 @@ export function JobDetailPage() {
         )}
         {points.length > 0 ? (
           <>
-            <LossChart points={points} totalSteps={latest?.total_steps ?? null} />
+            <MetricCharts points={points} totalSteps={latest?.total_steps ?? null} />
             <p className="muted small ft-chart-help">{t("training.chart.help")}</p>
-            {points.filter((p) => p.lr != null).length > 1 && <><h3 className="ft-chart-sub">{t("training.chart.lrTitle")}</h3><LearningRateChart points={points} totalSteps={latest?.total_steps ?? null} /></>}
           </>
         ) : <p className="ft-chart-empty muted">{isFinished(j.status) ? t("training.chart.none") : t("training.chart.soon")}</p>}
       </section>
@@ -695,8 +735,14 @@ export function JobDetailPage() {
       <div className="ft-two">
         <section className="panel" aria-labelledby="ft-hp">
           <h2 id="ft-hp">{t("training.form.hp")}</h2>
-          <dl className="facts">
-            {HP_NAMES.map((n) => <div key={n} className="req-fact"><dt>{t(`training.hp.${n}`)}</dt><dd className="mono">{j.hyperparameters?.[n] === "auto" ? t("training.form.auto") : String(j.hyperparameters?.[n] ?? "—")}</dd></div>)}
+          <dl className="ft-hp-list">
+            {HP_NAMES.map((n) => (
+              <div key={n} className="ft-hp-row">
+                <dt>{t(`training.hp.${n}`)}</dt>
+                <dd className="mono">{j.hyperparameters?.[n] === "auto" ? t("training.form.auto") : String(j.hyperparameters?.[n] ?? "—")}</dd>
+                <dd className="ft-hp-hint muted small">{t(`training.hpHint.${n}`)}</dd>
+              </div>
+            ))}
           </dl>
           {HP_NAMES.some((n) => j.hyperparameters?.[n] === "auto") && <p className="muted small">{t("training.hpAuto")}</p>}
         </section>
@@ -709,7 +755,7 @@ export function JobDetailPage() {
               <table className="table ft-parts">
                 <tbody>
                   {j.estimate.parts.map((p) => (
-                    <tr key={p.label}><td>{p.label}{p.detail && <div className="muted small">{p.detail}</div>}</td>
+                    <tr key={p.label}><td>{partLabel(t, p)}{p.detail && <div className="muted small">{partDetail(t, p)}</div>}</td>
                       <td className="num">{t.bytes(p.bytes)}</td></tr>
                   ))}
                 </tbody>
@@ -730,7 +776,7 @@ export function JobDetailPage() {
             <li key={e.id} className={`ft-event ft-event-${e.level}`}>
               <time dateTime={iso(e.created_at) ?? undefined} title={exact(iso(e.created_at))} className="mono small">{t.time(iso(e.created_at)!)}</time>
               {e.level !== "info" && <span className={`chip chip-tone-${e.level === "error" ? "bad" : "run"}`}>{t.maybe(`training.level.${e.level}`, e.level)}</span>}
-              <span className="ft-event-text">{e.message}</span>
+              <span className="ft-event-text">{eventText(t, e)}</span>
             </li>
           ))}
           {shown.length === 0 && <li className="muted small">{t("training.events.none")}</li>}

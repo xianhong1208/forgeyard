@@ -446,7 +446,8 @@ def test_fy_trn_015_training_admit_refuses_or_holds_a_new_job(people):
     extensions.registry.training_admit(lambda db, caller, job: "hold")
     held = new_job(c, train).json()
     assert held["status"] == "pending_approval"
-    assert c.get(f"/api/training/jobs/{held['id']}/events").json()["data"][0]["message"] == "Waiting for approval."
+    first = c.get(f"/api/training/jobs/{held['id']}/events").json()["data"][0]
+    assert (first["message"], first["data"]) == ("Waiting for approval.", {"code": "pending_approval"})
     extensions.registry.training_admit(lambda db, caller, job: (429, "gpu_hours_quota", "The team's GPU hours are used up."))
     r = new_job(c, train)
     assert r.status_code == 429 and r.json()["detail"]["code"] == "gpu_hours_quota"

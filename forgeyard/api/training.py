@@ -259,9 +259,10 @@ def create_job(body: JobIn, caller: Caller = Depends(current), db: DbSession = D
     db.add(job)
     db.flush()
     tj.add_event(db, job, f"Job created: {adapter.upper()} on {base.name} with {files['training_file'].rows} "
-                          "examples.")
+                          "examples.", data={"code": "created", "method": adapter, "base": base.name,
+                                            "rows": files["training_file"].rows})
     if job.status == tj.PENDING_APPROVAL:
-        tj.add_event(db, job, "Waiting for approval.")
+        tj.add_event(db, job, "Waiting for approval.", data={"code": "pending_approval"})
     audit.record(db, "training.job_created", actor=caller.user, target=job.suffix or job.public_id, ip=caller.ip,
                  job=job.public_id, team=team.name if team else None, model=base.name,
                  training_file=files["training_file"].public_id, method=adapter, status=job.status,

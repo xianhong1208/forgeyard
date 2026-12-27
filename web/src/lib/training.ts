@@ -19,7 +19,7 @@ export type Hyperparameters = Record<HpName, number | "auto">;
 
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "pending_approval";
 export const FINISHED: JobStatus[] = ["succeeded", "failed", "cancelled"];
-export type EstimatePart = { label: string; bytes: number; detail: string | null };
+export type EstimatePart = { label: string; bytes: number; detail: string | null; key?: string | null; vars?: Record<string, number> };
 export type TrainingJob = {
   id: string; object: "fine_tuning.job"; created_at: number; finished_at: number | null; model: string;
   fine_tuned_model: string | null; status: JobStatus; training_file: string | null; validation_file: string | null;
@@ -154,24 +154,24 @@ export function jobBody(f: JobForm, admin: boolean): Record<string, unknown> {
 }
 
 // ---------------------------------------------------------------- the loss curve
-export type LossPoint = { step: number; train: number | null; valid: number | null; lr?: number | null; epoch?: number | null };
+export type LossPoint = { step: number; train: number | null; valid: number | null; lr?: number | null; grad?: number | null; epoch?: number | null };
 
 // The metrics events as points by step, oldest first. A step can come in two events (the training line and the
 // evaluation line of the same step) and again after a resume from a checkpoint: each loss keeps its newest value.
 export function lossPoints(events: JobEvent[]): LossPoint[] {
-  const byStep = new Map<number, { step: number; train: number | null; valid: number | null; lr: number | null; epoch: number | null; tSeq: number; vSeq: number }>();
+  const byStep = new Map<number, { step: number; train: number | null; valid: number | null; lr: number | null; grad: number | null; epoch: number | null; tSeq: number; vSeq: number }>();
   for (const e of events) {
     if (e.type !== "metrics" || !e.data || typeof e.data.step !== "number") continue;
     const seq = seqOf(e);
-    const p = byStep.get(e.data.step) ?? { step: e.data.step, train: null, valid: null, lr: null, epoch: null, tSeq: -1, vSeq: -1 };
+    const p = byStep.get(e.data.step) ?? { step: e.data.step, train: null, valid: null, lr: null, grad: null, epoch: null, tSeq: -1, vSeq: -1 };
     const train = num(e.data.train_loss);
     const valid = num(e.data.valid_loss);
-    if (train !== null && seq > p.tSeq) Object.assign(p, { train, tSeq: seq, lr: num(e.data.learning_rate) ?? p.lr });
+    if (train !== null && seq > p.tSeq) Object.assign(p, { train, tSeq: seq, lr: num(e.data.learning_rate) ?? p.lr, grad: num(e.data.grad_norm) ?? p.grad });
     if (p.epoch === null || seq >= Math.max(p.tSeq, p.vSeq)) p.epoch = num(e.data.epoch) ?? p.epoch;
     if (valid !== null && seq > p.vSeq) Object.assign(p, { valid, vSeq: seq });
     byStep.set(e.data.step, p);
   }
-  return [...byStep.values()].sort((a, b) => a.step - b.step).map(({ step, train, valid, lr, epoch }) => ({ step, train, valid, lr, epoch }));
+  return [...byStep.values()].sort((a, b) => a.step - b.step).map(({ step, train, valid, lr, grad, epoch }) => ({ step, train, valid, lr, grad, epoch }));
 }
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -197,5 +197,32 @@ export function lossTicks(max: number, count = 4): number[] {
   const top = Math.ceil(max / step - 1e-9) * step;
   const out: number[] = [];
   for (let i = 0; i * step <= top + step / 2; i++) out.push(Number((i * step).toPrecision(6)));
+  return out;
+}
+
+// Smoothing as in TensorBoard and Weights & Biases' default: an exponential moving average with weight w (0 = the raw
+// values, 0.99 = very smooth) over the values a series has, debiased so the first values are not pulled towards 0:
+// last = w * last + (1 - w) * y; shown = last / (1 - w^k) for the k-th value. A missing value stays missing.
+export function smooth(values: (number | null)[], weight: number): (number | null)[] {
+  if (!(weight > 0)) return values;
+  let last = 0;
+  let k = 0;
+  return values.map((y) => {
+    if (y === null) return null;
+    last = weight * last + (1 - weight) * y;
+    k += 1;
+    return last / (1 - weight ** k);
+  });
+}
+
+// Ticks between lo and hi (a zoomed range): 1, 2 or 5 times a power of ten, inside the range.
+export function rangeTicks(lo: number, hi: number, count = 5): number[] {
+  if (!(hi > lo)) return [lo];
+  const raw = (hi - lo) / count;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const norm = raw / mag;
+  const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * mag;
+  const out: number[] = [];
+  for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + step * 1e-6; v += step) out.push(Number(v.toPrecision(6)));
   return out;
 }

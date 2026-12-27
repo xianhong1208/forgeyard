@@ -146,7 +146,9 @@ def place(db: DbSession, job: TrainingJob) -> Optional[str]:
     if trainer is None or base is None:
         what = f"trainer recipe {job.recipe}" if trainer is None else f"base model {job.base_model}"
         _finish(job, tj.FAILED, {"code": "not_found", "message": f"The {what} no longer exists.", "param": None})
-        tj.add_event(db, job, f"Failed: the {what} no longer exists.", level="error")
+        tj.add_event(db, job, f"Failed: the {what} no longer exists.", level="error",
+                     data={"code": "recipe_gone" if trainer is None else "base_gone",
+                           "name": job.recipe if trainer is None else job.base_model})
         return None
     resolved = recipes.resolve(trainer, job.hyperparameters)
     reasons: list[str] = []
@@ -167,7 +169,7 @@ def place(db: DbSession, job: TrainingJob) -> Optional[str]:
                                         device="gpu" if variant.gpu else "cpu")
             except EstimateError as e:
                 _finish(job, tj.FAILED, {"code": "estimate_failed", "message": str(e), "param": "model"})
-                tj.add_event(db, job, f"Failed: {e}", level="error")
+                tj.add_event(db, job, f"Failed: {e}", level="error", data={"code": "failed", "reason": str(e)})
                 return None
             spec = _render(job, trainer, variant, resolved, est.amount, node)
             gpus, why = placement.fit(db, node, WorkloadSpec.model_validate(spec))
@@ -193,18 +195,23 @@ def place(db: DbSession, job: TrainingJob) -> Optional[str]:
                                    "lora_dropout": resolved["lora_dropout"]}
             cards = f", GPU #{', #'.join(str(a.index) for a in gpus)}" if gpus else ""
             resume = f", resuming from step {job.checkpoint_step}" if job.checkpoint_step else ""
-            tj.add_event(db, job, f"Started on {node.name} ({trainer.name} {variant.name}{cards}{resume}).")
+            tj.add_event(db, job, f"Started on {node.name} ({trainer.name} {variant.name}{cards}{resume}).",
+                         data={"code": "started", "machine": node.name, "trainer": trainer.name, "variant": variant.name,
+                               "gpus": [a.index for a in gpus] if gpus else [], "resume_step": job.checkpoint_step or None})
             event(db, w, "placed", f"Training job {job.public_id} placed on {node.name}{cards}.", 0)
             db.flush()
             return None
         if not tried:
             reasons.append(f"{node.name}: no variant of {trainer.name} runs {job.method.upper()} on its hardware")
     if not nodes:
-        return "no online machine has an agent that trains (update the agents to this Forgeyard version)"
+        return NO_TRAINER
     return "; ".join(reasons)[:400]
 
 
 # ------------------------------------------------------------------ following
+NO_TRAINER = "no online machine has an agent that trains (update the agents to this Forgeyard version)"
+
+
 def _drop_workload(db: DbSession, job: TrainingJob) -> Optional[int]:
     """Remove the job's workload (the agent stops its replica); returns the machine to poke."""
     node = None
@@ -217,11 +224,17 @@ def _drop_workload(db: DbSession, job: TrainingJob) -> Optional[int]:
     return node
 
 
+# Why a running job went back to the queue: a stable code (the console's wording) and the English text.
+REQUEUED = {"workload_removed": "its workload was removed", "machine_taken": "its machine was taken away",
+            "deployment": "a deployment needed its machine", "trainer_stopped": "the trainer was stopped"}
+
+
 def _requeue(db: DbSession, job: TrainingJob, why: str) -> Optional[int]:
     node = _drop_workload(db, job)
     job.status = tj.QUEUED
     resume = f"; it resumes from step {job.checkpoint_step}" if job.checkpoint_step else ""
-    tj.add_event(db, job, f"Back in the queue: {why}{resume}.", level="warn")
+    tj.add_event(db, job, f"Back in the queue: {REQUEUED[why]}{resume}.", level="warn",
+                 data={"code": "requeued", "why": why, "resume_step": job.checkpoint_step or None})
     return node
 
 
@@ -234,9 +247,9 @@ def follow(db: DbSession, job: TrainingJob) -> Optional[int]:
     w = db.get(Workload, job.workload_id) if job.workload_id is not None else None
     r = w.replicas[0] if w is not None and w.replicas else None
     if r is None:
-        return _requeue(db, job, "its workload was removed")
+        return _requeue(db, job, "workload_removed")
     if r.node_id is None:
-        return _requeue(db, job, "its machine was taken away")
+        return _requeue(db, job, "machine_taken")
     # 1.8.1 (#579): a job stopped to make room for a deployment (training/preempt.py) is over once its replica is.
     preempted = w.desired_state != "running"
     if not r.final and not (preempted and r.state in ENDED_STATES):
@@ -247,24 +260,24 @@ def follow(db: DbSession, job: TrainingJob) -> Optional[int]:
             m = trained.land(db, job)
         except trained.LandError as e:
             _finish(job, tj.FAILED, {"code": e.code, "message": str(e), "param": None})
-            tj.add_event(db, job, f"Failed: {e}", level="error")
+            tj.add_event(db, job, f"Failed: {e}", level="error", data={"code": "failed", "reason": str(e)})
             _cleanup.add(job.id)
             return node
         _finish(job, tj.SUCCEEDED)
         tj.add_event(db, job, f"The job has finished: the adapter is in the catalog as {m.name}.",
-                     data={"model": m.name, "model_id": m.id})
+                     data={"code": "finished", "model": m.name, "model_id": m.id})
         return node
     if preempted:
-        return _requeue(db, job, "a deployment needed its machine")
+        return _requeue(db, job, "deployment")
     if r.exit_code == EXIT_PREEMPTED:
-        return _requeue(db, job, "the trainer was stopped")
+        return _requeue(db, job, "trainer_stopped")
     reason = r.reason or f"exited with code {r.exit_code}"
     tail = _tail(r.log_tail)
     node = _drop_workload(db, job)
     _cleanup.add(job.id)
     _finish(job, tj.FAILED, {"code": "training_failed", "message": (reason + ("\n" + tail if tail else ""))[:4000],
                              "param": None})
-    tj.add_event(db, job, f"Failed: {reason}", level="error")
+    tj.add_event(db, job, f"Failed: {reason}", level="error", data={"code": "failed", "reason": reason})
     return node
 
 
@@ -279,10 +292,16 @@ def progress(db: DbSession, r: Replica, report: dict, *, final: bool) -> None:
     if result.get("trained_tokens") is not None:
         job.trained_tokens = result["trained_tokens"]
     now = time.monotonic()
-    for i, m in enumerate(report.get("metrics") or []):
-        last = i == len(report["metrics"]) - 1
-        due = now - _last_metrics.get(job.id, -METRICS_EVERY) >= METRICS_EVERY
-        if not (m.get("eval_loss") is not None or (last and (due or final))):
+    # Every evaluation line is stored; of the training lines, the newest of the report when 10 s passed since the last
+    # stored one, or when the trainer ended. Only a stored training line restarts the 10 s: an evaluation line at the
+    # end of a report must not starve the training loss (1.8.1, #597). A line that is both is stored once.
+    lines = report.get("metrics") or []
+    trained = [m for m in lines if m.get("loss") is not None] or lines[-1:]
+    newest = trained[-1] if trained else None
+    due = final or now - _last_metrics.get(job.id, -METRICS_EVERY) >= METRICS_EVERY
+    for m in lines:
+        keep = due and m is newest
+        if not (m.get("eval_loss") is not None or keep):
             continue
         data = {"step": m["step"], "total_steps": m.get("total_steps"), "train_loss": m.get("loss"),
                 "valid_loss": m.get("eval_loss"), "epoch": m.get("epoch"), "learning_rate": m.get("learning_rate"),
@@ -290,7 +309,8 @@ def progress(db: DbSession, r: Replica, report: dict, *, final: bool) -> None:
         total = f"/{m['total_steps']}" if m.get("total_steps") else ""
         loss = f", loss {m['loss']:.4f}" if m.get("loss") is not None else ""
         tj.add_event(db, job, f"Step {m['step']}{total}{loss}", type="metrics", data=data)
-        _last_metrics[job.id] = now
+        if keep:
+            _last_metrics[job.id] = now
 
 
 def tick(db: DbSession) -> set[int]:
@@ -318,7 +338,7 @@ def tick(db: DbSession) -> set[int]:
                                  .order_by(TrainingEvent.seq.desc()).limit(1))
                 text = f"Waiting for a machine: {why}"
                 if last != text[:1000]:
-                    tj.add_event(db, job, text)
+                    tj.add_event(db, job, text, data={"code": "no_trainer" if why == NO_TRAINER else "waiting", "reason": why})
             db.flush()
         db.commit()
     for job_id in list(_cleanup):   # an adapter uploaded by a job that did not succeed (after the commit)

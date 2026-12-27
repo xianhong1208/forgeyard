@@ -155,7 +155,7 @@ def cancel(db: DbSession, job: TrainingJob) -> None:
         raise JobError(409, "job_finished", f"The job has already {job.status}.")
     job.status = CANCELLED
     job.finished_at = utcnow()
-    add_event(db, job, "Job cancelled.")
+    add_event(db, job, "Job cancelled.", data={"code": "cancelled"})
 
 
 def startable(db: DbSession, now: Optional[datetime] = None) -> list[TrainingJob]:

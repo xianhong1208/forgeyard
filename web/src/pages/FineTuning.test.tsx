@@ -9,7 +9,7 @@ import { MemoryRouter, useLocation } from "react-router";
 import App from "../App";
 import { AuthProvider } from "../auth";
 import { LANG_KEY } from "../i18n/lang";
-import { lossPoints, lossTicks, type JobEvent, type TrainingDataset, type TrainingJob } from "../lib/training";
+import { lossPoints, lossTicks, rangeTicks, smooth, type JobEvent, type TrainingDataset, type TrainingJob } from "../lib/training";
 
 const OWNER = { id: 1, username: "owner", email: null, role: "admin", status: "active", is_owner: true, has_password: true, created_at: "2026-12-01T00:00:00Z", last_login_at: null };
 const OPA = { ...OWNER, id: 2, username: "opa", role: "user", is_owner: false, is_operator: true, pool_operator: false };
@@ -59,7 +59,7 @@ const metric = (seq: number, step: number, loss: number, valid: number | null = 
   ev(seq, { type: "metrics", message: `Step ${step}/20, loss ${loss}`, data: { step, total_steps: 20, train_loss: loss, valid_loss: valid, epoch: step / 10, learning_rate: 0.0002, grad_norm: 1 } });
 const list = (data: unknown[], has_more = false) => ({ object: "list", data, has_more });
 const TRAINERS = list([
-  { name: "trl-lora", title: "TRL LoRA", description: "LoRA and QLoRA with TRL.", methods: ["lora", "qlora"], builtin: true,
+  { name: "trl-lora", title: "Forgeyard trainer (TRL + PEFT)", description: "LoRA and QLoRA fine-tuning of text chat models, with TRL and PEFT. NVIDIA (LoRA and QLoRA), AMD and CPU (LoRA).", methods: ["lora", "qlora"], builtin: true,
     defaults: { n_epochs: 3, batch_size: 16, learning_rate: 0.0002, lora_rank: 16, lora_alpha: 0, lora_dropout: 0.05 },
     micro_batch: 4, max_length: 2048, save_minutes: 15 },
   { name: "lab-cpu", title: "Lab CPU", description: null, methods: ["lora"], builtin: false,
@@ -218,7 +218,7 @@ describe("the new-job form", () => {
     await within(base).findByRole("option", { name: "smollm2-135m" });
     expect(within(base).queryByRole("option", { name: "qwen-gguf" })).toBeNull();
     expect(within(base).queryByRole("option", { name: "bge-m3" })).toBeNull();
-    await screen.findByRole("option", { name: "TRL LoRA · built in" });
+    await screen.findByRole("option", { name: "Forgeyard trainer (TRL + PEFT) · built in" });
     // Every hyperparameter starts at the recipe's value; alpha follows the rank (twice it) until it is typed.
     const value = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value;
     expect(["Epochs", "Batch size", "Learning rate multiplier", "LoRA rank", "LoRA alpha", "LoRA dropout"].map(value)).toEqual(["3", "16", "1", "16", "32", "0.05"]);
@@ -303,7 +303,7 @@ describe("the new-job form", () => {
   it("FY-WEB-1415 every hyperparameter has a plain hint; the advanced part is closed at first, says what is in it and what the recipe fixes", async () => {
     formServer(OPA, () => ({ status: 201, body: job() }));
     mount("/fine-tuning/new?dataset=ds-sql");
-    await screen.findByRole("option", { name: "TRL LoRA · built in" });
+    await screen.findByRole("option", { name: "Forgeyard trainer (TRL + PEFT) · built in" });
     const hintOf = (label: string) => document.getElementById(screen.getByLabelText(label).id)!.closest(".field")!.querySelector(".field-hint")!.textContent;
     expect(hintOf("Epochs")).toMatch(/^How many times the model reads the whole dataset\. More epochs/);
     expect(hintOf("Batch size")).toMatch(/^How many examples it learns from before each update/);
@@ -316,7 +316,7 @@ describe("the new-job form", () => {
     expect(within(adv).getByText("recipe, batch size, learning rate, LoRA size, name and owner")).toBeTruthy();
     expect(within(adv).getByLabelText("Batch size")).toBeTruthy();
     expect(screen.getByText("Basics").closest("section")!.contains(screen.getByLabelText("Epochs"))).toBe(true);
-    expect(within(adv).getByText(/^Set by the recipe TRL LoRA: 4 examples go through the model at a time.*cut at 2,048 tokens.*every 15 minutes\.$/)).toBeTruthy();
+    expect(within(adv).getByText(/^Set by the recipe Forgeyard trainer \(TRL \+ PEFT\): 4 examples go through the model at a time.*cut at 2,048 tokens.*every 15 minutes\.$/)).toBeTruthy();
     // A changed number says what the recipe would use; the hint stays.
     fireEvent.change(screen.getByLabelText("Batch size"), { target: { value: "8" } });
     expect(hintOf("Batch size")).toMatch(/ Recipe value: 16\.$/);
@@ -404,7 +404,8 @@ describe("a job's page", () => {
     const rows = within(lossTable).getAllByRole("row").slice(1).map((r) => r.querySelector("th")?.textContent);
     expect(rows).toEqual(["20", "14", "12", "1"]);
     expect(screen.getByText("Loss (lower is better)")).toBeTruthy();
-    expect(screen.getAllByText("Training step")).toHaveLength(2);   // the loss chart's x axis and the learning rate's
+    expect(screen.getAllByText("Training step")).toHaveLength(3);   // loss, learning rate and gradient norm, one x axis each
+    expect(screen.getByRole("list", { name: "Gradient norm legend" })).toBeTruthy();
     expect(screen.getByText(/^Loss measures how far the model's answers are from your examples/)).toBeTruthy();
     const lr = await screen.findByRole("list", { name: "Learning rate legend" });
     expect(within(lr).getByText("2.00e-4")).toBeTruthy();
@@ -494,10 +495,163 @@ describe("the loss curve's numbers", () => {
     const evalLine = ev(11, { type: "metrics", data: { step: 12, total_steps: 20, train_loss: null, valid_loss: 0.65 } });
     const eval10 = ev(13, { type: "metrics", data: { step: 10, total_steps: 20, train_loss: null, valid_loss: 0.8 } });
     const pts = lossPoints([eval10, metric(12, 12, 0.55), evalLine, metric(10, 12, 0.6), metric(9, 10, 0.7), ev(4), metric(3, 10, 1.1), metric(2, 5, 1.5)]);
-    expect(pts).toEqual([{ step: 5, train: 1.5, valid: null, lr: 0.0002, epoch: 0.5 }, { step: 10, train: 0.7, valid: 0.8, lr: 0.0002, epoch: 1 },
-      { step: 12, train: 0.55, valid: 0.65, lr: 0.0002, epoch: 1.2 }]);
+    expect(pts).toEqual([{ step: 5, train: 1.5, valid: null, lr: 0.0002, grad: 1, epoch: 0.5 }, { step: 10, train: 0.7, valid: 0.8, lr: 0.0002, grad: 1, epoch: 1 },
+      { step: 12, train: 0.55, valid: 0.65, lr: 0.0002, grad: 1, epoch: 1.2 }]);
     expect(lossTicks(0.08, 4)).toEqual([0, 0.02, 0.04, 0.06, 0.08]);
     expect(lossTicks(1.84, 4)).toEqual([0, 0.5, 1, 1.5, 2]);
     expect(lossTicks(0)).toEqual([0, 1]);
   });
 });
+
+describe("the charts' controls (as in Weights & Biases)", () => {
+  it("FY-WEB-1418 smoothing is a debiased exponential moving average; 0 leaves the values; a missing value stays missing", () => {
+    // By hand, weight 0.5: k=1 last 0.5, shown 0.5/0.5 = 1; k=2 last 0.25+1 = 1.25, shown 1.25/0.75 = 1.6667;
+    // k=3 last 0.625+1.5 = 2.125, shown 2.125/0.875 = 2.428571.
+    const got = smooth([1, 2, 3], 0.5);
+    expect(got[0]).toBeCloseTo(1, 6);
+    expect(got[1]).toBeCloseTo(5 / 3, 6);
+    expect(got[2]).toBeCloseTo(2.125 / 0.875, 6);
+    // [2, null, 4]: k=1 last 1, shown 2; the gap stays; k=2 last 0.5+2 = 2.5, shown 2.5/0.75 = 3.3333.
+    const gap = smooth([2, null, 4], 0.5);
+    expect(gap[0]).toBeCloseTo(2, 6);
+    expect(gap[1]).toBeNull();
+    expect(gap[2]).toBeCloseTo(10 / 3, 6);
+    expect(smooth([3, 1, 2], 0)).toEqual([3, 1, 2]);
+    expect(rangeTicks(3, 17, 5)).toEqual([5, 10, 15]);
+    expect(rangeTicks(0.25, 1.1, 4)).toEqual([0.5, 1]);   // 0.2125 a tick rounds up to 0.5
+  });
+
+  const steps = [metric(6, 4, 1.2, 1.3), metric(5, 3, 0.8), metric(4, 2, 1.6, 1.7), metric(3, 1, 2.0)];
+  const chartPage = () => {
+    server(OPA, (url) => {
+      if (url === "/api/training/jobs/ftjob-aaa111") return { status: 200, body: job() };
+      if (url === "/api/training/datasets") return { status: 200, body: { datasets: [dataset()] } };
+      if (url.startsWith("/api/training/jobs/ftjob-aaa111/events")) return { status: 200, body: list(steps) };
+      return undefined;
+    });
+    return mount("/fine-tuning/ftjob-aaa111");
+  };
+  const lossPanel = () => screen.getByRole("heading", { name: "Loss", level: 3 }).closest("section") as HTMLElement;
+
+  it("FY-WEB-1419 the smoothing slider smooths every line, keeps the raw one faint behind, and the tooltip shows both", async () => {
+    const { container } = chartPage();
+    const legend = await screen.findByRole("list", { name: "Loss legend" });
+    expect(within(legend).getByText("1.2")).toBeTruthy();   // raw: the newest training loss (step 4)
+    expect(container.querySelectorAll(".mc-raw").length).toBe(0);
+    expect(screen.getByText("off")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Smoothing"), { target: { value: "0.5" } });
+    // Training loss 2.0, 1.6, 0.8, 1.2 at weight 0.5: last 1, 1.3, 1.05, 1.125; shown 2, 1.7333, 1.2, 1.2 (1.125 / 0.9375).
+    expect(within(legend).getByText("1.2")).toBeTruthy();
+    // Validation loss 1.7, 1.3: last 0.85, 1.075; shown 1.7, 1.4333.
+    expect(within(legend).getByText("1.4333")).toBeTruthy();
+    expect(lossPanel().querySelectorAll(".mc-raw").length).toBe(2);
+    const plot = within(lossPanel()).getByRole("group", { name: /^Loss by step/ });
+    fireEvent.focus(plot);
+    fireEvent.keyDown(plot, { key: "ArrowLeft" });   // step 3: training 0.8 raw, 1.2 smoothed
+    const tip = lossPanel().querySelector(".lc-tip") as HTMLElement;
+    expect(within(tip).getByText("Step 3 · epoch 0.3")).toBeTruthy();
+    expect(within(tip).getByText("1.2 (0.8)")).toBeTruthy();
+    expect(within(tip).getByText("—")).toBeTruthy();   // no validation loss at step 3
+  });
+
+  it("FY-WEB-1420 a legend item hides and shows its line; the x axis switches between step and epoch", async () => {
+    chartPage();
+    const legend = await screen.findByRole("list", { name: "Loss legend" });
+    const valid = within(legend).getByRole("button", { name: /Validation loss/ });
+    expect(valid.getAttribute("aria-pressed")).toBe("true");
+    expect(lossPanel().querySelectorAll('[data-series="valid"]').length).toBe(1);
+    fireEvent.click(valid);
+    expect(valid.getAttribute("aria-pressed")).toBe("false");
+    expect(lossPanel().querySelectorAll('[data-series="valid"]').length).toBe(0);
+    expect(lossPanel().querySelectorAll('[data-series="train"]').length).toBe(1);
+    fireEvent.click(valid);
+    expect(lossPanel().querySelectorAll('[data-series="valid"]').length).toBe(1);
+    expect(within(lossPanel()).getByText("Training step")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Epoch" }));
+    expect(screen.getByRole("button", { name: "Epoch" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(lossPanel()).getByText("Epoch")).toBeTruthy();
+    expect(within(lossPanel()).queryByText("Training step")).toBeNull();
+  });
+
+  it("FY-WEB-1421 dragging across a chart zooms into that range; Reset zoom and a double click go back", async () => {
+    chartPage();
+    await screen.findByRole("list", { name: "Loss legend" });
+    const hit = lossPanel().querySelector(".mc-hit") as SVGRectElement;
+    hit.getBoundingClientRect = () => ({ left: 0, width: 400, top: 0, height: 100, right: 400, bottom: 100, x: 0, y: 0, toJSON: () => ({}) });
+    const rows = () => lossPanel().querySelectorAll(".lc-table tbody tr").length;
+    expect(rows()).toBe(4);
+    expect(within(lossPanel()).queryByRole("button", { name: "Reset zoom" })).toBeNull();
+    // The axis runs 0-20 (total steps): 0-200 px of 400 is steps 0-10, which hold all four; 0-80 px is 0-4.
+    fireEvent.pointerDown(hit, { clientX: 0, pointerId: 1 });
+    fireEvent.pointerMove(hit, { clientX: 3, pointerId: 1 });
+    fireEvent.pointerUp(hit, { clientX: 3, pointerId: 1 });   // shorter than 8 px: a click, no zoom
+    expect(within(lossPanel()).queryByRole("button", { name: "Reset zoom" })).toBeNull();
+    fireEvent.pointerDown(hit, { clientX: 0, pointerId: 1 });
+    fireEvent.pointerMove(hit, { clientX: 50, pointerId: 1 });
+    fireEvent.pointerUp(hit, { clientX: 50, pointerId: 1 });   // steps 0 to 2.5: steps 1 and 2
+    expect(rows()).toBe(2);
+    fireEvent.click(within(lossPanel()).getByRole("button", { name: "Reset zoom" }));
+    expect(rows()).toBe(4);
+    expect(within(lossPanel()).queryByRole("button", { name: "Reset zoom" })).toBeNull();
+    fireEvent.pointerDown(hit, { clientX: 100, pointerId: 1 });
+    fireEvent.pointerUp(hit, { clientX: 70, pointerId: 1 });    // right to left works too: steps 3.5 to 5: step 4
+    expect(rows()).toBe(1);
+    fireEvent.doubleClick(hit);
+    expect(rows()).toBe(4);
+  });
+
+  it("FY-WEB-1422 in Chinese, the server's events, the estimate's parts, the built-in recipe and the hyperparameters' hints read in Chinese", async () => {
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    const est: NonNullable<TrainingJob["estimate"]> = { device: "cpu", amount: 3 * 1024 ** 3, variant: "cpu", parts: [
+      { label: "Base weights", bytes: 2 * 1024 ** 3, detail: "0.13 B parameters in float32", key: "weights_cpu", vars: { params: 134515008 } },
+      { label: "Overhead", bytes: 1024 ** 3, detail: "the trainer's runtime and allocator", key: "overhead", vars: {} },
+      { label: "Something new", bytes: 1024, detail: "an older or newer server's part", key: null, vars: {} },
+    ] };
+    const j = job({ status: "succeeded", fine_tuned_model: "smollm2-135m-sums-aaa111", finished_at: NOW, estimate: est,
+      hyperparameters: { n_epochs: 2, batch_size: 4, learning_rate_multiplier: 1, lora_rank: 8, lora_alpha: 16, lora_dropout: 0.05 } });
+    const evs = [
+      ev(6, { message: "The job has finished: the adapter is in the catalog as smollm2-135m-sums-aaa111.", data: { code: "finished", model: "smollm2-135m-sums-aaa111", model_id: 9 } }),
+      ev(5, { level: "warn", message: "Back in the queue: a deployment needed its machine; it resumes from step 10.", data: { code: "requeued", why: "deployment", resume_step: 10 } }),
+      ev(4, { message: "Started on gpu-box (trl-lora cuda, GPU #1, #4).", data: { code: "started", machine: "gpu-box", trainer: "trl-lora", variant: "cuda", gpus: [1, 4], resume_step: null } }),
+      ev(3, { message: "Something an older server said." }),
+      ev(1, { message: "Job created: LORA on smollm2-135m with 40 examples.", data: { code: "created", method: "lora", base: "smollm2-135m", rows: 40 } }),
+    ];
+    server(OPA, (url) => {
+      if (url === "/api/training/jobs/ftjob-aaa111") return { status: 200, body: j };
+      if (url === "/api/training/datasets") return { status: 200, body: { datasets: [dataset()] } };
+      if (url.startsWith("/api/training/jobs/ftjob-aaa111/events")) return { status: 200, body: list(evs) };
+      return undefined;
+    });
+    mount("/fine-tuning/ftjob-aaa111");
+    expect(await screen.findByText("已建立工作：在 smollm2-135m 上用 LORA 訓練，共 40 筆範例。")).toBeTruthy();
+    expect(screen.getByText("已在 gpu-box 開始（trl-lora cuda，GPU #1, #4）。")).toBeTruthy();
+    expect(screen.getByText("回到佇列：有部署需要它的機器，從第 10 步接續。")).toBeTruthy();
+    expect(screen.getByText("工作已完成：adapter 已加進目錄，名稱是 smollm2-135m-sums-aaa111。")).toBeTruthy();
+    expect(screen.getByText("Something an older server said.")).toBeTruthy();   // no code: as the server wrote it
+    const box = screen.getByRole("heading", { name: "記憶體估算" }).closest("section") as HTMLElement;
+    expect(within(box).getByText("基礎模型權重")).toBeTruthy();
+    expect(within(box).getByText("0.13 B 個參數，float32")).toBeTruthy();
+    expect(within(box).getByText("額外開銷")).toBeTruthy();
+    expect(within(box).getByText("Something new")).toBeTruthy();
+    const hp = screen.getByRole("heading", { name: "超參數" }).closest("section") as HTMLElement;
+    expect(within(hp).getByText("整份資料集要讀幾遍。次數越多，模型越貼近你的範例；太多則會開始照抄訓練資料。")).toBeTruthy();
+    expect(hp.querySelectorAll(".ft-hp-hint").length).toBe(6);
+  });
+
+  it("FY-WEB-1423 the built-in recipe's title and description are in Chinese; a custom recipe keeps its own words", async () => {
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    server(OPA, (url) => {
+      if (url === "/api/training/datasets") return { status: 200, body: { datasets: [dataset()] } };
+      if (url === "/api/models") return { status: 200, body: CATALOG };
+      if (url === "/api/training/trainers") return { status: 200, body: list([TRAINERS.data[0], { ...(TRAINERS.data[1] as Record<string, unknown>), description: "Our own CPU recipe." }]) };
+      return undefined;
+    });
+    mount("/fine-tuning/new?dataset=ds-sql");
+    expect(await screen.findByRole("option", { name: "Forgeyard 訓練程式（TRL + PEFT） · 內建" })).toBeTruthy();
+    expect(screen.getByText(/^用 TRL 和 PEFT 對文字對話模型做 LoRA 與 QLoRA 微調/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("訓練配方"), { target: { value: "lab-cpu" } });
+    expect(screen.getByText("Our own CPU recipe.")).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Lab CPU" })).toBeTruthy();
+  });
+});
+

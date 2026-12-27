@@ -4,6 +4,10 @@
 export const SAME_IN_BOTH: readonly string[] = [
   // 1.8.1 (#581): dataset formats, chat roles and LoRA's own words as the API and Hugging Face write them; "auto"
   // is the value the API takes.
+  "training.chart.axis.epoch",
+  "training.chart.xEpoch",
+  "training.event.gpus",
+  "training.est.part.logits",
   "training.ds.format.chat",
   "training.ds.format.alpaca",
   "training.role.system",

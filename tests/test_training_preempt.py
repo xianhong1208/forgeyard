@@ -84,6 +84,8 @@ def test_fy_trn_052_a_deployment_stops_a_preemptible_job_which_resumes_later(peo
     assert [r["id"] for r in desired(node)["replicas"]] == [rep.uid]
     assert desired(node)["training_jobs"] == [job]   # its directory (the checkpoint) stays
     assert "resumes from step 4" in events(job)[-1].message and events(job)[-1].level == "warn"
+    stop = events(job)[-1].data   # the console's wording comes from these (#581)
+    assert stop["code"] == "stopping" and stop["deployment"] == "chat" and stop["resume_step"] == 4 and stop["machine"]
     assert job_row(job).status == "running"   # until the trainer has ended
     tick()
     assert job_row(job).status == "running"
@@ -93,6 +95,8 @@ def test_fy_trn_052_a_deployment_stops_a_preemptible_job_which_resumes_later(peo
     assert (j.status, j.checkpoint_step, j.workload_id) == ("queued", 5, None)   # the deployment holds the card
     assert "Back in the queue: a deployment needed its machine; it resumes from step 5" in events(job)[-2].message
     assert "GPU #4 is in use by chat" in events(job)[-1].message
+    assert events(job)[-2].data == {"code": "requeued", "why": "deployment", "resume_step": 5}
+    assert events(job)[-1].data["code"] == "waiting" and "GPU #4 is in use by chat" in events(job)[-1].data["reason"]
     dep = people.owner.get("/api/deployments").json()["deployments"][0]["id"]
     assert people.owner.delete(f"/api/deployments/{dep}").status_code == 200
     report(node, rep.uid, state="exited", exit_code=0, final=True)
