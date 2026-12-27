@@ -2268,7 +2268,9 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .ft-keys { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; margin: 0 0 12px; }
 .ft-key { padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); min-width: 0; }
 .ft-key .k { color: var(--muted); font-size: 13px; }
-.ft-key .v { font-size: 17px; font-weight: 600; margin-top: 6px; overflow-wrap: anywhere; }
+.ft-key .v { font-size: 16px; font-weight: 500; line-height: 1.4; margin-top: 6px; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.ft-key .v.mono, .ft-key .v .mono { font-size: 14px; }
 .ft-more { margin: 0; }
 .ft-more > summary { cursor: pointer; font-weight: 600; }
 .ft-more[open] > summary { margin-bottom: 14px; }

@@ -848,9 +848,9 @@ export function JobDetailPage() {
       <section className="ft-summary" aria-label={t("training.summary")}>
         <div className="ft-keys">
           <div className="ft-key" data-key="result"><div className="k">{t("training.key.result")}</div>
-            <div className="v mono">{adapter ?? t(`training.status.${j.status}`)}</div></div>
+            <div className="v mono" title={adapter ?? undefined}>{adapter ?? t(`training.status.${j.status}`)}</div></div>
           <div className="ft-key" data-key="base"><div className="k">{t("training.key.base")}</div>
-            <div className="v"><span className="mono">{j.model}</span> · {method}</div></div>
+            <div className="v" title={`${j.model} · ${method}`}><span className="mono">{j.model}</span> · {method}</div></div>
           <div className="ft-key" data-key="loss"><div className="k">{lastValid !== null ? t("training.key.lossBoth") : t("training.key.loss")}</div>
             <div className="v mono">{lastTrain === null ? "—" : lastTrain.toFixed(3)}{lastValid !== null && <> / {lastValid.toFixed(3)}</>}</div></div>
           <div className="ft-key" data-key="time"><div className="k">{took.running ? t("training.field.runningFor") : t("training.field.took")}</div>
