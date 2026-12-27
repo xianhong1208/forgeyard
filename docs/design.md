@@ -784,7 +784,15 @@ and the options weighed are on the issue.
   When the window opens, the jobs are placed as usual and resume from `checkpoint_step`. A non-preemptible job is not
   releasable and runs to its end.
 
-**Next part:** the console (#581).
+**Seventh part: the console (#581).** One Fine-tuning page (`web/src/pages/FineTuning.tsx`) beside Usage in the menu, for admins
+and operators (`is_operator`); what each person sees is what the API answers them. Tabs Jobs and Datasets (upload
+with the request body as the file, as the API takes it; a preview from `GET …/datasets/{id}/rows`, the first rows as
+stored, at most 20); a new-job form that checks each field against the API's ranges before sending and puts a refusal
+next to the field its `param` names; and a job's page. The page reads every event once (100 a page) and then the
+newest page every 5 s while the job is not finished; the loss chart is built from the `metrics` events (a step
+reported again after a resume keeps its newest values) with the usage charts' parts, its x axis running to
+`total_steps`. The job answers the memory `estimate` it was placed with. "Deploy the adapter" opens the deploy form
+with `?model=<base>&adapter=<adapter>` (1.7.2's flow); "Create again" fills the form from the job.
 
 ## Gateway and API keys
 

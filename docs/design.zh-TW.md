@@ -390,7 +390,7 @@ Forgeyard 提供已經存在的 LoRA adapter（不負責訓練）。2026-12-23 �
 - **API**：`GET /api/training/settings` 登入的人都能看（`run_window`、`open`、`opens_at`），`PUT` 只有管理員能改（和批次設定相同的權限），稽核紀錄為 `training.settings_changed`。
 - **每一輪**（`training/dispatch.py` 的 `tick`，現在可以傳入 `now`）：每輪在 placement lock 底下讀一次時段。時段關閉時，`training/window.py` 的 `close` 用 `state.stop` 停掉 `preempt.releasable` 回傳的每個副本（執行中且可被搶占的工作），做法和部署搶占相同，並給每個工作一則 `data.stopped_for` 為 `window` 的 `warn` 事件；停掉的 workload 不再是可釋放的，所以每個工作只會被停一次。`follow` 照 #579 的方式讓它回到佇列，並讀這則事件說明原因。這段期間不放置任何工作；每個可啟動的工作會有一則 `Waiting for the training window: it opens at …`（只在它不是該工作最新一則事件時才寫入）。時段開始後照常放置，並從 `checkpoint_step` 接續。不可搶占的工作不在可釋放清單裡，會跑到結束。
 
-**之後的部分：** 主控台（#581）。
+**第七部分：主控台（#581）。** 選單中「用量」旁邊的「微調」頁面（`web/src/pages/FineTuning.tsx`），給管理員和操作員（`is_operator`）；每個人看到的就是 API 回給他的內容。分頁「訓練工作」與「資料集」（上傳時請求本文就是檔案，和 API 收的一樣；預覽來自 `GET …/datasets/{id}/rows`，存下的前幾筆，最多 20 筆）；建立工作的表單在送出前依 API 的範圍檢查每個欄位，伺服器拒絕時把訊息放在 `param` 指出的欄位旁邊；以及單一工作的頁面。頁面打開時讀一次所有事件（每頁 100 筆），之後工作未結束時每 5 秒讀最新一頁；loss 曲線由 `metrics` 事件畫成（接續後重複回報的步數保留最新的值），沿用用量圖表的元件，x 軸畫到 `total_steps`。工作會回傳放置時用的記憶體 `estimate`。「部署 adapter」用 `?model=<基礎模型>&adapter=<adapter>` 打開部署表單（1.7.2 的流程）；「用這些設定再建立」以這個工作填好表單。
 
 ## Gateway 與 API key
 

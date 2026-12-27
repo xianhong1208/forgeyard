@@ -38,6 +38,7 @@ MAX_BYTES = 200 * 1024**2         # one upload (as a batch file)
 MIN_ROWS = 10                     # OpenAI's floor for a fine-tuning file
 FEED = 1024**2                    # bytes handed to the worker thread at a time
 NAME_MAX = 120
+PREVIEW_ROWS, PREVIEW_MAX = 5, 20  # rows the console's preview reads from the start of a stored file
 FILENAME_MAX = 255
 ROLES = ("system", "user", "assistant")
 FORMATS = ("chat", "alpaca")
@@ -230,6 +231,17 @@ def clean_name(name: Optional[str], limit: int) -> str:
     """A name as the client sent it, without folders or control characters, at most `limit` characters."""
     base = (name or "").replace("\\", "/").rsplit("/", 1)[-1]
     return "".join(c for c in base if c.isprintable()).strip()[:limit]
+
+
+def first_rows(rel: str, limit: int) -> list[dict]:
+    """The first `limit` rows of a stored dataset (each line was checked and written by Upload: one JSON object)."""
+    out: list[dict] = []
+    with open(get_settings().data_dir / rel, encoding="utf-8") as f:
+        for line in f:
+            if len(out) >= limit:
+                break
+            out.append(json.loads(line))
+    return out
 
 
 def remove_file(rel: str) -> None:

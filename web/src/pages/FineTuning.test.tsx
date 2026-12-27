@@ -1,0 +1,776 @@
+// @vitest-environment jsdom
+// Fine-tuning (1.8.1, #581): the menu entry, the Jobs and Datasets tabs (cancel, preview, upload, delete), the new-job
+// form (its checks, the request it sends, the server's refusals next to their field, admins' preemptible), "create
+// again", and a job's page (loss curve, progress, events, estimate, deploy, failure, waiting), also in Chinese.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter, useLocation } from "react-router";
+
+import App from "../App";
+import { AuthProvider } from "../auth";
+import { LANG_KEY } from "../i18n/lang";
+import { lossPoints, lossTicks, rangeTicks, smooth, type JobEvent, type TrainingDataset, type TrainingJob } from "../lib/training";
+
+const OWNER = { id: 1, username: "owner", email: null, role: "admin", status: "active", is_owner: true, has_password: true, created_at: "2026-12-01T00:00:00Z", last_login_at: null };
+const OPA = { ...OWNER, id: 2, username: "opa", role: "user", is_owner: false, is_operator: true, pool_operator: false };
+const UWE = { ...OWNER, id: 3, username: "uwe", role: "user", is_owner: false, is_operator: false, pool_operator: false };
+type Reply = { status: number; body: unknown };
+
+function server(user: Record<string, unknown>, route: (url: string, init?: RequestInit) => Reply | undefined) {
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    const r = url === "/api/auth/state"
+      ? { status: 200, body: { needs_setup: false, registration: "off", user } }
+      : url.startsWith("/api/advisor") ? { status: 200, body: { findings: [], counts: { error: 0, warning: 0, info: 0 } } }
+        : url === "/api/teams" ? { status: 200, body: { teams: [], is_admin: user.role === "admin", month: "2026-12", resets_at: "2027-01-01T00:00:00Z" } }
+          : route(url, init) ?? { status: 404, body: { detail: { code: "not_found", message: "Not found" } } };
+    return new Response(JSON.stringify(r.body), { status: r.status });
+  });
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
+
+function Where() {
+  const l = useLocation();
+  return <div data-testid="where">{l.pathname}{l.search}</div>;
+}
+
+function mount(path: string) {
+  return render(<MemoryRouter initialEntries={[path]}><AuthProvider><App /><Where /></AuthProvider></MemoryRouter>);
+}
+
+const NOW = Math.floor(Date.now() / 1000);
+const HP_AUTO = { n_epochs: "auto", batch_size: "auto", learning_rate_multiplier: "auto", lora_rank: "auto", lora_alpha: "auto", lora_dropout: "auto" } as const;
+const job = (over: Partial<TrainingJob> = {}): TrainingJob => ({
+  id: "ftjob-aaa111", object: "fine_tuning.job", created_at: NOW - 600, finished_at: null, model: "smollm2-135m", fine_tuned_model: null,
+  status: "running", training_file: "ds-sql", validation_file: null, hyperparameters: { ...HP_AUTO },
+  method: { type: "supervised", supervised: { adapter: "lora", hyperparameters: { ...HP_AUTO } } }, trained_tokens: null, error: null,
+  seed: 7, suffix: "sums", metadata: null, team: null, created_by: "opa", started_at: NOW - 500, trainer: "trl-lora", preemptible: true,
+  estimate: null, ...over,
+});
+const dataset = (over: Partial<TrainingDataset> = {}): TrainingDataset => ({
+  id: "ds-sql", object: "training.dataset", name: "SQL answers", filename: "sql.jsonl", format: "chat", rows: 40, bytes: 4096,
+  sha256: "ab", report: { roles: { system: 1, user: 40, assistant: 40 }, longest_row_chars: 120 }, team: null, created_by: "opa",
+  created_at: NOW - 3600, ...over,
+});
+const ev = (seq: number, over: Partial<JobEvent> = {}): JobEvent => ({
+  object: "fine_tuning.job.event", id: `ftevent-${seq}`, created_at: NOW - 400 + seq, level: "info", type: "message", message: `event ${seq}`, data: null, ...over,
+});
+const metric = (seq: number, step: number, loss: number, valid: number | null = null): JobEvent =>
+  ev(seq, { type: "metrics", message: `Step ${step}/20, loss ${loss}`, data: { step, total_steps: 20, train_loss: loss, valid_loss: valid, epoch: step / 10, learning_rate: 0.0002, grad_norm: 1 } });
+const list = (data: unknown[], has_more = false) => ({ object: "list", data, has_more });
+const TRAINERS = list([
+  { name: "trl-lora", title: "Forgeyard trainer (TRL + PEFT)", description: "LoRA and QLoRA fine-tuning of text chat models, with TRL and PEFT. NVIDIA (LoRA and QLoRA), AMD and CPU (LoRA).", methods: ["lora", "qlora"], builtin: true,
+    defaults: { n_epochs: 3, batch_size: 16, learning_rate: 0.0002, lora_rank: 16, lora_alpha: 0, lora_dropout: 0.05 },
+    micro_batch: 4, max_length: 2048, save_minutes: 15 },
+  { name: "lab-cpu", title: "Lab CPU", description: null, methods: ["lora"], builtin: false,
+    defaults: { n_epochs: 2, batch_size: 4, learning_rate: 0.0002, lora_rank: 8, lora_alpha: 0, lora_dropout: 0.05 } },
+]);
+const model = (id: number, name: string, task: string, format: string) => ({ id, name, title: null, task, format, kind: "hf", source: "hf", size_bytes: 1 });
+const CATALOG = { models: [model(1, "smollm2-135m", "chat", "safetensors"), model(2, "qwen-gguf", "chat", "gguf"), model(3, "bge-m3", "embed", "safetensors")], recipes: [], can_manage: true, can_deploy: true };
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  localStorage.clear();
+});
+
+describe("the fine-tuning page", () => {
+  it("FY-WEB-1400 is in the menu for admins and operators, not for a user who cannot train", async () => {
+    for (const [user, shown] of [[OWNER, true], [OPA, true], [UWE, false]] as const) {
+      server(user, () => undefined);
+      mount("/account");
+      const nav = await screen.findByRole("navigation", { name: "Main" });
+      await within(nav).findByRole("link", { name: "Usage" });
+      expect(!!within(nav).queryByRole("link", { name: "Fine-tuning" })).toBe(shown);
+      cleanup();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("FY-WEB-1401 lists jobs with status, base, adapter and dataset; cancels an unfinished one and shows a refusal's message", async () => {
+    let cancelled = false;
+    const fetch = server(OPA, (url, init) => {
+      if (url === "/api/training/jobs") return { status: 200, body: list([job({ status: cancelled ? "cancelled" : "running" }), job({ id: "ftjob-bbb222", suffix: null, status: "succeeded", fine_tuned_model: "smollm2-135m-ft-bbb222", finished_at: NOW - 60 })]) };
+      if (url === "/api/training/datasets") return { status: 200, body: { datasets: [dataset()] } };
+      if (url === "/api/training/jobs/ftjob-aaa111/cancel" && init?.method === "POST") {
+        if (cancelled) return { status: 409, body: { detail: { code: "job_finished", message: "The job has already cancelled." } } };
+        cancelled = true;
+        return { status: 200, body: job({ status: "cancelled" }) };
+      }
+      return undefined;
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    mount("/fine-tuning");
+    const table = await screen.findByRole("table");
+    const [, first, second] = within(table).getAllByRole("row");
+    expect(within(first).getByRole("link", { name: "sums" }).getAttribute("href")).toBe("/fine-tuning/ftjob-aaa111");
+    expect(within(first).getByText("running")).toBeTruthy();
+    await within(first).findByText("SQL answers");
+    expect(within(second).getByRole("link", { name: "ftjob-bbb222" })).toBeTruthy();
+    expect(within(second).getByText("smollm2-135m → smollm2-135m-ft-bbb222")).toBeTruthy();
+    expect(within(second).getByText("succeeded")).toBeTruthy();
+    expect(within(second).queryByRole("button", { name: "Cancel job" })).toBeNull();
+    fireEvent.click(within(first).getByRole("button", { name: "Cancel job" }));
+    expect(await screen.findByText("Cancelled the job sums.")).toBeTruthy();
+    expect(fetch.mock.calls.some(([u, i]) => u === "/api/training/jobs/ftjob-aaa111/cancel" && (i as RequestInit)?.method === "POST")).toBe(true);
+    expect(screen.getByRole("link", { name: "New job" }).getAttribute("href")).toBe("/fine-tuning/new");
+  });
+
+  it("FY-WEB-1402 a user who cannot train sees no New job and an empty list that says who trains", async () => {
+    server(UWE, (url) => (url === "/api/training/jobs" ? { status: 200, body: list([]) } : url === "/api/training/datasets" ? { status: 200, body: { datasets: [] } } : undefined));
+    mount("/fine-tuning");
+    expect(await screen.findByText("No training jobs you can see. Admins and operators train models.")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "New job" })).toBeNull();
+  });
+
+  it("FY-WEB-1403 the datasets tab lists datasets, previews the first rows, starts a job from one and shows a refused delete", async () => {
+    const fetch = server(OPA, (url, init) => {
+      if (url === "/api/training/datasets") return { status: 200, body: { datasets: [dataset({ format: "alpaca", rows: 12 })] } };
+      if (url === "/api/training/datasets/ds-sql/rows?limit=5") {
+        return { status: 200, body: { object: "list", has_more: true, data: [{ messages: [{ role: "system", content: "Be brief." }, { role: "user", content: "Say 0" }, { role: "assistant", content: "0" }] }] } };
+      }
+      if (url === "/api/training/datasets/ds-sql" && init?.method === "DELETE") {
+        return { status: 409, body: { detail: { code: "dataset_in_use", message: "1 training jobs that are not finished use this dataset. Cancel them first.", jobs: ["ftjob-aaa111"] } } };
+      }
+      return undefined;
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    mount("/fine-tuning?tab=datasets");
+    expect(await screen.findByRole("heading", { name: "Upload a dataset" })).toBeTruthy();
+    const table = await screen.findByRole("table");
+    const row = within(table).getAllByRole("row")[1];
+    expect(within(row).getByText("SQL answers")).toBeTruthy();
+    expect(within(row).getByText("alpaca")).toBeTruthy();
+    expect(within(row).getByText("12")).toBeTruthy();
+    expect(within(row).getByRole("link", { name: "Train on it" }).getAttribute("href")).toBe("/fine-tuning/new?dataset=ds-sql");
+    fireEvent.click(within(row).getByRole("button", { name: "Preview" }));
+    const preview = await screen.findByRole("region", { name: "First examples of SQL answers" });
+    expect(await within(preview).findByText("Say 0")).toBeTruthy();
+    expect(within(preview).getByText("Be brief.")).toBeTruthy();
+    expect(within(preview).getByText(/the alpaca rows were converted to chat/)).toBeTruthy();
+    expect(within(preview).getByText("The first 1 of 12 examples.")).toBeTruthy();
+    fireEvent.click(within(row).getByRole("button", { name: "Delete SQL answers" }));
+    expect(await screen.findByText("1 training jobs that are not finished use this dataset. Cancel them first.")).toBeTruthy();
+    expect(fetch.mock.calls.some(([u, i]) => u === "/api/training/datasets/ds-sql" && (i as RequestInit)?.method === "DELETE")).toBe(true);
+  });
+});
+
+// XMLHttpRequest as the upload uses it: the test reads what was sent and gives the answer.
+class FakeXHR {
+  static last: FakeXHR | null = null;
+  method = ""; url = ""; headers: Record<string, string> = {}; body: unknown = null; status = 0; responseText = "";
+  upload: { onprogress: ((e: { loaded: number }) => void) | null } = { onprogress: null };
+  onload: (() => void) | null = null; onerror: (() => void) | null = null;
+  constructor() { FakeXHR.last = this; }
+  open(method: string, url: string) { this.method = method; this.url = url; }
+  setRequestHeader(k: string, v: string) { this.headers[k] = v; }
+  send(body: unknown) { this.body = body; }
+  answer(status: number, body: unknown) { this.status = status; this.responseText = JSON.stringify(body); this.onload?.(); }
+}
+
+describe("uploading a dataset", () => {
+  it("FY-WEB-1404 sends the file with its name, shows a refused line's message, then the stored dataset", async () => {
+    let uploaded = false;
+    server(OPA, (url) => (url === "/api/training/datasets" ? { status: 200, body: { datasets: uploaded ? [dataset()] : [] } } : undefined));
+    vi.stubGlobal("XMLHttpRequest", FakeXHR);
+    mount("/fine-tuning?tab=datasets");
+    await screen.findByText("No datasets yet. Upload a JSONL file above.");
+    fireEvent.click(screen.getByRole("button", { name: /Upload$/ }));
+    expect(await screen.findByText("Choose a JSONL file first.")).toBeTruthy();
+    expect(FakeXHR.last).toBeNull();
+    const file = new File(['{"messages": []}\n'], "my sql.jsonl", { type: "application/jsonl" });
+    fireEvent.change(screen.getByLabelText("JSONL file"), { target: { files: [file] } });
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "SQL answers" } });
+    fireEvent.click(screen.getByRole("button", { name: /Upload$/ }));
+    const x = FakeXHR.last!;
+    expect([x.method, x.url]).toEqual(["POST", "/api/training/datasets?name=SQL+answers"]);
+    expect(x.headers["X-Filename"]).toBe("my%20sql.jsonl");
+    expect(x.headers["X-Forgeyard"]).toBe("1");
+    expect(x.body).toBe(file);
+    act(() => x.answer(400, { detail: { code: "invalid_messages", message: "Line 1: messages must be a list of objects.", line: 1 } }));
+    expect(await screen.findByText("Line 1: messages must be a list of objects.")).toBeTruthy();
+    uploaded = true;
+    fireEvent.click(screen.getByRole("button", { name: /Upload$/ }));
+    act(() => FakeXHR.last!.answer(201, dataset()));
+    expect(await screen.findByText("Uploaded SQL answers: 40 examples.")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Delete SQL answers" })).toBeTruthy();
+  });
+});
+
+describe("the new-job form", () => {
+  const formServer = (user: Record<string, unknown>, onPost: (body: Record<string, unknown>) => Reply, extra?: (url: string) => Reply | undefined) =>
+    server(user, (url, init) => {
+      if (url === "/api/training/datasets") return { status: 200, body: { datasets: [dataset(), dataset({ id: "ds-valid", name: "Held out", rows: 10 })] } };
+      if (url === "/api/models") return { status: 200, body: CATALOG };
+      if (url === "/api/training/trainers") return { status: 200, body: TRAINERS };
+      if (url === "/api/training/jobs" && init?.method === "POST") return onPost(JSON.parse(String(init.body)));
+      return extra?.(url);
+    });
+
+  it("FY-WEB-1405 starts from the dataset, offers safetensors chat bases only, checks the fields, then sends OpenAI's request", async () => {
+    const posts: Record<string, unknown>[] = [];
+    formServer(OPA, (b) => { posts.push(b); return { status: 201, body: job({ id: "ftjob-new999", status: "queued" }) }; });
+    mount("/fine-tuning/new?dataset=ds-sql");
+    const train = await screen.findByLabelText("Training dataset") as HTMLSelectElement;
+    await waitFor(() => expect(train.value).toBe("ds-sql"));
+    const base = screen.getByLabelText("Base model") as HTMLSelectElement;
+    await within(base).findByRole("option", { name: "smollm2-135m" });
+    expect(within(base).queryByRole("option", { name: "qwen-gguf" })).toBeNull();
+    expect(within(base).queryByRole("option", { name: "bge-m3" })).toBeNull();
+    await screen.findByRole("option", { name: "Forgeyard trainer (TRL + PEFT) · built in" });
+    // Every hyperparameter starts at the recipe's value; alpha follows the rank (twice it) until it is typed.
+    const value = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value;
+    expect(["Epochs", "Batch size", "Learning rate multiplier", "LoRA rank", "LoRA alpha", "LoRA dropout"].map(value)).toEqual(["3", "16", "1", "16", "32", "0.05"]);
+    expect(screen.queryByLabelText("Never stop this job for a deployment")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Epochs"), { target: { value: "2.5" } });
+    fireEvent.change(screen.getByLabelText("Learning rate multiplier"), { target: { value: "0" } });
+    fireEvent.change(screen.getByLabelText("Suffix"), { target: { value: "-bad" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start training" }));
+    expect(await screen.findByText("Choose the base model.")).toBeTruthy();
+    expect(screen.getByText("A whole number from 1 to 50.")).toBeTruthy();
+    expect(screen.getByText("A number above 0, up to 10.")).toBeTruthy();
+    expect(screen.getByText(/^1 to 64 letters, digits/)).toBeTruthy();
+    expect(screen.getByLabelText("Epochs").getAttribute("aria-invalid")).toBe("true");
+    expect(posts).toHaveLength(0);
+    fireEvent.change(base, { target: { value: "smollm2-135m" } });
+    fireEvent.change(screen.getByLabelText("Epochs"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("Learning rate multiplier"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("LoRA rank"), { target: { value: "8" } });
+    fireEvent.change(screen.getByLabelText("Suffix"), { target: { value: "sums" } });
+    fireEvent.change(screen.getByLabelText("Seed"), { target: { value: "42" } });
+    fireEvent.change(screen.getByLabelText("Validation dataset"), { target: { value: "ds-valid" } });
+    fireEvent.click(screen.getByRole("button", { name: "QLoRA" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start training" }));
+    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/fine-tuning/ftjob-new999"));
+    // The numbers shown are the numbers sent; the emptied learning rate multiplier is left to the recipe.
+    expect(posts).toEqual([{
+      model: "smollm2-135m", training_file: "ds-sql", validation_file: "ds-valid", trainer: "trl-lora", suffix: "sums", seed: 42,
+      method: { type: "supervised", supervised: { adapter: "qlora", hyperparameters: { n_epochs: 2, batch_size: 16, lora_rank: 8, lora_alpha: 16, lora_dropout: 0.05 } } },
+    }]);
+  });
+
+  it("FY-WEB-1406 a refusal shows the server's message next to the field it names, and QLoRA is off for a trainer without it", async () => {
+    formServer(OPA, () => ({ status: 422, body: { detail: { code: "model_not_trainable", message: "smollm2-135m does not come from Hugging Face: its adapter could not name the model it was trained on", param: "model" } } }));
+    mount("/fine-tuning/new?dataset=ds-sql");
+    const base = await screen.findByLabelText("Base model") as HTMLSelectElement;
+    await within(base).findByRole("option", { name: "smollm2-135m" });
+    fireEvent.change(base, { target: { value: "smollm2-135m" } });
+    await screen.findByRole("option", { name: "Lab CPU" });
+    fireEvent.change(screen.getByLabelText("Trainer recipe"), { target: { value: "lab-cpu" } });
+    expect((screen.getByRole("button", { name: "QLoRA" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Epochs") as HTMLInputElement).value).toBe("2");
+    expect((screen.getByLabelText("LoRA alpha") as HTMLInputElement).value).toBe("16");
+    fireEvent.click(screen.getByRole("button", { name: "Start training" }));
+    const said = await screen.findAllByText(/does not come from Hugging Face/);
+    expect(said).toHaveLength(2);   // the notice and under the field
+    expect(base.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByTestId("where").textContent).toBe("/fine-tuning/new?dataset=ds-sql");
+  });
+
+  it("FY-WEB-1407 an admin may make a job that is never stopped (preemptible false)", async () => {
+    const posts: Record<string, unknown>[] = [];
+    formServer(OWNER, (b) => { posts.push(b); return { status: 201, body: job({ id: "ftjob-adm" }) }; });
+    mount("/fine-tuning/new?dataset=ds-sql");
+    const base = await screen.findByLabelText("Base model") as HTMLSelectElement;
+    await within(base).findByRole("option", { name: "smollm2-135m" });
+    fireEvent.change(base, { target: { value: "smollm2-135m" } });
+    fireEvent.click(screen.getByLabelText("Never stop this job for a deployment"));
+    fireEvent.click(screen.getByRole("button", { name: "Start training" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].preemptible).toBe(false);
+  });
+
+  it("FY-WEB-1408 Create again fills the form from a job and sends the same request", async () => {
+    const posts: Record<string, unknown>[] = [];
+    const ran = { n_epochs: 4, batch_size: 2, learning_rate_multiplier: 0.5, lora_rank: 32, lora_alpha: 8, lora_dropout: 0.1 };   // not lab-cpu's defaults
+    formServer(OPA, (b) => { posts.push(b); return { status: 201, body: job({ id: "ftjob-again" }) }; },
+      (url) => (url === "/api/training/jobs/ftjob-aaa111" ? { status: 200, body: job({ status: "succeeded", validation_file: "ds-valid", trainer: "lab-cpu", hyperparameters: ran }) } : undefined));
+    mount("/fine-tuning/new?from=ftjob-aaa111");
+    expect(await screen.findByText("The settings of sums, ready to change and start again.")).toBeTruthy();
+    await waitFor(() => expect((screen.getByLabelText("Base model") as HTMLSelectElement).value).toBe("smollm2-135m"));
+    expect((screen.getByLabelText("Epochs") as HTMLInputElement).value).toBe("4");
+    await waitFor(() => expect((screen.getByLabelText("Trainer recipe") as HTMLSelectElement).value).toBe("lab-cpu"));
+    expect((screen.getByLabelText("LoRA alpha") as HTMLInputElement).value).toBe("8");
+    expect((screen.getByLabelText("Suffix") as HTMLInputElement).value).toBe("sums");
+    fireEvent.click(screen.getByRole("button", { name: "Start training" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({
+      model: "smollm2-135m", training_file: "ds-sql", validation_file: "ds-valid", trainer: "lab-cpu", suffix: "sums", seed: 7,
+      method: { type: "supervised", supervised: { adapter: "lora", hyperparameters: ran } },
+    });
+  });
+  it("FY-WEB-1415 every hyperparameter has a plain hint; the advanced part is closed at first, says what is in it and what the recipe fixes", async () => {
+    formServer(OPA, () => ({ status: 201, body: job() }));
+    mount("/fine-tuning/new?dataset=ds-sql");
+    await screen.findByRole("option", { name: "Forgeyard trainer (TRL + PEFT) · built in" });
+    const hintOf = (label: string) => document.getElementById(screen.getByLabelText(label).id)!.closest(".field")!.querySelector(".field-hint")!.textContent;
+    expect(hintOf("Epochs")).toMatch(/^How many times the model reads the whole dataset\. More epochs/);
+    expect(hintOf("Batch size")).toMatch(/^How many examples it learns from before each update/);
+    expect(hintOf("Learning rate multiplier")).toMatch(/^How big each update is/);
+    expect(hintOf("LoRA rank")).toMatch(/^How much the adapter can learn/);
+    expect(hintOf("LoRA alpha")).toMatch(/^How strongly the adapter changes the base model/);
+    expect(hintOf("LoRA dropout")).toMatch(/^Randomly drops part of the adapter/);
+    const adv = screen.getByText("Advanced settings").closest("details") as HTMLDetailsElement;
+    expect(adv.open).toBe(false);
+    expect(within(adv).getByText("recipe, batch size, learning rate, LoRA size, name and owner")).toBeTruthy();
+    expect(within(adv).getByLabelText("Batch size")).toBeTruthy();
+    expect(screen.getByText("Basics").closest("section")!.contains(screen.getByLabelText("Epochs"))).toBe(true);
+    expect(within(adv).getByText(/^Set by the recipe Forgeyard trainer \(TRL \+ PEFT\): 4 examples go through the model at a time.*cut at 2,048 tokens.*every 15 minutes\.$/)).toBeTruthy();
+    // A changed number says what the recipe would use; the hint stays.
+    fireEvent.change(screen.getByLabelText("Batch size"), { target: { value: "8" } });
+    expect(hintOf("Batch size")).toMatch(/ Recipe value: 16\.$/);
+    fireEvent.change(screen.getByLabelText("Batch size"), { target: { value: "16" } });
+    expect(hintOf("Batch size")).not.toMatch(/Recipe value/);
+    expect(hintOf("Epochs")).not.toMatch(/Recipe value/);
+    fireEvent.change(screen.getByLabelText("LoRA rank"), { target: { value: "8" } });
+    expect((screen.getByLabelText("LoRA alpha") as HTMLInputElement).value).toBe("16");
+    expect(hintOf("LoRA alpha")).not.toMatch(/Recipe value/);
+    expect(screen.getByText(/^After you start: the job waits in the queue, runs when a GPU or CPU machine is free/)).toBeTruthy();
+  });
+
+  it("FY-WEB-1416 a problem in an advanced field, found here or by the server, opens the advanced part", async () => {
+    formServer(OPA, () => ({ status: 422, body: { detail: { code: "invalid_hyperparameter", message: "lora_rank must be one of the ranks vLLM serves", param: "lora_rank" } } }));
+    mount("/fine-tuning/new?dataset=ds-sql");
+    const base = await screen.findByLabelText("Base model") as HTMLSelectElement;
+    await within(base).findByRole("option", { name: "smollm2-135m" });
+    fireEvent.change(base, { target: { value: "smollm2-135m" } });
+    const adv = screen.getByText("Advanced settings").closest("details") as HTMLDetailsElement;
+    fireEvent.change(screen.getByLabelText("Batch size"), { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start training" }));
+    expect(await screen.findByText("A whole number from 1 to 256.")).toBeTruthy();
+    expect(adv.open).toBe(true);
+    adv.open = false;
+    fireEvent(adv, new Event("toggle"));
+    expect(adv.open).toBe(false);
+    fireEvent.change(screen.getByLabelText("Batch size"), { target: { value: "8" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start training" }));
+    expect(await screen.findAllByText("lora_rank must be one of the ranks vLLM serves")).toHaveLength(2);
+    expect(adv.open).toBe(true);
+    expect(screen.getByLabelText("LoRA rank").getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("FY-WEB-1417 the hints and the advanced part read in Chinese; a new job's page says what happens next", async () => {
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    formServer(OPA, () => ({ status: 201, body: job({ id: "ftjob-new999", status: "queued", started_at: null }) }), (url) => {
+      if (url === "/api/training/jobs/ftjob-new999") return { status: 200, body: job({ id: "ftjob-new999", status: "queued", started_at: null }) };
+      if (url.startsWith("/api/training/jobs/ftjob-new999/events")) return { status: 200, body: list([ev(1, { message: "Job created." })]) };
+      return undefined;
+    });
+    mount("/fine-tuning/new?dataset=ds-sql");
+    const base = await screen.findByLabelText("基礎模型") as HTMLSelectElement;
+    await within(base).findByRole("option", { name: "smollm2-135m" });
+    expect(screen.getByText("整份資料集要讀幾遍。次數越多，模型越貼近你的範例；太多則會開始照抄訓練資料。")).toBeTruthy();
+    expect(screen.getByText("進階設定")).toBeTruthy();
+    expect((screen.getByLabelText("Epoch 數") as HTMLInputElement).value).toBe("3");
+    fireEvent.change(base, { target: { value: "smollm2-135m" } });
+    fireEvent.click(screen.getByRole("button", { name: "開始訓練" }));
+    expect(await screen.findByText("已建立訓練工作。")).toBeTruthy();
+    expect(screen.getByText(/^接下來：工作先在佇列中排隊/)).toBeTruthy();
+    expect(screen.getByText("正在排隊，等有空的 GPU 或足夠記憶體的機器，輪到時會自動開始。")).toBeTruthy();
+  });
+});
+
+describe("a job's page", () => {
+  const jobServer = (user: Record<string, unknown>, j: TrainingJob, pages: JobEvent[][]) =>
+    server(user, (url) => {
+      if (url === `/api/training/jobs/${j.id}`) return { status: 200, body: j };
+      if (url === "/api/training/datasets") return { status: 200, body: { datasets: [dataset()] } };
+      if (url.startsWith(`/api/training/jobs/${j.id}/events?limit=100`)) {
+        const after = new URL(url, "https://x").searchParams.get("after");
+        const i = after ? pages.findIndex((p) => p[0] && Number(p[0].id.slice(8)) < Number(after.slice(8))) : 0;
+        return { status: 200, body: list(pages[i] ?? [], i >= 0 && i < pages.length - 1) };
+      }
+      return undefined;
+    });
+
+  it("FY-WEB-1409 a running job draws its loss curve from every page of metrics events, with progress and the event log", async () => {
+    const newest = [metric(9, 20, 0.85, 0.9), metric(8, 14, 0.93), ev(7, { message: "Back in the queue: the trainer was stopped; it resumes from step 10.", level: "warn" })];
+    const older = [metric(6, 12, 1.5), metric(5, 1, 1.84), ev(4, { message: "Started on gpu-box (trl-lora cuda)." }), ev(1, { message: "Job created: LoRA on smollm2-135m with 40 examples." })];
+    const fetch = jobServer(OPA, job(), [newest, older]);
+    const { container } = mount("/fine-tuning/ftjob-aaa111");
+    expect(await screen.findByRole("heading", { name: "sums" })).toBeTruthy();
+    expect(await screen.findByText(/Step 20 of 20/)).toBeTruthy();
+    expect(fetch.mock.calls.some(([u]) => u === "/api/training/jobs/ftjob-aaa111/events?limit=100&after=ftevent-7")).toBe(true);
+    const legend = await screen.findByRole("list", { name: "Loss legend" });
+    expect(within(legend).getByText("Training loss")).toBeTruthy();
+    expect(within(legend).getByText("0.85")).toBeTruthy();
+    expect(within(legend).getByText("Validation loss")).toBeTruthy();
+    expect(within(legend).getByText("0.9")).toBeTruthy();
+    const [lossChart, lrChart] = container.querySelectorAll(".ft-chart");
+    expect(lossChart.querySelectorAll(".lc-line path").length).toBe(1);   // training: four steps; validation: one point
+    expect(lrChart.querySelectorAll(".lc-line path").length).toBe(1);
+    const lossTable = screen.getAllByRole("table").find((x) => x.querySelector("caption")?.textContent === "Loss") as HTMLElement;
+    const rows = within(lossTable).getAllByRole("row").slice(1).map((r) => r.querySelector("th")?.textContent);
+    expect(rows).toEqual(["20", "14", "12", "1"]);
+    expect(screen.getByText("Loss (lower is better)")).toBeTruthy();
+    expect(screen.getAllByText("Training step")).toHaveLength(3);   // loss, learning rate and gradient norm, one x axis each
+    expect(screen.getByRole("list", { name: "Gradient norm legend" })).toBeTruthy();
+    expect(screen.getByText(/^Loss measures how far the model's answers are from your examples/)).toBeTruthy();
+    const lr = await screen.findByRole("list", { name: "Learning rate legend" });
+    expect(within(lr).getByText("2.00e-4")).toBeTruthy();
+    expect(screen.getByText("Training now. The chart below updates every few seconds.")).toBeTruthy();
+    expect(screen.queryByText("Training job created.")).toBeNull();
+    const log = screen.getByRole("heading", { name: "Events" }).closest("section") as HTMLElement;
+    expect(within(log).getByText("Back in the queue: the trainer was stopped; it resumes from step 10.")).toBeTruthy();
+    expect(within(log).getByText("warning")).toBeTruthy();
+    expect(within(log).queryByText("Step 14/20, loss 0.93")).toBeNull();
+    fireEvent.click(within(log).getByLabelText("Show step lines"));
+    expect(within(log).getByText("Step 14/20, loss 0.93")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cancel job" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Deploy the adapter" })).toBeNull();
+    expect(screen.getByText("Worked out when the job is placed on a machine.")).toBeTruthy();
+  });
+
+  it("FY-WEB-1410 a succeeded job links its adapter to the catalog and the deploy form, and shows its estimate", async () => {
+    const j = job({ status: "succeeded", fine_tuned_model: "smollm2-135m-sums-aaa111", finished_at: NOW - 30, trained_tokens: 2882,
+      hyperparameters: { n_epochs: 2, batch_size: 4, learning_rate_multiplier: 1, lora_rank: 8, lora_alpha: 16, lora_dropout: 0.05 },
+      estimate: { device: "cpu", amount: 3 * 1024 ** 3, variant: "cpu", parts: [{ label: "Base weights", bytes: 2 * 1024 ** 3, detail: "float32 on a CPU" }, { label: "Overhead", bytes: 1024 ** 3, detail: null }] } });
+    const noRate = ev(4, { type: "metrics", data: { step: 20, total_steps: 20, train_loss: 0.85, valid_loss: null } });
+    jobServer(OPA, j, [[ev(5, { message: "The job has finished: the adapter is in the catalog as smollm2-135m-sums-aaa111." }), noRate, metric(3, 10, 1.1)]]);
+    mount("/fine-tuning/ftjob-aaa111");
+    const deploy = await screen.findByRole("link", { name: "Deploy the adapter" });
+    expect(deploy.getAttribute("href")).toBe("/serving/deploy?model=smollm2-135m&adapter=smollm2-135m-sums-aaa111");
+    expect(screen.getByRole("link", { name: "Create again" }).getAttribute("href")).toBe("/fine-tuning/new?from=ftjob-aaa111");
+    expect(screen.queryByRole("button", { name: "Cancel job" })).toBeNull();
+    const catalogLinks = screen.getAllByRole("link", { name: "smollm2-135m-sums-aaa111" }).map((a) => a.getAttribute("href"));
+    expect(new Set(catalogLinks)).toEqual(new Set(["/models/smollm2-135m-sums-aaa111"]));
+    const est = screen.getByRole("heading", { name: "Memory estimate" }).closest("section") as HTMLElement;
+    expect(within(est).getByText("3 GiB")).toBeTruthy();
+    expect(within(est).getByText("Base weights")).toBeTruthy();
+    expect(within(est).getByText("float32 on a CPU")).toBeTruthy();
+    expect(screen.getByText("2,882")).toBeTruthy();
+    expect(screen.getByRole("list", { name: "Loss legend" })).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Learning rate legend" })).toBeNull();   // one rate is no line
+    expect(screen.queryByText("Auto values become numbers when the job starts.")).toBeNull();
+    expect(screen.getByText("Finished. The adapter is on the Models page, ready to deploy.")).toBeTruthy();
+  });
+
+  it("FY-WEB-1411 a failed job shows its error code and the trainer's message; a queued one says why it waits", async () => {
+    jobServer(OPA, job({ status: "failed", finished_at: NOW, error: { code: "training_failed", message: "exited with code 1\nTraceback: CUDA out of memory", param: null } }), [[ev(3, { level: "error", message: "Failed: exited with code 1" })]]);
+    mount("/fine-tuning/ftjob-aaa111");
+    expect(await screen.findByText("The job failed (training_failed).")).toBeTruthy();
+    expect(screen.getByText(/CUDA out of memory/)).toBeTruthy();
+    expect(screen.getByText("No loss values were reported.")).toBeTruthy();
+    expect(screen.getByText("Stopped because of an error; the message below says why.")).toBeTruthy();
+    cleanup();
+    vi.unstubAllGlobals();
+    jobServer(OPA, job({ status: "queued", started_at: null }), [[ev(2, { message: "Waiting for a machine: no online machine has an agent that trains" }), ev(1, { message: "Job created." })]]);
+    mount("/fine-tuning/ftjob-aaa111");
+    expect(await screen.findAllByText("Waiting for a machine: no online machine has an agent that trains")).toHaveLength(2);
+    expect(screen.getByText("Waiting in line for a machine with a free GPU or enough memory. It starts on its own.")).toBeTruthy();
+    expect(screen.getByText(/^The chart fills in once the trainer logs its first step/)).toBeTruthy();
+    expect(screen.getByText("Auto values become numbers when the job starts.")).toBeTruthy();
+  });
+
+  it("FY-WEB-1412 an unknown job shows the server's answer", async () => {
+    server(OPA, (url) => (url.startsWith("/api/training/jobs/ftjob-none") ? { status: 404, body: { detail: { code: "job_not_found", message: "No such training job." } } } : undefined));
+    mount("/fine-tuning/ftjob-none");
+    expect(await screen.findByText("No such training job.")).toBeTruthy();
+  });
+});
+
+describe("in Traditional Chinese", () => {
+  it("FY-WEB-1413 the jobs list and a job's page read in Chinese", async () => {
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    server(OPA, (url) => {
+      if (url === "/api/training/jobs") return { status: 200, body: list([job()]) };
+      if (url === "/api/training/datasets") return { status: 200, body: { datasets: [dataset()] } };
+      return undefined;
+    });
+    mount("/fine-tuning");
+    expect(await screen.findByRole("heading", { name: "微調" })).toBeTruthy();
+    expect(await screen.findByText("執行中")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "資料集" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "建立訓練工作" })).toBeTruthy();
+  });
+});
+
+describe("the loss curve's numbers", () => {
+  it("FY-WEB-1414 a step reported again after a resume keeps its newest values, its evaluation line adds the validation loss; ticks go below 1", () => {
+    // Newest first, as the page holds them: step 10 again after a resume (event 9 over event 3), and step 12's
+    // evaluation line (event 11, no training loss) beside its training line (event 10), then step 12's training line
+    // again after a resume (event 12, no validation loss: the evaluation's value stays); step 10's evaluation line comes
+    // last (event 13, no training loss: the training value stays).
+    const evalLine = ev(11, { type: "metrics", data: { step: 12, total_steps: 20, train_loss: null, valid_loss: 0.65 } });
+    const eval10 = ev(13, { type: "metrics", data: { step: 10, total_steps: 20, train_loss: null, valid_loss: 0.8 } });
+    const pts = lossPoints([eval10, metric(12, 12, 0.55), evalLine, metric(10, 12, 0.6), metric(9, 10, 0.7), ev(4), metric(3, 10, 1.1), metric(2, 5, 1.5)]);
+    expect(pts).toEqual([{ step: 5, train: 1.5, valid: null, lr: 0.0002, grad: 1, epoch: 0.5 }, { step: 10, train: 0.7, valid: 0.8, lr: 0.0002, grad: 1, epoch: 1 },
+      { step: 12, train: 0.55, valid: 0.65, lr: 0.0002, grad: 1, epoch: 1.2 }]);
+    expect(lossTicks(0.08, 4)).toEqual([0, 0.02, 0.04, 0.06, 0.08]);
+    expect(lossTicks(1.84, 4)).toEqual([0, 0.5, 1, 1.5, 2]);
+    expect(lossTicks(0)).toEqual([0, 1]);
+  });
+});
+
+describe("the charts' controls (as in Weights & Biases)", () => {
+  it("FY-WEB-1418 smoothing is a debiased exponential moving average; 0 leaves the values; a missing value stays missing", () => {
+    // By hand, weight 0.5: k=1 last 0.5, shown 0.5/0.5 = 1; k=2 last 0.25+1 = 1.25, shown 1.25/0.75 = 1.6667;
+    // k=3 last 0.625+1.5 = 2.125, shown 2.125/0.875 = 2.428571.
+    const got = smooth([1, 2, 3], 0.5);
+    expect(got[0]).toBeCloseTo(1, 6);
+    expect(got[1]).toBeCloseTo(5 / 3, 6);
+    expect(got[2]).toBeCloseTo(2.125 / 0.875, 6);
+    // [2, null, 4]: k=1 last 1, shown 2; the gap stays; k=2 last 0.5+2 = 2.5, shown 2.5/0.75 = 3.3333.
+    const gap = smooth([2, null, 4], 0.5);
+    expect(gap[0]).toBeCloseTo(2, 6);
+    expect(gap[1]).toBeNull();
+    expect(gap[2]).toBeCloseTo(10 / 3, 6);
+    expect(smooth([3, 1, 2], 0)).toEqual([3, 1, 2]);
+    expect(rangeTicks(3, 17, 5)).toEqual([5, 10, 15]);
+    expect(rangeTicks(0.25, 1.1, 4)).toEqual([0.5, 1]);   // 0.2125 a tick rounds up to 0.5
+  });
+
+  const steps = [metric(6, 4, 1.2, 1.3), metric(5, 3, 0.8), metric(4, 2, 1.6, 1.7), metric(3, 1, 2.0)];
+  const chartPage = () => {
+    server(OPA, (url) => {
+      if (url === "/api/training/jobs/ftjob-aaa111") return { status: 200, body: job() };
+      if (url === "/api/training/datasets") return { status: 200, body: { datasets: [dataset()] } };
+      if (url.startsWith("/api/training/jobs/ftjob-aaa111/events")) return { status: 200, body: list(steps) };
+      return undefined;
+    });
+    return mount("/fine-tuning/ftjob-aaa111");
+  };
+  const lossPanel = () => screen.getByRole("heading", { name: "Loss", level: 3 }).closest("section") as HTMLElement;
+
+  it("FY-WEB-1419 the smoothing slider smooths every line, keeps the raw one faint behind, and the tooltip shows both", async () => {
+    const { container } = chartPage();
+    const legend = await screen.findByRole("list", { name: "Loss legend" });
+    expect(within(legend).getByText("1.2")).toBeTruthy();   // raw: the newest training loss (step 4)
+    expect(container.querySelectorAll(".mc-raw").length).toBe(0);
+    expect(screen.getByText("off")).toBeTruthy();
+    const plain = within(lossPanel()).getByRole("group", { name: /^Loss by step/ });
+    fireEvent.focus(plain);
+    fireEvent.keyDown(plain, { key: "ArrowLeft" });   // step 3 without smoothing: the raw value alone
+    expect(within(lossPanel().querySelector(".lc-tip") as HTMLElement).getByText("0.8")).toBeTruthy();
+    fireEvent.blur(plain);
+    fireEvent.change(screen.getByLabelText("Smoothing"), { target: { value: "0.5" } });
+    // Training loss 2.0, 1.6, 0.8, 1.2 at weight 0.5: last 1, 1.3, 1.05, 1.125; shown 2, 1.7333, 1.2, 1.2 (1.125 / 0.9375).
+    expect(within(legend).getByText("1.2")).toBeTruthy();
+    // Validation loss 1.7, 1.3: last 0.85, 1.075; shown 1.7, 1.4333.
+    expect(within(legend).getByText("1.4333")).toBeTruthy();
+    expect(lossPanel().querySelectorAll(".mc-raw").length).toBe(2);
+    const plot = within(lossPanel()).getByRole("group", { name: /^Loss by step/ });
+    fireEvent.focus(plot);
+    fireEvent.keyDown(plot, { key: "ArrowLeft" });   // step 3: training 0.8 raw, 1.2 smoothed
+    const tip = lossPanel().querySelector(".lc-tip") as HTMLElement;
+    expect(within(tip).getByText("Step 3 · epoch 0.3")).toBeTruthy();
+    expect(within(tip).getByText("1.2 (0.8)")).toBeTruthy();
+    expect(within(tip).getByText("—")).toBeTruthy();   // no validation loss at step 3
+  });
+
+  it("FY-WEB-1420 a legend item hides and shows its line; the x axis switches between step and epoch", async () => {
+    chartPage();
+    const legend = await screen.findByRole("list", { name: "Loss legend" });
+    const valid = within(legend).getByRole("button", { name: /Validation loss/ });
+    expect(valid.getAttribute("aria-pressed")).toBe("true");
+    expect(lossPanel().querySelectorAll('[data-series="valid"]').length).toBe(1);
+    fireEvent.click(valid);
+    expect(valid.getAttribute("aria-pressed")).toBe("false");
+    expect(lossPanel().querySelectorAll('[data-series="valid"]').length).toBe(0);
+    expect(lossPanel().querySelectorAll('[data-series="train"]').length).toBe(1);
+    fireEvent.click(valid);
+    expect(lossPanel().querySelectorAll('[data-series="valid"]').length).toBe(1);
+    expect(within(lossPanel()).getByText("Training step")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Epoch" }));
+    expect(screen.getByRole("button", { name: "Epoch" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(lossPanel()).getByText("Epoch")).toBeTruthy();
+    expect(within(lossPanel()).queryByText("Training step")).toBeNull();
+  });
+
+  it("FY-WEB-1427 with a line hidden, its own steps are no longer stops: the crosshair lands where a shown line has a value", async () => {
+    const evalOnly = ev(9, { type: "metrics", data: { step: 3, total_steps: 20, train_loss: null, valid_loss: 0.9, epoch: 0.3 } });
+    server(OPA, (url) => {
+      if (url === "/api/training/jobs/ftjob-aaa111") return { status: 200, body: job() };
+      if (url === "/api/training/datasets") return { status: 200, body: { datasets: [dataset()] } };
+      if (url.startsWith("/api/training/jobs/ftjob-aaa111/events")) return { status: 200, body: list([evalOnly, metric(8, 2, 1.6), metric(7, 1, 2.0)]) };
+      return undefined;
+    });
+    mount("/fine-tuning/ftjob-aaa111");
+    const legend = await screen.findByRole("list", { name: "Loss legend" });
+    const rows = () => lossPanel().querySelectorAll(".lc-table tbody tr").length;
+    expect(rows()).toBe(3);
+    fireEvent.click(within(legend).getByRole("button", { name: /Validation loss/ }));
+    expect(rows()).toBe(2);
+    const plot = within(lossPanel()).getByRole("group", { name: /^Loss by step/ });
+    fireEvent.focus(plot);   // the newest stop: step 2, where the training loss is
+    const tip = lossPanel().querySelector(".lc-tip") as HTMLElement;
+    expect(within(tip).getByText("Step 2 · epoch 0.2")).toBeTruthy();
+    expect(within(tip).getByText("1.6")).toBeTruthy();
+  });
+
+  it("FY-WEB-1421 dragging across a chart zooms into that range; Reset zoom and a double click go back", async () => {
+    chartPage();
+    await screen.findByRole("list", { name: "Loss legend" });
+    const hit = lossPanel().querySelector(".mc-hit") as SVGRectElement;
+    hit.getBoundingClientRect = () => ({ left: 0, width: 400, top: 0, height: 100, right: 400, bottom: 100, x: 0, y: 0, toJSON: () => ({}) });
+    const rows = () => lossPanel().querySelectorAll(".lc-table tbody tr").length;
+    expect(rows()).toBe(4);
+    expect(within(lossPanel()).queryByRole("button", { name: "Reset zoom" })).toBeNull();
+    // The axis runs 0-20 (total steps): 0-200 px of 400 is steps 0-10, which hold all four; 0-80 px is 0-4.
+    fireEvent.pointerDown(hit, { clientX: 0, pointerId: 1 });
+    fireEvent.pointerMove(hit, { clientX: 3, pointerId: 1 });
+    fireEvent.pointerUp(hit, { clientX: 3, pointerId: 1 });   // shorter than 8 px: a click, no zoom
+    expect(within(lossPanel()).queryByRole("button", { name: "Reset zoom" })).toBeNull();
+    fireEvent.pointerDown(hit, { clientX: 0, pointerId: 1 });
+    fireEvent.pointerMove(hit, { clientX: 50, pointerId: 1 });
+    fireEvent.pointerUp(hit, { clientX: 50, pointerId: 1 });   // steps 0 to 2.5: steps 1 and 2
+    expect(rows()).toBe(2);
+    fireEvent.click(within(lossPanel()).getByRole("button", { name: "Reset zoom" }));
+    expect(rows()).toBe(4);
+    expect(within(lossPanel()).queryByRole("button", { name: "Reset zoom" })).toBeNull();
+    fireEvent.pointerDown(hit, { clientX: 100, pointerId: 1 });
+    fireEvent.pointerUp(hit, { clientX: 70, pointerId: 1 });    // right to left works too: steps 3.5 to 5: step 4
+    expect(rows()).toBe(1);
+    fireEvent.doubleClick(hit);
+    expect(rows()).toBe(4);
+  });
+
+  it("FY-WEB-1422 in Chinese, the server's events, the estimate's parts, the built-in recipe and the hyperparameters' hints read in Chinese", async () => {
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    const est: NonNullable<TrainingJob["estimate"]> = { device: "cpu", amount: 3 * 1024 ** 3, variant: "cpu", parts: [
+      { label: "Base weights", bytes: 2 * 1024 ** 3, detail: "0.13 B parameters in float32", key: "weights_cpu", vars: { params: 134515008 } },
+      { label: "Overhead", bytes: 1024 ** 3, detail: "the trainer's runtime and allocator", key: "overhead", vars: {} },
+      { label: "Something new", bytes: 1024, detail: "an older or newer server's part", key: null, vars: {} },
+    ] };
+    const j = job({ status: "succeeded", fine_tuned_model: "smollm2-135m-sums-aaa111", finished_at: NOW, estimate: est,
+      hyperparameters: { n_epochs: 2, batch_size: 4, learning_rate_multiplier: 1, lora_rank: 8, lora_alpha: 16, lora_dropout: 0.05 } });
+    const evs = [
+      ev(8, { level: "warn", message: "Back in the queue: it is held; it resumes from step 6.", data: { code: "requeued", why: "held", resume_step: 6 } }),
+      ev(7, { level: "warn", message: "Stopping: team ml trains 20:00-08:00 (Asia/Taipei); ...", data: { code: "hold_stopping", stopped_for: "hold", reason: "team ml trains 20:00-08:00 (Asia/Taipei)", resume_step: 4 } }),
+      ev(6, { message: "The job has finished: the adapter is in the catalog as smollm2-135m-sums-aaa111.", data: { code: "finished", model: "smollm2-135m-sums-aaa111", model_id: 9 } }),
+      ev(5, { level: "warn", message: "Back in the queue: a deployment needed its machine; it resumes from step 10.", data: { code: "requeued", why: "deployment", resume_step: 10 } }),
+      ev(4, { message: "Started on gpu-box (trl-lora cuda, GPU #1, #4).", data: { code: "started", machine: "gpu-box", trainer: "trl-lora", variant: "cuda", gpus: [1, 4], resume_step: null } }),
+      ev(3, { message: "Something an older server said." }),
+      ev(1, { message: "Job created: LoRA on smollm2-135m with 40 examples.", data: { code: "created", method: "lora", base: "smollm2-135m", rows: 40 } }),
+    ];
+    server(OPA, (url) => {
+      if (url === "/api/training/jobs/ftjob-aaa111") return { status: 200, body: j };
+      if (url === "/api/training/datasets") return { status: 200, body: { datasets: [dataset()] } };
+      if (url.startsWith("/api/training/jobs/ftjob-aaa111/events")) return { status: 200, body: list(evs) };
+      return undefined;
+    });
+    mount("/fine-tuning/ftjob-aaa111");
+    expect(await screen.findByText("已建立工作：在 smollm2-135m 上用 LoRA 訓練，共 40 筆範例。")).toBeTruthy();
+    expect(screen.getByText("已在 gpu-box 開始（trl-lora cuda，GPU #1, #4）。")).toBeTruthy();
+    expect(screen.getByText("回到佇列：有部署需要它的機器，從第 10 步接續。")).toBeTruthy();
+    expect(screen.getByText("工作已完成：adapter 已加進目錄，名稱是 smollm2-135m-sums-aaa111。")).toBeTruthy();
+    expect(screen.getByText("Something an older server said.")).toBeTruthy();   // no code: as the server wrote it
+    expect(screen.getByText("停止中：team ml trains 20:00-08:00 (Asia/Taipei)；工作回到佇列，不再暫緩時繼續，從第 4 步接續。")).toBeTruthy();   // #582
+    expect(screen.getByText("回到佇列：它被暫緩，從第 6 步接續。")).toBeTruthy();
+    const box = screen.getByRole("heading", { name: "記憶體估算" }).closest("section") as HTMLElement;
+    expect(within(box).getByText("基礎模型權重")).toBeTruthy();
+    expect(within(box).getByText("0.13 B 個參數，float32")).toBeTruthy();
+    expect(within(box).getByText("額外開銷")).toBeTruthy();
+    expect(within(box).getByText("Something new")).toBeTruthy();
+    const hp = screen.getByRole("heading", { name: "超參數" }).closest("section") as HTMLElement;
+    expect(within(hp).getByText("整份資料集要讀幾遍。次數越多，模型越貼近你的範例；太多則會開始照抄訓練資料。")).toBeTruthy();
+    expect(hp.querySelectorAll(".ft-hp-hint").length).toBe(6);
+  });
+
+  it("FY-WEB-1423 the built-in recipe's title and description are in Chinese; a custom recipe keeps its own words", async () => {
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    server(OPA, (url) => {
+      if (url === "/api/training/datasets") return { status: 200, body: { datasets: [dataset()] } };
+      if (url === "/api/models") return { status: 200, body: CATALOG };
+      if (url === "/api/training/trainers") return { status: 200, body: list([TRAINERS.data[0], { ...(TRAINERS.data[1] as Record<string, unknown>), description: "Our own CPU recipe." }]) };
+      return undefined;
+    });
+    mount("/fine-tuning/new?dataset=ds-sql");
+    expect(await screen.findByRole("option", { name: "Forgeyard 訓練程式（TRL + PEFT） · 內建" })).toBeTruthy();
+    expect(screen.getByText(/^用 TRL 和 PEFT 對文字對話模型做 LoRA 與 QLoRA 微調/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("訓練配方"), { target: { value: "lab-cpu" } });
+    expect(screen.getByText("Our own CPU recipe.")).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Lab CPU" })).toBeTruthy();
+  });
+});
+
+describe("the training window", () => {
+  const OPENS = Date.UTC(2026, 11, 27, 12, 0) / 1000;   // 20:00 in Asia/Taipei
+  const page = (user: Record<string, unknown>, first: unknown, puts: unknown[] = [], answer?: Reply) => {
+    let settings = first;   // what a GET answers: the last saved window
+    return server(user, (url, init) => {
+      if (url === "/api/training/jobs") return { status: 200, body: list([]) };
+      if (url === "/api/training/datasets") return { status: 200, body: { datasets: [] } };
+      if (url === "/api/training/settings" && init?.method === "PUT") {
+        const b = JSON.parse(String(init.body));
+        puts.push(b);
+        if (answer) return answer;
+        settings = { run_window: b.run_window, open: true, opens_at: null };
+        return { status: 200, body: settings };
+      }
+      if (url === "/api/training/settings") return { status: 200, body: settings };
+      return undefined;
+    });
+  };
+
+  it("FY-WEB-1424 a closed window shows when training runs and when it opens; an open or absent window shows nothing", async () => {
+    const win = { start: "20:00", end: "08:00", tz: "Asia/Taipei" };
+    page(OPA, { run_window: win, open: false, opens_at: OPENS });
+    mount("/fine-tuning");
+    expect(await screen.findByText(/^Training runs between 20:00 and 08:00 \(Asia\/Taipei\); the window opens next at 20:00/)).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Training window" })).toBeNull();   // the setting is for admins
+    for (const settings of [{ run_window: win, open: true, opens_at: null }, { run_window: null, open: true, opens_at: null }]) {
+      cleanup();
+      vi.unstubAllGlobals();
+      page(OPA, settings);
+      mount("/fine-tuning");
+      expect(await screen.findByText("No training jobs yet. Upload a dataset on the Datasets tab, then start a job from it.")).toBeTruthy();
+      expect(screen.queryByText(/^Training runs between/)).toBeNull();
+    }
+  });
+
+  it("FY-WEB-1425 an admin sets the window from a quick pick and a time zone, sees it in words, saves it, and sees a refusal", async () => {
+    const puts: unknown[] = [];
+    page(OWNER, { run_window: null, open: true, opens_at: null }, puts);
+    mount("/fine-tuning");
+    const box = (await screen.findByRole("heading", { name: "Training window" })).closest("section") as HTMLElement;
+    expect(within(box).getByText(/^Outside these hours no job starts; running jobs that can be paused save a checkpoint/)).toBeTruthy();
+    expect(within(box).getByText("Training jobs may run at any time.")).toBeTruthy();
+    expect((within(box).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(box).getByRole("button", { name: "Set hours" }));
+    expect((within(box).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(within(box).getByRole("button", { name: "Any time" }));   // back to what is saved: nothing to save
+    expect((within(box).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(box).getByRole("button", { name: "Set hours" }));
+    fireEvent.click(within(box).getByRole("button", { name: "Small hours 00:00–06:00" }));
+    fireEvent.change(within(box).getByLabelText("Time zone"), { target: { value: "UTC" } });
+    expect(within(box).getByText(/^Training jobs run between 00:00 and 06:00 \(UTC\): 6 h a day\./)).toBeTruthy();
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    expect(await within(box).findByText("Saved the training window.")).toBeTruthy();
+    expect(puts).toEqual([{ run_window: { start: "00:00", end: "06:00", tz: "UTC" } }]);
+    fireEvent.click(within(box).getByRole("button", { name: "Any time" }));
+    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(puts).toHaveLength(2));
+    expect(puts[1]).toEqual({ run_window: null });
+    cleanup();
+    vi.unstubAllGlobals();
+    page(OWNER, { run_window: null, open: true, opens_at: null }, [],
+      { status: 422, body: { detail: { code: "bad_run_window", message: "start and end must differ", field: "run_window" } } });
+    mount("/fine-tuning");
+    const again = (await screen.findByRole("heading", { name: "Training window" })).closest("section") as HTMLElement;
+    fireEvent.click(within(again).getByRole("button", { name: "Set hours" }));
+    fireEvent.click(within(again).getByRole("button", { name: "Save" }));
+    expect(await within(again).findByText("start and end must differ")).toBeTruthy();
+  });
+
+  it("FY-WEB-1426 a job waiting for the window and one stopped by it read in Chinese", async () => {
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    const evs = [
+      ev(4, { message: "Waiting for the training window: it opens at 20:00 (Asia/Taipei).", data: { code: "window_waiting", opens: "20:00", tz: "Asia/Taipei", opens_at: "x" } }),
+      ev(3, { level: "warn", message: "Back in the queue: the training window closed; it resumes from step 6.", data: { code: "requeued", why: "window_closed", resume_step: 6 } }),
+      ev(2, { level: "warn", message: "Stopping: ...", data: { code: "window_stopping", end: "08:00", start: "20:00", tz: "Asia/Taipei", resume_step: 4 } }),
+    ];
+    server(OPA, (url) => {
+      if (url === "/api/training/jobs/ftjob-aaa111") return { status: 200, body: job({ status: "queued" }) };
+      if (url === "/api/training/datasets") return { status: 200, body: { datasets: [dataset()] } };
+      if (url.startsWith("/api/training/jobs/ftjob-aaa111/events")) return { status: 200, body: list(evs) };
+      return undefined;
+    });
+    mount("/fine-tuning/ftjob-aaa111");
+    expect(await screen.findAllByText("等待訓練時段：20:00（Asia/Taipei）開始。")).toHaveLength(2);   // the notice and the log
+    expect(screen.getByText("回到佇列：訓練時段結束了，從第 6 步接續。")).toBeTruthy();
+    expect(screen.getByText("停止中：訓練時段在 08:00（Asia/Taipei）結束，工作回到佇列，等 20:00 時段開始，從第 4 步接續。")).toBeTruthy();
+  });
+});
+

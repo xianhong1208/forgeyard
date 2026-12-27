@@ -2,7 +2,8 @@
 names of OpenAI's fine-tuning API. No /v1 endpoint: training is an operator's action in the console.
 
 - `POST /api/training/datasets` (the body is the file; `?name=`, `?team=`, `X-Filename`), `GET /api/training/datasets`,
-  `GET` and `DELETE /api/training/datasets/{id}`: forgeyard/training/datasets.py.
+  `GET` and `DELETE /api/training/datasets/{id}`, `GET /api/training/datasets/{id}/rows` (the first rows as stored,
+  for the console's preview): forgeyard/training/datasets.py.
 - `POST /api/training/jobs`, `GET /api/training/jobs`, `GET /api/training/jobs/{id}`, `POST …/{id}/cancel`,
   `GET …/{id}/events`: forgeyard/training/jobs.py.
 - `GET /api/training/settings` (anyone signed in) and `PUT` (admins): the training window (1.8.1, #580),
@@ -29,6 +30,7 @@ from forgeyard import audit, extensions, teams as tm
 from forgeyard.api.deps import Caller, current, fail, require_admin
 from forgeyard.db import CatalogModel, Dataset, Team, TrainingEvent, TrainingJob, get_db, new_session, utcnow
 from forgeyard.training import access, datasets as ds, jobs as tj, window as tw
+from forgeyard.training.recipes import METHOD_NAMES
 
 router = APIRouter(prefix="/api/training", tags=["training"])
 
@@ -132,6 +134,15 @@ def list_datasets(caller: Caller = Depends(current), db: DbSession = Depends(get
 def get_dataset(public_id: str, caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
     d = _dataset(db, caller, public_id)
     return {"dataset": dataset_out(d, _teams(db, [d.team_id]).get(d.team_id))}
+
+
+@router.get("/datasets/{public_id}/rows")
+def dataset_rows(public_id: str, limit: int = Query(default=ds.PREVIEW_ROWS, ge=1, le=ds.PREVIEW_MAX),
+                 caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
+    """The dataset's first rows as stored (chat, after an alpaca file's conversion), for the console's preview."""
+    d = _dataset(db, caller, public_id)
+    rows = ds.first_rows(d.path, limit + 1)
+    return {"object": "list", "data": rows[:limit], "has_more": len(rows) > limit}
 
 
 @router.delete("/datasets/{public_id}")
@@ -253,7 +264,7 @@ def create_job(body: JobIn, caller: Caller = Depends(current), db: DbSession = D
     if trainer is None:
         raise fail(404, "trainer_not_found", f"No trainer recipe {body.trainer!r}.", param="trainer")
     if adapter not in trainer.methods:
-        raise fail(422, "method_not_supported", f"The trainer {trainer.name} does not train {adapter.upper()} "
+        raise fail(422, "method_not_supported", f"The trainer {trainer.name} does not train {METHOD_NAMES.get(adapter, adapter)} "
                                                 f"(it trains {', '.join(m.upper() for m in trainer.methods)}).",
                    param="method.supervised.adapter")
     files = {}
@@ -280,10 +291,11 @@ def create_job(body: JobIn, caller: Caller = Depends(current), db: DbSession = D
         job.status = tj.PENDING_APPROVAL
     db.add(job)
     db.flush()
-    tj.add_event(db, job, f"Job created: {adapter.upper()} on {base.name} with {files['training_file'].rows} "
-                          "examples.")
+    tj.add_event(db, job, f"Job created: {METHOD_NAMES.get(adapter, adapter)} on {base.name} with {files['training_file'].rows} "
+                          "examples.", data={"code": "created", "method": adapter, "base": base.name,
+                                            "rows": files["training_file"].rows})
     if job.status == tj.PENDING_APPROVAL:
-        tj.add_event(db, job, "Waiting for approval.")
+        tj.add_event(db, job, "Waiting for approval.", data={"code": "pending_approval"})
     audit.record(db, "training.job_created", actor=caller.user, target=job.suffix or job.public_id, ip=caller.ip,
                  job=job.public_id, team=team.name if team else None, model=base.name,
                  training_file=files["training_file"].public_id, method=adapter, status=job.status,

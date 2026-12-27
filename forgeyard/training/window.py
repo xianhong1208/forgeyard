@@ -59,8 +59,15 @@ def waiting(window: dict, now: datetime) -> str:
     return f"Waiting for the training window: it opens at {opens:%H:%M} ({window['tz']})."
 
 
+def waiting_data(window: dict, now: datetime) -> dict:
+    """The same in data, for the console's wording (#581)."""
+    return {"code": "window_waiting", "opens": f"{window_opens_at(window, now):%H:%M}", "tz": window["tz"],
+            "opens_at": window_opens_at(window, now).isoformat()}
+
+
 def _stop(db: DbSession, r, text: str, data: dict) -> set[int]:
-    """Stop one running preemptible job's replica (as preempt.stop does), with its "Stopping: ..." event."""
+    """Stop one running preemptible job's replica (as preempt.stop does), with its "Stopping: ..." event; the event's
+    data gets the step it resumes from (`resume_step`)."""
     from forgeyard.machines.hub import hub
     from forgeyard.training import dispatch
     from forgeyard.workloads import state
@@ -69,7 +76,8 @@ def _stop(db: DbSession, r, text: str, data: dict) -> set[int]:
     nodes = state.stop(db, r.workload, hub.connected_anywhere)
     if job is not None:
         step = f" from step {job.checkpoint_step}" if job.checkpoint_step else " from its newest checkpoint"
-        tj.add_event(db, job, text.format(step=step), level="warn", data=data)
+        tj.add_event(db, job, text.format(step=step), level="warn",
+                     data={**data, "resume_step": job.checkpoint_step or None})
     return nodes
 
 
@@ -81,7 +89,8 @@ def close(db: DbSession, window: dict, now: datetime) -> set[int]:
     for r in preempt.releasable(db).values():
         nodes |= _stop(db, r, f"Stopping: the training window closed at {window['end']} ({window['tz']}); the job goes "
                               f"back to the queue and resumes{{step}} when it opens at {window['start']}.",
-                       {"stopped_for": STOPPED_FOR})
+                       {"stopped_for": STOPPED_FOR, "code": "window_stopping", "end": window["end"],
+                        "start": window["start"], "tz": window["tz"]})
     return nodes
 
 
@@ -98,19 +107,16 @@ def hold_running(db: DbSession, now: datetime) -> set[int]:
         why = extensions.registry.training_held(db, job, now) if job is not None else None
         if why:
             nodes |= _stop(db, r, f"Stopping: {why}; the job goes back to the queue and resumes{{step}} when it is no "
-                                  "longer held.", {"stopped_for": STOPPED_FOR_HOLD, "reason": why[:300]})
+                                  "longer held.", {"stopped_for": STOPPED_FOR_HOLD, "code": "hold_stopping",
+                                                   "reason": why[:300]})
     return nodes
 
 
 def stopped_for(db: DbSession, job: TrainingJob) -> Optional[str]:
-    """Why the job's newest stop was made: "the training window closed", "held: <reason>" (#582), or None (a
-    deployment's, training/preempt.py)."""
+    """Why the job's newest stop was made, as a requeue code: "window_closed", "held" (#582), or None (a deployment's,
+    training/preempt.py)."""
     ev = db.scalar(select(TrainingEvent).where(TrainingEvent.job_id == job.id,
                                                TrainingEvent.message.like("Stopping:%"))
                    .order_by(TrainingEvent.seq.desc()).limit(1))
-    data = (ev.data or {}) if ev is not None else {}
-    if data.get("stopped_for") == STOPPED_FOR:
-        return "the training window closed"
-    if data.get("stopped_for") == STOPPED_FOR_HOLD:
-        return f"held: {data.get('reason') or 'by an extension'}"
-    return None
+    return {STOPPED_FOR: "window_closed", STOPPED_FOR_HOLD: "held"}.get(((ev.data or {}) if ev is not None else {})
+                                                                       .get("stopped_for"))

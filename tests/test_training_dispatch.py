@@ -271,12 +271,88 @@ def test_fy_trn_032_progress_becomes_throttled_events_and_exit_0_succeeds(people
     assert tick() == {node}
     j = job_row(job)
     assert j.status == "succeeded" and j.finished_at is not None and j.workload_id is None and j.error is None
+    done = events(job)[-1]
+    assert done.data["code"] == "finished" and done.data["model"] in done.message
     db = new_session()
     try:
         assert db.scalars(select(Workload).where(Workload.runtime == "training")).all() == []
     finally:
         db.close()
     assert desired(node)["training_jobs"] == []
+
+
+def test_fy_trn_083_an_evaluation_line_at_the_end_of_a_report_does_not_starve_the_training_loss(people, monkeypatch):  # noqa: F811
+    """FY-TRN-083 (#597): with a validation dataset the trainer writes an evaluation line (eval_loss, no loss) after the
+    last training line of each epoch, so a report often ends with one. Every evaluation line is stored, the newest
+    training line of each report 10 s apart is stored too, and an evaluation line does not restart the 10 s; the
+    final step, both a training and an evaluation line, is stored once each."""
+    clock = [1000.0]
+    monkeypatch.setattr(dispatch.time, "monotonic", lambda: clock[0])
+    node, _ = training_node("trainer")
+    job = a_job(people)
+    tick()
+    uid = the_replica(job).uid
+
+    def ev(step: int) -> dict:
+        return {"step": step, "total_steps": 30, "epoch": step / 10, "eval_loss": 3.0 - step / 20, "at": 1.0}
+
+    # A report every 6 s with five steps; ten steps an epoch, each epoch's report ending with its evaluation line. The
+    # last report is the trainer's end (final), one second later.
+    parts = [range(1, 6), range(6, 11), range(11, 16), range(16, 21), range(21, 26), range(26, 31)]
+    for part in parts:
+        clock[0] += 6 if part != parts[-1] else 1
+        lines = [metrics(s) for s in part] + ([ev(part[-1])] if part[-1] % 10 == 0 else [])
+        if part == parts[-1]:
+            report(node, uid, state="exited", exit_code=0, final=True, training={"metrics": lines})
+        else:
+            report(node, uid, state="running", training={"metrics": lines})
+    got = [(e.data["step"], e.data["train_loss"] is not None, e.data["valid_loss"] is not None) for e in events(job, "metrics")]
+    train = [step for step, t, _ in got if t]
+    valid = [step for step, _, v in got if v]
+    assert valid == [10, 20, 30]      # every evaluation line, once
+    assert train == [5, 15, 25, 30]   # the newest training line once 10 s passed (6 s reports: every other one), and the end
+
+
+def test_fy_trn_084_events_and_estimate_parts_carry_stable_codes_for_the_console(people, client):  # noqa: F811
+    """FY-TRN-084 (#581): every message event of a job carries data.code and the values in its text, and every part
+    of the memory estimate a key and its numbers, so the console words them in the reader's language; the English
+    message and label stay as before."""
+    training_node("old", features=MODELS)
+    job = a_job(people)
+    tick()
+    data = [e.data for e in events(job) if e.type == "message"]
+    assert data[0] == {"code": "created", "method": "lora", "base": "qwen3-4b", "rows": 10}
+    assert data[-1]["code"] == "no_trainer" and data[-1]["reason"].startswith("no online machine has an agent")
+    node, _ = training_node("new")
+    tick()
+    started = events(job)[-1]
+    assert started.message.startswith("Started on new (trl-lora cpu")
+    assert started.data == {"code": "started", "machine": "new", "trainer": "trl-lora", "variant": "cpu", "gpus": [],
+                            "resume_step": None}
+    est = job_row(job).estimate
+    assert [p["key"] for p in est["parts"]] == ["weights_cpu", "lora", "activations_cpu", "logits", "overhead"]
+    weights = est["parts"][0]
+    assert weights["label"] == "Base weights" and weights["detail"] == f"{weights['vars']['params'] / 1e9:.2f} B parameters in float32"
+    act = est["parts"][2]
+    assert act["detail"] == f"{act['vars']['layers']} layers x {act['vars']['rows']} rows x {act['vars']['tokens']} tokens, without checkpointing"
+    assert set(est["parts"][3]["vars"]) == {"rows", "tokens", "vocab"} and est["parts"][4]["vars"] == {}
+    uid = the_replica(job).uid
+    report(node, uid, state="failed", exit_code=EXIT_PREEMPTED, final=True, reason="exited with code 75",
+           training={"metrics": [], "checkpoint_step": 12})
+    tick()
+    back = [e for e in events(job) if e.data and e.data.get("code") == "requeued"][-1]
+    assert back.data == {"code": "requeued", "why": "trainer_stopped", "resume_step": 12}
+    assert back.message == "Back in the queue: the trainer was stopped; it resumes from step 12."
+    again = the_replica(job).uid
+    assert events(job)[-1].data["resume_step"] == 12
+    report(node, again, state="failed", exit_code=1, final=True, reason="exited with code 1")
+    tick()
+    assert events(job)[-1].data == {"code": "failed", "reason": "exited with code 1"}
+    other = a_job(people)
+    assert client is not None
+    r = people.opa.post(f"/api/training/jobs/{other}/cancel")
+    assert r.status_code == 200, r.text
+    assert events(other)[-1].data == {"code": "cancelled"}
 
 
 def test_fy_trn_033_exit_75_requeues_with_its_checkpoint_and_a_failure_keeps_the_log(people):  # noqa: F811
@@ -635,7 +711,7 @@ def test_fy_trn_041_where_a_job_cannot_run_it_waits_or_fails(people):  # noqa: F
     tick()
     tick()
     waiting = [e.message for e in events(q) if e.message.startswith("Waiting")]
-    assert len(waiting) == 1 and "no variant of trl-lora runs QLORA on its hardware" in waiting[0]
+    assert len(waiting) == 1 and "no variant of trl-lora runs QLoRA on its hardware" in waiting[0]
     db = new_session()
     try:
         for n in db.scalars(select(Node)).all():
@@ -863,5 +939,6 @@ def test_fy_trn_073_a_held_job_says_why_and_runs_once_released(people):  # noqa:
     assert j.status == "queued" and j.workload_id is None
     said = [e.message for e in events(job)]
     assert said[-1] == "Held: team ml trains 22:00-06:00 UTC" and said.count(said[-1]) == 1
+    assert events(job)[-1].data == {"code": "held", "reason": "team ml trains 22:00-06:00 UTC"}   # worded by the console
     hold["why"] = None
     assert tick() == {node} and job_row(job).status == "running"

@@ -27,6 +27,7 @@ import enNotify from "./en/notify";
 import enBackups from "./en/backups";
 import enRequests from "./en/requests";
 import enBatches from "./en/batches";
+import enTraining from "./en/training";
 import enServer from "./en/server";
 import enServing from "./en/serving";
 import enShell from "./en/shell";
@@ -59,6 +60,7 @@ import zhNotify from "./zh-TW/notify";
 import zhBackups from "./zh-TW/backups";
 import zhRequests from "./zh-TW/requests";
 import zhBatches from "./zh-TW/batches";
+import zhTraining from "./zh-TW/training";
 import zhServer from "./zh-TW/server";
 import zhServing from "./zh-TW/serving";
 import zhShell from "./zh-TW/shell";
@@ -82,6 +84,8 @@ export const EN_MODULES = {
   requests: enRequests,
   // Batches (1.6.6, #192)
   batches: enBatches,
+  // Fine-tuning (1.8.1, #581)
+  training: enTraining,
   // Notifications (1.6.4, #191)
   notify: enNotify,
   // Backups (1.7.0, #195)
@@ -97,6 +101,7 @@ export const ZH_TW_MODULES: Record<keyof typeof EN_MODULES, Record<string, strin
   teams: zhTeams,
   requests: zhRequests,
   batches: zhBatches,
+  training: zhTraining,
   notify: zhNotify,
   backups: zhBackups,
 };
@@ -110,6 +115,7 @@ export const en = {
   ...enTeams,
   ...enRequests,
   ...enBatches,
+  ...enTraining,
   ...enNotify,
   ...enBackups,
 };
@@ -125,6 +131,7 @@ export const zhTW: Record<Key, string> = {
   ...zhTeams,
   ...zhRequests,
   ...zhBatches,
+  ...zhTraining,
   ...zhNotify,
   ...zhBackups,
 };

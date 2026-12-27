@@ -125,6 +125,8 @@ def test_fy_trn_066_at_the_window_end_a_preemptible_job_stops_and_resumes_later(
     last = events(job)[-1]
     assert last.level == "warn" and last.message.startswith("Stopping: the training window closed at 08:00")
     assert "resumes from step 4" in last.message
+    assert {k: last.data[k] for k in ("code", "end", "start", "tz", "resume_step")} == \
+        {"code": "window_stopping", "end": "08:00", "start": "20:00", "tz": "Asia/Taipei", "resume_step": 4}   # #581
     tick_at(NEXT_DAY)
     assert job_row(job).status == "running"   # until the trainer has ended
     assert sum(m.startswith("Stopping:") for m in messages(job)) == 1
@@ -135,6 +137,9 @@ def test_fy_trn_066_at_the_window_end_a_preemptible_job_stops_and_resumes_later(
     assert (j.status, j.checkpoint_step, j.workload_id) == ("queued", 6, None)
     assert messages(job)[-2] == "Back in the queue: the training window closed; it resumes from step 6."
     assert messages(job)[-1] == "Waiting for the training window: it opens at 20:00 (Asia/Taipei)."
+    assert events(job)[-2].data == {"code": "requeued", "why": "window_closed", "resume_step": 6}   # #581
+    wait = events(job)[-1].data
+    assert (wait["code"], wait["opens"], wait["tz"]) == ("window_waiting", "20:00", "Asia/Taipei") and wait["opens_at"]
     tick_at(NIGHT)
     again = the_replica(job)
     assert again is not None and again.uid != r.uid and job_row(job).status == "running"
@@ -218,6 +223,8 @@ def test_fy_trn_074_a_running_job_a_hold_hook_holds_is_stopped_and_waits(people)
     assert last.level == "warn" and last.message == ("Stopping: team ml trains 20:00-08:00 (Asia/Taipei); the job goes "
                                                      "back to the queue and resumes from step 4 when it is no longer "
                                                      "held.")
+    assert last.data == {"stopped_for": "hold", "code": "hold_stopping", "reason": "team ml trains 20:00-08:00 "
+                         "(Asia/Taipei)", "resume_step": 4}   # the console words it from these
     assert the_replica(kept).workload.desired_state == "running" and not any(
         m.startswith("Stopping:") for m in messages(kept))
     tick_at(DAY)
@@ -227,8 +234,9 @@ def test_fy_trn_074_a_running_job_a_hold_hook_holds_is_stopped_and_waits(people)
     tick_at(DAY)
     j = job_row(job)
     assert (j.status, j.checkpoint_step, j.workload_id) == ("queued", 6, None)
-    assert messages(job)[-2] == ("Back in the queue: held: team ml trains 20:00-08:00 (Asia/Taipei); it resumes from "
-                                 "step 6.")
+    assert messages(job)[-2] == "Back in the queue: it is held; it resumes from step 6."
+    assert events(job)[-2].data == {"code": "requeued", "why": "held", "resume_step": 6}
+    assert events(job)[-1].data == {"code": "held", "reason": "team ml trains 20:00-08:00 (Asia/Taipei)"}
     assert messages(job)[-1] == "Held: team ml trains 20:00-08:00 (Asia/Taipei)"
     hold["on"] = False
     tick_at(NIGHT)

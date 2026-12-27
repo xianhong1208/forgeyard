@@ -52,6 +52,7 @@ from forgeyard.workloads.spec import ENV_KEY_RE, IMAGE_RE, RESERVED_ENV, RESERVE
 BUILTIN_DIR = Path(__file__).resolve().parent.parent / "recipes" / "trainers"
 DEFAULT = "trl-lora"
 METHODS = ("lora", "qlora")
+METHOD_NAMES = {"lora": "LoRA", "qlora": "QLoRA"}   # as the papers write them, in messages
 FORGEYARD_TRAIN_IMAGES = ("train", "train-cuda", "train-rocm")
 # What the server renders the placeholders as; the agent fills these (forgeyard/agent/workloads/plan.py).
 PLACEHOLDERS = {"model_path": "${MODEL_PATH}", "job_in": "${TRAIN_IN}", "job_out": "${TRAIN_OUT}"}

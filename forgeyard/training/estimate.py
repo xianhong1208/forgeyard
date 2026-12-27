@@ -36,10 +36,14 @@ class TrainingEstimate:
     device: str                   # gpu | cpu
     amount: int                   # bytes per GPU, or of RAM
     parts: list[Part] = field(default_factory=list)
+    # Per part, a stable key and the numbers in its detail, so the console words it in the reader's language (#581).
+    keys: list[tuple[str, dict]] = field(default_factory=list)
 
     def as_dict(self) -> dict:
+        keys = self.keys or [(None, {})] * len(self.parts)
         return {"device": self.device, "amount": self.amount,
-                "parts": [{"label": p.label, "bytes": p.bytes, "detail": p.detail} for p in self.parts]}
+                "parts": [{"label": p.label, "bytes": p.bytes, "detail": p.detail, "key": k, "vars": v}
+                          for p, (k, v) in zip(self.parts, keys)]}
 
 
 def lora_params(cfg: dict, rank: int) -> int:
@@ -65,29 +69,36 @@ def training(meta: dict, recipe: TrainerRecipe, method: str, resolved: dict, *, 
         raise EstimateError("the model's weights have no known size")
     micro = min(recipe.micro_batch, int(resolved["batch_size"]))
     seq = recipe.max_length
-    parts = []
+    parts: list[Part] = []
+    keys: list[tuple[str, dict]] = []
+
+    def add(key: str, label: str, size: int, detail: str, **numbers) -> None:
+        parts.append(Part(label, size, detail))
+        keys.append((key, numbers))
+
     if device == "cpu":
-        parts.append(Part("Base weights", total * 4, f"{total / 1e9:.2f} B parameters in float32"))
+        add("weights_cpu", "Base weights", total * 4, f"{total / 1e9:.2f} B parameters in float32", params=total)
     elif method == "qlora":
         linear, other = int(weights.get("linear_params") or total), int(weights.get("other_params") or 0)
-        parts.append(Part("Base weights", int(linear * NF4_BYTES + other * 2),
-                          f"{linear / 1e9:.2f} B linear parameters in 4 bits (NF4), the rest in 16 bits"))
+        add("weights_qlora", "Base weights", int(linear * NF4_BYTES + other * 2),
+            f"{linear / 1e9:.2f} B linear parameters in 4 bits (NF4), the rest in 16 bits", params=linear)
     else:
         stored = int(weights.get("bytes") or 0) or total * 2
-        parts.append(Part("Base weights", stored, f"{total / 1e9:.2f} B parameters as stored"))
+        add("weights_stored", "Base weights", stored, f"{total / 1e9:.2f} B parameters as stored", params=total)
     phi = lora_params(cfg, int(resolved["lora_rank"]))
     per = 10 if method == "qlora" and device == "gpu" else 16
-    parts.append(Part("LoRA parameters and optimizer", phi * per,
-                      f"{phi / 1e6:.1f} M trainable parameters x {per} B (weights, gradients, AdamW)"))
+    add("lora", "LoRA parameters and optimizer", phi * per,
+        f"{phi / 1e6:.1f} M trainable parameters x {per} B (weights, gradients, AdamW)", params=phi, per=per)
     if device == "cpu":
-        act = layers * micro * seq * hidden * 34
-        detail = f"{layers} layers x {micro} rows x {seq} tokens, without checkpointing"
+        add("activations_cpu", "Activations", layers * micro * seq * hidden * 34,
+            f"{layers} layers x {micro} rows x {seq} tokens, without checkpointing", layers=layers, rows=micro, tokens=seq)
     else:
-        act = layers * micro * seq * hidden * 2 + micro * seq * hidden * 18
-        detail = f"{layers} layers x {micro} rows x {seq} tokens, with gradient checkpointing"
-    parts.append(Part("Activations", act, detail))
-    parts.append(Part("Logits", micro * seq * vocab * 8, f"{micro} rows x {seq} tokens x {vocab:,} tokens of "
-                                                         "vocabulary, float32 with gradients"))
+        add("activations_gpu", "Activations", layers * micro * seq * hidden * 2 + micro * seq * hidden * 18,
+            f"{layers} layers x {micro} rows x {seq} tokens, with gradient checkpointing", layers=layers, rows=micro,
+            tokens=seq)
+    add("logits", "Logits", micro * seq * vocab * 8,
+        f"{micro} rows x {seq} tokens x {vocab:,} tokens of vocabulary, float32 with gradients", rows=micro, tokens=seq,
+        vocab=vocab)
     over = recipe.estimate.cpu_overhead if device == "cpu" else recipe.estimate.overhead
-    parts.append(Part("Overhead", over, "the trainer's runtime and allocator"))
-    return TrainingEstimate(device, sum(p.bytes for p in parts), parts)
+    add("overhead", "Overhead", over, "the trainer's runtime and allocator")
+    return TrainingEstimate(device, sum(p.bytes for p in parts), parts, keys)
