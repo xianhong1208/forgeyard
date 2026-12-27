@@ -327,6 +327,12 @@ class ProcessRuntime:
             bind = plan.LOOPBACK if plan.guarded(rec.ports) else address
             extra = plan.model_values(rec.paths, container=False, model=rec.model, bind=bind,
                                       adapter_paths=rec.adapter_paths)
+        if rec.training:
+            # 1.8.1 (#577): the job's directories themselves (agent/workloads/training.py).
+            indir, outdir = rec.training.get("in_dir"), rec.training.get("out_dir")
+            if not indir or not outdir or not os.path.isdir(indir) or not os.path.isdir(outdir):
+                raise StartError("the training job's directories are not there")
+            extra = {**(extra or {}), **plan.training_values(indir, outdir, container=False)}
         env = plan.process_env(spec.env, rec.gpus, rec.ports, home=str(home), user=self.user,
                                replica_id=rec.id, workload=rec.workload, ordinal=rec.ordinal, extra=extra,
                                secret=secret)

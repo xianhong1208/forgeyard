@@ -506,6 +506,8 @@ def place_pending(db: DbSession) -> set[int]:
                                                  Workload.desired_state == "running")
             .order_by(Workload.id, Replica.ordinal)).all()
         for r in rows:
+            if r.workload.runtime == "training":
+                continue  # 1.8.1 (#577): the training dispatcher places its own replicas (training/dispatch.py)
             if r.workload.runtime == "model":
                 from forgeyard.models import scheduler
 

@@ -360,7 +360,15 @@ Forgeyard 提供已經存在的 LoRA adapter（不負責訓練）。2026-12-23 �
 - **recipe 類別 `trainer`**（`forgeyard/training/recipes.py`）：與引擎 recipe 分開，部署相關的程式永遠看不到它。欄位：`methods`、`defaults`（"auto" 代表的值：3 個 epoch、batch 16、學習率 2e-4 乘上倍數、rank 16、alpha 為 rank 的兩倍、dropout 0.05）、`micro_batch`、`max_length`、`save_minutes`、`stop_grace`、`estimate` 的額外用量、含 `{model_path}`、`{job_in}`、`{job_out}` 的 `args`（給 agent 時轉成 `${MODEL_PATH}`、`${TRAIN_IN}`、`${TRAIN_OUT}`），以及各個變體（`forgeyard_image: train | train-cuda | train-rocm`，即伺服器版本的映像檔，或 `image`，或已安裝的 `command`），每個變體可以列出它不能跑的方法（`unsupported`）。自訂的訓練 recipe 和自訂的引擎 recipe 存在一起（YAML 裡寫 `kind: trainer`），並且不會出現在任何引擎清單中。
 - **估算**（`forgeyard/training/estimate.py`）：基礎模型權重（照儲存的格式；QLoRA 的線性層為 NF4；CPU 上為 float32）+ LoRA 參數加上梯度與 AdamW 狀態（每個 16 bytes，8-bit AdamW 為 10）+ 激活值（GPU 上使用 gradient checkpointing）+ float32 的 logits 與其梯度 + recipe 的額外用量。尚未校正：#583 會在實驗室 GPU 上量測峰值。
 
-**之後的部分：** 排程器與 agent 的 `training` 功能（#577）、adapter 放進目錄並部署（#578）、服務搶占與接續訓練（#579）、訓練時段（#580）、主控台（#581）。
+**第三部分：訓練工作開始執行（#577）。**
+
+- **排程器**（`forgeyard/training/dispatch.py`，只在 leader 上每 5 秒跑一輪，`LEADER_WORK` 的 "training"）：先追蹤執行中的工作，再在 placement 鎖之下依建立先後放置 `jobs.startable(db)`。機器條件：在線、agent 有 `training` 功能（以 `runtime_info.training` 宣告）、團隊有機器時只用團隊的機器，並優先用上一次執行的機器。在一台機器上，訓練配方第一個符合硬體、能訓練該方法且放得下（`placement.fit`，CPU 變體另外檢查 RAM）的變體會被執行。GPU 工作獨占一整張卡（`share: exclusive`，`vram` 為估算值）；CPU 工作把估算值記在 RAM（`Replica.vram`），而不是 `resources.memory`：process runtime 會把後者變成位址空間上限，而訓練程式的執行緒保留的位址空間遠超過實際用量。
+- **Workload**：runtime 為 `training`、kind 為 task、`restart: never`、不重試，只有一個建立時就已放置的副本，模型區塊是基礎模型。`placement.place_pending` 會略過這種副本；副本失去機器時，工作回到佇列。其餘資料存在第一部分就有的欄位（`workload_id`、`node_id`、含變體名稱的 `estimate`、`checkpoint_step`、`trained_tokens`）；第一次開始時 `hyperparameters` 改成決定好的數值。
+- **Agent**（`agent/workloads/training.py`）：desired 副本在 spec 旁邊帶著 `training`（工作、job.json、含 SHA-256 與伺服器路徑的資料集檔案、`stop_grace`）。agent 建立 `<model cache>/training/<job>/in`（job.json，以及用機器憑證從 `/agent/v1/training/<replica>/<file>` 下載的檔案）和 `out`（0711 底下的 0777：訓練程式以另一個帳號執行），掛載到 /job/in（唯讀）和 /job/out，最多每 5 秒回報新的 metrics 行，結束時回報 checkpoint 的 step 和 `result.json`。`desired.training_jobs` 列出機器要保留的工作目錄（最後在這台機器上執行、尚未結束的工作）；其餘的會被刪除。
+- **結束**：exit 0 為成功；exit 75 回到 `queued`（下一次優先使用有 checkpoint 的機器）；其他結束碼為失敗，附上 agent 的原因與最後 20 行 log。取消會刪除 workload；agent 以配方的 `stop_grace` 停止訓練程式。metrics 事件：每個工作最多每 10 秒一則，加上每一行有 evaluation loss 的，以及最後一行（agent 在之後的每次狀態回報都會重送這一行，所以被節流掉的最後一行不會遺失）。
+- **GPU 時數**：訓練副本和部署的副本一樣計量，記在 deployment_id 為 0、`training_job_id` 為工作 id 的列（0036 的 slot）；用量頁面按工作分組。
+
+**之後的部分：** adapter 放進目錄並部署（#578）、服務搶占與接續訓練（#579）、訓練時段（#580）、主控台（#581）。
 
 ## Gateway 與 API key
 

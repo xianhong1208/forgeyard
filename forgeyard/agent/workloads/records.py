@@ -81,6 +81,8 @@ class Record:
     # 1.7.1 (#469): its container was started by an older agent on the container engine's default network (#461) and
     # adopted; reported until the container next starts, on its replica network.
     default_network: bool = False
+    # 1.8.1 (#577): a training replica's job, job.json and dataset files (agent/workloads/training.py), from `desired`.
+    training: Optional[dict] = None
 
     def public(self, *, with_tail: Optional[str] = None, start: bool = False) -> dict:
         out = {"id": self.id, "generation": self.generation, "state": self.state, "reason": self.reason,

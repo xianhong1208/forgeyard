@@ -1892,9 +1892,9 @@ A machine takes a deployment with adapters only when its agent fetches them (1.7
 
 ## Fine-tuning through the API
 
-(1.8.1, first part) Training datasets and LoRA/QLoRA training jobs, with the field names of OpenAI's fine-tuning API.
-Jobs are checked, stored, listed and cancelled, and each names the [trainer recipe](#trainer-recipes) that will run it;
-placing and running them on a machine comes with the agent's training feature, later in 1.8.1. There is no `/v1/fine_tuning` endpoint: these are
+(1.8.1) Training datasets and LoRA/QLoRA training jobs, with the field names of OpenAI's fine-tuning API. Each job
+names the [trainer recipe](#trainer-recipes) that runs it, and runs on a machine whose agent trains (below). There is no
+`/v1/fine_tuning` endpoint: these are
 console requests, with a console session and the `X-Forgeyard: 1` header on writes. Times are Unix seconds.
 
 **Who.** Admins and operators train, as they deploy ([Teams](concepts.md#teams)). A dataset or a job belongs to a
@@ -1952,6 +1952,22 @@ metadata, estimated_finish}`, plus `team`, `created_by`, `started_at` and `train
 `failed` or `cancelled`; `pending_approval` only when an extension holds new jobs for approval (the enterprise
 edition). An event: `{object: "fine_tuning.job.event", id ("ftevent-<n>"), created_at, level (info, warn, error),
 type (message, metrics), message, data}`.
+
+**Where and how a job runs.** Every 5 seconds the server places queued jobs, oldest first, on an online machine
+whose agent trains (1.8.1 and later: an older agent is never sent a job), on the job's team's machines when the team
+has some, trying the machine of the job's last attempt first. There the first variant of the trainer recipe that
+matches the hardware, trains the job's method and fits runs the job: a GPU variant takes one whole card with the
+training estimate free (the job's `estimate`), a CPU variant holds the estimate in the machine's RAM. While no machine
+fits, the job stays `queued` with an event saying why. The agent downloads the base model as for a deployment, fetches
+the dataset from the server (`GET /agent/v1/training/<replica>/train.jsonl`, with its machine credential, checked
+against its SHA-256), and keeps the job's files in its model cache (`training/<job>/`) until the job is finished.
+When the job starts, `hyperparameters` show the numbers it runs with. Its events: `Started on <machine> (...)`,
+then `metrics` events (`data`: `step`, `total_steps`, `train_loss`, `valid_loss`, `epoch`, `learning_rate`,
+`grad_norm`), at most one every 10 seconds plus each evaluation and the last step. Exit 0: `succeeded`, with
+`trained_tokens`; exit 75 (the trainer saved a checkpoint and stopped): back to `queued`, resuming from
+`checkpoint_step` on that machine; anything else: `failed`, `error.code` `training_failed` and in `error.message` the
+reason and the last 20 lines of the trainer's log. Cancelling a running job stops its trainer (after the recipe's
+`stop_grace`). A job's GPU time (a CPU job's RAM time) is counted in the usage rows as `training job <id>`.
 
 The audit log records `training.dataset_uploaded`, `training.dataset_deleted`, `training.job_created` and
 `training.job_cancelled`.

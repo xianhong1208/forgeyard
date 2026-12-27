@@ -195,6 +195,17 @@ def pull_failed_reason(engine: str, image: str, found: str, detail: str) -> str:
     return f"{why}. {pulling.brief(detail, max(80, REASON_MAX - len(why) - 2))}"
 
 
+def training_mounts(rec: Record) -> tuple[dict[str, str], tuple[str, str], tuple[str, str]]:
+    """1.8.1 (#577): a training replica's ${TRAIN_IN} and ${TRAIN_OUT}, its input mounted read-only and its output
+    directory writable (agent/workloads/training.py)."""
+    from forgeyard.machines.protocol import TRAIN_IN_MOUNT, TRAIN_OUT_MOUNT
+
+    indir, outdir = rec.training.get("in_dir"), rec.training.get("out_dir")
+    if not indir or not outdir or "," in indir + outdir or not os.path.isdir(indir) or not os.path.isdir(outdir):
+        raise StartError("the training job's directories are not there")
+    return plan.training_values(indir, outdir, container=True), (indir, TRAIN_IN_MOUNT), (outdir, TRAIN_OUT_MOUNT)
+
+
 def adapter_mounts(rec: Record) -> list[tuple[str, str]]:
     """1.7.2 (#471): each LoRA adapter's cache directory, read-only at /models/adapters/<i>; StartError when one is
     not there (the engine never starts without its adapters)."""
@@ -465,6 +476,11 @@ class ContainerRuntime:
                 raise StartError(f"cannot mount the model directory {host}")
             mounts = [(host, sources.container_paths(rec.model)["mount"])]
             mounts += adapter_mounts(rec)
+        out_mount = None
+        if rec.training:
+            values, ro, out_mount = training_mounts(rec)
+            extra = {**(extra or {}), **values}
+            mounts.append(ro)
         cache_mount, cache_env = None, None
         cache = rec.engine_cache or {}
         if cache.get("dir"):
@@ -494,7 +510,7 @@ class ContainerRuntime:
             labels=self.labels(rec), ports=rec.ports, bind=address, cpu=spec.resources.cpu,
             memory=spec.resources.memory, gpus=rec.gpus, gpu_mode=self._info.get("gpu_mode"),
             render_devices=devices, render_gids=gids, log_max_bytes=self.log_max_bytes, network=network,
-            mounts=mounts, cache_mount=cache_mount)
+            mounts=mounts, cache_mount=cache_mount, out_mount=out_mount)
         try:
             r = self._run(argv, timeout=RUN_TIMEOUT)
             if r.returncode != 0 and CREDENTIAL_HELPER_FAILED in (r.stderr or ""):

@@ -21,6 +21,20 @@ version until 1.0.
   (not yet calibrated on hardware). Licences: torch BSD-3-Clause; transformers, PEFT, TRL, accelerate, datasets
   Apache-2.0; bitsandbytes MIT. Releases build and push the three trainer images; the Docker Hub token must be allowed
   to push to `forgeyard-train` too. Jobs do not run on machines yet: that comes with the dispatcher (#577).
+- Fine-tuning, jobs run (#41, #577): the training dispatcher places each queued job, oldest first, on an online
+  machine whose agent trains (1.8.1 agents: **agents need an update** to take training jobs; an older agent is never
+  sent one), on the job's team's machines when the team has some, trying the machine of its last attempt first. The
+  first variant of the job's trainer recipe that matches a card (or the CPU), trains the job's method and fits runs it:
+  a GPU variant takes one whole card with the training estimate free, a CPU variant holds the estimate in the RAM.
+  The agent downloads the base model like a deployment's, fetches the dataset from the server with its machine
+  credential (checked against its SHA-256), and gives the trainer `${TRAIN_IN}` and `${TRAIN_OUT}`. The trainer's
+  metrics become job events (`type: metrics`, with `step`, `train_loss`, `valid_loss`, at most one every 10 seconds
+  per job plus each evaluation and the last step); `trained_tokens` and `checkpoint_step` are kept. Exit 0: the job
+  succeeded; exit 75: back in the queue, resuming from its checkpoint on that machine; anything else: failed, with the
+  end of the trainer's log in `error.message`. Cancelling a running job stops its trainer (after the recipe's
+  `stop_grace`, 120 s for `trl-lora`, to save). A machine removes a finished job's directory. GPU time (or, on a CPU,
+  RAM time) is counted per job in the usage rows (`training job <id>` when grouped by deployment). The adapter is not
+  yet put into the model catalog: that comes with #578.
 
 - Fine-tuning, first part (#41): training datasets and LoRA/QLoRA training jobs through the console API
   (`/api/training/datasets`, `/api/training/jobs`, with OpenAI's fine-tuning field names). A dataset is uploaded as

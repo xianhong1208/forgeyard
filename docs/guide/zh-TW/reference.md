@@ -1331,7 +1331,7 @@ vLLM 啟動時會加上 `--enable-lora --max-loras <adapter 數> --max-lora-rank
 
 ## 透過 API 微調模型
 
-（1.8.1 第一部分）訓練資料集與 LoRA/QLoRA 訓練工作，欄位名稱沿用 OpenAI 微調 API。訓練工作會被檢查、儲存、列出和取消，每個工作都指定要由哪個[訓練配方](#trainer-recipes)執行；把工作排到機器上執行，要等 1.8.1 稍後 agent 的訓練功能。沒有 `/v1/fine_tuning` 端點：這些是主控台的請求，使用主控台的工作階段，寫入時加上 `X-Forgeyard: 1` 標頭。時間是 Unix 秒數。
+（1.8.1）訓練資料集與 LoRA/QLoRA 訓練工作，欄位名稱沿用 OpenAI 微調 API。每個工作都指定由哪個[訓練配方](#trainer-recipes)執行，並在 agent 支援訓練的機器上執行（見下方）。沒有 `/v1/fine_tuning` 端點：這些是主控台的請求，使用主控台的工作階段，寫入時加上 `X-Forgeyard: 1` 標頭。時間是 Unix 秒數。
 
 **誰可以用。** 管理員和 operator 可以訓練，跟部署一樣（[團隊](concepts.md#teams)）。資料集或訓練工作屬於一個團隊（`team`，團隊名稱：由管理員和該團隊的 operator、manager 建立），沒指定團隊就屬於建立的人（管理員和 operator）。管理員看得到全部；團隊的 operator 和 manager 看得到團隊的；個人看得到自己的。其他人會得到 404，就像它不存在一樣。
 
@@ -1366,6 +1366,8 @@ curl -s --cacert forgeyard-ca.pem -b fy.cookies -H "X-Forgeyard: 1" -H "X-Filena
 `adapter` 是 `lora`（16 位元基礎模型，預設）或 `qlora`（4 位元基礎模型）。每個超參數可以是 `"auto"`（預設：工作開始時由訓練程式決定）或一個值：`n_epochs` 1-50、`batch_size` 1-256、`learning_rate_multiplier` 大於 0、最多 10、`lora_rank` 為 1、8、16、32、64、128、256、320、512 其中之一（vLLM 支援的 rank）、`lora_alpha` 1-1024、`lora_dropout` 0-0.5。
 
 工作就是 OpenAI 的 `fine_tuning.job`：`{id（"ftjob-..."）, object, created_at, finished_at, model, fine_tuned_model, status, training_file, validation_file, hyperparameters, method, result_files, trained_tokens, error, seed, suffix, metadata, estimated_finish}`，另外加上 `team`、`created_by`、`started_at` 和 `trainer`。`status`：`queued`、`running`、`succeeded`、`failed` 或 `cancelled`；只有在擴充套件把新工作留待核准時（企業版）才會出現 `pending_approval`。事件：`{object: "fine_tuning.job.event", id（"ftevent-<n>"）, created_at, level（info、warn、error）, type（message、metrics）, message, data}`。
+
+**工作在哪裡、怎麼執行。** 伺服器每 5 秒依建立先後放置排隊中的工作：放在 agent 支援訓練的在線機器上（1.8.1 起；較舊的 agent 永遠不會收到工作），團隊有機器時只用團隊的機器，並優先用這個工作上一次執行的機器。在那台機器上，訓練配方第一個符合硬體、能訓練該方法且放得下的變體會執行這個工作：GPU 變體獨占一整張有足夠空間放下訓練估算值（工作的 `estimate`）的卡，CPU 變體把估算值記在機器的 RAM。沒有機器放得下時，工作維持 `queued`，並有一則事件說明原因。agent 用和部署相同的方式下載基礎模型，向伺服器取得資料集（`GET /agent/v1/training/<replica>/train.jsonl`，用機器憑證，並以 SHA-256 檢查），把工作的檔案放在模型快取裡（`training/<job>/`），直到工作結束。工作開始後，`hyperparameters` 會顯示實際使用的數值。事件：`Started on <machine> (...)`，接著是 `metrics` 事件（`data`：`step`、`total_steps`、`train_loss`、`valid_loss`、`epoch`、`learning_rate`、`grad_norm`），每 10 秒最多一則，另加每次 evaluation 和最後一步。exit 0：`succeeded`，附 `trained_tokens`；exit 75（訓練程式存好 checkpoint 後停止）：回到 `queued`，之後在同一台機器上從 `checkpoint_step` 接續；其他結束碼：`failed`，`error.code` 為 `training_failed`，`error.message` 裡有原因和訓練程式 log 的最後 20 行。取消執行中的工作會停止訓練程式（等配方的 `stop_grace` 讓它存檔）。工作的 GPU 時間（CPU 工作則是 RAM 時間）會以 `training job <id>` 計入用量。
 
 稽核紀錄會記下 `training.dataset_uploaded`、`training.dataset_deleted`、`training.job_created` 和 `training.job_cancelled`。
 

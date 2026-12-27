@@ -18,7 +18,7 @@ from typing import Optional
 BASIC_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 WRAPPER_NAME = "forgeyard-replica"
 _PORT_REF = re.compile(r"\$\{(PORT(?:_[A-Z0-9_]+)?|MODEL_PATH|MODEL_FILE|MODEL_HUB|BIND_ADDRESS"
-                       r"|ADAPTER_PATH_[0-9]{1,2})\}")
+                       r"|ADAPTER_PATH_[0-9]{1,2}|TRAIN_IN|TRAIN_OUT)\}")
 
 
 def port_var(name: str) -> str:
@@ -166,6 +166,15 @@ def substitute(args: list[str], env: dict[str, str], extra: Optional[dict[str, s
     return [_PORT_REF.sub(lambda m: values.get(m.group(1), m.group(0)), a) for a in args]
 
 
+def training_values(indir: str, outdir: str, *, container: bool) -> dict[str, str]:
+    """What ${TRAIN_IN} and ${TRAIN_OUT} become (1.8.1, #577): the mounts in a container, the directories for a process."""
+    from forgeyard.machines.protocol import TRAIN_IN_MOUNT, TRAIN_IN_VAR, TRAIN_OUT_MOUNT, TRAIN_OUT_VAR
+
+    if container:
+        return {TRAIN_IN_VAR: TRAIN_IN_MOUNT, TRAIN_OUT_VAR: TRAIN_OUT_MOUNT}
+    return {TRAIN_IN_VAR: indir, TRAIN_OUT_VAR: outdir}
+
+
 def model_values(paths: dict, *, container: bool, model: dict, bind: str,
                  adapter_paths: Optional[list] = None) -> dict[str, str]:
     """What ${MODEL_*} and ${BIND_ADDRESS} become: the read-only mount inside a container, the
@@ -275,12 +284,14 @@ def container_run_argv(engine: str, *, name: str, image: str, command: Optional[
                        cpu: Optional[float], memory: Optional[int], gpus: list[dict], gpu_mode: Optional[str],
                        render_devices: list[str], render_gids: list[int], log_max_bytes: int,
                        network: str, mounts: Optional[list[tuple[str, str]]] = None,
-                       cache_mount: Optional[tuple[str, str]] = None) -> list[str]:
+                       cache_mount: Optional[tuple[str, str]] = None,
+                       out_mount: Optional[tuple[str, str]] = None) -> list[str]:
     """`docker run` / `podman run`. No --privileged, ever; no new privileges; only the assigned
     cards; host ports bound to one address (the agent's own on the network to the server), or, for
     a guarded replica, to loopback on its internal port (the agent's guard holds the published one).
     The volumes mounted are a model's cache entry, read-only (M3), and (1.5.0) at most one writable
-    directory, the replica's own engine cache (`cache_mount`, agent/workloads/enginecache.py). /dev/shm is SHM_SIZE.
+    directory, the replica's own engine cache (`cache_mount`, agent/workloads/enginecache.py), or (1.8.1) a training
+    job's output directory (`out_mount`, agent/workloads/training.py). /dev/shm is SHM_SIZE.
     `network` (1.7, #461): replica_network, never the engine's default one."""
     argv = [engine, "run", "-d", "--name", name, "--security-opt", "no-new-privileges", "--restart", "no",
             "--env-file", env_file]
@@ -299,8 +310,9 @@ def container_run_argv(engine: str, *, name: str, image: str, command: Optional[
             argv += ["-p", f"{bind}:{p['host_port']}:{p['port']}/tcp"]
     for host, inside in mounts or []:
         argv += ["--mount", f"type=bind,source={host},target={inside},ro=true"]
-    if cache_mount is not None:
-        argv += ["--mount", f"type=bind,source={cache_mount[0]},target={cache_mount[1]}"]
+    for writable in (cache_mount, out_mount):
+        if writable is not None:
+            argv += ["--mount", f"type=bind,source={writable[0]},target={writable[1]}"]
     if cpu:
         argv += ["--cpus", f"{cpu:g}"]
     if memory:

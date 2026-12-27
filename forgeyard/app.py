@@ -62,6 +62,7 @@ from forgeyard.migrate import upgrade
 from forgeyard.security import crypto, tls
 from forgeyard.security.middleware import GuardMiddleware, WebSocketHostGuard
 from forgeyard.models import trials
+from forgeyard.training import agentapi as training_agentapi, dispatch as training_dispatch
 from forgeyard.notify import sending as notify_sending
 from forgeyard.notify import events as notify_events, heartbeat as notify_heartbeat, outbox as notify_outbox
 from forgeyard.workloads import autoscale, pins, sleep
@@ -139,6 +140,7 @@ async def lifespan(_app: FastAPI):
     sleeper = asyncio.create_task(sleep.run_forever())  # puts deployments nobody uses to sleep, when asked to
     scaler = asyncio.create_task(autoscale.run_forever())  # 1.5.0: automatic replicas follow the gateway's load
     trial_runs = asyncio.create_task(trials.run_forever())  # 1.5.2 (#95): engine trials move on
+    training_runs = asyncio.create_task(training_dispatch.run_forever())  # 1.8.1 (#577): training jobs placed, followed
     request_prune = asyncio.create_task(requestlog.prune_forever())  # 1.6.3 (#40): rows past the retention go hourly
     batch_prune = asyncio.create_task(batchfiles.prune_forever())  # 1.6.6 (#192): expired batch files go hourly
     # 1.6.6 (#192): batches run on spare local slots; those in progress when the server stopped go on
@@ -160,7 +162,7 @@ async def lifespan(_app: FastAPI):
     # 1.6.4 PR 3: the outbound heartbeat pings an admin's URL every 60 s only while every loop above still runs and
     # the alert evaluator and the sender keep finishing rounds (forgeyard/notify/heartbeat.py). No URL: nothing sent.
     loops = {"liveness": sweeper, "usage": usage_writer, "tls": renewer, "budget alerts": alerts, "videos": videos,
-             "sleep": sleeper, "autoscale": scaler, "trials": trial_runs, "request log": request_prune,
+             "sleep": sleeper, "autoscale": scaler, "trials": trial_runs, "training": training_runs, "request log": request_prune,
              "batch files": batch_prune, "batches": batch_runs,
              "notifications sender": notify_sender, "notifications prune": notify_prune, "alerts": notify_evaluator,
              "replica reachability": reach, "backups": backups,
@@ -171,7 +173,7 @@ async def lifespan(_app: FastAPI):
         yield
     finally:
         hub.close_all(CLOSE_RESTART, "server restarting")  # agents reconnect on their own
-        for task in (sweeper, usage_writer, renewer, alerts, videos, sleeper, scaler, trial_runs, request_prune, batch_prune,
+        for task in (sweeper, usage_writer, renewer, alerts, videos, sleeper, scaler, trial_runs, training_runs, request_prune, batch_prune,
                      batch_runs, notify_sender, notify_prune, notify_evaluator, reach, backups, pinger, *jobs):
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -275,6 +277,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_api.router)
     app.include_router(tunnel.router)
     app.include_router(relay.router)
+    app.include_router(training_agentapi.router)   # 1.8.1 (#577): a training replica's dataset files
     app.include_router(peers.router)
     app.include_router(upload.router)
     app.include_router(imagecopy.router)

@@ -48,7 +48,7 @@ from typing import Callable, Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
-from forgeyard.db import Accelerator, Deployment, GpuUsageDaily, Node, Replica, Team, Workload, add_to_row
+from forgeyard.db import Accelerator, Deployment, GpuUsageDaily, Node, Replica, Team, TrainingJob, Workload, add_to_row
 
 log = logging.getLogger("forgeyard")
 
@@ -119,12 +119,19 @@ class Meter:
         """Add the time since the last sample of every counted replica; returns how many were counted."""
         now = self.clock() if now is None else now
         rows = db.scalars(select(Replica).join(Workload, Workload.id == Replica.workload_id).where(
-            Workload.runtime == "model", Replica.final.is_(False), Replica.node_id.is_not(None),
+            Workload.runtime.in_(("model", "training")), Replica.final.is_(False), Replica.node_id.is_not(None),
             Replica.state.in_(COUNTED))).all()
         live = [r for r in rows if counting(r)]
-        deps = {wid: (did, name, team) for did, wid, name, team in db.execute(select(
+        wids = {r.workload_id for r in live}
+        # {workload id: (deployment id, name, team, training job id)}: a deployment's, or (1.8.1) a training job's
+        # (deployment id 0).
+        deps = {wid: (did, name, team, 0) for did, wid, name, team in db.execute(select(
             Deployment.id, Deployment.workload_id, Deployment.name, Deployment.team_id).where(
-            Deployment.workload_id.in_({r.workload_id for r in live}))).all()} if live else {}
+            Deployment.workload_id.in_(wids))).all()} if live else {}
+        if live:
+            deps.update({wid: (0, f"training:{pid}", team, jid) for jid, wid, pid, team in db.execute(select(
+                TrainingJob.id, TrainingJob.workload_id, TrainingJob.public_id, TrainingJob.team_id).where(
+                TrainingJob.workload_id.in_(wids))).all()})
         cards: dict[tuple[int, str], Accelerator] = {}
         cpus: dict[int, Accelerator] = {}
         if live:
@@ -150,18 +157,18 @@ class Meter:
                 elapsed = min(now - start, MAX_GAP)
                 if elapsed <= 0:
                     continue
-                did, name, team = dep
-                self._names[did] = name
+                did, name, team, job = dep
+                self._names[(did, job)] = name
                 busy_part = min(max(0.0, busy), elapsed) / elapsed
                 for day, secs in by_day(now - elapsed, now):
-                    self._add_replica(r, did, team or 0, day, secs, busy_part, cards, cpus, held)
+                    self._add_replica(r, did, team or 0, day, secs, busy_part, cards, cpus, held, job)
             for uid in [u for u in self._last if u not in seen]:   # stopped, asleep, fetching or gone
                 self._last.pop(uid, None)
                 self._take_busy(uid)
             return len(seen)
 
     def _add_replica(self, r: Replica, did: int, team: int, day: str, secs: float, busy_part: float,
-                     cards: dict, cpus: dict, held: bool = True) -> None:
+                     cards: dict, cpus: dict, held: bool = True, job: int = 0) -> None:
         ms = secs * 1000.0
         alloc = ms if held else 0.0   # the time held: the leader's to count (#196); busy time: every server's
         if r.gpus:
@@ -174,17 +181,18 @@ class Meter:
                 weight = min(1.0, r.vram / total) if share == "vram" and r.vram and total else 1.0
                 model = (a.model if a is not None else None) or g.get("model") or "unknown GPU"
                 vendor = (a.vendor if a is not None else None) or g.get("vendor") or "gpu"
-                add = self._slot(day, did, team, r.node_id, model[:160], vendor)
+                add = self._slot(day, did, team, r.node_id, model[:160], vendor, job)
                 add.gpu_ms += weight * alloc
                 add.busy_ms += weight * ms * busy_part
         else:
             a = cpus.get(r.node_id)
-            add = self._slot(day, did, team, r.node_id, ((a.model if a is not None else None) or "CPU")[:160], "cpu")
+            add = self._slot(day, did, team, r.node_id, ((a.model if a is not None else None) or "CPU")[:160], "cpu",
+                             job)
             add.ram_mib_ms += (r.vram or 0) / MIB * alloc
             add.busy_ms += ms * busy_part
 
-    def _slot(self, day: str, did: int, team: int, node: int, model: str, vendor: str) -> _Add:
-        key = (day, did, team, node, model)
+    def _slot(self, day: str, did: int, team: int, node: int, model: str, vendor: str, job: int = 0) -> _Add:
+        key = (day, did, team, node, model, job)
         add = self._pending.get(key)
         if add is None:
             add = self._pending[key] = _Add(vendor)
@@ -208,16 +216,20 @@ class Meter:
             if not (gpu or ram or busy):
                 continue   # less than a millisecond so far: carried to the next write
             touched += 1
-            day, did, team, node, model = key
+            day, did, team, node, model, job = key
             # #196: added in the database (col = col + n), so a second writer on the same database loses nothing.
+            # 1.8.1: a training job's row (deployment_id 0) names it in training_job_id; a deployment's row leaves
+            # the column out (the database's default, 0), as before.
+            extra = {"training_job_id": job} if job else {}
             add_to_row(db, GpuUsageDaily,
                        [GpuUsageDaily.day == day, GpuUsageDaily.deployment_id == did, GpuUsageDaily.team_id == team,
-                        GpuUsageDaily.node_id == node, GpuUsageDaily.gpu_model == model],
+                        GpuUsageDaily.node_id == node, GpuUsageDaily.gpu_model == model,
+                        *([GpuUsageDaily.training_job_id == job] if job else [])],
                        {"gpu_ms": gpu, "ram_mib_ms": ram, "busy_ms": busy},
                        GpuUsageDaily(day=day, deployment_id=did, team_id=team, node_id=node, vendor=add.vendor,
-                                     gpu_model=model, gpu_ms=gpu, ram_mib_ms=ram, busy_ms=busy))
+                                     gpu_model=model, gpu_ms=gpu, ram_mib_ms=ram, busy_ms=busy, **extra))
             if gpu:
-                label = (self._names.get(key[1], f"#{key[1]}"), key[4])
+                label = (self._names.get((did, job), f"#{did}"), model)
                 seconds[label] = seconds.get(label, 0.0) + gpu / 1000.0
         with self._lock:
             self._staged = (taken, left, seconds)
@@ -313,8 +325,18 @@ def _labeler(db: DbSession, rows, group_by: str) -> Callable[[GpuUsageDaily], tu
     if group_by == "deployment":
         names = dict(db.execute(select(Deployment.id, Deployment.name).where(
             Deployment.id.in_({r.deployment_id for r in rows}))).all()) if rows else {}
-        return lambda r: (str(r.deployment_id), names.get(r.deployment_id, f"deleted deployment #{r.deployment_id}"),
-                          {"deleted": r.deployment_id not in names})
+        # 1.8.1 (#577): a training job's rows (deployment_id 0) are grouped per job.
+        jobs = dict(db.execute(select(TrainingJob.id, TrainingJob.public_id).where(
+            TrainingJob.id.in_({r.training_job_id for r in rows if r.training_job_id}))).all()) if rows else {}
+
+        def label(r):
+            if r.training_job_id:
+                name = jobs.get(r.training_job_id)
+                return (f"training:{r.training_job_id}", f"training job {name or f'#{r.training_job_id} (deleted)'}",
+                        {"deleted": name is None, "training_job": name})
+            return (str(r.deployment_id), names.get(r.deployment_id, f"deleted deployment #{r.deployment_id}"),
+                    {"deleted": r.deployment_id not in names})
+        return label
     if group_by == "team":
         teams = dict(db.execute(select(Team.id, Team.title).where(
             Team.id.in_({r.team_id for r in rows if r.team_id}))).all()) if rows else {}

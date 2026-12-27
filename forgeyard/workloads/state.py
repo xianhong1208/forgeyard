@@ -21,7 +21,7 @@ from forgeyard.db import Deployment, Node, Replica, Workload, WorkloadEvent, as_
 from forgeyard.machines import default_network, replica_address
 from forgeyard.machines.messages import StatusIn
 from forgeyard.machines.protocol import (FEATURE_IMAGE_IDS, FEATURE_MODELS, FEATURE_PREFETCH, FEATURE_REPLICA_GUARD,
-                                         FEATURE_REPLICA_KEYS, PROTOCOL_VERSION)
+                                         FEATURE_REPLICA_KEYS, FEATURE_TRAINING, PROTOCOL_VERSION)
 from forgeyard.workloads import images
 
 MAX_EVENTS = 300
@@ -115,6 +115,13 @@ def desired_message(db: DbSession, node_id: int, revision: int) -> dict:
             if keys:
                 recipe = get_recipe(db, dep.recipe)
                 key_envs[dep.workload_id] = recipe.api_key_env if recipe is not None else None
+    if any(r.workload.runtime == "training" and r.model and r.model.get("kind") == "hf" for r in reps):
+        from forgeyard.models import hf_token
+
+        server_hf = hf_token.get(db) or None   # 1.8.1 (#577): a training job's base model: the server's token
+        for r in reps:
+            if r.workload.runtime == "training":
+                tokens[r.workload_id] = server_hf
     replicas = [replica_desired(r, models=models, token=tokens.get(r.workload_id), key_env=key_envs.get(r.workload_id),
                                 guard=guard, image_ids=image_ids)
                 for r in reps]
@@ -124,7 +131,20 @@ def desired_message(db: DbSession, node_id: int, revision: int) -> dict:
         # 1.4 ("relay"): each model and engine block this machine may fetch through the server says so, and one
         # it fetches only through the server carries no token (the server adds its own).
         replicas = [relay.attach(d, node, "replica", r.uid) for d, r in zip(replicas, reps)]
+    for d, r in zip(replicas, reps):
+        if r.workload.runtime == "training":
+            from forgeyard.training import dispatch
+
+            # 1.8.1 (#577): beside a training replica's spec, its job and dataset files. Only a machine with the
+            # feature is ever given one (training/dispatch.py places them there).
+            block = dispatch.desired_block(db, r)
+            if block is not None:
+                d["training"] = block
     out = {"v": PROTOCOL_VERSION, "type": "desired", "revision": revision, "replicas": replicas}
+    if node is not None and FEATURE_TRAINING in features:
+        from forgeyard.training import dispatch
+
+        out["training_jobs"] = dispatch.kept_jobs(db, node.id)   # 1.8.1: the job directories the machine keeps
     from forgeyard.models import enginecache
 
     out = enginecache.attach(db, node, out, reps)  # 1.5.0: engine compile caches kept between starts
@@ -222,6 +242,10 @@ def apply_status(db: DbSession, node: Node, msg: StatusIn) -> bool:
         if before != (r.state, r.reason, r.exit_code) and not progress_only:
             event(db, r.workload, "state", f"Replica {r.ordinal} on {node.name}: "
                   f"{describe(r.state, r.reason, r.exit_code, r.pid)}", r.ordinal)
+        if r.workload.runtime == "training" and st.training is not None:
+            from forgeyard.training import dispatch
+
+            dispatch.progress(db, r, st.training, final=st.final)   # 1.8.1 (#577): metrics, checkpoint, result
         if became_ready and r.workload.runtime == "model":
             from forgeyard.workloads import starts
 

@@ -1,0 +1,673 @@
+"""Fine-tuning, the dispatcher and the agent's training feature (1.8.1, #41, #577; FY-TRN-030 on).
+
+Expected values come from the requirement (issue #41's decisions and #577): a queued job runs on a machine whose agent
+trains, never on an older agent; its trainer's metrics become job events, throttled; exit 0 is success, exit 75 puts
+the job back in the queue with its checkpoint step, anything else fails it with the log's end; a cancelled job's
+trainer is stopped; GPU time is counted in rows of the job (deployment 0). The agent fetches the dataset with its
+credential, checks its SHA-256, gives the trainer ${TRAIN_IN} and ${TRAIN_OUT} and reports its progress. Every test
+here runs without a GPU, torch or Docker: the trainer is a small Python program that writes what the real one does.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+
+from forgeyard.config import get_settings
+from forgeyard.db import GpuUsageDaily, Node, Replica, TrainingEvent, TrainingJob, Workload, new_session, utcnow
+from forgeyard.machines import store
+from forgeyard.machines.messages import HelloIn, InventoryIn, ReplicaStatusIn, StatusIn
+from forgeyard.machines.protocol import EXIT_PREEMPTED, FEATURE_TRAINING, TRAINING_PATH
+from forgeyard.training import dispatch
+from forgeyard.workloads import gpu_hours, placement, state
+from tests.test_training import TEN, body, new_job, people, upload  # noqa: F401  (fixture)
+from tests.waits import wait_until
+from tests.workload_helpers import PROCESS_OK, fixture
+
+MODELS = ("workloads", "models", "replica_keys")
+
+
+@pytest.fixture(autouse=True)
+def _fresh_throttle():
+    dispatch._last_metrics.clear()
+    yield
+    dispatch._last_metrics.clear()
+
+
+def training_node(name: str, *, features=MODELS + (FEATURE_TRAINING,), gpus: bool = False) -> tuple[int, str]:
+    """A machine straight in the database (an A100 x8 host; `gpus` False: none of its cards allowed for Forgeyard, so
+    only its CPU), as if its agent had said hello. Returns (id, credential)."""
+    db = new_session()
+    try:
+        credential, node = store.create_node(db, name=name, hostname=name, agent_version="1.8.1", protocol=1,
+                                             ip="10.0.0.9")
+        data = fixture("nvidia-a100x8")
+        store.apply_inventory(db, node, InventoryIn.model_validate({"accelerators": data["accelerators"],
+                                                                    "collectors": data["collectors"]}))
+        node.status, node.last_heartbeat_at = "online", utcnow()
+        node.features = list(features)
+        node.runtime_info = PROCESS_OK
+        node.runtimes = ["process", "container"]
+        if not gpus:
+            node.gpu_allowlist = []
+        db.commit()
+        return node.id, credential
+    finally:
+        db.close()
+
+
+def job_row(public_id: str) -> TrainingJob:
+    db = new_session()
+    try:
+        return db.scalar(select(TrainingJob).where(TrainingJob.public_id == public_id))
+    finally:
+        db.close()
+
+
+def events(public_id: str, type: str | None = None) -> list[TrainingEvent]:
+    db = new_session()
+    try:
+        job = db.scalar(select(TrainingJob).where(TrainingJob.public_id == public_id))
+        q = select(TrainingEvent).where(TrainingEvent.job_id == job.id).order_by(TrainingEvent.seq)
+        rows = db.scalars(q).all()
+        return [e for e in rows if type is None or e.type == type]
+    finally:
+        db.close()
+
+
+def tick() -> set[int]:
+    db = new_session()
+    try:
+        return dispatch.tick(db)
+    finally:
+        db.close()
+
+
+def the_replica(public_id: str) -> Replica | None:
+    db = new_session()
+    try:
+        job = db.scalar(select(TrainingJob).where(TrainingJob.public_id == public_id))
+        if job.workload_id is None:
+            return None
+        r = db.scalar(select(Replica).where(Replica.workload_id == job.workload_id))
+        if r is not None:
+            r.workload  # noqa: B018 - loaded while the session is open
+        return r
+    finally:
+        db.close()
+
+
+def report(node_id: int, uid: str, **st) -> None:
+    """The agent's status for one replica."""
+    db = new_session()
+    try:
+        node = db.get(Node, node_id)
+        state.apply_status(db, node, StatusIn.model_validate(
+            {"v": 1, "type": "status", "replicas": [{"id": uid, "generation": 1, **st}]}))
+        db.commit()
+    finally:
+        db.close()
+
+
+def desired(node_id: int) -> dict:
+    db = new_session()
+    try:
+        return state.desired_message(db, node_id, 1)
+    finally:
+        db.close()
+
+
+def a_job(people, **extra) -> str:  # noqa: F811
+    d = upload(people.opa, body(TEN)).json()["id"]
+    r = new_job(people.opa, d, **extra)
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+# ------------------------------------------------------------------ the server
+def test_fy_trn_030_a_job_runs_only_where_the_agent_trains(people):  # noqa: F811
+    """FY-TRN-030: a queued job waits, saying why, while the only machine's agent does not train (before 1.8.1); once a
+    machine with a training agent is online, the job runs there: a task workload of runtime "training" placed by the
+    dispatcher, with the built-in trainer's CPU image, its arguments, the base model, and the memory estimate reserved;
+    the job is running with started_at, its resolved hyperparameters and an event naming the machine. The workloads'
+    own placement never moves it."""
+    old, _ = training_node("old", features=MODELS)
+    job = a_job(people)
+    assert tick() == set()
+    j = job_row(job)
+    assert j.status == "queued" and j.workload_id is None
+    assert "no online machine has an agent that trains" in events(job)[-1].message
+    assert "training_jobs" not in desired(old) and desired(old)["replicas"] == []
+    new, _ = training_node("new")
+    assert tick() == {new}
+    j = job_row(job)
+    assert (j.status, j.node_id) == ("running", new) and j.started_at is not None
+    assert j.hyperparameters == {"n_epochs": 3, "batch_size": 16, "learning_rate_multiplier": 1.0, "lora_rank": 16,
+                                 "lora_alpha": 32, "lora_dropout": 0.05}
+    r = the_replica(job)
+    assert r.workload.runtime == "training" and r.workload.kind == "task" and r.node_id == new and r.gpus == []
+    rt = r.spec["runtime"]
+    assert rt["type"] == "container" and rt["image"].endswith(f"forgeyard-train:{__import__('forgeyard').__version__}")
+    assert rt["args"][:2] == ["--job", "${TRAIN_IN}/job.json"] and "${MODEL_PATH}" in rt["args"]
+    assert r.spec["restart"] == "never" and r.spec["retries"] == 0
+    assert r.vram == j.estimate["amount"] > 0 and j.estimate["variant"] == "cpu" and not r.spec["resources"]
+    assert r.model["repo"] == "Qwen/Qwen3-4B"
+    assert events(job)[-1].message.startswith("Started on new (trl-lora cpu")
+    db = new_session()
+    try:
+        db.get(Replica, r.id).node_id = None   # its machine taken away
+        db.commit()
+        placement.place_pending(db)
+        assert db.get(Replica, r.id).node_id is None   # the workloads' placement leaves it alone
+    finally:
+        db.close()
+    tick()
+    j = job_row(job)
+    assert j.status == "running" and j.node_id == new and "taken away" in events(job)[-2].message
+
+
+def test_fy_trn_031_the_agent_is_sent_the_job_and_fetches_its_dataset(people, client):  # noqa: F811
+    """FY-TRN-031: the training agent's desired state carries, beside the replica's spec, the job, job.json (the
+    resolved numbers, the base's repository, the recipe's micro-batch, length and checkpoint interval, the seed) and
+    the dataset file with its SHA-256 and the path to fetch it; and the jobs whose directories the machine keeps. The
+    file is served to that machine's credential only: 401 without one, 404 to another machine, 403 to a browser."""
+    node, cred = training_node("trainer")
+    _, other = training_node("other", features=MODELS)
+    job = a_job(people)
+    tick()
+    r = the_replica(job)
+    d = desired(node)
+    sent = next(x for x in d["replicas"] if x["id"] == r.uid)
+    t = sent["training"]
+    j = job_row(job)
+    assert t["job"] == job and t["stop_grace"] == 120
+    assert t["job_json"] == {"method": "lora", "hyperparameters": {"n_epochs": 3, "batch_size": 16,
+                                                                    "learning_rate": 2e-4, "lora_rank": 16,
+                                                                    "lora_alpha": 32, "lora_dropout": 0.05},
+                             "base_repo": "Qwen/Qwen3-4B", "micro_batch": 2, "max_length": 2048, "seed": j.seed,
+                             "save_minutes": 15, "validation": False}
+    stored = (get_settings().data_dir / "datasets").glob("*.jsonl")
+    data = next(stored).read_bytes()
+    assert t["files"] == [{"name": "train.jsonl", "sha256": hashlib.sha256(data).hexdigest(), "size": len(data),
+                           "path": f"{TRAINING_PATH}/{r.uid}/train.jsonl"}]
+    assert d["training_jobs"] == [job]
+    path = t["files"][0]["path"]
+    got = client.get(path, headers={"Authorization": f"Bearer {cred}"})
+    assert got.status_code == 200 and got.content == data
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers={"Authorization": f"Bearer {other}"}).status_code == 404
+    assert client.get(path, headers={"Authorization": f"Bearer {cred}", "Origin": "https://x"}).status_code == 403
+    assert client.get(path.replace("train.jsonl", "valid.jsonl"),
+                      headers={"Authorization": f"Bearer {cred}"}).status_code == 404
+    d = upload(people.opa, body(TEN)).json()["id"]
+    with_valid = new_job(people.opa, d, validation_file=d).json()["id"]
+    tick()
+    uid = the_replica(with_valid).uid
+    auth = {"Authorization": f"Bearer {cred}"}
+    assert client.get(f"{TRAINING_PATH}/{uid}/valid.jsonl", headers=auth).status_code == 200
+    assert client.get(f"{TRAINING_PATH}/{uid}/other.jsonl", headers=auth).status_code == 404
+
+
+def metrics(step: int, total: int = 30, **extra) -> dict:
+    return {"step": step, "total_steps": total, "epoch": step / 10, "loss": 2.0 - step / 100, "learning_rate": 1e-4,
+            "grad_norm": 0.5, "eval_loss": None, "at": 1.0, **extra}
+
+
+def test_fy_trn_032_progress_becomes_throttled_events_and_exit_0_succeeds(people):  # noqa: F811
+    """FY-TRN-032: metrics lines from the agent become `metrics` events with OpenAI's names (step, train_loss,
+    valid_loss): one per 10 seconds of a job at most, plus every line with an evaluation loss, plus the last one when
+    the trainer ends; the checkpoint step and the trained tokens are kept. Exit 0: the job succeeded, finished_at set,
+    its workload removed and the machine told."""
+    node, _ = training_node("trainer")
+    job = a_job(people)
+    tick()
+    uid = the_replica(job).uid
+    report(node, uid, state="running", training={"metrics": [metrics(1), metrics(2)], "checkpoint_step": None})
+    report(node, uid, state="running", training={"metrics": [metrics(3), metrics(4, eval_loss=1.5)]})
+    report(node, uid, state="running", training={"metrics": [metrics(5)]})
+    got = [e.data for e in events(job, "metrics")]
+    assert [m["step"] for m in got] == [2, 4]   # the newest of the first report; the evaluation, though early; not 5
+    tick()
+    assert job_row(job).status == "running"   # a trainer still running is left alone
+    assert got[1]["valid_loss"] == 1.5 and got[0]["train_loss"] == pytest.approx(1.98)
+    assert events(job, "metrics")[0].message == "Step 2/30, loss 1.9800"
+    report(node, uid, state="exited", exit_code=0, final=True,
+           training={"metrics": [metrics(30)], "checkpoint_step": 30,
+                     "result": {"steps": 30, "train_loss": 1.7, "trained_tokens": 1234}})
+    assert [e.data["step"] for e in events(job, "metrics")] == [2, 4, 30]   # the last one, though within 10 s
+    j = job_row(job)
+    assert (j.checkpoint_step, j.trained_tokens) == (30, 1234)
+    assert tick() == {node}
+    j = job_row(job)
+    assert j.status == "succeeded" and j.finished_at is not None and j.workload_id is None and j.error is None
+    db = new_session()
+    try:
+        assert db.scalars(select(Workload).where(Workload.runtime == "training")).all() == []
+    finally:
+        db.close()
+    assert desired(node)["training_jobs"] == []
+
+
+def test_fy_trn_033_exit_75_requeues_with_its_checkpoint_and_a_failure_keeps_the_log(people):  # noqa: F811
+    """FY-TRN-033: exit 75 (the trainer saved and stopped on SIGTERM): the job is queued again with its checkpoint step
+    and runs again on the same machine, its event saying it resumes from that step; the machine keeps its directory
+    meanwhile. Any other exit fails the job: error code training_failed with the agent's reason and the end of the
+    log."""
+    node, _ = training_node("two")
+    job = a_job(people)
+    tick()
+    first = the_replica(job)
+    training_node("one")   # first by name, but the checkpoint is on "two"
+    report(node, first.uid, state="failed", exit_code=EXIT_PREEMPTED, final=True, reason="exited with code 75",
+           training={"metrics": [], "checkpoint_step": 12})
+    db = new_session()
+    try:
+        dispatch.follow(db, db.scalar(select(TrainingJob).where(TrainingJob.public_id == job)))
+        db.commit()
+    finally:
+        db.close()
+    j = job_row(job)
+    assert (j.status, j.checkpoint_step, j.workload_id) == ("queued", 12, None)
+    assert "it resumes from step 12" in events(job)[-1].message
+    assert desired(node)["training_jobs"] == [job]
+    tick()
+    again = the_replica(job)
+    assert again.uid != first.uid and again.node_id == node   # where its checkpoint is, of two that fit
+    assert "resuming from step 12" in events(job)[-1].message
+    report(node, again.uid, state="failed", exit_code=1, final=True, reason="exited with code 1",
+           log_tail="loading\nTraceback (most recent call last)\nRuntimeError: CUDA out of memory\n")
+    tick()
+    j = job_row(job)
+    assert j.status == "failed" and j.error["code"] == "training_failed"
+    assert j.error["message"].startswith("exited with code 1\n") and "CUDA out of memory" in j.error["message"]
+    assert events(job)[-1].level == "error"
+    other = a_job(people)
+    tick()
+    r = the_replica(other)
+    report(r.node_id, r.uid, state="failed", final=True,
+           reason="could not prepare the training job: train.jsonl from the server does not match its SHA-256")
+    tick()
+    j = job_row(other)
+    assert j.status == "failed" and "does not match its SHA-256" in j.error["message"]   # no exit code: failed
+
+
+def test_fy_trn_034_cancelling_stops_the_trainer(people):  # noqa: F811
+    """FY-TRN-034: a running job cancelled through the API: the next round removes its workload, so its machine's
+    desired state no longer has the replica (the agent stops the trainer) and no longer keeps its directory."""
+    node, _ = training_node("trainer")
+    job = a_job(people)
+    tick()
+    uid = the_replica(job).uid
+    assert [x["id"] for x in desired(node)["replicas"]] == [uid]
+    assert people.opa.post(f"/api/training/jobs/{job}/cancel").status_code == 200
+    before = len(events(job))
+    report(node, uid, state="running", training={"metrics": [metrics(9)]})   # the trainer, still busy
+    assert len(events(job)) == before and job_row(job).status == "cancelled"
+    assert tick() == {node}
+    assert desired(node)["replicas"] == [] and desired(node)["training_jobs"] == []
+    assert job_row(job).workload_id is None
+    again = a_job(people)
+    tick()
+    db = new_session()
+    try:   # its workload removed behind the dispatcher's back
+        db.delete(db.get(Workload, job_row(again).workload_id))
+        db.commit()
+    finally:
+        db.close()
+    tick()
+    assert "its workload was removed" in [e.message for e in events(again)][-2]
+
+
+def test_fy_trn_035_gpu_time_is_counted_per_training_job(people):  # noqa: F811
+    """FY-TRN-035: a training replica on a GPU holds its card like a deployment's: the meter counts it in a row with
+    deployment_id 0 and the job's id in training_job_id, and the usage summary groups it as that training job."""
+    node, _ = training_node("gpu", gpus=True)
+    job = a_job(people)
+    tick()
+    r = the_replica(job)
+    assert len(r.gpus) == 1 and r.spec["resources"]["gpus"]["vram"] == job_row(job).estimate["amount"]
+    assert r.spec["runtime"]["image"].endswith("-cuda")
+    report(node, r.uid, state="running")
+    meter = gpu_hours.Meter(clock=lambda: 1000.0)
+    db = new_session()
+    try:
+        meter.sample(db, now=1000.0)
+        meter.sample(db, now=1030.0)
+        meter.write(db)
+        db.commit()
+        meter.committed()
+        rows = db.scalars(select(GpuUsageDaily)).all()
+        assert [(x.deployment_id, x.training_job_id, x.gpu_ms) for x in rows] == [(0, job_row(job).id, 30_000)]
+        s = gpu_hours.summary(db, days=1, today=rows[0].day)
+        assert [(g["name"], g["gpu_ms"]) for g in s["rows"]] == [(f"training job {job}", 30_000)]
+    finally:
+        db.close()
+
+
+def test_fy_trn_036_what_the_server_reads_from_the_agent():
+    """FY-TRN-036: hello's `runtime_info.training` is the feature "training"; a replica status's `training` keeps
+    numbers only (a text loss, a negative step and a step that is not a number are dropped) and the newest 50
+    lines."""
+    hello = {"v": 1, "type": "hello", "agent_version": "1.8.1", "inventory": {"accelerators": [], "collectors": {}},
+             "features": ["workloads", "models"], "runtime_info": {"training": True}}
+    assert FEATURE_TRAINING in HelloIn.model_validate(hello).features
+    assert FEATURE_TRAINING not in HelloIn.model_validate({**hello, "runtime_info": {}}).features
+    lines = [metrics(i) for i in range(60)] + [{"step": -1}, {"step": "7"}, {"step": 61, "loss": "low"}]
+    st = ReplicaStatusIn.model_validate({"id": "r", "generation": 1, "state": "running",
+                                         "training": {"metrics": lines, "checkpoint_step": True,
+                                                      "result": {"trained_tokens": 5, "train_loss": float("nan")}}})
+    got = st.training
+    assert [m["step"] for m in got["metrics"]] == list(range(13, 60)) + [61]
+    assert got["metrics"][-1]["loss"] is None and got["checkpoint_step"] is None
+    assert got["result"] == {"steps": None, "train_loss": None, "trained_tokens": 5}
+    assert ReplicaStatusIn.model_validate({"id": "r", "generation": 1, "state": "running",
+                                           "training": "x"}).training is None
+
+
+# ------------------------------------------------------------------ the agent
+FAKE_TRAINER = r'''
+import json, os, signal, sys, time
+args = dict(zip(sys.argv[1::2], sys.argv[2::2]))
+job = json.load(open(args["--job"]))
+rows = open(os.path.join(args["--data"], "train.jsonl")).read().splitlines()
+out = args["--out"]
+os.makedirs(os.path.join(out, "checkpoints"), exist_ok=True)
+mode = job["hyperparameters"]["n_epochs"]
+with open(os.path.join(out, "metrics.jsonl"), "a") as fh:
+    for step in (1, 2, 3):
+        fh.write(json.dumps({"step": step, "total_steps": 3, "loss": 2.0 - step / 10}) + "\n")
+        fh.flush()
+os.makedirs(os.path.join(out, "checkpoints", "checkpoint-3"), exist_ok=True)
+open(os.path.join(out, "checkpoints", "checkpoint-3", "trainer_state.json"), "w").write("{}")
+if mode == 2:
+    sys.exit(75)
+os.makedirs(os.path.join(out, "adapter"), exist_ok=True)
+json.dump({"steps": 3, "train_loss": 1.8, "trained_tokens": len(rows) * 7, "model": args["--model"]},
+          open(os.path.join(out, "result.json"), "w"))
+'''
+
+
+class FakeRelay:
+    """The server's side of the dataset fetch: what `open` serves per path."""
+
+    def __init__(self, files: dict[str, bytes]):
+        self.files = files
+        self.asked: list[str] = []
+
+    def open(self, path: str):
+        import io
+
+        self.asked.append(path)
+        buf = io.BytesIO(self.files[path])
+
+        class Resp:
+            read1 = buf.read
+
+            def close(self):
+                pass
+
+        return Resp()
+
+
+def agent(tmp_path: Path, relay: FakeRelay):
+    from forgeyard.agent.models import ModelCache
+    from forgeyard.agent.workloads.process import ProcessRuntime
+    from forgeyard.agent.workloads.records import RecordStore
+    from forgeyard.agent.workloads.supervisor import Supervisor
+
+    models = ModelCache(tmp_path / "cache", local_dirs=[str(tmp_path.parent)])
+    models.relay_client = relay
+    # As the current user (no account switch: the real CPU run checks the trainer as `nobody`, FY-TRN-037's modes).
+    rt = ProcessRuntime(RecordStore(tmp_path / "state"), tmp_path / "work", euid=lambda: 4242)
+    return Supervisor(tmp_path / "state", {"process": rt}, models=models, tick=0.05), models
+
+
+def training_replica(tmp_path: Path, data: bytes, *, epochs: int = 1, sha: str | None = None) -> dict:
+    trainer = tmp_path / "trainer.py"
+    trainer.write_text(FAKE_TRAINER)
+    base = tmp_path / "base"
+    base.mkdir(exist_ok=True)
+    (base / "config.json").write_text("{}")
+    return {"id": "t1" * 8, "generation": 1, "workload": "train-1-abc", "ordinal": 0, "kind": "task",
+            "spec": {"name": "train-1-abc", "kind": "task", "restart": "never",
+                     "runtime": {"type": "process", "command": sys.executable,
+                                 "args": [str(trainer), "--job", "${TRAIN_IN}/job.json", "--model", "${MODEL_PATH}",
+                                          "--data", "${TRAIN_IN}", "--out", "${TRAIN_OUT}"]}},
+            "gpus": [], "model": {"kind": "local", "format": "safetensors", "file": None, "path": str(base)},
+            "training": {"job": "ftjob-abc123", "stop_grace": 30,
+                         "files": [{"name": "train.jsonl", "sha256": sha or hashlib.sha256(data).hexdigest(),
+                                    "size": len(data), "path": f"{TRAINING_PATH}/{'t1' * 8}/train.jsonl"}],
+                         "job_json": {"method": "lora", "hyperparameters": {"n_epochs": epochs}, "base_repo": "x/y"}}}
+
+
+async def _run(sup, rep: dict, keep: list[str] | None = None) -> dict:
+    msg = {"revision": 1, "replicas": [rep]}
+    if keep is not None:
+        msg["training_jobs"] = keep
+    sup.set_desired(msg)
+    task = asyncio.create_task(sup.run())
+    try:
+        await asyncio.to_thread(wait_until, lambda: sup.records.get(rep["id"]) is not None
+                                and sup.records[rep["id"]].final, "the trainer to end", 30.0)  # timing: a CI host
+        return sup._public(sup.records[rep["id"]])
+    finally:
+        task.cancel()
+        await sup.close()
+
+
+def test_fy_trn_037_the_agent_runs_a_training_replica(tmp_path):
+    """FY-TRN-037: the agent fetches the dataset from the server's path, writes job.json, runs the trainer with
+    ${TRAIN_IN}, ${TRAIN_OUT} and ${MODEL_PATH} filled in, and reports what it wrote: the metrics lines, the newest
+    checkpoint's step and the result (each later status repeats the last line, so the server can store it). The input
+    directory is the trainer's to read, its output directory to write."""
+    data = body(TEN)
+    relay = FakeRelay({f"{TRAINING_PATH}/{'t1' * 8}/train.jsonl": data})
+    sup, models = agent(tmp_path, relay)
+    out = asyncio.run(_run(sup, training_replica(tmp_path, data)))
+    assert out["state"] == "exited" and out["exit_code"] == 0, out
+    t = out["training"]
+    assert [m["step"] for m in t["metrics"]] == [1, 2, 3] and t["checkpoint_step"] == 3
+    again = sup._public(sup.records["t1" * 8])["training"]   # a later status of the ended trainer
+    assert [m["step"] for m in again["metrics"]] == [3]      # still carries its last line
+    assert t["result"]["trained_tokens"] == 70 and t["result"]["model"] == str(tmp_path / "base")
+    jobdir = models.root / "training" / "ftjob-abc123"
+    assert (jobdir / "in" / "train.jsonl").read_bytes() == data
+    assert json.loads((jobdir / "in" / "job.json").read_text())["base_repo"] == "x/y"
+    assert oct((jobdir / "out").stat().st_mode & 0o777) == "0o777"
+    assert oct(jobdir.stat().st_mode & 0o777) == "0o711"
+    assert relay.asked == [f"{TRAINING_PATH}/{'t1' * 8}/train.jsonl"]
+
+
+def test_fy_trn_038_a_bad_dataset_is_refused_and_a_stopped_job_keeps_its_directory(tmp_path):
+    """FY-TRN-038: a dataset whose SHA-256 is not the one named ends the replica without starting the trainer; a
+    trainer that exits 75 reports its checkpoint and keeps its directory while the server keeps the job here, and a
+    second attempt reuses the dataset already there (no new fetch) and reports only its own metrics lines; once the
+    server no longer keeps the job, its directory goes."""
+    data = body(TEN)
+    relay = FakeRelay({f"{TRAINING_PATH}/{'t1' * 8}/train.jsonl": data})
+    sup, models = agent(tmp_path / "a", relay)
+    out = asyncio.run(_run(sup, training_replica(tmp_path, data, sha="0" * 64)))
+    assert out["state"] == "failed" and "does not match its SHA-256" in out["reason"]
+    assert not (models.root / "training" / "ftjob-abc123" / "in" / "train.jsonl").exists()
+
+    relay = FakeRelay({f"{TRAINING_PATH}/{'t1' * 8}/train.jsonl": data})
+    sup, models = agent(tmp_path / "b", relay)
+    out = asyncio.run(_run(sup, training_replica(tmp_path, data, epochs=2), keep=["ftjob-abc123"]))
+    assert out["exit_code"] == EXIT_PREEMPTED and out["training"]["checkpoint_step"] == 3
+    jobdir = models.root / "training" / "ftjob-abc123"
+    assert (jobdir / "out" / "checkpoints" / "checkpoint-3").is_dir()
+    sup2, _ = agent(tmp_path / "b", relay)
+    rep = dict(training_replica(tmp_path, data), id="t2" * 8)
+    out = asyncio.run(_run(sup2, rep, keep=["ftjob-abc123"]))
+    assert out["exit_code"] == 0 and [m["step"] for m in out["training"]["metrics"]] == [1, 2, 3]
+    assert len(relay.asked) == 1
+    sup3, _ = agent(tmp_path / "b", relay)
+
+    async def forget() -> None:
+        sup3.set_desired({"revision": 2, "replicas": [], "training_jobs": []})
+        task = asyncio.create_task(sup3.run())
+        try:
+            await asyncio.to_thread(wait_until, lambda: not jobdir.exists(), "the job's directory to go",
+                                    10.0)  # timing: a CI host
+        finally:
+            task.cancel()
+            await sup3.close()
+    asyncio.run(forget())
+
+
+def test_fy_trn_039_a_container_trainer_mounts_its_directories():
+    """FY-TRN-039: in a container the trainer's input is mounted read-only at /job/in and its output writable at
+    /job/out, and its arguments name those paths."""
+    from forgeyard.agent.workloads import plan
+
+    values = plan.training_values("/c/training/j/in", "/c/training/j/out", container=True)
+    assert plan.substitute(["--data", "${TRAIN_IN}", "--out", "${TRAIN_OUT}"], {}, values) == [
+        "--data", "/job/in", "--out", "/job/out"]
+    argv = plan.container_run_argv("docker", name="n", image="i:1", command=None, args=[], env_file="/e", labels={},
+                                   ports=[], bind="127.0.0.1", cpu=None, memory=None, gpus=[], gpu_mode=None,
+                                   render_devices=[], render_gids=[], log_max_bytes=10 * 1024**2, network="net",
+                                   mounts=[("/c/training/j/in", "/job/in")], out_mount=("/c/training/j/out", "/job/out"))
+    assert "type=bind,source=/c/training/j/in,target=/job/in,ro=true" in argv
+    assert "type=bind,source=/c/training/j/out,target=/job/out" in argv
+    assert plan.substitute(["${TRAIN_IN}"], {}, plan.training_values("/a", "/b", container=False)) == ["/a"]
+
+
+def test_fy_trn_043_the_container_runtime_mounts_a_trainers_directories(tmp_path):
+    """FY-TRN-043: the container runtime gives a training replica its input read-only at /job/in and its output
+    directory writable at /job/out, and refuses to start it while the directories are missing."""
+    from forgeyard.agent.workloads.container import StartError, training_mounts
+    from forgeyard.agent.workloads.records import Record
+
+    (tmp_path / "in").mkdir()
+    (tmp_path / "out").mkdir()
+    rec = Record(id="r", generation=1, workload="w", ordinal=0, kind="task", runtime="container", spec={},
+                 training={"job": "ftjob-a", "in_dir": str(tmp_path / "in"), "out_dir": str(tmp_path / "out")})
+    values, ro, rw = training_mounts(rec)
+    assert values == {"TRAIN_IN": "/job/in", "TRAIN_OUT": "/job/out"}
+    assert (ro, rw) == ((str(tmp_path / "in"), "/job/in"), (str(tmp_path / "out"), "/job/out"))
+    rec.training["out_dir"] = str(tmp_path / "missing")
+    with pytest.raises(StartError):
+        training_mounts(rec)
+
+
+def test_fy_trn_044_an_agent_fails_a_replica_whose_training_block_it_refuses(tmp_path):
+    """FY-TRN-044: a desired training replica whose `training` block the agent cannot use fails at once, saying so,
+    and its trainer never starts."""
+    data = body(TEN)
+    relay = FakeRelay({})
+    sup, _ = agent(tmp_path, relay)
+    rep = training_replica(tmp_path, data)
+    rep["training"] = {**rep["training"], "job": "../../etc"}
+    out = asyncio.run(_run(sup, rep))
+    assert out["state"] == "failed" and out["reason"] == "this agent refuses the training job's description"
+    assert relay.asked == [] and sup.started == 0
+
+
+def test_fy_trn_041_where_a_job_cannot_run_it_waits_or_fails(people):  # noqa: F811
+    """FY-TRN-041: a team's job runs only on the team's machines when the team has some; a QLoRA job finds no variant
+    on a machine with only its CPU (the trainer's CPU variant does not train QLoRA) and waits, saying so, once (not
+    an event per round); a CPU job waits while the machine's RAM cannot hold its estimate. A job whose base model is
+    gone, or whose base lacks the sizes the estimate needs, fails instead of waiting."""
+    from forgeyard.db import CatalogModel, NodeTeam, Team
+
+    outside, _ = training_node("a-outside")
+    inside, _ = training_node("b-inside")
+    db = new_session()
+    try:
+        team = db.scalar(select(Team).where(Team.name == "ml"))
+        db.add(NodeTeam(node_id=inside, team_id=team.id))
+        db.commit()
+    finally:
+        db.close()
+    d = upload(people.opa, body(TEN), team="ml").json()["id"]
+    team_job = new_job(people.opa, d, team="ml").json()["id"]
+    tick()
+    assert job_row(team_job).node_id == inside
+    q = a_job(people, method={"type": "supervised", "supervised": {"adapter": "qlora"}})
+    tick()
+    tick()
+    waiting = [e.message for e in events(q) if e.message.startswith("Waiting")]
+    assert len(waiting) == 1 and "no variant of trl-lora runs QLORA on its hardware" in waiting[0]
+    db = new_session()
+    try:
+        for n in db.scalars(select(Node)).all():
+            next(a for a in n.accelerators if a.vendor == "cpu").vram_free = 1024**3
+        db.commit()
+    finally:
+        db.close()
+    small = a_job(people)
+    tick()
+    assert job_row(small).status == "queued" and "GiB of RAM" in events(small)[-1].message
+    db = new_session()
+    try:
+        m = db.scalar(select(CatalogModel).where(CatalogModel.name == "qwen3-4b"))
+        m.meta = {**m.meta, "config": {}}
+        db.commit()
+        for n in db.scalars(select(Node)).all():
+            next(a for a in n.accelerators if a.vendor == "cpu").vram_free = 10**12
+        db.commit()
+    finally:
+        db.close()
+    tick()
+    j = job_row(small)
+    assert j.status == "failed" and j.error["code"] == "estimate_failed"
+    gone = a_job(people)
+    db = new_session()
+    try:
+        db.get(TrainingJob, job_row(gone).id).base_model_id = 999_999
+        db.commit()
+    finally:
+        db.close()
+    tick()
+    assert (job_row(gone).status, job_row(gone).error["code"]) == ("failed", "not_found")
+
+
+def test_fy_trn_042_the_agent_refuses_a_bad_training_block_and_stops_a_trainer_with_its_grace():
+    """FY-TRN-042: the agent accepts a training block only with a job id, job.json, and the training file first, each
+    file with a SHA-256, a size and a path on the server's training endpoint; and it stops a trainer with the recipe's
+    stop_grace (the time to save a checkpoint), other replicas with its own."""
+    from forgeyard.agent.workloads import training as agent_training
+    from forgeyard.agent.workloads.records import Record
+    from forgeyard.agent.workloads.supervisor import Supervisor
+
+    good = {"job": "ftjob-abc", "job_json": {"method": "lora"}, "stop_grace": 120,
+            "files": [{"name": "train.jsonl", "sha256": "a" * 64, "size": 3, "path": f"{TRAINING_PATH}/r/train.jsonl"}]}
+    assert agent_training.parse(good)["stop_grace"] == 120
+    f = good["files"][0]
+    for bad in ({**good, "job": "../x"}, {**good, "job_json": "x"}, {**good, "files": []},
+                {**good, "files": [{**f, "name": "valid.jsonl"}]}, {**good, "files": [{**f, "sha256": "x"}]},
+                {**good, "files": [{**f, "path": "/etc/passwd"}]}, {**good, "files": [{**f, "size": -1}]}):
+        assert agent_training.parse(bad) is None, bad
+
+    class Rt:
+        stops: list = []
+
+        def stop(self, rec, grace):
+            self.stops.append(grace)
+
+        def cleanup(self, rec):
+            pass
+
+        def tail(self, rec, n):
+            return "", 0
+
+        def remove(self, rec):
+            pass
+
+    rt = Rt()
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as d:
+        sup = Supervisor(Path(d), {"process": rt}, stop_grace=10.0)
+        for rid, block in (("a", {**good, "stop_grace": 120}), ("b", None)):
+            rec = Record(id=rid, generation=1, workload="w", ordinal=0, kind="task", runtime="process", spec={},
+                         state="running", training=block)
+            sup.records[rid] = rec
+            asyncio.run(sup._remove(rec))
+    assert rt.stops == [120, 10.0]
