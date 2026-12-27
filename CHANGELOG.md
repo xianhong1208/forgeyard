@@ -54,6 +54,17 @@ version until 1.0.
   is room. Needs 1.8.1 agents, like every training job. A training replica's reservation now counts until its trainer
   logs its first step (before, it stopped counting a moment after the trainer started, before a CPU trainer had
   loaded the model, so a second CPU job could be placed into the same RAM).
+- Fine-tuning in the console (#41, #581): a **Fine-tuning** page in the menu, next to Usage, for admins and operators,
+  with the tabs Jobs and Datasets. Datasets: upload a chat or alpaca JSONL file (the server's refusal shows its line),
+  preview the first examples as stored, start a job from one, delete it. A new job is a form: dataset and an optional
+  validation dataset, a safetensors chat base model, the trainer recipe, LoRA or QLoRA, the six hyperparameters (empty
+  is auto; each field shows the recipe's value), suffix, seed, team, and for admins "never stop this job for a
+  deployment". A job's page: status, cancel, a loss chart by step (training and validation loss) that fills while the
+  job runs, the event log (step lines on request), the hyperparameters it ran with, its memory estimate, **Deploy the
+  adapter** (the deploy form with the base model and the adapter ticked), and **Create again** (the form filled from
+  the job). In English and Traditional Chinese. API additions for the console: `GET
+  /api/training/datasets/{id}/rows?limit=` (1-20, default 5: the first rows as stored, chat) and the job's
+  `estimate` (`{device, amount, parts, variant}` once placed, else `null`).
 
 - Fine-tuning, first part (#41): training datasets and LoRA/QLoRA training jobs through the console API
   (`/api/training/datasets`, `/api/training/jobs`, with OpenAI's fine-tuning field names). A dataset is uploaded as

@@ -360,7 +360,7 @@ describe("a job's page", () => {
     mount("/fine-tuning/ftjob-aaa111");
     expect(await screen.findByText("The job failed (training_failed).")).toBeTruthy();
     expect(screen.getByText(/CUDA out of memory/)).toBeTruthy();
-    expect(screen.getByText("No loss values: the job has not trained yet.")).toBeTruthy();
+    expect(screen.getByText("No loss values were reported.")).toBeTruthy();
     cleanup();
     vi.unstubAllGlobals();
     jobServer(OPA, job({ status: "queued", started_at: null }), [[ev(2, { message: "Waiting for a machine: no online machine has an agent that trains" }), ev(1, { message: "Job created." })]]);
@@ -393,9 +393,15 @@ describe("in Traditional Chinese", () => {
 });
 
 describe("the loss curve's numbers", () => {
-  it("FY-WEB-1414 a step reported again after a resume keeps its newest values; ticks go below 1", () => {
-    const pts = lossPoints([metric(3, 10, 1.1), metric(9, 10, 0.7), metric(2, 5, 1.5), ev(4), metric(10, 12, 0.6, 0.65)]);
-    expect(pts).toEqual([{ step: 5, train: 1.5, valid: null }, { step: 10, train: 0.7, valid: null }, { step: 12, train: 0.6, valid: 0.65 }]);
+  it("FY-WEB-1414 a step reported again after a resume keeps its newest values, its evaluation line adds the validation loss; ticks go below 1", () => {
+    // Newest first, as the page holds them: step 10 again after a resume (event 9 over event 3), and step 12's
+    // evaluation line (event 11, no training loss) beside its training line (event 10), then step 12's training line
+    // again after a resume (event 12, no validation loss: the evaluation's value stays); step 10's evaluation line comes
+    // last (event 13, no training loss: the training value stays).
+    const evalLine = ev(11, { type: "metrics", data: { step: 12, total_steps: 20, train_loss: null, valid_loss: 0.65 } });
+    const eval10 = ev(13, { type: "metrics", data: { step: 10, total_steps: 20, train_loss: null, valid_loss: 0.8 } });
+    const pts = lossPoints([eval10, metric(12, 12, 0.55), evalLine, metric(10, 12, 0.6), metric(9, 10, 0.7), ev(4), metric(3, 10, 1.1), metric(2, 5, 1.5)]);
+    expect(pts).toEqual([{ step: 5, train: 1.5, valid: null }, { step: 10, train: 0.7, valid: 0.8 }, { step: 12, train: 0.55, valid: 0.65 }]);
     expect(lossTicks(0.08, 4)).toEqual([0, 0.02, 0.04, 0.06, 0.08]);
     expect(lossTicks(1.84, 4)).toEqual([0, 0.5, 1, 1.5, 2]);
     expect(lossTicks(0)).toEqual([0, 1]);

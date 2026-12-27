@@ -22,7 +22,7 @@
 - **部署前先估算記憶體。** 看一份副本需要多少記憶體、放得進哪裡，小模型可以共用一張 GPU，閒置的模型可以休眠、把記憶體還回來。
 - **一個 OpenAI 相容的 API。** 對話、工具呼叫、embedding 與 rerank、語音、圖片、影片和視覺模型都在 `/v1`，另外支援
   Anthropic 的 Messages API，以及 OpenAI 的 Responses API 和 Batch API。
-- **在自己的機器上微調。** 用 chat 資料集在 NVIDIA、AMD 或 CPU 機器上跑 LoRA 與 QLoRA 訓練；adapter 會放進目錄，由基礎模型的部署提供服務。部署優先：工作會為部署停下，之後從 checkpoint 接續。
+- **在自己的機器上微調。** 用 chat 資料集在 NVIDIA、AMD 或 CPU 機器上跑 LoRA 與 QLoRA 訓練；adapter 會放進目錄，由基礎模型的部署提供服務。部署優先：工作會為部署停下，之後從 checkpoint 接續。主控台的「微調」頁面可以上傳資料集、建立工作，並在訓練時畫出每個工作的 loss 曲線。
 - **金鑰、限制與用量。** API 金鑰與每把金鑰的限制、團隊、用量與費用圖表、GPU 時數、請求紀錄和 Prometheus 指標。
 - **本機優先，必要時才用雲端。** 只有本機副本忙碌或停擺時，而且只限允許的金鑰，請求才會在預算內溢出到 OpenAI、
   Anthropic、Gemini、Azure 或 OpenRouter。

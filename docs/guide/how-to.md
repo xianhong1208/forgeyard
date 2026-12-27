@@ -1520,6 +1520,31 @@ Only LoRA adapters from Hugging Face with `adapter_model.safetensors` are taken,
 `modules_to_save`, trained biases). Only the vLLM engine serves them; other engines refuse a deployment with adapters.
 See [LoRA adapters through the API](reference.md#lora-adapters-through-the-api).
 
+## Fine-tune a model
+
+(1.8.1) Train a LoRA or QLoRA adapter of a chat model on your own examples, on a machine whose agent trains (agent
+1.8.1 or later). Admins and operators open **Fine-tuning** in the menu:
+
+1. **Datasets → Upload a dataset**: a JSONL file with at least 10 examples, one a line, in the chat format
+   (`{"messages": [{"role": "user", ...}, {"role": "assistant", ...}]}`) or the alpaca format (`{"instruction",
+   "input", "output"}`, stored as chat). The server checks every line; a refused file names its first bad line.
+   **Preview** shows the first examples as they will be trained. Pick a team if the team should see the dataset.
+2. **Train on it** opens the new-job form with the dataset. Choose the **Base model** (a safetensors chat model from
+   Hugging Face in the catalog), the **Trainer recipe** (the built-in `trl-lora`, or one an admin added) and **LoRA**
+   or **QLoRA**. Leave a hyperparameter empty for the recipe's value, shown in its field. A **Validation dataset** adds
+   a validation loss after each epoch. The **Suffix** goes into the adapter's name. **Start training**.
+3. The job's page shows its status, the **Loss** chart by step, filling while the job trains, and the **Events**
+   (where it started, why it waits, when a deployment stopped it and from which step it resumes). **Cancel job**
+   stops it.
+4. When it has succeeded, the adapter is in the catalog as `<base>-<suffix>-<6 characters of the job id>`. **Deploy
+   the adapter** opens the deploy form with the base model and the adapter ticked; deploy it on vLLM as in [Serve LoRA
+   adapters](#serve-lora-adapters).
+
+**Create again** opens the form filled from a job (the numbers it ran with), to change one thing and train again. A
+job waits in the queue while no machine has room; a deployment that needs the machine stops a running job, which
+resumes later from its checkpoint, unless an admin ticked **Never stop this job for a deployment**. See [Fine-tuning
+through the API](reference.md#fine-tuning-through-the-api).
+
 ## Add a cloud provider
 
 Admins: open **Cloud → Providers**, choose **Add a provider**, pick OpenAI, Anthropic, Google

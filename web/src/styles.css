@@ -2276,7 +2276,9 @@ a.chip-update:hover { border-color: var(--heat-ink); }
   .ft-table .cell-actions .btn { margin-left: 0; }
   .ft-preview-row td { display: block; }
   .ft-msg { grid-template-columns: minmax(0, 1fr); gap: 2px; }
-  .ft-parts td.num { text-align: left; }
+  .ft-parts tr { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 4px 0; }
+  .ft-parts td { width: auto; display: block; }
+  .ft-parts td.num { flex: none; }
   .ft-event { flex-wrap: wrap; gap: 4px 10px; }
   .ft-event-text { flex-basis: 100%; }
 }

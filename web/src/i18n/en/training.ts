@@ -154,14 +154,12 @@ export default {
   "training.chart.legend": "Loss lines",
   "training.chart.readout": "Step {step}: {values}",
   "training.chart.soon": "The first loss value appears after the trainer's first steps.",
-  "training.chart.none": "No loss values: the job has not trained yet.",
+  "training.chart.none": "No loss values were reported.",
 
   "training.est.title": "Memory estimate",
   "training.est.gpu": "on one GPU",
   "training.est.cpu": "of RAM (CPU)",
   "training.est.variant": "variant {name}",
-  "training.est.part": "Part",
-  "training.est.size": "Size",
   "training.est.notYet": "Worked out when the job is placed on a machine.",
 
   "training.events.title": "Events",

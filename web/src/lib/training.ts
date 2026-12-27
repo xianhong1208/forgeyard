@@ -137,16 +137,19 @@ export function jobBody(f: JobForm, admin: boolean): Record<string, unknown> {
 // ---------------------------------------------------------------- the loss curve
 export type LossPoint = { step: number; train: number | null; valid: number | null };
 
-// The metrics events as points by step, oldest first; a step reported twice (a job resumed from a checkpoint
-// reports the steps after it again) keeps its newest values.
+// The metrics events as points by step, oldest first. A step can come in two events (the training line and the
+// evaluation line of the same step) and again after a resume from a checkpoint: each loss keeps its newest value.
 export function lossPoints(events: JobEvent[]): LossPoint[] {
-  const byStep = new Map<number, LossPoint & { seq: number }>();
+  const byStep = new Map<number, { step: number; train: number | null; valid: number | null; tSeq: number; vSeq: number }>();
   for (const e of events) {
     if (e.type !== "metrics" || !e.data || typeof e.data.step !== "number") continue;
-    const seq = Number(e.id.replace("ftevent-", "")) || 0;
-    const had = byStep.get(e.data.step);
-    if (had && had.seq > seq) continue;
-    byStep.set(e.data.step, { step: e.data.step, seq, train: num(e.data.train_loss), valid: num(e.data.valid_loss) });
+    const seq = seqOf(e);
+    const p = byStep.get(e.data.step) ?? { step: e.data.step, train: null, valid: null, tSeq: -1, vSeq: -1 };
+    const train = num(e.data.train_loss);
+    const valid = num(e.data.valid_loss);
+    if (train !== null && seq > p.tSeq) Object.assign(p, { train, tSeq: seq });
+    if (valid !== null && seq > p.vSeq) Object.assign(p, { valid, vSeq: seq });
+    byStep.set(e.data.step, p);
   }
   return [...byStep.values()].sort((a, b) => a.step - b.step).map(({ step, train, valid }) => ({ step, train, valid }));
 }

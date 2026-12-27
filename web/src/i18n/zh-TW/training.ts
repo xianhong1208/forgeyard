@@ -154,14 +154,12 @@ export default {
   "training.chart.legend": "Loss 圖例",
   "training.chart.readout": "第 {step} 步：{values}",
   "training.chart.soon": "訓練程式跑完最初幾步後，就會出現第一個 loss 值。",
-  "training.chart.none": "沒有 loss 值：工作還沒開始訓練。",
+  "training.chart.none": "沒有回報任何 loss 值。",
 
   "training.est.title": "記憶體估算",
   "training.est.gpu": "（一張 GPU）",
   "training.est.cpu": "（CPU 的 RAM）",
   "training.est.variant": "變體 {name}",
-  "training.est.part": "項目",
-  "training.est.size": "大小",
   "training.est.notYet": "工作放到機器上時才會算出來。",
 
   "training.events.title": "事件",

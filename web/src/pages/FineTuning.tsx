@@ -693,8 +693,8 @@ export function JobDetailPage() {
               <table className="table ft-parts">
                 <tbody>
                   {j.estimate.parts.map((p) => (
-                    <tr key={p.label}><td data-label={t("training.est.part")}>{p.label}{p.detail && <div className="muted small">{p.detail}</div>}</td>
-                      <td data-label={t("training.est.size")} className="num">{t.bytes(p.bytes)}</td></tr>
+                    <tr key={p.label}><td>{p.label}{p.detail && <div className="muted small">{p.detail}</div>}</td>
+                      <td className="num">{t.bytes(p.bytes)}</td></tr>
                   ))}
                 </tbody>
               </table>
