@@ -584,12 +584,20 @@ def preview(db: DbSession, ctx: Context, *, release: Collection[int] = (),
     placed = []
     first: Optional[list[Verdict]] = None
     hint_card: tuple[Optional[Accelerator], Optional[str]] = (None, None)
+    stopped: set[int] = set()   # 1.8.1 (#579): training replicas the replicas before this one stop
     for i in range(ctx.replicas):
-        verdicts = evaluate(db, ctx, extra=extra, release=release, ports=ports)
+        verdicts = evaluate(db, ctx, extra=extra, release=set(release) | stopped, ports=ports)
         if first is None:
             first = verdicts
-        opt = choose(verdicts, ctx.machine_id, siblings={p["machine_id"] for p in placed},
-                     prefer=(prefer or {}).get(i))
+        pick = lambda vs: choose(vs, ctx.machine_id, siblings={p["machine_id"] for p in placed},  # noqa: E731
+                                 prefer=(prefer or {}).get(i))
+        opt = pick(verdicts)
+        stopping: list = []
+        if opt is None:
+            from forgeyard.training import preempt
+
+            opt, stopping = preempt.room(db, ctx, pick, extra=extra, release=set(release) | stopped, ports=ports)
+            stopped |= {s.id for s in stopping}
         if opt is None:
             if hint_card[0] is None:
                 hint_card = _largest_card(db, first or verdicts)
@@ -614,6 +622,11 @@ def preview(db: DbSession, ctx: Context, *, release: Collection[int] = (),
             entry["gpu_memory_utilization"] = render.values(ctx, opt.variant, opt.cards, gpu_context())["gpu_util"]
         entry["previous"] = (prefer or {}).get(i) == opt.node.id
         entry["needs"] = [phase for phase, _ in opt.needs]
+        if stopping:
+            from forgeyard.training import dispatch
+
+            entry["stops_training"] = [j.public_id for j in (dispatch.job_of(db, s.workload_id) for s in stopping)
+                                       if j is not None]
         if opt.blocked is not None:
             entry["unreachable"] = reach.could_not_reach(opt.node.name, opt.blocked)
         if opt.via_server:
@@ -660,6 +673,13 @@ def place_replica(db: DbSession, r: Replica, credit: Optional[tuple[int, dict[st
     siblings = {o.node_id for o in r.workload.replicas if o.id != r.id and o.node_id is not None and not o.final}
     before = placement.previous(r.id)
     opt = choose(verdicts, ctx.machine_id, siblings=siblings, prefer=before)
+    stopping: list = []
+    if opt is None:
+        # 1.8.1 (#579): room that preemptible training jobs hold (training/preempt.py).
+        from forgeyard.training import preempt
+
+        opt, stopping = preempt.room(db, ctx, lambda vs: choose(vs, ctx.machine_id, siblings=siblings, prefer=before),
+                                     exclude=r.id, credit=credit)
     if opt is None:
         reach.note(r.id, None)
         reason = ("Cannot be placed: " + summary(verdicts, ctx))[:400]
@@ -672,6 +692,10 @@ def place_replica(db: DbSession, r: Replica, credit: Optional[tuple[int, dict[st
     except EstimateError as e:
         r.reason = f"Cannot be placed: {e}"[:400]
         return None
+    if stopping:   # (the same machine: the caller pokes it)
+        from forgeyard.training import preempt
+
+        preempt.stop(db, stopping, dep.name, opt.node.name)
     r.node_id = opt.node.id
     r.gpus = [placement.gpu_ref(a, kfd=opt.variant.amd_kfd) for a in opt.cards]
     r.vram = ctx.amount
@@ -698,9 +722,19 @@ def place_replica(db: DbSession, r: Replica, credit: Optional[tuple[int, dict[st
     event(db, r.workload, "placed", f"Replica {r.ordinal} placed{again} on {opt.node.name}{where} ({opt.variant.name}; "
                                     f"reserves {gib(ctx.amount)}{util}"
                                     f"{'; model already cached there' if opt.cached else ''})."
-                                    + (f" {why}." if why else ""), r.ordinal)
+                                    + (f" {why}." if why else "") + preempt_note(db, stopping), r.ordinal)
     db.flush()
     return opt.node.id
+
+
+def preempt_note(db: DbSession, stopping: list) -> str:
+    """1.8.1 (#579): the training jobs stopped to make room, for the placed event."""
+    if not stopping:
+        return ""
+    from forgeyard.training import dispatch
+
+    jobs = [j.public_id for j in (dispatch.job_of(db, r.workload_id) for r in stopping) if j is not None]
+    return f" Stops training job{'s' if len(jobs) > 1 else ''} {', '.join(jobs)} to make room (they resume later)."
 
 
 def placement_note(verdicts: list[Verdict], opt: Option, machine_id: Optional[int], siblings: set[int],
@@ -778,7 +812,7 @@ def plan_for(view, plan: dict) -> dict:
     seen = [m for m in plan.get("machines") or [] if view.sees(m.get("machine_id"))]
     out["machines"] = seen
     out["placed"] = [p if view.sees(p.get("machine_id")) else
-                     {**{k: v for k, v in p.items() if k not in ("engine", "unreachable", "via_server")},
+                     {**{k: v for k, v in p.items() if k not in ("engine", "unreachable", "via_server", "stops_training")},
                       "machine": None, "machine_id": None} for p in plan.get("placed") or []]
     hint = plan.get("share_hint")
     if hint and hint.get("machine") and not any(m["name"] == hint["machine"] for m in seen):

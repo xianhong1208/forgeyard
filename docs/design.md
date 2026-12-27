@@ -730,7 +730,34 @@ and the options weighed are on the issue.
   are not offered for downloads ahead (`trained_adapter`); removing the catalog entry removes the folder. Not yet in
   backups (they hold `datasets/` since #575).
 
-**Next parts:** preemption by serving and resume (#579), the training window (#580), the console (#581).
+**Fifth part: serving comes first (#579).**
+
+- **Which jobs** (`training/preempt.py` `releasable`): placed, not-ended replicas of training workloads still desired
+  running whose job is `running` and `preemptible` (the 0036 column, default true; `false` only from an admin).
+- **When**: `scheduler.place_replica` (every placement of a deployment's replica: create, scale, wake, a replica placed
+  again) and `scheduler.preview` call `preempt.room` only when `choose` finds nothing. It evaluates the machines again
+  with those replicas in placement's `release` (their holds ignored, the memory they use now credited back), takes
+  the machine `choose` would pick, and adds that machine's releasable replicas newest-started first until
+  `evaluate_node` fits: the fewest jobs, with the least lost work. No other machine's jobs are touched.
+- **Stopping**: `preempt.stop` stops each workload like a person's Stop (`state.stop`): the replica leaves the
+  machine's desired state, which also carries the serving replica, so one poke does both. The agent runs every stop
+  before any start (`Supervisor.reconcile_once`), so the serving replica starts only after the trainer, given
+  `stop_grace` after SIGTERM, saved and exited; no gate was added for it. `desired.training_jobs` still lists the job,
+  so its directory and checkpoint stay. The agent's status for the removed trainer (`state: stopped`) carries its
+  `training` part, so the server learns the step of the checkpoint saved on the way out.
+- **Requeue** (`training/dispatch.py` `follow`): a job whose workload is no longer desired running is over once its
+  replica is ended (final, or `stopped` when a full status no longer has it); exit 0 and `exited` still succeeds,
+  anything else goes back to `queued` with its `checkpoint_step`. The serving replica holds the card from the moment
+  it is placed, so the job cannot be placed back onto it in the next round; it prefers the same machine later.
+- **Preview**: each placed replica that would stop jobs carries `stops_training` (public job ids); `plan_for` drops it
+  for a machine the caller does not see.
+- **A trainer's reservation** (`workloads/state.py` apply_status): a replica without a health check is ready, so its
+  reservation stops counting once the machine reports its memory again, as soon as it runs. A trainer's memory grows
+  until its first step, so a training replica is ready only once its status carries a metrics line. Before that a
+  CPU job's estimate counts in the RAM (a second job or a deployment cannot take it), and releasing the job credits
+  nothing back.
+
+**Next parts:** the training window (#580), the console (#581).
 
 ## Gateway and API keys
 

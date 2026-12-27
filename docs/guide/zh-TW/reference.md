@@ -1357,7 +1357,7 @@ curl -s --cacert forgeyard-ca.pem -b fy.cookies -H "X-Forgeyard: 1" -H "X-Filena
   --data-binary @sql.jsonl "$SERVER/api/training/datasets?name=sql-answers&team=ml"
 ```
 
-**訓練工作。** 請求欄位：`model`（基礎模型：目錄模型的名稱或 id，必須是來自 Hugging Face 的 safetensors 對話模型）、`training_file` 與可省略的 `validation_file`（資料集 id）、`suffix`（1-64 個英文字母、數字、`.`、`_`、`-`）、`seed`（0 到 2147483647；省略時隨機）、`metadata`（最多 16 組文字）、`team`、`trainer`（[訓練配方](#trainer-recipes)；預設 `trl-lora`），以及 `method`：
+**訓練工作。** 請求欄位：`model`（基礎模型：目錄模型的名稱或 id，必須是來自 Hugging Face 的 safetensors 對話模型）、`training_file` 與可省略的 `validation_file`（資料集 id）、`suffix`（1-64 個英文字母、數字、`.`、`_`、`-`）、`seed`（0 到 2147483647；省略時隨機）、`metadata`（最多 16 組文字）、`team`、`trainer`（[訓練配方](#trainer-recipes)；預設 `trl-lora`）、`preemptible`（預設 `true`；只有管理員可以設成 `false`，見下文），以及 `method`：
 
 ```json
 {"type": "supervised", "supervised": {"adapter": "qlora", "hyperparameters": {"n_epochs": 3, "lora_rank": 16}}}
@@ -1365,11 +1365,13 @@ curl -s --cacert forgeyard-ca.pem -b fy.cookies -H "X-Forgeyard: 1" -H "X-Filena
 
 `adapter` 是 `lora`（16 位元基礎模型，預設）或 `qlora`（4 位元基礎模型）。每個超參數可以是 `"auto"`（預設：工作開始時由訓練程式決定）或一個值：`n_epochs` 1-50、`batch_size` 1-256、`learning_rate_multiplier` 大於 0、最多 10、`lora_rank` 為 1、8、16、32、64、128、256、320、512 其中之一（vLLM 支援的 rank）、`lora_alpha` 1-1024、`lora_dropout` 0-0.5。
 
-工作就是 OpenAI 的 `fine_tuning.job`：`{id（"ftjob-..."）, object, created_at, finished_at, model, fine_tuned_model, status, training_file, validation_file, hyperparameters, method, result_files, trained_tokens, error, seed, suffix, metadata, estimated_finish}`，另外加上 `team`、`created_by`、`started_at` 和 `trainer`。`status`：`queued`、`running`、`succeeded`、`failed` 或 `cancelled`；只有在擴充套件把新工作留待核准時（企業版）才會出現 `pending_approval`。事件：`{object: "fine_tuning.job.event", id（"ftevent-<n>"）, created_at, level（info、warn、error）, type（message、metrics）, message, data}`。
+工作就是 OpenAI 的 `fine_tuning.job`：`{id（"ftjob-..."）, object, created_at, finished_at, model, fine_tuned_model, status, training_file, validation_file, hyperparameters, method, result_files, trained_tokens, error, seed, suffix, metadata, estimated_finish}`，另外加上 `team`、`created_by`、`started_at`、`trainer` 和 `preemptible`。`status`：`queued`、`running`、`succeeded`、`failed` 或 `cancelled`；只有在擴充套件把新工作留待核准時（企業版）才會出現 `pending_approval`。事件：`{object: "fine_tuning.job.event", id（"ftevent-<n>"）, created_at, level（info、warn、error）, type（message、metrics）, message, data}`。
 
 **工作在哪裡、怎麼執行。** 伺服器每 5 秒依建立先後放置排隊中的工作：放在 agent 支援訓練的在線機器上（1.8.1 起；較舊的 agent 永遠不會收到工作），團隊有機器時只用團隊的機器，並優先用這個工作上一次執行的機器。在那台機器上，訓練配方第一個符合硬體、能訓練該方法且放得下的變體會執行這個工作：GPU 變體獨占一整張有足夠空間放下訓練估算值（工作的 `estimate`）的卡，CPU 變體把估算值記在機器的 RAM。沒有機器放得下時，工作維持 `queued`，並有一則事件說明原因。agent 用和部署相同的方式下載基礎模型，向伺服器取得資料集（`GET /agent/v1/training/<replica>/train.jsonl`，用機器憑證，並以 SHA-256 檢查），把工作的檔案放在模型快取裡（`training/<job>/`），直到工作結束。工作開始後，`hyperparameters` 會顯示實際使用的數值。事件：`Started on <machine> (...)`，接著是 `metrics` 事件（`data`：`step`、`total_steps`、`train_loss`、`valid_loss`、`epoch`、`learning_rate`、`grad_norm`），每 10 秒最多一則，另加每次 evaluation 和最後一步。exit 0：`succeeded`，附 `trained_tokens`；exit 75（訓練程式存好 checkpoint 後停止）：回到 `queued`，之後在同一台機器上從 `checkpoint_step` 接續；其他結束碼：`failed`，`error.code` 為 `training_failed`，`error.message` 裡有原因和訓練程式 log 的最後 20 行。取消執行中的工作會停止訓練程式（等配方的 `stop_grace` 讓它存檔）。工作的 GPU 時間（CPU 工作則是 RAM 時間）會以 `training job <id>` 計入用量。
 
 **Adapter。** 訓練程式 exit 0 後，agent 把 adapter 傳到伺服器（`POST /agent/v1/training/<replica>/adapter/<file>`），伺服器存放在 `data_dir/adapters/`，並把它加進模型目錄，掛在工作的基礎模型底下：task 為 `adapter`、`kind` 為 `trained`，名稱是 `<base>-<suffix 或 ft>-<job id 的 6 個字元>`（例如 `smollm2-135m-sums-ab12cd`）。到這一步工作才算 `succeeded`；只要項目還在目錄中，`fine_tuned_model` 就是這個名稱，最後一則事件也會寫出來。部署方式和其他 adapter 相同：基礎模型的 vLLM 部署加上 `adapters: [{"model": "<name>"}]`，就會在 `/v1` 以它的服務名稱提供。機器用機器憑證從伺服器下載它（`GET /agent/v1/training/adapter/<model id>/<file>`），不需要連到 Hugging Face；只有 agent 能訓練（1.8.1 以後）的機器可以放這種部署。訓練出來的 adapter 不能預先下載（`trained_adapter`）；從目錄移除時會一併刪除檔案。備份還沒有包含 `data_dir/adapters/`。
+
+**服務優先。** 執行中的工作預設可被搶占，除非管理員建立時設了 `preemptible: false`。部署的副本在任何機器都放不下時（新部署、增加副本、部署從睡眠喚醒或重新放置），伺服器會把可搶占工作占用的空間算進來：在這些工作停下後它會選的那台機器上，停掉最少、且最新開始的工作（損失的進度最少），直到副本放得下。副本當下就放到那台機器；它的 `placed` 事件會列出被停掉的工作，估算預覽中每個放置的副本也會列出（`stops_training`，只限你看得到的機器）。每個被停的工作會有一則 `warn` 事件（`Stopping: deployment <name> needs <machine>; ...`），訓練程式有配方的 `stop_grace` 可以存 checkpoint，agent 等訓練程式結束後才啟動服務副本。接著工作回到 `queued`（`Back in the queue: a deployment needed its machine; it resumes from step <n>`），並從 checkpoint 接續：等那台機器有空間時在原機器上，或在另一台放得下的機器或變體上（資料集會重新下載；checkpoint 留在原機器，所以在別台機器接續時會從頭開始）。`preemptible: false` 的工作不會被這樣停掉；需要它空間的部署和其他放不下的部署一樣，等待或被拒絕。
 
 稽核紀錄會記下 `training.dataset_uploaded`、`training.dataset_deleted`、`training.job_created` 和 `training.job_cancelled`。
 
@@ -1383,6 +1385,7 @@ curl -s --cacert forgeyard-ca.pem -b fy.cookies -H "X-Forgeyard: 1" -H "X-Filena
 | 400 | `too_few_examples` | 範例少於 10 筆 |
 | 413 | `file_too_large` | 超過 200 MiB |
 | 403 | `forbidden`、`not_team_operator` | 不是管理員或 operator；不是指定團隊的 operator |
+| 403 | `not_admin` | 不是管理員卻送出 `preemptible: false`（`param`：`preemptible`） |
 | 404 | `team_not_found`、`dataset_not_found`、`job_not_found`、`model_not_found` | 沒有這個團隊（或你不在其中）、你看得到的資料集、工作或目錄模型 |
 | 404 | `trainer_not_found` | 沒有這個名稱的訓練配方 |
 | 409 | `dataset_in_use` | 刪除還有未結束工作在用的資料集（`jobs` 列出那些工作） |
