@@ -125,7 +125,9 @@ class Edge:
                 # timing: a short poll so the stand-in notices the end of the test; not a bound on anything
                 ready, _, _ = select.select([down, up], [], [], 0.1)
                 for s in ready + [s for s in (down, up) if s.pending()]:
-                    data = s.recv(65536)
+                    data = self._read(s)
+                    if data is None:
+                        continue
                     if not data:
                         return
                     pair[s].sendall(data)
@@ -137,6 +139,21 @@ class Edge:
                     s.close()
                 except OSError:
                     pass
+
+    @staticmethod
+    def _read(s: ssl.SSLSocket) -> bytes | None:
+        """The data `s` has now; None when what arrived carried none. (#595) A readable TLS socket may hold only a
+        record with no data, such as the server's TLS 1.3 session tickets: a blocking read then waited for the
+        server's answer while the client's request sat unread on the other side, until the 5 s timeout closed both
+        and the client saw "Connection reset by peer". It happened when the client was slow to send its request."""
+        timeout = s.gettimeout()
+        s.settimeout(0)
+        try:
+            return s.recv(65536)
+        except ssl.SSLWantReadError:
+            return None
+        finally:
+            s.settimeout(timeout)
 
 
 @pytest.fixture()

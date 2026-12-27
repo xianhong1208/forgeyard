@@ -69,6 +69,9 @@ version until 1.0.
   included. API additions for the console: `GET /api/training/datasets/{id}/rows?limit=` (1-20, default 5: the first
   rows as stored, chat); the job's `estimate` (`{device, amount, parts, variant}` once placed, else `null`), each part
   with a `key` and its numbers (`vars`); each training event's `data.code` and the values in its message.
+- Fine-tuning, the job page reads top to bottom (#602): first what the job is, in four groups (model; data; method;
+  time and who created it, with how long the job took or has run so far), then the curves with their explanation
+  above them, then the hyperparameters and the memory estimate, then the events.
 - Fine-tuning (#597): with a validation dataset the training loss is stored again. A report that ended with an
   evaluation line used to restart the 10-second throttle, so almost no training line was kept; now every evaluation
   line is stored and the newest training line of a report is stored once 10 s have passed.
@@ -132,6 +135,12 @@ version until 1.0.
 
 - A training job whose base-model download is cancelled (preempted or cancelled) now says "the training job was
   stopped" or "removed", not "the deployment" (#609). Agent change; 1.8.1 agents.
+- An agent given a desired list that takes a replica away while that replica's start is still running (its process
+  already up) and wants another in its place started the other one at once, beside the old one (#598). Its rule is
+  stops before starts; the replica being started was skipped as busy and not counted as a stop. It now is: the new
+  replicas start once the old one has been stopped and removed, and its status says it stopped.
+- Tests: the stand-in proxy of FY-FRONT-001 read a TLS record with no data (the server's session tickets) with a
+  blocking read, so a client slow to send its request got "Connection reset by peer" after 5 s (#595).
 - Backups now hold the training dataset files (#575). An archive held the database rows of the datasets but not
   their files under `data/datasets/`, so after a restore the rows pointed at missing files and jobs using them could
   not start. The archive now carries the file of every dataset that is not deleted, as it does for batch files;
