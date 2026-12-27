@@ -185,3 +185,53 @@ def test_fy_trn_068_no_window_means_always_as_before(people):  # noqa: F811
         assert db.scalar(select(TrainingJob.status).where(TrainingJob.public_id == second)) == "running"
     finally:
         db.close()
+
+
+def test_fy_trn_074_a_running_job_a_hold_hook_holds_is_stopped_and_waits(people):  # noqa: F811
+    """FY-TRN-074 (#582): each round a training_hold hook is asked about the running preemptible jobs too (with the
+    round's time). One it holds is told to stop as at the training window's end (a warning event with the hook's reason
+    and the checkpoint step it resumes from), once; after the trainer saved and exited (75) the job is queued, the
+    event says it was held (not a deployment), and while the hook holds it, it says "Held: ..."; once released it runs
+    again from its checkpoint. A job an admin made not preemptible keeps running."""
+    from forgeyard import extensions
+
+    node, _ = training_node("cpu")
+    kept = new_job(people.owner, upload(people.owner, body(TEN)).json()["id"], preemptible=False).json()["id"]
+    job = a_job(people)
+    tick_at(DAY)
+    assert job_row(kept).status == job_row(job).status == "running"
+    r = the_replica(job)
+    for j in (kept, job):
+        report(node, the_replica(j).uid, state="running", training={"metrics": [], "checkpoint_step": 4})
+    asked = []
+    hold = {"on": True}
+
+    def team_window(db, j, now):
+        asked.append((j.public_id, now))
+        return "team ml trains 20:00-08:00 (Asia/Taipei)" if hold["on"] else None
+
+    extensions.registry.training_hold(team_window)
+    assert tick_at(DAY) == {node}
+    assert (job, DAY) in asked
+    assert the_replica(job).workload.desired_state == "stopped"
+    last = events(job)[-1]
+    assert last.level == "warn" and last.message == ("Stopping: team ml trains 20:00-08:00 (Asia/Taipei); the job goes "
+                                                     "back to the queue and resumes from step 4 when it is no longer "
+                                                     "held.")
+    assert the_replica(kept).workload.desired_state == "running" and not any(
+        m.startswith("Stopping:") for m in messages(kept))
+    tick_at(DAY)
+    assert sum(m.startswith("Stopping:") for m in messages(job)) == 1
+    report(node, r.uid, state="failed", exit_code=EXIT_PREEMPTED, final=True,
+           training={"metrics": [], "checkpoint_step": 6})
+    tick_at(DAY)
+    j = job_row(job)
+    assert (j.status, j.checkpoint_step, j.workload_id) == ("queued", 6, None)
+    assert messages(job)[-2] == ("Back in the queue: held: team ml trains 20:00-08:00 (Asia/Taipei); it resumes from "
+                                 "step 6.")
+    assert messages(job)[-1] == "Held: team ml trains 20:00-08:00 (Asia/Taipei)"
+    hold["on"] = False
+    tick_at(NIGHT)
+    assert job_row(job).status == "running" and "resuming from step 6" in messages(job)[-1]
+    tick_at(NIGHT)
+    assert the_replica(job).workload.desired_state == "running"   # not held: left running

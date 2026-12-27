@@ -32,7 +32,9 @@ job too, with a `Training` context (below) for each device kind the job's varian
 round and device (`Ask(adding=1)`: a job that runs adds one replica; a refusal keeps it queued with the check's text),
 `placement_filter` over its candidate machines (one left out says NOT_ALLOWED), and `gpu_filter` over a machine's cards
 for a GPU variant (the job gets only the cards left). So a team's machine pools, card reservations and GPU-hour quotas
-apply to its jobs as to its deployments. A queued job a `training_hold` hook holds says the hook's reason (HELD).
+apply to its jobs as to its deployments. A queued job a `training_hold` hook holds says the hook's reason (HELD); a
+running preemptible one it holds is stopped as at the training window's end and goes back to the queue
+(window.hold_running).
 
 **GPU hours.** A training replica counts like a deployment's (workloads/gpu_hours.py), in rows with deployment_id 0
 and the job's id in training_job_id.
@@ -314,8 +316,7 @@ def follow(db: DbSession, job: TrainingJob) -> Optional[int]:
                      data={"model": m.name, "model_id": m.id})
         return node
     if preempted:   # by a deployment (#579) or the training window's end (#580)
-        return _requeue(db, job, "the training window closed" if tw.stopped_by_window(db, job)
-                        else "a deployment needed its machine")
+        return _requeue(db, job, tw.stopped_for(db, job) or "a deployment needed its machine")
     if r.exit_code == EXIT_PREEMPTED:
         return _requeue(db, job, "the trainer was stopped")
     reason = r.reason or f"exited with code {r.exit_code}"
@@ -357,6 +358,7 @@ def tick(db: DbSession, now: Optional[datetime] = None) -> set[int]:
     """One round: remove cancelled jobs' workloads, stop preemptible jobs while the training window is closed, follow
     running jobs, place startable ones (only inside the window). Commits; returns the machines whose desired state
     changed."""
+    from forgeyard import extensions
     from forgeyard.workloads import placement
 
     changed: set[int] = set()
@@ -371,6 +373,8 @@ def tick(db: DbSession, now: Optional[datetime] = None) -> set[int]:
             _cleanup.add(job.id)
         if not is_open:
             changed |= tw.close(db, window, now)
+        if extensions.registry.training_holds:   # #582: a running preemptible job a hook holds now is stopped
+            changed |= tw.hold_running(db, now)
         for job in db.scalars(select(TrainingJob).where(TrainingJob.status == tj.RUNNING)
                               .order_by(TrainingJob.id)).all():
             changed.add(follow(db, job))
