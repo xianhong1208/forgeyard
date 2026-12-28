@@ -400,6 +400,21 @@ def test_fy_upd_016_behind_by_version_protocol_or_a_missing_feature():
     assert update.expected_features(node(features=())) == set()
 
 
+def test_fy_upd_028_a_release_candidate_agent_is_older_than_the_final_release():
+    """FY-UPD-028 (#618): an agent at X.Y.ZrcN is behind a server at X.Y.Z, even with every feature, and an rc
+    server does not ask an agent at the final release before it, or at the same rc, to update."""
+    agent = lambda v: node(version=v, features=FULL, runtime_info=CONTAINER_OK)  # noqa: E731
+    rc_on_final = update.behind(agent("1.8.0rc1"), "1.8.0")
+    assert rc_on_final == {"agent": "1.8.0rc1", "server": "1.8.0", "older": True, "old_protocol": False,
+                           "missing": []}
+    assert update.behind(agent("1.8.0rc1"), "1.8.0rc2")["older"] is True
+    assert update.behind(agent("1.8.0rc2"), "1.8.0rc10")["older"] is True  # numbers, not text
+    assert update.behind(agent("1.8.0rc1"), "1.8.0rc1") is None
+    assert update.behind(agent("1.8.0"), "1.8.0rc1") is None  # newer than the server
+    assert update.behind(agent("1.7.2"), "1.8.0rc1")["older"] is True
+    assert update.behind(agent("1.8.1rc1"), "1.8.0") is None
+
+
 def test_fy_upd_017_expected_features_match_what_an_agent_declares(tmp_path, monkeypatch):
     """FY-UPD-017: drift check: a fully equipped agent of this version declares exactly the features the server
     expects of it (agent/client.py and install/update.py change together)."""
