@@ -187,6 +187,13 @@ version until 1.0.
   `DROP DATABASE … WITH (FORCE)`, which a non-superuser may not use while autovacuum works in that database. The
   server-lock tests count only the locks on their own database, so several test runs can share one PostgreSQL.
 
+## [1.8.0] — 2026-12-28
+
+1.8.0 is 1.8.0rc1 with its version changed: the same code, verified on real machines before this release (see
+`docs/verified-hardware.md`). What is new in 1.8.0 and how to upgrade from 1.7.x: the 1.8.0rc1 notes below. **The
+agent changes** from 1.7.x: update the agents to 1.8.0. An agent at 1.8.0rc1 runs
+the same code and keeps working; the server treats it as current (it compares 1.8.0rc1 and 1.8.0 as the same version).
+
 ## [1.8.0rc1] — 2026-12-25
 
 First release candidate of 1.8.0: several servers on one PostgreSQL database behind a load balancer (enterprise
