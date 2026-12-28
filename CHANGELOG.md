@@ -163,6 +163,13 @@ version until 1.0.
   replicas start once the old one has been stopped and removed, and its status says it stopped.
 - Tests: the stand-in proxy of FY-FRONT-001 read a TLS record with no data (the server's session tickets) with a
   blocking read, so a client slow to send its request got "Connection reset by peer" after 5 s (#595).
+- Backups now hold the trained adapters (#590). Fine-tuning (#578) keeps each adapter's two files in
+  `data/adapters/<job id>/`, and an archive held their catalog entries but not the files: a restored server listed the
+  adapter and a deployment of it failed with `adapter_missing`. An archive now holds both files of every trained
+  adapter in the catalog (`files/adapters/<job id>/…`); a file gone from disk when the backup runs is named in the
+  manifest's `missing_adapter_files` and counted in the run, and `restore --check` warns. A data folder that already
+  has `adapters/` is refused without `--force`. A restore also makes every folder it creates 0700, not only the
+  innermost one (`adapters/` was left 0755).
 - Backups now hold the training dataset files (#575). An archive held the database rows of the datasets but not
   their files under `data/datasets/`, so after a restore the rows pointed at missing files and jobs using them could
   not start. The archive now carries the file of every dataset that is not deleted, as it does for batch files;

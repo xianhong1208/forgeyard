@@ -1828,7 +1828,7 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 
 每個封存檔都有自己隨機的 32 位元組資料金鑰。第 *i* 塊的 nonce 是 `nonce_prefix`、*i*（4 位元組，big-endian），最後一塊再接 1（其他塊接 0），附加資料是內容之前所有位元組的 SHA-256：標頭或區塊被改過、區塊順序被調換、檔案被截斷，都會被拒絕。`passphrase` 收件者保存用密語金鑰加密的資料金鑰（AES-256-GCM，附加資料 `forgeyard-backup-key`）；密語金鑰是密語以收件者的 `kdf` 做 Argon2id 的結果，參數和[金鑰備份檔](#the-key-backup-file)相同。伺服器保存的是這把金鑰（用加密金鑰封存在 `server_settings` 的 `backup_key`），不是密語本身，所以排程可以自動執行。緊急備援檔就是這把金鑰，存成一個小的 JSON 文字檔。企業版會加上自己的收件者（離線公鑰）。
 
-tar 裡有 `forgeyard.db`（通過 `PRAGMA quick_check` 的 `VACUUM INTO` 複本）或 `pg.dump`（PostgreSQL，有提供時）、`secret.key`、`files/tls/ca.key` 和 `files/tls/ca.crt`、`files/batches/…`（資料庫複本裡記錄的批次檔案）、`files/datasets/…`（1.8.1：沒有刪除的訓練資料集檔案）、擴充套件的 `files/…`，最後是 `manifest.json`：版本、版別和擴充套件、資料庫的 revision、加密金鑰的識別碼和 CA 指紋（以及資料庫記錄的值）、每個成員的 SHA-256 和大小、統計數字、缺少的批次檔案和資料集檔案（`missing_batch_files`、`missing_dataset_files`），以及有設定的設定名稱（不含值）。不包含：`.env`、`secrets.json`、遷移前的複本和其他封存檔。
+tar 裡有 `forgeyard.db`（通過 `PRAGMA quick_check` 的 `VACUUM INTO` 複本）或 `pg.dump`（PostgreSQL，有提供時）、`secret.key`、`files/tls/ca.key` 和 `files/tls/ca.crt`、`files/batches/…`（資料庫複本裡記錄的批次檔案）、`files/datasets/…`（1.8.1：沒有刪除的訓練資料集檔案）、`files/adapters/<job id>/…`（1.8.1：目錄裡每個訓練出的 adapter 的兩個檔案）、擴充套件的 `files/…`，最後是 `manifest.json`：版本、版別和擴充套件、資料庫的 revision、加密金鑰的識別碼和 CA 指紋（以及資料庫記錄的值）、每個成員的 SHA-256 和大小、統計數字、缺少的批次檔案、資料集檔案和 adapter 檔案（`missing_batch_files`、`missing_dataset_files`、`missing_adapter_files`），以及有設定的設定名稱（不含值）。不包含：`.env`、`secrets.json`、遷移前的複本和其他封存檔。
 
 ### agent
 

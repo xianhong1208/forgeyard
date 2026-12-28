@@ -3114,7 +3114,7 @@ machines, memory, spend) is read from the database at each scrape: scrape every 
    `python -m forgeyard backup` on the server, which works while the server runs.
 
 Each archive, `forgeyard-backup-<version>-<time>.fybak` in `data/backups/`, holds a consistent copy of the database,
-`secret.key`, the CA (`tls/ca.key`, `tls/ca.crt`), the batch files and (1.8.1) the training dataset files, encrypted with the passphrase
+`secret.key`, the CA (`tls/ca.key`, `tls/ca.crt`), the batch files and (1.8.1) the training dataset files and trained adapters, encrypted with the passphrase
 ([format](reference.md#the-backup-archive)). Put it on another disk with `BACKUP_DIR` (Setup health says when it
 shares a disk with the data) or copy the archives off the machine. On **PostgreSQL** the archive holds everything
 but the database: run `pg_dump` yourself, and pass it with `forgeyard backup --pg-dump-file FILE` to put both in one

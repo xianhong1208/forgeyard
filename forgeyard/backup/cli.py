@@ -110,6 +110,9 @@ def backup_cmd(args) -> int:
     if made.manifest["missing_dataset_files"]:
         log.warning("%d training dataset file(s) the database names were not on disk.",
                     len(made.manifest["missing_dataset_files"]))
+    if made.manifest["missing_adapter_files"]:
+        log.warning("%d trained adapter file(s) the catalog names were not on disk.",
+                    len(made.manifest["missing_adapter_files"]))
     return 0
 
 

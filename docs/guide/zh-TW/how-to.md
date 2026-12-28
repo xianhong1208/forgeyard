@@ -1952,7 +1952,7 @@ scrape_configs:
 2. 瀏覽器會存下**緊急備援檔** `forgeyard-backup-kit-<日期>.txt`，它和密語一樣能打開封存檔。密語和緊急備援檔都要和伺服器分開存放：封存檔裡有所有儲存的機密。
 3. 之後伺服器每天在伺服器時間 03:00 產生一個封存檔，保留最新的 7 個（在 **排程** 可以改時間和數量，或關閉）。按 **立即備份** 會馬上產生一個；在伺服器上執行 `python -m forgeyard backup` 也一樣，伺服器執行中也能用。
 
-每個封存檔（`data/backups/` 裡的 `forgeyard-backup-<版本>-<時間>.fybak`）都包含資料庫的一致副本、`secret.key`、CA（`tls/ca.key`、`tls/ca.crt`）、批次檔案和（1.8.1 起）訓練資料集檔案，用密語加密（[格式](reference.md#the-backup-archive)）。用 `BACKUP_DIR` 把它放到另一顆硬碟（和資料在同一顆硬碟時，設定健康檢查會提醒），或把封存檔複製到別台機器。用 **PostgreSQL** 的話，封存檔裡除了資料庫什麼都有：請自己執行 `pg_dump`，再用 `forgeyard backup --pg-dump-file FILE` 把兩者放進同一個封存檔。沒有設定密語、備份失敗，或兩天內沒有備份時，設定健康檢查會提醒。
+每個封存檔（`data/backups/` 裡的 `forgeyard-backup-<版本>-<時間>.fybak`）都包含資料庫的一致副本、`secret.key`、CA（`tls/ca.key`、`tls/ca.crt`）、批次檔案和（1.8.1 起）訓練資料集檔案與訓練出的 adapter，用密語加密（[格式](reference.md#the-backup-archive)）。用 `BACKUP_DIR` 把它放到另一顆硬碟（和資料在同一顆硬碟時，設定健康檢查會提醒），或把封存檔複製到別台機器。用 **PostgreSQL** 的話，封存檔裡除了資料庫什麼都有：請自己執行 `pg_dump`，再用 `forgeyard backup --pg-dump-file FILE` 把兩者放進同一個封存檔。沒有設定密語、備份失敗，或兩天內沒有備份時，設定健康檢查會提醒。
 
 **還原封存檔**：伺服器要先停止，還原到空的資料資料夾：
 
