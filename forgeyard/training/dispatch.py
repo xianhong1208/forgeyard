@@ -3,8 +3,10 @@
 **Where a job runs.** Each round (TICK_SECONDS, on the leader only: `extensions.LEADER_WORK` "training") takes
 `jobs.startable(db)`, oldest first. A job goes to an online machine whose agent has the training feature
 (machines/protocol.py: FEATURE_TRAINING; an older agent is never sent one), of the job's team when the team has
-machines (as deployments, models/scheduler.team_scope), trying the machine of its last attempt first (its checkpoint
-is there). On that machine the trainer recipe's variants are tried in order: the first one that matches a card (or
+machines (as deployments, models/scheduler.team_scope), trying the machine of its last attempt first. A job with a
+checkpoint runs only on the machine that holds it, or waits for it (1.8.1, #623, #624; training/retry.py): while it is
+offline for at most the days a checkpoint is kept; after that, or when the machine was removed, the job starts from
+step 0 anywhere, saying so. On that machine the trainer recipe's variants are tried in order: the first one that matches a card (or
 the CPU), trains the job's method, and fits, runs it. A GPU variant takes one whole card (`share: exclusive`) that has
 the training estimate free (forgeyard/training/estimate.py); a CPU variant reserves the estimate in the machine's RAM
 pool, as a CPU model replica does. A job that ran before keeps the device kind of that attempt (#592): a job stopped on
@@ -45,11 +47,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from dataclasses import dataclass
 from typing import Optional
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session as DbSession, selectinload
 
 from forgeyard.db import CatalogModel, Dataset, Node, Replica, TrainingEvent, TrainingJob, Workload, utcnow
@@ -57,6 +59,7 @@ from forgeyard.machines.protocol import EXIT_PREEMPTED, FEATURE_TRAINING, TRAINI
 from forgeyard.training import jobs as tj
 from forgeyard.workloads.state import ENDED_STATES
 from forgeyard.training import adapters as trained
+from forgeyard.training import retry
 from forgeyard.training import system
 from forgeyard.training import window as tw
 from forgeyard.training.recipes import METHOD_NAMES
@@ -172,7 +175,14 @@ def _finish(job: TrainingJob, status: str, error: Optional[dict] = None) -> None
     system.forget(job.id)
 
 
-def place(db: DbSession, job: TrainingJob) -> Optional[str]:
+@dataclass(frozen=True)
+class Wait:
+    """Why a job waits for the machine with its checkpoint (#623, #624): the event's text and data."""
+    text: str
+    data: dict
+
+
+def place(db: DbSession, job: TrainingJob, now: Optional[datetime] = None) -> "Optional[str | Wait]":
     """Place one queued job: None once it runs (or failed for good), else why it waits (the caller is under the
     placement lock and commits)."""
     from forgeyard import extensions
@@ -195,7 +205,21 @@ def place(db: DbSession, job: TrainingJob) -> Optional[str]:
     resolved = recipes.resolve(trainer, job.hyperparameters)
     reasons: list[str] = []
     kept = (job.estimate or {}).get("device")   # set by an earlier attempt: the job keeps that device kind (#592)
+    keep = retry.days(db)
+    step = job.checkpoint_step
+    holder, lost, until = retry.holder(db, job, now, keep)
+    if lost in (retry.REMOVED, retry.EXPIRED):   # #624: from step 0, anywhere, and the event says so
+        old = db.get(Node, job.node_id)
+        retry.lose(db, job, lost, old.name if old is not None else None, step, keep)
+    elif holder is not None and holder.status != "online":
+        later = (f" If it is not back by {until:%Y-%m-%d %H:%M} UTC, the job starts from step 0 on any machine."
+                 if until is not None else "")
+        return Wait(f"Waiting for {holder.name}, which holds its checkpoint at step {step}: it is offline.{later}",
+                    {"code": "checkpoint_waiting", "machine": holder.name, "step": step, "online": False,
+                     "until": until.isoformat() if until is not None else None, "reason": None})
     nodes = _candidates(db, job)
+    if holder is not None:
+        nodes = [n for n in nodes if n.id == holder.id]
     hooks = extensions.registry
     refused: dict[str, Optional[str]] = {}       # device kind -> a placement check's text (None: allowed)
     allowed: dict[str, set[int]] = {}            # device kind -> the machines the placement filters keep
@@ -267,6 +291,11 @@ def place(db: DbSession, job: TrainingJob) -> Optional[str]:
             return None
         if not tried:
             reasons.append(f"{node.name}: no variant of {trainer.name} runs {METHOD_NAMES.get(job.method, job.method)} on its hardware")
+    if holder is not None:
+        why = "; ".join(dict.fromkeys(reasons))[:300] or None
+        return Wait(f"Waiting for {holder.name}, which holds its checkpoint at step {step}" + (f": {why}" if why else "."),
+                    {"code": "checkpoint_waiting", "machine": holder.name, "step": step, "online": True, "until": None,
+                     "reason": why})
     if not nodes:
         return NO_TRAINER
     return "; ".join(dict.fromkeys(reasons))[:400]
@@ -409,9 +438,14 @@ def tick(db: DbSession, now: Optional[datetime] = None) -> set[int]:
             if held is not None:
                 _say(db, job, f"{HELD}{held}", {"code": "held", "reason": held})
                 continue
-            why = place(db, job) if is_open else None
+            before = job.node_id
+            why = place(db, job, now) if is_open else None
+            if job.node_id != before:   # placed elsewhere, or its checkpoint lost: the old machine drops its directory
+                changed.add(before)
             if job.status == tj.RUNNING:
                 changed.add(job.node_id)
+            elif isinstance(why, Wait):
+                _say(db, job, why.text, why.data)
             elif why is not None or not is_open:
                 _say(db, job, f"Waiting for a machine: {why}" if is_open else tw.waiting(window, now),
                      {"code": "no_trainer" if why == NO_TRAINER else "waiting", "reason": why} if is_open
@@ -491,7 +525,13 @@ def desired_block(db: DbSession, r: Replica) -> Optional[dict]:
     return {"job": job.public_id, "files": files, "job_json": job_json, "stop_grace": trainer.stop_grace}
 
 
-def kept_jobs(db: DbSession, node_id: int) -> list[str]:
-    """The jobs whose directories (and checkpoints) this machine keeps: those not finished that last ran there."""
-    return sorted(db.scalars(select(TrainingJob.public_id).where(TrainingJob.node_id == node_id,
-                                                                 TrainingJob.status.not_in(tj.FINISHED))).all())
+def kept_jobs(db: DbSession, node_id: int, now: Optional[datetime] = None) -> list[str]:
+    """The jobs whose directories (and checkpoints) this machine keeps: those not finished that last ran there, and
+    (1.8.1, #623) those that failed there with a checkpoint less than `training.failed_checkpoint_days` ago, so they
+    can be retried from it."""
+    cutoff = (now or utcnow()) - timedelta(days=retry.days(db))
+    return sorted(db.scalars(select(TrainingJob.public_id).where(
+        TrainingJob.node_id == node_id,
+        or_(TrainingJob.status.not_in(tj.FINISHED),
+            and_(TrainingJob.status == tj.FAILED, TrainingJob.checkpoint_step.is_not(None),
+                 TrainingJob.finished_at > cutoff)))).all())

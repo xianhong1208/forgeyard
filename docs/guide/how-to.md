@@ -1552,6 +1552,11 @@ See [LoRA adapters through the API](reference.md#lora-adapters-through-the-api).
    Below: the facts, the hyperparameters it runs with (each with its hint), the memory estimate, and the **Events**
    (where it started, why it waits, when a deployment or the training window stopped it and from which step it
    resumes). **Cancel job** stops it.
+   If the job **failed**, the **Try again** box says what **Retry** does: "Retry resumes from step N on <machine>,
+   where its checkpoint is" (and until when the checkpoint is kept), or "No checkpoint left: Retry starts from step
+   0". **Retry** puts the same job back in the queue; **Start over** drops the checkpoint and runs from step 0 on any
+   free machine. A failed job in the Jobs list has a **Retry** button too. When the job's dataset, base model or
+   trainer is gone, the box says why and offers no Retry (use **Create again**).
 4. When it has succeeded, the adapter is in the catalog as `<base>-<suffix>-<6 characters of the job id>`. **Deploy
    the adapter** opens the deploy form with the base model and the adapter ticked; deploy it on vLLM as in [Serve LoRA
    adapters](#serve-lora-adapters).
@@ -1561,7 +1566,14 @@ job waits in the queue while no machine has room; a deployment that needs the ma
 resumes later from its checkpoint, unless an admin ticked **Never stop this job for a deployment**. Admins set the
 **Training window** at the bottom of the Jobs tab (any time, or from–until in a time zone, with quick picks): outside
 it no job starts, and running jobs that can be paused save a checkpoint and continue when it opens; while it is
-closed the page says when it opens next. See [Fine-tuning through the API](reference.md#fine-tuning-through-the-api).
+closed the page says when it opens next.
+
+A job's checkpoint is only on the machine it last ran on, so a job that stopped there (for a deployment, the window,
+or a retry) runs there again: the job page says **Waiting for <machine>** and why (no room yet, or offline). If the
+machine stays offline longer than the days a checkpoint is kept, or is removed, the job starts from step 0 on any
+machine and its events say so. **Start over on any machine** does that at once; the steps already trained are
+dropped. Admins set **Keep a failed job's checkpoints for N days** (7 by default, 0 to 90; 0 deletes them when the job
+fails) below the training window. See [Fine-tuning through the API](reference.md#fine-tuning-through-the-api).
 
 **Compare jobs**: tick 2 to 8 jobs in the Jobs list and press **Compare**. The first job ticked is the baseline. The
 compare page overlays the jobs' training loss, validation loss, learning rate, gradient norm, training token accuracy

@@ -5,12 +5,16 @@ names of OpenAI's fine-tuning API. No /v1 endpoint: training is an operator's ac
   `GET` and `DELETE /api/training/datasets/{id}`, `GET /api/training/datasets/{id}/rows` (the first rows as stored,
   for the console's preview): forgeyard/training/datasets.py.
 - `POST /api/training/jobs`, `GET /api/training/jobs`, `GET /api/training/jobs/{id}`, `POST …/{id}/cancel`,
-  `GET …/{id}/events`: forgeyard/training/jobs.py. `GET …/{id}/system`: the job's GPU memory and utilisation
+  `GET …/{id}/events`: forgeyard/training/jobs.py. `POST …/{id}/retry` and `POST …/{id}/restart` (1.8.1, #623):
+  a failed job back to the queue, from its checkpoint or from step 0, audited as `training.job_retried` and
+  `training.job_restarted`; a job answers `checkpoint` (where it would resume from) and `retry_refused`:
+  forgeyard/training/retry.py. `GET …/{id}/system`: the job's GPU memory and utilisation
   samples (1.8.1, #603), never part of the events list: forgeyard/training/system.py.
 - `GET /api/training/settings` (anyone signed in) and `PUT` (admins): the training window (1.8.1, #580),
   `run_window`: `{"start": "HH:MM", "end": "HH:MM", "tz": "<time zone>"}` (tz UTC when left out), or null for any
-  time; the answer adds `open` (now) and `opens_at` (Unix seconds, while it is closed). A change is in the audit log
-  (`training.settings_changed`). What the window does: forgeyard/training/window.py.
+  time; the answer adds `open` (now) and `opens_at` (Unix seconds, while it is closed). `failed_checkpoint_days`
+  (1.8.1, #623): how many days a failed job's checkpoints are kept for a retry, 0 to 90 (default 7). A PUT changes
+  the fields it names. A change is in the audit log (`training.settings_changed`). What the window does: forgeyard/training/window.py.
 
 Who sees and acts on what: forgeyard/training/access.py. Times are Unix seconds, as OpenAI's.
 """
@@ -30,7 +34,7 @@ from starlette.concurrency import run_in_threadpool
 from forgeyard import audit, extensions, teams as tm
 from forgeyard.api.deps import Caller, current, fail, require_admin
 from forgeyard.db import CatalogModel, Dataset, Team, TrainingEvent, TrainingJob, get_db, new_session, utcnow
-from forgeyard.training import access, datasets as ds, jobs as tj, system, window as tw
+from forgeyard.training import access, datasets as ds, jobs as tj, retry, system, window as tw
 from forgeyard.training.recipes import METHOD_NAMES
 
 router = APIRouter(prefix="/api/training", tags=["training"])
@@ -176,28 +180,47 @@ def list_trainers(_: Caller = Depends(current), db: DbSession = Depends(get_db))
 class SettingsIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    run_window: Any
+    run_window: Any = None
+    failed_checkpoint_days: Any = None   # 1.8.1 (#623)
+
+
+def _settings(window: Optional[dict], keep: int) -> dict:
+    return {**tw.out(window, utcnow()), "failed_checkpoint_days": keep}
 
 
 @router.get("/settings")
 def get_training_settings(_: Caller = Depends(current), db: DbSession = Depends(get_db)):
-    return tw.out(tw.load(db), utcnow())
+    return _settings(tw.load(db), retry.days(db))
 
 
 @router.put("/settings")
 def set_training_settings(body: SettingsIn, caller: Caller = Depends(require_admin), db: DbSession = Depends(get_db)):
-    window = body.run_window
-    if isinstance(window, dict) and "tz" not in window:
-        window = {**window, "tz": "UTC"}
-    if why := tw.check_run_window(window):
-        raise fail(422, "bad_run_window", why, field="run_window")
-    before = tw.load(db)
-    if window != before:
-        tw.save(db, window, caller.user.username)
-        audit.record(db, "training.settings_changed", actor=caller.user, ip=caller.ip, before={"run_window": before},
-                     after={"run_window": window})
+    given = body.model_fields_set
+    if not given:
+        raise fail(422, "no_settings", "Name run_window, failed_checkpoint_days or both.")
+    before = {"run_window": tw.load(db), "failed_checkpoint_days": retry.days(db)}
+    after = dict(before)
+    if "run_window" in given:
+        window = body.run_window
+        if isinstance(window, dict) and "tz" not in window:
+            window = {**window, "tz": "UTC"}
+        if why := tw.check_run_window(window):
+            raise fail(422, "bad_run_window", why, field="run_window")
+        after["run_window"] = window
+    if "failed_checkpoint_days" in given:
+        if why := retry.check_days(body.failed_checkpoint_days):
+            raise fail(422, "bad_failed_checkpoint_days", why, field="failed_checkpoint_days")
+        after["failed_checkpoint_days"] = body.failed_checkpoint_days
+    changed = [k for k in after if after[k] != before[k]]
+    if changed:
+        if "run_window" in changed:
+            tw.save(db, after["run_window"], caller.user.username)
+        if "failed_checkpoint_days" in changed:
+            retry.save_days(db, after["failed_checkpoint_days"], caller.user.username)
+        audit.record(db, "training.settings_changed", actor=caller.user, ip=caller.ip,
+                     before={k: before[k] for k in changed}, after={k: after[k] for k in changed})
         db.commit()
-    return tw.out(window, utcnow())
+    return _settings(after["run_window"], after["failed_checkpoint_days"])
 
 
 # ------------------------------------------------------------------ jobs
@@ -227,8 +250,14 @@ def _job(db: DbSession, caller: Caller, public_id: str) -> TrainingJob:
     return j
 
 
+def _retry_fields(db: DbSession, j: TrainingJob, keep: int) -> dict:
+    """1.8.1 (#623): where the job would resume from, and why it cannot be retried (a failed job)."""
+    return {"checkpoint": retry.checkpoint_out(db, j, utcnow(), keep), "retry_refused": retry.refused_out(db, j)}
+
+
 def _job_answer(db: DbSession, j: TrainingJob) -> dict:
-    return tj.job_out(j, tj.dataset_ids(db, [j]), _teams(db, [j.team_id]).get(j.team_id), tj.adapter_names(db, [j]))
+    return {**tj.job_out(j, tj.dataset_ids(db, [j]), _teams(db, [j.team_id]).get(j.team_id), tj.adapter_names(db, [j])),
+            **_retry_fields(db, j, retry.days(db))}
 
 
 def _refuse(e: tj.JobError):
@@ -324,7 +353,9 @@ def list_jobs(after: Optional[str] = Query(default=None, max_length=40),
     files = tj.dataset_ids(db, page)
     teams = _teams(db, [j.team_id for j in page])
     names = tj.adapter_names(db, page)
-    return {"object": "list", "data": [tj.job_out(j, files, teams.get(j.team_id), names) for j in page],
+    keep = retry.days(db)
+    return {"object": "list", "data": [{**tj.job_out(j, files, teams.get(j.team_id), names), **_retry_fields(db, j, keep)}
+                                       for j in page],
             "has_more": len(rows) > limit}
 
 
@@ -344,6 +375,47 @@ def cancel_job(public_id: str, caller: Caller = Depends(current), db: DbSession 
     audit.record(db, "training.job_cancelled", actor=caller.user, target=j.suffix or j.public_id, ip=caller.ip,
                  job=j.public_id, was=before)
     db.commit()
+    return _job_answer(db, j)
+
+
+def _poke(node_id: Optional[int]) -> None:
+    """The machine that held a dropped checkpoint: its agent removes the job's directory at its next desired state."""
+    if node_id is not None:
+        from forgeyard.machines.hub import hub
+
+        hub.poke(node_id)
+
+
+@router.post("/jobs/{public_id}/retry")
+def retry_job(public_id: str, caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
+    """A failed job back to the queue (1.8.1, #623): from its checkpoint on the machine that holds it while that is
+    kept, else from step 0. Who may: as cancel."""
+    j = _job(db, caller, public_id)
+    try:
+        step, old = retry.retry(db, j, caller.user.username)
+    except tj.JobError as e:
+        raise _refuse(e) from None
+    audit.record(db, "training.job_retried", actor=caller.user, target=j.suffix or j.public_id, ip=caller.ip,
+                 job=j.public_id, resume_step=step)
+    db.commit()
+    _poke(old)
+    return _job_answer(db, j)
+
+
+@router.post("/jobs/{public_id}/restart")
+def restart_job(public_id: str, caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
+    """Start over from step 0 on any machine (1.8.1, #623): a failed job, or a queued one that waits for the machine
+    with its checkpoint. Who may: as cancel."""
+    j = _job(db, caller, public_id)
+    before = j.status
+    try:
+        dropped, old = retry.restart(db, j, caller.user.username)
+    except tj.JobError as e:
+        raise _refuse(e) from None
+    audit.record(db, "training.job_restarted", actor=caller.user, target=j.suffix or j.public_id, ip=caller.ip,
+                 job=j.public_id, was=before, dropped_step=dropped)
+    db.commit()
+    _poke(old)
     return _job_answer(db, j)
 
 

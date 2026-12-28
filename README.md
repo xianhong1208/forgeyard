@@ -25,7 +25,8 @@ them where they fit, and every program calls them at `/v1` with an API key.
   `/v1`, plus Anthropic's Messages API and OpenAI's Responses and Batch APIs.
 - **Fine-tuning on your machines.** LoRA and QLoRA jobs from a chat dataset on NVIDIA, AMD or CPU machines; the
   adapter lands in the catalog and a deployment of the base serves it. Deployments come first: a job stops for one and
-  resumes from its checkpoint. A training window keeps jobs to the hours you choose, such as nights. The console's
+  resumes from its checkpoint. A failed job can be retried from its last checkpoint, kept 7 days by default. A training
+window keeps jobs to the hours you choose, such as nights. The console's
   Fine-tuning page uploads datasets, starts jobs, draws each job's training curves as it trains (loss, token accuracy,
   perplexity, learning rate, gradient norm), its GPU memory and utilisation over time, tokens per second and the time
   left, and compares 2 to 8 jobs: their curves overlaid and their settings side by side.

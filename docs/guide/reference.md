@@ -1913,11 +1913,13 @@ own. Anyone else gets 404 for it, as if it did not exist.
 | `GET /api/training/jobs` | `{"object": "list", "data": [...], "has_more"}`, newest first; `limit` (1-100, 20) and `after` (a job's id) |
 | `GET /api/training/jobs/{id}` | The job |
 | `POST /api/training/jobs/{id}/cancel` | Cancels a job that is not finished; answers the job |
+| `POST /api/training/jobs/{id}/retry` | A `failed` job back to the queue, the same job: from its checkpoint while it is kept, else from step 0 (below). Who may: as cancel; answers the job |
+| `POST /api/training/jobs/{id}/restart` | Start over from step 0 on any machine: a `failed` job, or a `queued` one that waits for the machine with its checkpoint. Who may: as cancel; answers the job |
 | `GET /api/training/jobs/{id}/events` | `{"object": "list", "data": [...], "has_more"}`, newest first; `limit` (1-100, 20) and `after` (an event's id). Only `message` and `metrics` events |
 | `GET /api/training/jobs/{id}/system` | The job's system samples (below): `{"object": "list", "data": [...], "total", "thinned"}`, oldest first, at most 2,000; a longer job's are evenly thinned (the first and the last kept), `total` counts every stored sample |
 | `GET /api/training/trainers` | `{"object": "list", "data": [...]}`: the [trainer recipes](#trainer-recipes) a job may name, the built-in `trl-lora` first. Everyone signed in |
-| `GET /api/training/settings` | The training window: `{"run_window", "open", "opens_at"}` (below). Everyone signed in |
-| `PUT /api/training/settings` | `{"run_window": {"start": "HH:MM", "end": "HH:MM", "tz": "<time zone>"}}` or `{"run_window": null}`; answers like `GET`. Admins only |
+| `GET /api/training/settings` | The training window and how long a failed job's checkpoints are kept: `{"run_window", "open", "opens_at", "failed_checkpoint_days"}` (below). Everyone signed in |
+| `PUT /api/training/settings` | `{"run_window": {"start": "HH:MM", "end": "HH:MM", "tz": "<time zone>"}}` or `{"run_window": null}`, and/or `{"failed_checkpoint_days": <0-90>}`; only the fields named change; answers like `GET`. Admins only |
 
 **Datasets.** One JSON object per line, every line in one format; blank lines are skipped. *Chat*, OpenAI's format:
 `{"messages": [{"role": "system", "content": "..."}, {"role": "user", ...}, {"role": "assistant", ...}]}`. A system
@@ -2004,9 +2006,8 @@ once; its `placed` event names the jobs it stops, and so does each placed replic
 (`stops_training`, for the machines you see). Each job gets a `warn` event (`Stopping: deployment <name> needs
 <machine>; ...`), its trainer gets the recipe's `stop_grace` to save a checkpoint, and the agent starts the serving
 replica only after the trainer has exited. The job then goes back to `queued` (`Back in the queue: a deployment needed
-its machine; it resumes from step <n>`) and resumes from its checkpoint: on that machine once there is room again, or
-on another machine or variant that fits (its dataset is fetched again; the checkpoint stays on the first machine, so
-a job resumed elsewhere starts over). A job with `preemptible: false` is never stopped this way; a deployment that
+its machine; it resumes from step <n>`) and resumes from its checkpoint on that machine once there is room again (see
+*Where a job with a checkpoint runs*, below). A job with `preemptible: false` is never stopped this way; a deployment that
 would need its room waits or is refused like any deployment that does not fit.
 
 **The training window.** An admin may limit training to some hours of the day for the whole server, for example
@@ -2019,8 +2020,29 @@ window closed at <HH:MM> (<tz>); ...`), its trainer gets `stop_grace` to save a 
 `queued` (`Back in the queue: the training window closed; it resumes from step <n>`); it resumes from that checkpoint
 when the window opens again. A job with `preemptible: false` runs to its end.
 
+**Where a job with a checkpoint runs** (1.8.1). A checkpoint is only on the machine of the job's last attempt. A queued
+job with `checkpoint_step` runs only on that machine: while it is online the job waits for room there; while it is
+offline the job waits for it to come back. Its event says so (`data.code` `checkpoint_waiting`, with `machine`, `step`,
+`online` and, while it is offline, `until`): `Waiting for <machine>, which holds its checkpoint at step <n>: ...`. When
+the machine was removed or revoked, or has been offline longer than `failed_checkpoint_days` (below) counted from when
+the job stopped, the checkpoint counts as lost: the job starts from step 0 on any machine, with a `warn` event
+(`data.code` `checkpoint_lost`, `reason` `machine_removed` or `expired`). A job never says it resumes from a step on a
+machine that does not have that checkpoint. The owner can start over at once instead (`POST …/restart`).
+
+**Retry a failed job.** A failed job's machine keeps its checkpoints for `failed_checkpoint_days` (7 unless an admin
+changes it: `PUT /api/training/settings` with `{"failed_checkpoint_days": 14}`, a whole number from 0 to 90; 0
+deletes them as soon as a job fails, as before 1.8.1); after that the machine deletes them. `POST
+/api/training/jobs/{id}/retry` puts a `failed` job back in the queue: the same id, its metrics, events and GPU hours
+kept, `error` and `finished_at` cleared, and an event `Retried by <user>; it resumes from step <n> on <machine>.`
+(`data.code` `retried`, `resume_step`, `machine`), or `...; no checkpoint left, it starts from step 0.` (`resume_step`
+null, `reason` `expired`, `machine_removed` or `none`). It then waits for that machine as above. `POST …/restart`
+drops the checkpoint and runs from step 0 on any machine (`data.code` `restarted`, `dropped_step`). Retries are by
+hand; nothing is retried on its own. A job answers `checkpoint` (where it would resume from: `{"step", "machine",
+"online", "kept_until"}`, or null) and, when it is failed, `retry_refused` (`{"code", "message"}` or null).
+
 The audit log records `training.dataset_uploaded`, `training.dataset_deleted`, `training.job_created`,
-`training.job_cancelled` and `training.settings_changed` (the window, before and after).
+`training.job_cancelled`, `training.job_retried` (with `resume_step`), `training.job_restarted` (with `was` and
+`dropped_step`) and `training.settings_changed` (the fields that changed, before and after).
 
 | Status | `code` | When |
 |---|---|---|
@@ -2037,7 +2059,10 @@ The audit log records `training.dataset_uploaded`, `training.dataset_deleted`, `
 | 404 | `trainer_not_found` | No trainer recipe of that name |
 | 409 | `dataset_in_use` | Deleting a dataset that a job that is not finished uses (`jobs` names them) |
 | 409 | `job_finished` | Cancelling a job that has succeeded, failed or been cancelled |
+| 409 | `job_not_failed`, `cannot_restart` | 1.8.1: retrying a job that is not failed; starting over a job that is neither failed nor queued waiting for the machine with its checkpoint |
+| 409 | `dataset_gone`, `base_gone`, `recipe_gone` | 1.8.1: retrying or starting over a job whose dataset was deleted, whose base model left the catalog or whose trainer recipe no longer exists |
 | 422 | `model_not_trainable` | The base is not a safetensors chat model from Hugging Face |
+| 422 | `bad_failed_checkpoint_days`, `no_settings` | 1.8.1: `failed_checkpoint_days` is not a whole number from 0 to 90; a `PUT /api/training/settings` that names no field |
 | 422 | `bad_run_window` | `run_window` is not `{"start": "HH:MM", "end": "HH:MM", "tz"}` with a different start and end and a known time zone, or null |
 | 422 | `unsupported_method`, `invalid_hyperparameter` | A method other than supervised LoRA or QLoRA; a hyperparameter that is unknown or out of its range (`param` names it) |
 | 422 | `method_not_supported` | The trainer does not list the adapter (`lora` or `qlora`) in its `methods` |
