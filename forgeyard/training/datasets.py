@@ -48,9 +48,11 @@ _ID_CHARS = string.ascii_letters + string.digits
 class DatasetError(Exception):
     """A dataset refused: the status, `code` and text for the API, and the line it is about (None: the file)."""
 
-    def __init__(self, status: int, code: str, message: str, line: Optional[int] = None):
+    def __init__(self, status: int, code: str, message: str, line: Optional[int] = None,
+                 extra: Optional[dict] = None):
         super().__init__(message)
         self.status, self.code, self.message, self.line = status, code, message, line
+        self.extra = extra or {}   # more fields for the API's answer
 
 
 def new_public_id() -> str:
@@ -152,6 +154,7 @@ class Upload:
         self.pending = bytearray()
         self.error: Optional[DatasetError] = None
         self.done = False
+        self.skipped: Optional[dict] = None   # an import that skipped invalid rows: hubdata.Skipped.report()
 
     def feed(self, chunk: bytes, last: bool = False) -> None:
         if self.error is not None:
@@ -225,7 +228,8 @@ class Upload:
         self.done = True
 
     def report(self) -> dict:
-        return {"roles": {r: self.roles.get(r, 0) for r in ROLES}, "longest_row_chars": self.longest}
+        out = {"roles": {r: self.roles.get(r, 0) for r in ROLES}, "longest_row_chars": self.longest}
+        return out if self.skipped is None else {**out, "skipped": self.skipped}
 
 
 def clean_name(name: Optional[str], limit: int) -> str:

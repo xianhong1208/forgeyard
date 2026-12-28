@@ -91,7 +91,8 @@ def _store(up: ds.Upload, caller: Caller, team_id: Optional[int], team_name: Opt
         else:
             audit.record(db, "training.dataset_imported", actor=caller.user, target=name, ip=caller.ip,
                          dataset=row.public_id, team=team_name, repo=source["repo"], commit=source["commit"],
-                         split=source["split"], rows=row.rows, bytes=row.bytes)
+                         split=source["split"], rows=row.rows, bytes=row.bytes,
+                         **({"skipped": up.skipped["rows"]} if up.skipped is not None else {}))
         db.commit()
         return dataset_out(row, _teams(db, [team_id]).get(team_id))
     except Exception:
@@ -102,7 +103,7 @@ def _store(up: ds.Upload, caller: Caller, team_id: Optional[int], team_name: Opt
 
 
 def _refused(e: ds.DatasetError):
-    return fail(e.status, e.code, e.message, **({"line": e.line} if e.line is not None else {}))
+    return fail(e.status, e.code, e.message, **({"line": e.line} if e.line is not None else {}), **e.extra)
 
 
 @router.post("/datasets", status_code=201)
@@ -148,6 +149,7 @@ class HubImportIn(HubPreviewIn):
     mapping: dict[str, Any]
     name: Optional[str] = Field(default=None, max_length=ds.NAME_MAX)
     team: Optional[str] = Field(default=None, max_length=64)
+    skip_invalid: bool = False
 
 
 def _hub_access(db: DbSession) -> dict:
@@ -166,7 +168,7 @@ def _hub_preview(caller: Caller, body: HubPreviewIn) -> dict:
     split, files = hub.split_of(snap, body.split)
     sample = []
     with closing(hub.rows(snap, files[:1], **how)) as items:   # closed: the rest of the file is never downloaded
-        for row in items:
+        for _path, row in items:
             sample.append(row)
             if len(sample) >= hub.PREVIEW_ROWS:
                 break
@@ -200,10 +202,13 @@ def _hub_import(caller: Caller, team_id: Optional[int], team_name: Optional[str]
     split, files = hub.split_of(snap, body.split)
     up = ds.Upload(ds.ensure_folder(), unit="Row")
     try:
-        hub.fill(up, hub.rows(snap, files, **how), mapping)
+        skipped = hub.Skipped() if body.skip_invalid else None
+        hub.fill(up, hub.rows(snap, files, **how), mapping, skipped)
         if up.error is not None:
             raise up.error
         up.finish()
+        if skipped is not None:
+            up.skipped = skipped.report()
         label = ds.clean_name(body.name, ds.NAME_MAX) or f"{snap.repo.split('/')[1]} ({split})"[:ds.NAME_MAX]
         source = {"repo": snap.repo, "commit": snap.commit, "split": split, "mapping": mapping,
                   "license": snap.license}

@@ -1343,7 +1343,7 @@ vLLM 啟動時會加上 `--enable-lora --max-loras <adapter 數> --max-lora-rank
 | `GET /api/training/datasets/{id}/rows` | `{"object": "list", "data": [{"messages": [...]}, ...], "has_more"}`：存下的前幾筆資料（alpaca 已轉成 chat）；`limit`（1-20，預設 5）。主控台的預覽用這個 |
 | `DELETE /api/training/datasets/{id}` | 刪除資料集與檔案。還有未結束的訓練工作在用時會被拒絕 |
 | `POST /api/training/datasets/hub/preview` | （1.8.2）匯入前查看 Hugging Face Hub 上的資料集：`{"repo", "revision"?, "split"?, "mapping"?}`。回 `{repo, revision, commit, license, splits: [{name, files, bytes}], other_files, split, files, bytes, columns, mapping, suggested, rows}`：revision 目前對應的 commit、這個 split 的檔案、欄位，以及第一個檔案前 5 筆經過欄位對應後的樣子（用送來的對應，或依資料推測的對應；都不合時是 `null`），每筆是 `{"messages": [...]}` 或 `{"error": {code, message}}` |
-| `POST /api/training/datasets/hub` | （1.8.2）匯入一個 split：`{"repo", "revision"?, "split"?, "mapping", "name"?, "team"?}`。回 201 與資料集，`source` 會填好 |
+| `POST /api/training/datasets/hub` | （1.8.2）匯入一個 split：`{"repo", "revision"?, "split"?, "mapping", "name"?, "team"?, "skip_invalid"?}`。回 201 與資料集，`source` 會填好 |
 | `POST /api/training/jobs` | 建立訓練工作（見下方）。回 201 與工作 |
 | `GET /api/training/jobs` | `{"object": "list", "data": [...], "has_more"}`，新的在前；`limit`（1-100，預設 20）與 `after`（工作 id） |
 | `GET /api/training/jobs/{id}` | 這個工作 |
@@ -1356,7 +1356,7 @@ vLLM 啟動時會加上 `--enable-lora --max-loras <adapter 數> --max-lora-rank
 
 **資料集。** 每行一個 JSON 物件，整個檔案用同一種格式；空白行會略過。*Chat*，OpenAI 的格式：`{"messages": [{"role": "system", "content": "..."}, {"role": "user", ...}, {"role": "assistant", ...}]}`。system 訊息只能放在第一則；之後 user 和 assistant 輪流，從 user 開始，至少要有一則 assistant。只保留 `role` 和 `content`。*Alpaca*：`{"instruction", "input", "output", "system"}`，`input` 和 `system` 可省略；上傳時會轉成 chat（system 訊息、user 的一輪：instruction，下一行接 input，然後 output 是 assistant 的一輪）。一個檔案至少 10 筆範例，最大 200 MiB。存成 chat JSONL 放在資料目錄（`datasets/`，只有伺服器的帳號讀得到）。
 
-資料集：`{id, object: "training.dataset", name, filename, format（上傳的格式：chat 或 alpaca）, rows, bytes, sha256（存下的 chat 檔）, report: {roles: {system, user, assistant}, longest_row_chars}, team, created_by, created_at, source}`。`source`（1.8.2）在上傳的資料集是 `null`；從 Hugging Face Hub 匯入的是 `{repo, commit, split, mapping, license}`（`license`：資料集卡片標示的授權，沒有標示時是 `null`）。
+資料集：`{id, object: "training.dataset", name, filename, format（上傳的格式：chat 或 alpaca）, rows, bytes, sha256（存下的 chat 檔）, report: {roles: {system, user, assistant}, longest_row_chars, skipped?}, team, created_by, created_at, source}`。`source`（1.8.2）在上傳的資料集是 `null`；從 Hugging Face Hub 匯入的是 `{repo, commit, split, mapping, license}`（`license`：資料集卡片標示的授權，沒有標示時是 `null`）。
 
 **從 Hugging Face Hub 匯入資料集**（1.8.2）。伺服器透過伺服器的 Hugging Face 端點（`HF_ENDPOINT`）讀取資料集 repository 的某一個 commit，和查看模型時一樣使用有防護的請求（只連公開位址，每次轉址都檢查）；受限或私人資料集會使用伺服器的 Hugging Face token（**模型 → 來源**）。`revision` 是分支、標籤或 commit（預設 `main`）；匯入會讀取當下對應的 commit 並記錄下來，所以送出預覽回傳的 `commit`，就能匯入和預覽完全相同的內容。`repo` 是 `owner/name`（也可以貼 `https://huggingface.co/datasets/owner/name`）。
 
@@ -1364,6 +1364,7 @@ vLLM 啟動時會加上 `--enable-lora --max-loras <adapter 數> --max-lora-rank
 - *檔案*：JSON Lines（`.jsonl`、`.ndjson`）與 JSON（`.json`：物件陣列，或每行一個物件），也可以是 gzip 壓縮（`.gz`）；以及 Parquet（`.parquet`，Hub 上多數整理過的資料集用這個格式；由伺服器 extras 裡的 pyarrow 讀取，一次一個 row group，用 range request 讀，不會超過 Hub 列出的大小）。以 CSV 或 Arrow 儲存的 split 會被拒絕（`unsupported_files`）：請轉成 JSONL 再上傳。
 - *欄位對應*：一欄放一串對話時用 `{"format": "messages", "column": "messages", "role_key": "role", "content_key": "content"}`（ShareGPT：`"column": "conversations", "role_key": "from", "content_key": "value"`；角色 `human` 與 `gpt` 會當成 `user` 與 `assistant`）；提示與回答分欄時用 `{"format": "prompt_response", "prompt": "instruction", "input": "input", "response": "output", "system": null}`（`input` 與 `system` 可省略）：user 的一輪是提示，input 有內容時換行接在後面。
 - *檢查與上限*：每一筆對應後都經過和上傳相同的檢查，錯誤碼也相同，`line` 與訊息指出是第幾筆（`Row 7: …`）。split 列出的大小與實際下載量都不能超過 200 MiB。
+- *略過不合格的資料*（`"skip_invalid": true`，預設關閉；上傳沒有這個選項）：沒通過檢查的資料會被略過，不會拒絕整個 split。資料集的 `report.skipped` 是 `{rows, codes, first}`：略過幾筆、各錯誤碼各幾筆，以及前 20 筆的 `{file, row, code}`（`row` 是在該檔案中的第幾筆，從 1 起算）。split 中不合格的資料超過 5% 時拒絕匯入，回 400 `too_many_invalid_rows`，並附上 `skipped`、`total` 與 `codes`。留下的資料仍至少要 10 筆（`too_few_examples`）。沒有勾選時，報告中沒有 `skipped`。
 - 匯入在請求中完成（大的 split 要幾分鐘），不會保存任何 token 內容。
 
 ```bash
@@ -1408,6 +1409,7 @@ curl -s --cacert forgeyard-ca.pem -b fy.cookies -H "X-Forgeyard: 1" -H "X-Filena
 | 400 | `invalid_mapping`、`missing_column` | （Hub 匯入）欄位對應不是兩種格式之一或缺少欄位；某一筆沒有這個欄位 |
 | 403 | `hub_gated` | （Hub 匯入）受限或私人資料集，伺服器的 Hugging Face token 無法讀取 |
 | 404 | `hub_not_found` | （Hub 匯入）沒有這個資料集或 revision |
+| 400 | `too_many_invalid_rows` | （勾選略過的 Hub 匯入）超過 5% 的資料不合格；附 `skipped`、`total`、`codes` |
 | 502 | `hub_unreachable` | （Hub 匯入）連不到 Hugging Face，或回應不如預期 |
 | 403 | `forbidden`、`not_team_operator` | 不是管理員或 operator；不是指定團隊的 operator |
 | 403 | `not_admin` | 不是管理員卻送出 `preemptible: false`（`param`：`preemptible`） |

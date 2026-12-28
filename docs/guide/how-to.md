@@ -1534,7 +1534,10 @@ See [LoRA adapters through the API](reference.md#lora-adapters-through-the-api).
    page shows the commit the import will read, the licence the dataset card declares, the size, which columns hold
    the conversation (filled in from the first rows: a list of turns such as `messages` or ShareGPT's `conversations`,
    or prompt and response columns such as alpaca's `instruction`/`output`) and the first rows as the model will see
-   them. Change a column and the preview follows; **Import** stays off while a previewed row cannot be read. The
+   them. Change a column and the preview follows; **Import** stays off while a previewed row cannot be read, unless
+   **Skip invalid rows** is ticked: then rows that fail a check (an empty message, two assistant turns in a row…)
+   are left out, the import is refused only when more than 5% of the rows are invalid, and the dataset's
+   **Preview** lists how many were skipped, why, and where the first 20 are. Uploads stay strict. The
    server downloads the split at that commit, checks every row like an upload and keeps the repo, commit, split,
    column mapping and licence with the dataset (shown in the list). JSON Lines, JSON and Parquet files, up to 200 MiB;
    a dataset stored as CSV is refused with a message (convert it to JSONL and upload it). Gated datasets need

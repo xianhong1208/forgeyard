@@ -6,7 +6,7 @@ import type { TeamBrief } from "./types";
 export type DatasetFormat = "chat" | "alpaca";
 export type TrainingDataset = {
   id: string; object: "training.dataset"; name: string; filename: string; format: DatasetFormat; rows: number;
-  bytes: number; sha256: string; report: { roles?: Record<string, number>; longest_row_chars?: number };
+  bytes: number; sha256: string; report: { roles?: Record<string, number>; longest_row_chars?: number; skipped?: SkippedReport };
   team: TeamBrief | null; created_by: string; created_at: number;
   source?: DatasetSource | null;   // 1.8.2 (#611): an import from the Hugging Face Hub; null for an upload
 };
@@ -14,6 +14,8 @@ export type TrainingDataset = {
 export type HubMapping =
   | { format: "messages"; column: string; role_key: string; content_key: string }
   | { format: "prompt_response"; prompt: string; input: string | null; response: string; system: string | null };
+// A Hub import that skipped invalid rows (1.8.2, #611): the count, per error code, and the first ones' places.
+export type SkippedReport = { rows: number; codes: Record<string, number>; first: { file: string; row: number; code: string }[] };
 export type DatasetSource = { repo: string; commit: string; split: string; mapping: HubMapping; license: string | null };
 export type HubPreview = {
   repo: string; revision: string; commit: string; license: string | null;

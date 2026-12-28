@@ -20,6 +20,10 @@ version until 1.0.
   image installs; about 186 MiB installed. Migration `0037_dataset_source` adds
   five empty columns to `datasets` (`source_repo`, `source_commit`, `source_split`, `source_mapping`,
   `source_license`); a dataset's `source` in the API is `null` for an upload. Audit: `training.dataset_imported`.
+  **Skip invalid rows** (`skip_invalid`, off by default; uploads stay strict): rows that fail a check are left out
+  instead of refusing the split, up to 5 % of its rows (more: 400 `too_many_invalid_rows` with the counts); the
+  dataset's `report.skipped` keeps the count, the count per error code and the file and row of the first 20, shown
+  in the dataset's preview. No new column.
   Agents need no update.
 - Fine-tuning, the trainer (#41, #576): Forgeyard's own trainer image (`images/train`, published as
   `docker.io/tonyhuang1101/forgeyard-train`: X.Y.Z for the CPU, X.Y.Z-cuda for NVIDIA, X.Y.Z-rocm for AMD) runs one

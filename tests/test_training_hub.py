@@ -487,6 +487,73 @@ def test_fy_trnhub_013_a_larger_parquet_file_is_read_in_a_few_range_requests(peo
     assert all(int(q.rsplit("-", 1)[1]) <= len(data) - 1 for q in hf.ranges)
 
 
+# ------------------------------------------------------------------ skipping invalid rows (Tony, 2026-12-28)
+def bad_rows(n: int, bad: dict[int, dict]) -> list[dict]:
+    """n chat rows, row k (from 1) replaced by bad[k]."""
+    return [bad.get(i + 1, chat(i)) for i in range(n)]
+
+
+TWO_ASSISTANTS = {"messages": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"},
+                               {"role": "assistant", "content": "again"}]}
+EMPTY_MESSAGE = {"messages": [{"role": "user", "content": "q"}, {"role": "assistant", "content": ""}]}
+NO_COLUMN = {"text": "no messages here"}
+
+
+def test_fy_trnhub_014_skipping_invalid_rows_is_opt_in_and_reported(people, hf):  # noqa: F811
+    """FY-TRNHUB-014: a split of 60 rows in two files with 3 invalid rows (two assistant turns in a row, an empty
+    message, a row without the messages column: 5 %, the most allowed) is refused without the option, at the first
+    bad row's number; with `skip_invalid` it imports the 57 good rows in order, and the report says 3 skipped, one per
+    code, with each one's file and row in that file. A clean split imported with the option reports 0 skipped; an
+    import without it has no `skipped` in its report."""
+    a = jsonl(bad_rows(30, {3: TWO_ASSISTANTS, 7: EMPTY_MESSAGE}))
+    b = jsonl(bad_rows(30, {2: NO_COLUMN}))
+    hf.add("acme/messy", Commit(COMMIT_A, {"data/train-00000-of-00002.jsonl": a, "data/train-00001-of-00002.jsonl": b},
+                                CHAT_CARD))
+    r = hub_import(people.opa, "acme/messy", MESSAGES)
+    assert (r.status_code, r.json()["detail"]["code"], r.json()["detail"]["line"]) == (400, "bad_role_order", 3)
+    assert count_datasets() == 0
+    r = hub_import(people.opa, "acme/messy", MESSAGES, skip_invalid=True)
+    assert r.status_code == 201, r.text
+    d = r.json()
+    assert d["rows"] == 57
+    assert d["report"]["skipped"] == {
+        "rows": 3, "codes": {"bad_role_order": 1, "invalid_content": 1, "missing_column": 1},
+        "first": [{"file": "data/train-00000-of-00002.jsonl", "row": 3, "code": "bad_role_order"},
+                  {"file": "data/train-00000-of-00002.jsonl", "row": 7, "code": "invalid_content"},
+                  {"file": "data/train-00001-of-00002.jsonl", "row": 2, "code": "missing_column"}]}
+    kept = [x["messages"][0]["content"] for x in stored_lines(d["id"])]
+    assert kept == [f"question {i}" for i in range(30) if i not in (2, 6)] + [
+        f"question {i}" for i in range(30) if i != 1]
+    assert people.opa.get(f"/api/training/datasets/{d['id']}").json()["dataset"]["report"]["skipped"]["rows"] == 3
+    assert audit("training.dataset_imported")[-1].detail["skipped"] == 3
+    hf.add("acme/clean", Commit(COMMIT_A, {"train.jsonl": jsonl(chat(i) for i in range(10))}))
+    r = hub_import(people.opa, "acme/clean", MESSAGES, skip_invalid=True)
+    assert r.json()["report"]["skipped"] == {"rows": 0, "codes": {}, "first": []}
+    assert "skipped" not in hub_import(people.opa, "acme/clean", MESSAGES).json()["report"]
+
+
+def test_fy_trnhub_015_more_than_five_percent_invalid_is_refused_and_the_report_is_bounded(people, hf):  # noqa: F811
+    """FY-TRNHUB-015: 4 invalid rows of 60 (more than 5 %) refuse the import with 400 too_many_invalid_rows, the
+    counts in the answer, nothing stored and no file left; 25 invalid rows of 600 (4.2 %) import, the report counting
+    all 25 and placing the first 20; too few good rows left is still too_few_examples."""
+    hf.add("acme/bad", Commit(COMMIT_A, {"train.jsonl": jsonl(bad_rows(60, {k: EMPTY_MESSAGE for k in (1, 2, 3, 60)}))}))
+    r = hub_import(people.opa, "acme/bad", MESSAGES, skip_invalid=True)
+    detail = r.json()["detail"]
+    assert (r.status_code, detail["code"]) == (400, "too_many_invalid_rows")
+    assert (detail["skipped"], detail["total"], detail["codes"]) == (4, 60, {"invalid_content": 4})
+    assert count_datasets() == 0 and leftovers() == []
+    many = {k: TWO_ASSISTANTS for k in range(10, 260, 10)}   # rows 10, 20, ..., 250
+    hf.add("acme/many", Commit(COMMIT_A, {"train.jsonl": jsonl(bad_rows(600, many))}))
+    r = hub_import(people.opa, "acme/many", MESSAGES, skip_invalid=True)
+    assert r.status_code == 201, r.text
+    sk = r.json()["report"]["skipped"]
+    assert (r.json()["rows"], sk["rows"], sk["codes"]) == (575, 25, {"bad_role_order": 25})
+    assert [x["row"] for x in sk["first"]] == list(range(10, 210, 10))
+    hf.add("acme/few", Commit(COMMIT_A, {"train.jsonl": jsonl(chat(i) for i in range(9))}))
+    r = hub_import(people.opa, "acme/few", MESSAGES, skip_invalid=True)
+    assert (r.status_code, r.json()["detail"]["code"]) == (400, "too_few_examples")
+
+
 def ds_id(c) -> str:
     return c.get("/api/training/datasets").json()["datasets"][0]["id"]
 

@@ -213,7 +213,7 @@ describe("importing a dataset from Hugging Face", () => {
       : [share(0), share(1)],
   });
 
-  it("FY-WEB-1442 looks at a dataset, shows the commit, licence and first rows as chat, re-checks a changed column and imports the pinned commit", async () => {
+  it("FY-WEB-1670 looks at a dataset, shows the commit, licence and first rows as chat, re-checks a changed column and imports the pinned commit", async () => {
     const posts: { url: string; body: Record<string, unknown> }[] = [];
     let imported = false;
     server(OPA, (url, init) => {
@@ -262,11 +262,11 @@ describe("importing a dataset from Hugging Face", () => {
     await waitFor(() => expect((screen.getByRole("button", { name: /^Import$/ }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: /^Import$/ }));
     expect(await screen.findByText("Imported share (train): 12 examples.")).toBeTruthy();
-    expect(posts.at(-1)).toEqual({ url: "/api/training/datasets/hub", body: { repo: "acme/share", revision: COMMIT, split: "train", mapping: SUGGESTED } });
+    expect(posts.at(-1)).toEqual({ url: "/api/training/datasets/hub", body: { repo: "acme/share", revision: COMMIT, split: "train", mapping: SUGGESTED, skip_invalid: false } });
     expect(await screen.findByText(`Hugging Face: acme/share · train · ${COMMIT.slice(0, 7)}`)).toBeTruthy();
   });
 
-  it("FY-WEB-1443 shows the import in Chinese", async () => {
+  it("FY-WEB-1671 shows the import in Chinese", async () => {
     localStorage.setItem(LANG_KEY, "zh-TW");
     server(OPA, (url, init) => (url === "/api/training/datasets" ? { status: 200, body: { datasets: [] } }
       : init?.method === "POST" ? { status: 200, body: previewOf({}) } : undefined));
@@ -277,6 +277,52 @@ describe("importing a dataset from Hugging Face", () => {
     expect(await screen.findByRole("heading", { name: "對話在哪些欄位" })).toBeTruthy();
     expect(screen.getByText("已依前幾筆資料自動填入。如果下方預覽不對，請調整。")).toBeTruthy();
     expect(screen.getByRole("button", { name: /^匯入$/ })).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "略過不合格的資料" })).toBeTruthy();
+  });
+
+  it("FY-WEB-1672 skipping invalid rows: off by default, lets a split with bad rows import, says when too many are bad and shows what was skipped", async () => {
+    const posts: Record<string, unknown>[] = [];
+    let tries = 0;
+    const SKIPPED = { rows: 3, codes: { bad_role_order: 2, invalid_content: 1 }, first: [
+      { file: "data/train-0.parquet", row: 488, code: "bad_role_order" }, { file: "data/train-0.parquet", row: 901, code: "bad_role_order" },
+      { file: "data/train-1.parquet", row: 12, code: "invalid_content" }] };
+    const kept = dataset({ name: "share (train)", rows: 57, report: { roles: { system: 0, user: 57, assistant: 57 }, longest_row_chars: 80, skipped: SKIPPED },
+      source: { repo: "acme/share", commit: COMMIT, split: "train", mapping: SUGGESTED as never, license: null } });
+    server(OPA, (url, init) => {
+      if (url === "/api/training/datasets") return { status: 200, body: { datasets: tries >= 2 ? [kept] : [] } };
+      if (url === "/api/training/datasets/ds-sql/rows?limit=5") return { status: 200, body: { object: "list", has_more: true, data: [share(0)] } };
+      if (url === "/api/training/datasets/hub/preview") return { status: 200, body: { ...previewOf({}), rows: [share(0), { error: { code: "bad_role_order", message: "Row 2: turns out of order." } }] } };
+      if (url === "/api/training/datasets/hub" && init?.method === "POST") {
+        posts.push(JSON.parse(String(init.body)));
+        tries += 1;
+        return tries === 1
+          ? { status: 400, body: { detail: { code: "too_many_invalid_rows", message: "4 of 60 rows are invalid; at most 5% may be skipped.", skipped: 4, total: 60, codes: { invalid_content: 4 } } } }
+          : { status: 201, body: kept };
+      }
+      return undefined;
+    });
+    mount("/fine-tuning?tab=datasets");
+    fireEvent.click(await screen.findByRole("button", { name: "Import from Hugging Face" }));
+    fireEvent.change(screen.getByLabelText("Dataset"), { target: { value: "acme/share" } });
+    fireEvent.click(screen.getByRole("button", { name: /Look at it/ }));
+    await screen.findByText("Row 2: turns out of order.");
+    const box = screen.getByRole("checkbox", { name: "Skip invalid rows" }) as HTMLInputElement;
+    const importButton = () => screen.getByRole("button", { name: /^Import$/ }) as HTMLButtonElement;
+    expect(box.checked).toBe(false);
+    expect(importButton().disabled).toBe(true);
+    fireEvent.click(box);
+    expect(importButton().disabled).toBe(false);
+    expect(screen.getByText(/They will be skipped/)).toBeTruthy();
+    fireEvent.click(importButton());
+    expect(await screen.findByText("4 of 60 rows are invalid, more than the 5% that may be skipped. Check the columns, or choose another split.")).toBeTruthy();
+    expect(posts[0].skip_invalid).toBe(true);
+    fireEvent.click(importButton());
+    expect(await screen.findByText("Imported share (train): 57 examples, 3 invalid rows skipped.")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
+    const region = await screen.findByRole("region", { name: "First examples of share (train)" });
+    expect(within(region).getByText("Skipped at import: 3 invalid rows. turns out of order: 2; empty or non-text message: 1")).toBeTruthy();
+    expect(within(region).getByText("data/train-0.parquet, row 488: turns out of order")).toBeTruthy();
+    expect(within(region).getByText("Where (the first 3)")).toBeTruthy();
   });
 });
 

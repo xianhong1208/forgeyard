@@ -27,6 +27,11 @@ held whole); CSV, Arrow and archives are refused with `unsupported_files`.
 **Limits.** The download is at most datasets.MAX_BYTES (an upload's limit; the listed sizes are checked before
 anything is downloaded), and the converted rows go through datasets.Upload, so every check, limit and error code of
 an upload applies, with the row number in place of the line number.
+
+**Skipping invalid rows** (opt-in, `skip_invalid`; uploads stay strict): a row the mapping cannot read or the upload's
+checks refuse is left out instead of failing the import. The dataset's report keeps `skipped`: the count, the count
+per error code and the file and row of the first SKIP_SHOWN. More than SKIP_MAX_SHARE (5 %) of the rows invalid
+refuses the import (400 `too_many_invalid_rows`, with `skipped`, `total` and `codes`).
 """
 
 from __future__ import annotations
@@ -37,6 +42,7 @@ import io
 import json
 import re
 import zlib
+from collections import Counter
 from dataclasses import dataclass
 from typing import Iterator, Optional
 from urllib.parse import quote
@@ -53,6 +59,8 @@ PREVIEW_ROWS = 5
 CHUNK = 256 * 1024
 PARQUET_BLOCK = 8 * 1024**2      # bytes a range request reads at least
 PARQUET_BATCH = 256              # rows pyarrow hands over at a time
+SKIP_MAX_SHARE = 0.05            # skipping invalid rows: refused when more than this share of all rows is invalid
+SKIP_SHOWN = 20                  # skipped rows whose place the report keeps
 INFO_LIMIT = 32 * 1024**2
 FORMATS = ("messages", "prompt_response")
 DATA_EXTS = (".jsonl", ".json", ".ndjson", ".jsonl.gz", ".json.gz", ".ndjson.gz", ".parquet")
@@ -382,13 +390,15 @@ def _parquet_rows(url: str, size: int, policy: fetch.Policy, token: Optional[str
 
 
 def rows(snap: Snapshot, files: list[dict], *, endpoint: str, policy: fetch.Policy,
-         token: Optional[str]) -> Iterator[object]:
-    """Every row of the files, in order, downloaded at the snapshot's commit; at most an upload's bytes in all."""
+         token: Optional[str]) -> Iterator[tuple[str, object]]:
+    """(file path, row) for every row of the files, in order, downloaded at the snapshot's commit; at most an
+    upload's bytes in all."""
     budget = _Budget(ds.MAX_BYTES)
     for f in files:
         url = f"{endpoint.rstrip('/')}/datasets/{snap.repo}/resolve/{snap.commit}/{quote(f['path'])}"
         if f["path"].lower().endswith(".parquet"):
-            yield from _parquet_rows(url, f["size"], policy, token, snap.repo)
+            for row in _parquet_rows(url, f["size"], policy, token, snap.repo):
+                yield f["path"], row
             continue
         try:
             resp = fetch.open_url(url, policy, headers=_auth(token))
@@ -397,7 +407,8 @@ def rows(snap: Snapshot, files: list[dict], *, endpoint: str, policy: fetch.Poli
         with resp:
             if resp.status >= 400:
                 raise _hub_error(fetch.FetchError(f"HTTP {resp.status}", resp.status), snap.repo)
-            yield from _objects(_chunks(resp, f["path"].lower().endswith(".gz"), budget))
+            for row in _objects(_chunks(resp, f["path"].lower().endswith(".gz"), budget)):
+                yield f["path"], row
 
 
 # ------------------------------------------------------------------ the column mapping
@@ -514,17 +525,50 @@ def preview_row(row: object, mapping: Optional[dict]) -> dict:
         return {"error": {"code": e.code, "message": e.message}}
 
 
-def fill(up: ds.Upload, items: Iterator[object], mapping: dict) -> None:
-    """Feed every row to the upload; a row the mapping cannot read is refused with its number, as a bad line is."""
+class Skipped:
+    """The rows an import left out when asked to skip invalid rows: how many, how many per reason code, and where the
+    first SKIP_SHOWN are (file, row number in that file). Kept in the dataset's report."""
+
+    def __init__(self):
+        self.rows = 0
+        self.codes: Counter = Counter()
+        self.first: list[dict] = []
+
+    def add(self, code: str, path: str, row: int) -> None:
+        self.rows += 1
+        self.codes[code] += 1
+        if len(self.first) < SKIP_SHOWN:
+            self.first.append({"file": path, "row": row, "code": code})
+
+    def report(self) -> dict:
+        return {"rows": self.rows, "codes": dict(self.codes.most_common()), "first": self.first}
+
+
+def fill(up: ds.Upload, items: Iterator[tuple[str, object]], mapping: dict,
+         skipped: Optional[Skipped] = None) -> None:
+    """Feed every row to the upload. Strict (skipped None): a row the mapping cannot read or the upload's checks
+    refuse fails the import with its number, as a bad line fails an upload. Skipping: such a row is counted in
+    `skipped` and left out; more than SKIP_MAX_SHARE of all rows refuses the import (400 too_many_invalid_rows)."""
     n = 0
-    for row in items:
+    per_file: Counter = Counter()
+    for path, row in items:
         n += 1
+        per_file[path] += 1
         if up.error is not None:
             return
         try:
             line = chat_line(row, mapping)
+            if skipped is not None:
+                ds.read_row(line)   # the upload's own checks, so a bad row is skipped rather than fatal
         except DatasetError as e:
-            up.fail(DatasetError(e.status, e.code, f"Row {n}: {e.message}", n))
-            return
+            if skipped is None:
+                up.fail(DatasetError(e.status, e.code, f"Row {n}: {e.message}", n))
+                return
+            skipped.add(e.code, path, per_file[path])
+            continue
         up.feed(line)
     up.feed(b"", True)
+    if skipped is not None and up.error is None and skipped.rows > SKIP_MAX_SHARE * n:
+        up.fail(DatasetError(400, "too_many_invalid_rows",
+                             f"{skipped.rows} of {n} rows are invalid; at most {SKIP_MAX_SHARE:.0%} may be skipped.",
+                             extra={"skipped": skipped.rows, "total": n, "codes": dict(skipped.codes.most_common())}))

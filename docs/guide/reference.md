@@ -1910,7 +1910,7 @@ own. Anyone else gets 404 for it, as if it did not exist.
 | `GET /api/training/datasets/{id}/rows` | `{"object": "list", "data": [{"messages": [...]}, ...], "has_more"}`: the first rows as stored (an alpaca file's rows converted to chat); `limit` (1-20, 5). The console's preview |
 | `DELETE /api/training/datasets/{id}` | Deletes it and its file. Refused while a job that is not finished uses it |
 | `POST /api/training/datasets/hub/preview` | (1.8.2) A dataset on the Hugging Face Hub before it is imported: `{"repo", "revision"?, "split"?, "mapping"?}`. Answers `{repo, revision, commit, license, splits: [{name, files, bytes}], other_files, split, files, bytes, columns, mapping, suggested, rows}`: the commit the revision is now, the split's files, the columns and the first 5 rows of its first file through the mapping (the one sent, or one suggested from the rows; `null` when nothing fits), each `{"messages": [...]}` or `{"error": {code, message}}` |
-| `POST /api/training/datasets/hub` | (1.8.2) Import one split: `{"repo", "revision"?, "split"?, "mapping", "name"?, "team"?}`. Answers 201 with the dataset, its `source` filled in |
+| `POST /api/training/datasets/hub` | (1.8.2) Import one split: `{"repo", "revision"?, "split"?, "mapping", "name"?, "team"?, "skip_invalid"?}`. Answers 201 with the dataset, its `source` filled in |
 | `POST /api/training/jobs` | Make a job (below). Answers 201 with the job |
 | `GET /api/training/jobs` | `{"object": "list", "data": [...], "has_more"}`, newest first; `limit` (1-100, 20) and `after` (a job's id) |
 | `GET /api/training/jobs/{id}` | The job |
@@ -1930,7 +1930,7 @@ on the next line, the input, then the output as the assistant's turn). A file ne
 most 200 MiB. It is stored as chat JSONL in the data directory (`datasets/`, readable only by the server's account).
 
 A dataset: `{id, object: "training.dataset", name, filename, format (what was uploaded: chat or alpaca), rows, bytes,
-sha256 (of the stored chat file), report: {roles: {system, user, assistant}, longest_row_chars}, team, created_by,
+sha256 (of the stored chat file), report: {roles: {system, user, assistant}, longest_row_chars, skipped?}, team, created_by,
 created_at, source}`. `source` (1.8.2) is `null` for an upload, and for an import from the Hugging Face Hub
 `{repo, commit, split, mapping, license}` (`license`: what the dataset card declares, `null` when it declares none).
 
@@ -1955,6 +1955,12 @@ records it, so send the preview's `commit` to import exactly what was previewed.
   turn is the prompt, and the input on the next line when it is not empty.
 - *Checks and limits*: each mapped row goes through the upload's checks, so the same codes apply, with `line` and the
   message naming the row (`Row 7: …`). The split's listed size and the bytes downloaded are at most 200 MiB.
+- *Skipping invalid rows* (`"skip_invalid": true`, off by default; uploads have no such option): a row that fails a
+  check is left out instead of refusing the split. The dataset's `report.skipped` is `{rows, codes, first}`: how many
+  were skipped, how many per error code, and `{file, row, code}` for the first 20 (`row` counts from 1 within that
+  file). When more than 5 % of the split's rows are invalid the import is refused with 400 `too_many_invalid_rows`
+  and `skipped`, `total` and `codes`. The kept rows still need at least 10 (`too_few_examples`). An import without
+  the option has no `skipped`.
 - The import runs while the request waits (a large split takes minutes) and keeps nothing of the token.
 
 ```bash
@@ -2064,6 +2070,7 @@ The audit log records `training.dataset_uploaded`, `training.dataset_imported` (
 | 400 | `invalid_mapping`, `missing_column` | (Hub import) The mapping is not one of the two formats or lacks a column; a row has no such column |
 | 403 | `hub_gated` | (Hub import) Gated or private, and the server's Hugging Face token may not read it |
 | 404 | `hub_not_found` | (Hub import) No such dataset or revision |
+| 400 | `too_many_invalid_rows` | (Hub import with `skip_invalid`) More than 5 % of the rows are invalid; `skipped`, `total`, `codes` |
 | 502 | `hub_unreachable` | (Hub import) Hugging Face could not be reached or answered something unexpected |
 | 403 | `forbidden`, `not_team_operator` | Not an admin or an operator; not an operator of the team named |
 | 403 | `not_admin` | `preemptible: false` from someone who is not an admin (`param`: `preemptible`) |

@@ -17,7 +17,7 @@ import { api, ApiError, errorText, notifyUnauthorized } from "../lib/api";
 import { exact, when } from "../lib/format";
 import { usePoll } from "../lib/poll";
 import {
-  type HubMapping, type HubPreview,
+  type HubMapping, type HubPreview, type SkippedReport,
   autoValue, canCompare, checkHp, COMPARE_MAX, COMPARE_MIN, compareHref, emptyJobForm, fillDefaults, finalLosses, formFromJob, HP_NAMES,
   isFinished, jobBody, jobName, latestMetrics, lossPoints, pace, seqOf, SEED_MAX, SUFFIX_RE, systemPoints, VLLM_RANKS,
   type DatasetRows, type DatasetsResponse, type EventsResponse, type FormProblems, type HpName, type JobEvent, type JobForm,
@@ -305,7 +305,7 @@ function DatasetsTab({ may }: { may: boolean }) {
         </div>
       )}
       {may && how === "upload" && <UploadPanel onDone={(d) => { setMessage({ tone: "ok", text: t("training.ds.uploaded", { name: d.name, rows: t.num(d.rows) }) }); reload(); }} />}
-      {may && how === "hub" && <HubImportPanel onDone={(d) => { setMessage({ tone: "ok", text: t("training.hub.imported", { name: d.name, rows: t.num(d.rows) }) }); reload(); }} />}
+      {may && how === "hub" && <HubImportPanel onDone={(d) => { setMessage({ tone: "ok", text: d.report?.skipped?.rows ? t("training.hub.importedSkipped", { name: d.name, rows: t.num(d.rows), skipped: t.num(d.report.skipped.rows) }) : t("training.hub.imported", { name: d.name, rows: t.num(d.rows) }) }); reload(); }} />}
       {error && <Notice tone="error">{error}</Notice>}
       {message && <Notice tone={message.tone}>{message.text}</Notice>}
       {data && (
@@ -355,6 +355,26 @@ function DatasetRow({ d, may, open, onToggle, onDelete }: { d: TrainingDataset; 
   );
 }
 
+// The rows a Hub import with "skip invalid rows" left out: how many, per reason, and where the first ones are.
+function Skipped({ s }: { s: SkippedReport }) {
+  const t = useT();
+  if (s.rows === 0) return <p className="muted small">{t("training.ds.skippedNone")}</p>;
+  const reasons = Object.entries(s.codes).map(([code, n]) => t("training.ds.skippedReason", { reason: t.maybe(`training.skipCode.${code}`, code), count: t.num(n) })).join(t("training.ds.skippedSep"));
+  return (
+    <div className="ft-skipped">
+      <p className="small">{t("training.ds.skipped", { count: t.num(s.rows) })} {reasons}</p>
+      {s.first.length > 0 && (
+        <details>
+          <summary className="small">{t("training.ds.skippedWhere", { count: t.num(s.first.length) })}</summary>
+          <ul className="ft-skipped-list mono small">
+            {s.first.map((x, i) => <li key={i}>{t("training.ds.skippedAt", { file: x.file, row: t.num(x.row), reason: t.maybe(`training.skipCode.${x.code}`, x.code) })}</li>)}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
 // The first rows as the trainer reads them (an alpaca file after its conversion to chat).
 function Preview({ d }: { d: TrainingDataset }) {
   const t = useT();
@@ -365,6 +385,7 @@ function Preview({ d }: { d: TrainingDataset }) {
       <p className="muted small">{t("training.ds.roles", { system: t.num(roles.system ?? 0), user: t.num(roles.user ?? 0), assistant: t.num(roles.assistant ?? 0) })}
         {d.format === "alpaca" && <> {t("training.ds.converted")}</>}</p>
       {d.source && <p className="muted small">{t("training.hub.sourceLine", { repo: d.source.repo, split: d.source.split, commit: d.source.commit, license: d.source.license ?? t("training.hub.noLicense") })}</p>}
+      {d.report?.skipped && <Skipped s={d.report.skipped} />}
       {error && <Notice tone="error">{error}</Notice>}
       {!data && !error && <p className="muted small">{t("common.loading")}</p>}
       {data && (
@@ -493,6 +514,7 @@ function HubImportPanel({ onDone }: { onDone: (d: TrainingDataset) => void }) {
   const [mapping, setMapping] = useState<HubMapping | null>(null);
   const [name, setName] = useState("");
   const [team, setTeam] = useState("");
+  const [skip, setSkip] = useState(false);
   const [busy, setBusy] = useState<"look" | "import" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const mine = (teams.data?.teams ?? []).filter((x) => user?.role === "admin" || x.my_role === "operator" || x.my_role === "manager");
@@ -529,14 +551,16 @@ function HubImportPanel({ onDone }: { onDone: (d: TrainingDataset) => void }) {
     setError(null);
     try {
       const d = await api<TrainingDataset>("/training/datasets/hub", { method: "POST", body: {
-        repo: seen.repo, revision: seen.commit, split: seen.split, mapping,
+        repo: seen.repo, revision: seen.commit, split: seen.split, mapping, skip_invalid: skip,
         ...(name.trim() ? { name: name.trim() } : {}), ...(team ? { team } : {}),
       } });
       setSeen(null);
-      setRepo(""); setRevision(""); setSplit(""); setName("");
+      setRepo(""); setRevision(""); setSplit(""); setName(""); setSkip(false);
       onDone(d);
     } catch (e) {
-      setError(errorText(e));
+      setError(e instanceof ApiError && e.code === "too_many_invalid_rows" && typeof e.detail.skipped === "number" && typeof e.detail.total === "number"
+        ? t("training.hub.tooManyInvalid", { skipped: t.num(e.detail.skipped), total: t.num(e.detail.total) })
+        : errorText(e));
     } finally {
       setBusy(null);
     }
@@ -587,7 +611,7 @@ function HubImportPanel({ onDone }: { onDone: (d: TrainingDataset) => void }) {
           <MappingFields mapping={mapping} columns={seen.columns} onChange={change} />
           <h3>{t("training.hub.previewTitle")}</h3>
           <div className="ft-preview" role="region" aria-label={t("training.hub.previewOf", { repo: seen.repo })} aria-busy={busy === "look"}>
-            {bad > 0 && <Notice tone="error">{t("training.hub.badRows", { bad: t.num(bad), shown: t.num(seen.rows.length) })}</Notice>}
+            {bad > 0 && <Notice tone={skip ? "warn" : "error"}>{t(skip ? "training.hub.badRowsSkipped" : "training.hub.badRows", { bad: t.num(bad), shown: t.num(seen.rows.length) })}</Notice>}
             <ol className="ft-rows">
               {seen.rows.map((row, i) => (
                 <li key={i}>
@@ -615,8 +639,14 @@ function HubImportPanel({ onDone }: { onDone: (d: TrainingDataset) => void }) {
                 </select>
               </div>
             )}
+            <div className="field ft-hub-skip">
+              <label className="check">
+                <input type="checkbox" checked={skip} onChange={(e) => setSkip(e.target.checked)} aria-describedby="ft-hub-skip-hint" /> {t("training.hub.skip")}
+              </label>
+              <p className="field-hint" id="ft-hub-skip-hint">{t("training.hub.skipHint")}</p>
+            </div>
             <div className="ft-upload-go">
-              <button type="button" className="btn btn-primary" disabled={busy !== null || bad > 0} onClick={() => void save()}>
+              <button type="button" className="btn btn-primary" disabled={busy !== null || (bad > 0 && (!skip || bad === seen.rows.length))} onClick={() => void save()}>
                 <IconDownload size={16} aria-hidden="true" /> {busy === "import" ? t("training.hub.importing") : t("training.hub.import")}
               </button>
             </div>
