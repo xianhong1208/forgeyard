@@ -128,11 +128,71 @@ METRIC_KEYS = ("epoch", "loss", "learning_rate", "grad_norm", "eval_loss", "at",
                "mean_token_accuracy", "eval_mean_token_accuracy", "num_tokens")   # the last three: 1.8.1 (#604)
 
 
+def _sample_text(value: Any, limit: int) -> tuple[Optional[str], bool]:
+    """(the text cut at `limit` characters, whether it was cut); None for anything but a string."""
+    if not isinstance(value, str):
+        return None, False
+    return (value, False) if len(value) <= limit else (value[:limit], True)
+
+
+def _sample_line(value: Any) -> Optional[dict]:
+    """1.8.2 (#605): one line of the trainer's samples.jsonl (protocol.py): a `prompts` line or a `round` line, its
+    lists cut at MAX_SAMPLE_PROMPTS and its texts at MAX_SAMPLE_TEXT (`cut` then true); None for anything else, or
+    for a line still over MAX_SAMPLES_LINE bytes once rebuilt."""
+    from forgeyard.machines.protocol import MAX_SAMPLE_PROMPTS, MAX_SAMPLE_TEXT, MAX_SAMPLES_LINE
+
+    if not isinstance(value, dict):
+        return None
+    kind = value.get("kind")
+    items = value.get("prompts" if kind == "prompts" else "answers")
+    if kind not in ("prompts", "round") or not isinstance(items, list):
+        return None
+    out_items = []
+    for i, item in enumerate(items[:MAX_SAMPLE_PROMPTS]):
+        if not isinstance(item, dict):
+            return None
+        cut = item.get("cut") is True
+        if kind == "prompts":
+            msgs = []
+            for m in (item.get("messages") if isinstance(item.get("messages"), list) else [])[:MAX_SAMPLE_PROMPTS]:
+                text, c = _sample_text(m.get("content") if isinstance(m, dict) else None, MAX_SAMPLE_TEXT)
+                if text is None:
+                    return None
+                msgs.append({"role": str(m.get("role"))[:16], "content": text})
+                cut |= c
+            ref, c = _sample_text(item.get("reference"), MAX_SAMPLE_TEXT)
+            source = item.get("source") if item.get("source") in ("valid", "train", "user") else None
+            out_items.append({"i": i, "messages": msgs, "reference": ref, "source": source, "cut": cut or c})
+        else:
+            text, c = _sample_text(item.get("text"), MAX_SAMPLE_TEXT)
+            if text is None:
+                text = ""
+            out_items.append({"i": i, "text": text, "tokens": _step(item.get("tokens")),
+                              "stop": item.get("stop") if item.get("stop") in ("eos", "length") else None,
+                              "cut": cut or c})
+    if kind == "prompts":
+        points = [p for p in (value.get("points") if isinstance(value.get("points"), list) else [])
+                  if _step(p) is not None][:MAX_SAMPLE_PROMPTS]
+        line = {"kind": kind, "prompts": out_items, "max_tokens": _step(value.get("max_tokens")),
+                "total_steps": _step(value.get("total_steps")), "points": points,
+                "quantized": "4bit" if value.get("quantized") == "4bit" else None}
+    else:
+        if _step(value.get("step")) is None:
+            return None
+        line = {"kind": kind, "label": value.get("label") if value.get("label") in ("base", "step", "final") else "step",
+                "step": value["step"], "total_steps": _step(value.get("total_steps")),
+                "seconds": _seconds(value.get("seconds")), "answers": out_items}
+    if len(json.dumps(line).encode("utf-8")) > MAX_SAMPLES_LINE:
+        return None
+    return line
+
+
 def _training(value: Any) -> Optional[dict]:
     """1.8.1 (#577): a training replica's progress, {metrics: [{step, total_steps, epoch, loss, learning_rate,
     grad_norm, eval_loss, at}], checkpoint_step, result: {steps, train_loss, trained_tokens}}: numbers only, at most
-    MAX_TRAINING_METRICS lines (the newest); anything else is dropped."""
-    from forgeyard.machines.protocol import MAX_TRAINING_METRICS
+    MAX_TRAINING_METRICS lines (the newest); anything else is dropped. 1.8.2 (#605): and `samples`, the lines of the
+    trainer's samples.jsonl (_sample_line), when the agent sent any."""
+    from forgeyard.machines.protocol import MAX_SAMPLE_LINES, MAX_TRAINING_METRICS
 
     if not isinstance(value, dict):
         return None
@@ -148,6 +208,9 @@ def _training(value: Any) -> Optional[dict]:
     if isinstance(res, dict):
         out["result"] = {"steps": _step(res.get("steps")), "train_loss": _finite(res.get("train_loss")),
                          "trained_tokens": _step(res.get("trained_tokens"))}
+    if isinstance(value.get("samples"), list):
+        lines = [_sample_line(x) for x in value["samples"][:MAX_SAMPLE_LINES]]
+        out["samples"] = [x for x in lines if x is not None]
     return out
 
 

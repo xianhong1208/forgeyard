@@ -57,6 +57,7 @@ from forgeyard.machines.protocol import EXIT_PREEMPTED, FEATURE_TRAINING, TRAINI
 from forgeyard.training import jobs as tj
 from forgeyard.workloads.state import ENDED_STATES
 from forgeyard.training import adapters as trained
+from forgeyard.training import samples as sample_answers
 from forgeyard.training import system
 from forgeyard.training import window as tw
 from forgeyard.training.recipes import METHOD_NAMES
@@ -356,6 +357,7 @@ def progress(db: DbSession, r: Replica, report: dict, *, final: bool) -> None:
     result = report.get("result") or {}
     if result.get("trained_tokens") is not None:
         job.trained_tokens = result["trained_tokens"]
+    sample_answers.store(db, job, report.get("samples") or [])   # 1.8.2 (#605)
     now = time.monotonic()
     # Every evaluation line is stored; of the training lines, the newest of the report when 10 s passed since the last
     # stored one, or when the trainer ended. Only a stored training line restarts the 10 s: an evaluation line at the
@@ -487,7 +489,8 @@ def desired_block(db: DbSession, r: Replica) -> Optional[dict]:
     job_json = {"method": job.method, "hyperparameters": recipes.resolve(trainer, job.hyperparameters),
                 "base_repo": (base.meta or {}).get("repo"), "micro_batch": trainer.micro_batch,
                 "max_length": trainer.max_length, "seed": job.seed, "save_minutes": trainer.save_minutes,
-                "validation": job.valid_dataset_id is not None}
+                "validation": job.valid_dataset_id is not None,
+                "samples": sample_answers.job_json(db, job)}   # 1.8.2 (#605); null: none
     return {"job": job.public_id, "files": files, "job_json": job_json, "stop_grace": trainer.stop_grace}
 
 

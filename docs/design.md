@@ -671,7 +671,10 @@ and the options weighed are on the issue.
   trained_tokens). Exit 0: the adapter is there; 75: stopped by SIGTERM, with a checkpoint when training had begun;
   else failed. The adapter config is rewritten to what 1.7.2 checks: `base_model_name_or_path` = the base's repo,
   `modules_to_save` none, target modules by short name. A custom trainer recipe may run any program that keeps this
-  contract.
+  contract. 1.8.2 (#605): job.json's `samples` (`{count, max_tokens, points, prompts}` or null) asks for sample
+  answers in `samples.jsonl` (a prompts line, then one line per round: the base with the adapter disabled before the
+  first step, then `points` evenly spaced steps, each also saved as a checkpoint; greedy, the job's seed, texts cut
+  at 4,000 characters, a line at most 96 KiB). Optional: a trainer that writes none is still valid.
 - **Recipe kind `trainer`** (`forgeyard/training/recipes.py`): separate from the engine recipes, so nothing that
   deploys ever sees one. Fields: `methods`, `defaults` (what "auto" means: 3 epochs, batch 16, lr 2e-4 times the
   multiplier, rank 16, alpha twice the rank, dropout 0.05), `micro_batch`, `max_length`, `save_minutes`,
@@ -703,7 +706,11 @@ and the options weighed are on the issue.
   (job.json, the files fetched from `/agent/v1/training/<replica>/<file>` with its credential) and `out` (0777 inside
   0711: the trainer runs as another account), mounts them at /job/in (read-only) and /job/out, reports new metrics
   lines every 5 s at most, and the checkpoint step and `result.json` at the end. `desired.training_jobs` lists the
-  job directories a machine keeps (jobs not finished that last ran there); the rest are removed.
+  job directories a machine keeps (jobs not finished that last ran there); the rest are removed. 1.8.2 (#605): new
+  `samples.jsonl` lines go the same way as the status's `samples` (at most 12 lines and 256 KiB a status, a line over
+  128 KiB left out); the server cuts texts at 4,000 characters and lists at 20, drops a line still over 128 KiB, and
+  stores them as `samples` events (`forgeyard/training/samples.py`). An older server rebuilds the training block from
+  numbers and never sees them; an older agent sends none.
 - **Endings**: exit 0 succeeded; exit 75 back to `queued` (the next attempt prefers the machine with the checkpoint);
   other exits failed with the agent's reason and the last 20 log lines. Cancel removes the workload; the agent stops
   the trainer with the recipe's `stop_grace`. Metrics events: one per job every 10 s at most, every line with an

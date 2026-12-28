@@ -15,6 +15,10 @@ themselves for a process. While it runs, new lines of `metrics.jsonl` go to the 
 (at most every REPORT_SECONDS, the newest MAX_TRAINING_METRICS); when it ends, the newest checkpoint's step and
 `result.json` too, and after an exit 0 the adapter goes to the server before the replica is reported ended (#578).
 `desired.training_jobs` names the jobs whose directories stay; the others are removed.
+
+1.8.2 (#605): new lines of `samples.jsonl` (the sample answers) go the same way, as the status's `samples`, within
+the limits of machines/protocol.py (MAX_SAMPLE_LINES, MAX_SAMPLES_STATUS a status; a line over MAX_SAMPLES_LINE is
+left out with a log line). A trainer that writes no such file sends none; an older server ignores them.
 """
 
 from __future__ import annotations
@@ -32,7 +36,8 @@ from typing import Optional
 
 from forgeyard.agent.relay import RelayRefused
 from forgeyard.agent.workloads.records import Record
-from forgeyard.machines.protocol import ADAPTER_FILES, MAX_TRAINING_METRICS, TRAIN_FILES, TRAINING_PATH
+from forgeyard.machines.protocol import (ADAPTER_FILES, MAX_SAMPLE_LINES, MAX_SAMPLES_LINE, MAX_SAMPLES_STATUS,
+                                         MAX_TRAINING_METRICS, TRAIN_FILES, TRAINING_PATH)
 from forgeyard.models.fetch import FetchError
 
 log = logging.getLogger("forgeyard.agent")
@@ -97,6 +102,8 @@ class Training:
         self.train_final: dict[str, dict] = {}        # checkpoint step and result of an ended replica
         self.train_said: dict[str, float] = {}        # when its progress was last reported
         self.train_last: dict[str, dict] = {}         # its newest metrics line, sent again with the final status
+        self.sample_offsets: dict[str, int] = {}      # samples.jsonl bytes read, per replica (#605)
+        self.sample_pending: dict[str, list] = {}     # (line, its size) not sent yet, per replica
         self.training_keep: Optional[set[str]] = None
 
     def training_root(self) -> Optional[Path]:
@@ -158,11 +165,13 @@ class Training:
             return False
         indir, outdir = self.training_dirs(rec)
         rec.training = {**rec.training, "in_dir": str(indir), "out_dir": str(outdir)}   # for the runtime
-        try:
-            self.train_offsets[rec.id] = (outdir / "metrics.jsonl").stat().st_size   # an earlier attempt's lines
-        except OSError:
-            self.train_offsets[rec.id] = 0
+        for offsets, name in ((self.train_offsets, "metrics.jsonl"), (self.sample_offsets, "samples.jsonl")):
+            try:
+                offsets[rec.id] = (outdir / name).stat().st_size   # an earlier attempt's lines were sent then
+            except OSError:
+                offsets[rec.id] = 0
         self.train_pending.pop(rec.id, None)
+        self.sample_pending.pop(rec.id, None)
         self.train_final.pop(rec.id, None)
         rec.reason = "checking the image" if rec.runtime == "container" else None
         return True
@@ -199,9 +208,39 @@ class Training:
         del pending[:-MAX_TRAINING_METRICS]
         return True
 
+    def _read_samples(self, rec: Record) -> None:
+        """1.8.2 (#605): new lines of samples.jsonl into the pending list (a line over MAX_SAMPLES_LINE is left out)."""
+        _, outdir = self.training_dirs(rec)
+        offset = self.sample_offsets.get(rec.id, 0)
+        try:
+            with open(outdir / "samples.jsonl", "rb") as fh:
+                fh.seek(offset)
+                data = fh.read(4 * 1024 * 1024)
+        except OSError:
+            return
+        end = data.rfind(b"\n")
+        if end < 0:
+            return
+        self.sample_offsets[rec.id] = offset + end + 1
+        pending = self.sample_pending.setdefault(rec.id, [])
+        for raw in data[:end].splitlines():
+            if len(raw) > MAX_SAMPLES_LINE:
+                log.warning("Training job %s: a line of samples.jsonl has %d bytes (at most %d); not sent.",
+                            rec.training["job"], len(raw), MAX_SAMPLES_LINE)
+                continue
+            try:
+                line = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(line, dict):
+                pending.append((line, len(raw)))
+
     def _training_progress(self, rec: Record, now: float) -> None:
-        """Each round, for a running training replica: report new metrics every REPORT_SECONDS at most."""
-        if self._read_metrics(rec) and now - self.train_said.get(rec.id, 0.0) >= REPORT_SECONDS:
+        """Each round, for a running training replica: report new metrics (and sample answers, #605) every
+        REPORT_SECONDS at most."""
+        self._read_samples(rec)
+        new = self._read_metrics(rec) or bool(self.sample_pending.get(rec.id))
+        if new and now - self.train_said.get(rec.id, 0.0) >= REPORT_SECONDS:
             self.train_said[rec.id] = now
             self._notify(rec)
 
@@ -244,6 +283,7 @@ class Training:
         if self.training_root() is None:
             return None
         self._read_metrics(rec)
+        self._read_samples(rec)
         _, outdir = self.training_dirs(rec)
         final: dict = {"checkpoint_step": checkpoint_step(outdir)}
         try:
@@ -266,10 +306,19 @@ class Training:
         if "checkpoint_step" not in out:
             _, outdir = self.training_dirs(rec)
             out["checkpoint_step"] = checkpoint_step(outdir)
+        pending = self.sample_pending.get(rec.id) or []
+        lines, size = [], 0
+        while pending and len(lines) < MAX_SAMPLE_LINES and (not lines or size + pending[0][1] <= MAX_SAMPLES_STATUS):
+            line, n = pending.pop(0)
+            lines.append(line)
+            size += n
+        if lines:
+            out["samples"] = lines   # 1.8.2 (#605); the rest goes with the next status
         return out
 
     def training_forget(self, rec_id: str) -> None:
-        for d in (self.train_offsets, self.train_pending, self.train_final, self.train_said, self.train_last):
+        for d in (self.train_offsets, self.train_pending, self.train_final, self.train_said, self.train_last,
+                  self.sample_offsets, self.sample_pending):
             d.pop(rec_id, None)
 
     def _prune_training(self) -> None:

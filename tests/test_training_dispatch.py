@@ -215,7 +215,7 @@ def test_fy_trn_031_the_agent_is_sent_the_job_and_fetches_its_dataset(people, cl
                                                                     "learning_rate": 2e-4, "lora_rank": 16,
                                                                     "lora_alpha": 32, "lora_dropout": 0.05},
                              "base_repo": "Qwen/Qwen3-4B", "micro_batch": 2, "max_length": 2048, "seed": j.seed,
-                             "save_minutes": 15, "validation": False}
+                             "save_minutes": 15, "validation": False, "samples": None}
     stored = (get_settings().data_dir / "datasets").glob("*.jsonl")
     data = next(stored).read_bytes()
     assert t["files"] == [{"name": "train.jsonl", "sha256": hashlib.sha256(data).hexdigest(), "size": len(data),

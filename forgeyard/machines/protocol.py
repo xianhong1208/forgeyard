@@ -383,6 +383,18 @@ EXIT_PREEMPTED = 75         # the trainer stopped on SIGTERM (EX_TEMPFAIL), with
 # knows that kind: the scheduler places a deployment serving a trained adapter only on such machines.
 TRAINED_KIND = "trained"
 ADAPTER_FILES = ("adapter_config.json", "adapter_model.safetensors")
+# 1.8.2 (#605): sample answers. The trainer writes out/samples.jsonl (images/train/forgeyard_train.py): one line with the
+# prompts, then one line per round. The agent sends new lines as the training status's `samples`, at most
+# MAX_SAMPLE_LINES (every line a job can have) and MAX_SAMPLES_STATUS bytes a status (the rest goes with the next
+# one), and leaves out (with a log line) a line over MAX_SAMPLES_LINE bytes. The server keeps
+# at most MAX_SAMPLE_PROMPTS prompts or answers a line and MAX_SAMPLE_TEXT characters a text (cut, marked), and drops
+# a line that is still over MAX_SAMPLES_LINE bytes. An older server rebuilds the training block from numbers and never
+# sees them; an older agent never sends them.
+MAX_SAMPLE_LINES = 12
+MAX_SAMPLES_STATUS = 256 * 1024
+MAX_SAMPLES_LINE = 128 * 1024
+MAX_SAMPLE_PROMPTS = 20
+MAX_SAMPLE_TEXT = 4000
 SERVER_FEATURES = (FEATURE_WORKLOADS, FEATURE_MODELS, FEATURE_REPLICA_KEYS, FEATURE_PULL_PROGRESS,
                    FEATURE_CACHE_ADMIN, FEATURE_PREFETCH, FEATURE_RELAY, FEATURE_RELAY_IMAGES, FEATURE_IMAGE_LOAD,
                    FEATURE_RELAY_SOURCE, FEATURE_IMAGE_SAVE, FEATURE_IMAGE_REMOVE, FEATURE_GUARD_TLS,

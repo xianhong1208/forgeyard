@@ -1915,6 +1915,7 @@ own. Anyone else gets 404 for it, as if it did not exist.
 | `POST /api/training/jobs/{id}/cancel` | Cancels a job that is not finished; answers the job |
 | `GET /api/training/jobs/{id}/events` | `{"object": "list", "data": [...], "has_more"}`, newest first; `limit` (1-100, 20) and `after` (an event's id). Only `message` and `metrics` events |
 | `GET /api/training/jobs/{id}/system` | The job's system samples (below): `{"object": "list", "data": [...], "total", "thinned"}`, oldest first, at most 2,000; a longer job's are evenly thinned (the first and the last kept), `total` counts every stored sample |
+| `GET /api/training/jobs/{id}/samples` | The job's sample answers (1.8.2, below): `{"object": "fine_tuning.job.samples", "settings", "on", "method", "prompts", "max_tokens", "total_steps", "points", "quantized", "rounds"}` |
 | `GET /api/training/trainers` | `{"object": "list", "data": [...]}`: the [trainer recipes](#trainer-recipes) a job may name, the built-in `trl-lora` first. Everyone signed in |
 | `GET /api/training/settings` | The training window: `{"run_window", "open", "opens_at"}` (below). Everyone signed in |
 | `PUT /api/training/settings` | `{"run_window": {"start": "HH:MM", "end": "HH:MM", "tz": "<time zone>"}}` or `{"run_window": null}`; answers like `GET`. Admins only |
@@ -1968,6 +1969,23 @@ bytes and percent, null where the agent reports none) and `replica_memory` (the 
 them), or `replica_memory: null` with `replica_memory_code` saying why (`not_reported`: the agent is older than 1.7.2;
 `no_reading`, or the agent's own code as on a deployment's page). A CPU job: `device` `cpu` and `cpu_utilization` (the
 whole machine's, in percent; agents report no process RAM).
+
+**Sample answers** (1.8.2). The trainer answers a few questions with the base model before the first step, then at
+evenly spaced points (4: at 25, 50, 75 and 100 % of the steps), and saves a checkpoint at each point. The job request
+takes `samples` (a Forgeyard field; OpenAI's API has none): `enabled` (`true`, `false`, or left out: on when the job
+runs on a GPU, off on a CPU), `count` (questions, 1-20, default 5), `max_tokens` (new tokens an answer, 16-1024,
+default 256), `points` (1-10, default 4) and `prompts` (up to 5 questions of your own, each 1-1000 characters; they
+replace the dataset's). Anything else is 422 `invalid_samples` with `param` naming the field. Without own questions
+the trainer takes the first `count` rows of the validation file, else of the training file (`source: "train"`: the
+model has seen them). Answers are greedy (no sampling) with the job's seed; the base answers come from the same
+weights with the adapter turned off, so a QLoRA job's base is the 4-bit model (`quantized: "4bit"`). A stop for a
+deployment makes no new round; a resumed job does not repeat the rounds it has. `GET .../samples` answers `settings`
+(as made), `on` (whether they apply; `null` until a job left to the device starts), `prompts` (`[{i, messages,
+reference, source, cut}]`, `null` until the trainer sends them), `points` (the steps), and `rounds` by step: `[{label
+(base, step, final), step, total_steps, seconds, at, answers: [{i, text, tokens, stop (eos, length), cut}]}]`. A text
+over 4,000 characters is cut and has `cut: true`; the text is the model's own, a `<think>` part included. They are
+stored as events of type `samples` (the events list never answers them), go with the job and are in backups. They need
+the 1.8.2 agent and trainer image; an older agent sends none.
 
 **Where and how a job runs.** Every 5 seconds the server places queued jobs, oldest first, on an online machine
 whose agent trains (1.8.1 and later: an older agent is never sent a job), on the job's team's machines when the team
