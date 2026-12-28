@@ -24,6 +24,7 @@ from forgeyard.machines.protocol import MAX_SAMPLE_LINES, MAX_SAMPLE_PROMPTS, MA
 from tests.test_training import TEN, body, new_job, people, upload  # noqa: F401  (fixture)
 from tests.test_training_dispatch import (FakeRelay, _run, a_job, agent, desired, events, metrics, report, the_replica,
                                           tick, training_node, training_replica)
+from tests.test_training_dispatch import _fresh_throttle  # noqa: F401  (autouse: a fresh metrics throttle per test)
 
 
 def prompts_line(n: int = 2) -> dict:
