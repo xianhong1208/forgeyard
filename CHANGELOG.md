@@ -146,6 +146,9 @@ version until 1.0.
   what ran on each kind of machine to `docs/verified-hardware.md`, and the "What's new" sections are in this file.
 ### Fixed
 
+- An agent at a release candidate (X.Y.ZrcN) now counts as older than a server at X.Y.Z: the machine page offers
+  the update and Setup shows "<machine> runs an older agent". Before, the rc suffix was dropped and the two
+  compared equal (#618). Server change only.
 - A training job whose base-model download is cancelled (preempted or cancelled) now says "the training job was
   stopped" or "removed", not "the deployment" (#609). Agent change; 1.8.1 agents.
 - An agent given a desired list that takes a replica away while that replica's start is still running (its process
