@@ -8,6 +8,17 @@ version until 1.0.
 
 ### Added
 
+- Fine-tuning, datasets from the Hugging Face Hub (#611): **Fine-tuning → Datasets → Import from Hugging Face** (and
+  `POST /api/training/datasets/hub/preview`, `POST /api/training/datasets/hub`). The server reads one split of a
+  dataset repository at the commit its revision is (shown before the import), maps its columns to chat messages
+  (a list of turns, OpenAI's role/content or ShareGPT's from/value; or prompt/response columns, alpaca style) with a
+  preview of the first rows, runs the upload's checks and limits (200 MiB, at least 10 rows, the same error codes with
+  the row number) and stores an ordinary dataset. It reaches the Hub like a model inspection (`HF_ENDPOINT`, public
+  addresses only) and uses the server's Hugging Face token for gated datasets. JSON Lines and JSON files (also
+  gzipped); a split stored as Parquet or CSV is refused (`unsupported_files`). Migration `0037_dataset_source` adds
+  five empty columns to `datasets` (`source_repo`, `source_commit`, `source_split`, `source_mapping`,
+  `source_license`); a dataset's `source` in the API is `null` for an upload. Audit: `training.dataset_imported`.
+  Agents need no update.
 - Fine-tuning, the trainer (#41, #576): Forgeyard's own trainer image (`images/train`, published as
   `docker.io/tonyhuang1101/forgeyard-train`: X.Y.Z for the CPU, X.Y.Z-cuda for NVIDIA, X.Y.Z-rocm for AMD) runs one
   LoRA or QLoRA job with TRL's SFTTrainer and PEFT (bitsandbytes for QLoRA). Its program reads the job and the

@@ -1342,6 +1342,8 @@ vLLM 啟動時會加上 `--enable-lora --max-loras <adapter 數> --max-lora-rank
 | `GET /api/training/datasets/{id}` | `{"dataset": {...}}` |
 | `GET /api/training/datasets/{id}/rows` | `{"object": "list", "data": [{"messages": [...]}, ...], "has_more"}`：存下的前幾筆資料（alpaca 已轉成 chat）；`limit`（1-20，預設 5）。主控台的預覽用這個 |
 | `DELETE /api/training/datasets/{id}` | 刪除資料集與檔案。還有未結束的訓練工作在用時會被拒絕 |
+| `POST /api/training/datasets/hub/preview` | （1.8.2）匯入前查看 Hugging Face Hub 上的資料集：`{"repo", "revision"?, "split"?, "mapping"?}`。回 `{repo, revision, commit, license, splits: [{name, files, bytes}], other_files, split, files, bytes, columns, mapping, suggested, rows}`：revision 目前對應的 commit、這個 split 的檔案、欄位，以及第一個檔案前 5 筆經過欄位對應後的樣子（用送來的對應，或依資料推測的對應；都不合時是 `null`），每筆是 `{"messages": [...]}` 或 `{"error": {code, message}}` |
+| `POST /api/training/datasets/hub` | （1.8.2）匯入一個 split：`{"repo", "revision"?, "split"?, "mapping", "name"?, "team"?}`。回 201 與資料集，`source` 會填好 |
 | `POST /api/training/jobs` | 建立訓練工作（見下方）。回 201 與工作 |
 | `GET /api/training/jobs` | `{"object": "list", "data": [...], "has_more"}`，新的在前；`limit`（1-100，預設 20）與 `after`（工作 id） |
 | `GET /api/training/jobs/{id}` | 這個工作 |
@@ -1354,7 +1356,15 @@ vLLM 啟動時會加上 `--enable-lora --max-loras <adapter 數> --max-lora-rank
 
 **資料集。** 每行一個 JSON 物件，整個檔案用同一種格式；空白行會略過。*Chat*，OpenAI 的格式：`{"messages": [{"role": "system", "content": "..."}, {"role": "user", ...}, {"role": "assistant", ...}]}`。system 訊息只能放在第一則；之後 user 和 assistant 輪流，從 user 開始，至少要有一則 assistant。只保留 `role` 和 `content`。*Alpaca*：`{"instruction", "input", "output", "system"}`，`input` 和 `system` 可省略；上傳時會轉成 chat（system 訊息、user 的一輪：instruction，下一行接 input，然後 output 是 assistant 的一輪）。一個檔案至少 10 筆範例，最大 200 MiB。存成 chat JSONL 放在資料目錄（`datasets/`，只有伺服器的帳號讀得到）。
 
-資料集：`{id, object: "training.dataset", name, filename, format（上傳的格式：chat 或 alpaca）, rows, bytes, sha256（存下的 chat 檔）, report: {roles: {system, user, assistant}, longest_row_chars}, team, created_by, created_at}`。
+資料集：`{id, object: "training.dataset", name, filename, format（上傳的格式：chat 或 alpaca）, rows, bytes, sha256（存下的 chat 檔）, report: {roles: {system, user, assistant}, longest_row_chars}, team, created_by, created_at, source}`。`source`（1.8.2）在上傳的資料集是 `null`；從 Hugging Face Hub 匯入的是 `{repo, commit, split, mapping, license}`（`license`：資料集卡片標示的授權，沒有標示時是 `null`）。
+
+**從 Hugging Face Hub 匯入資料集**（1.8.2）。伺服器透過伺服器的 Hugging Face 端點（`HF_ENDPOINT`）讀取資料集 repository 的某一個 commit，和查看模型時一樣使用有防護的請求（只連公開位址，每次轉址都檢查）；受限或私人資料集會使用伺服器的 Hugging Face token（**模型 → 來源**）。`revision` 是分支、標籤或 commit（預設 `main`）；匯入會讀取當下對應的 commit 並記錄下來，所以送出預覽回傳的 `commit`，就能匯入和預覽完全相同的內容。`repo` 是 `owner/name`（也可以貼 `https://huggingface.co/datasets/owner/name`）。
+
+- *Split*：依資料集卡片的 `configs`（每個 split 的 `data_files`）；沒有的話依檔名判斷，規則和 `datasets` 函式庫相同（`train`；`test` 或 `eval`；`validation`、`valid`、`dev` 或 `val`；都沒有時所有資料檔都算 `train`）。預設以外的 config，split 名稱是 `<config>/<split>`。預設是 `train`。
+- *檔案*：JSON Lines（`.jsonl`、`.ndjson`）與 JSON（`.json`：物件陣列，或每行一個物件），也可以是 gzip 壓縮（`.gz`）。以 Parquet、CSV 或 Arrow 儲存的 split 會被拒絕（`unsupported_files`）：請轉成 JSONL 再上傳。
+- *欄位對應*：一欄放一串對話時用 `{"format": "messages", "column": "messages", "role_key": "role", "content_key": "content"}`（ShareGPT：`"column": "conversations", "role_key": "from", "content_key": "value"`；角色 `human` 與 `gpt` 會當成 `user` 與 `assistant`）；提示與回答分欄時用 `{"format": "prompt_response", "prompt": "instruction", "input": "input", "response": "output", "system": null}`（`input` 與 `system` 可省略）：user 的一輪是提示，input 有內容時換行接在後面。
+- *檢查與上限*：每一筆對應後都經過和上傳相同的檢查，錯誤碼也相同，`line` 與訊息指出是第幾筆（`Row 7: …`）。split 列出的大小與實際下載量都不能超過 200 MiB。
+- 匯入在請求中完成（大的 split 要幾分鐘），不會保存任何 token 內容。
 
 ```bash
 curl -s --cacert forgeyard-ca.pem -b fy.cookies -H "X-Forgeyard: 1" -H "X-Filename: sql.jsonl" \
@@ -1381,7 +1391,7 @@ curl -s --cacert forgeyard-ca.pem -b fy.cookies -H "X-Forgeyard: 1" -H "X-Filena
 
 **訓練時段。** 管理員可以限制整台伺服器只在一天中的某些時段訓練，例如晚上：`PUT /api/training/settings` 送出 `{"run_window": {"start": "20:00", "end": "08:00", "tz": "Asia/Taipei"}}`（沒給 `tz` 就是 `UTC`；結束時間早於開始時間時會跨過午夜；送 `null` 取消時段）。沒有設定時段時，工作隨時都能執行。`GET` 會回 `run_window`、現在是否 `open`，以及時段關閉時的 `opens_at`（Unix 秒）。時段外不會啟動任何工作：排隊中的工作會有一則事件 `Waiting for the training window: it opens at <HH:MM> (<tz>).`。時段結束時，每個執行中、可被搶占的工作會有一則 `warn` 事件（`Stopping: the training window closed at <HH:MM> (<tz>); ...`），訓練程式有 `stop_grace` 可以存 checkpoint，接著工作回到 `queued`（`Back in the queue: the training window closed; it resumes from step <n>`），等時段再次開始時從那個 checkpoint 接續。`preemptible: false` 的工作會一直跑到結束。
 
-稽核紀錄會記下 `training.dataset_uploaded`、`training.dataset_deleted`、`training.job_created`、`training.job_cancelled` 和 `training.settings_changed`（時段變更前後的值）。
+稽核紀錄會記下 `training.dataset_uploaded`、`training.dataset_imported`（1.8.2：repo、commit、split）、`training.dataset_deleted`、`training.job_created`、`training.job_cancelled` 和 `training.settings_changed`（時段變更前後的值）。
 
 | 狀態 | `code` | 時機 |
 |---|---|---|
@@ -1391,7 +1401,13 @@ curl -s --cacert forgeyard-ca.pem -b fy.cookies -H "X-Forgeyard: 1" -H "X-Filena
 | 400 | `bad_role_order`、`no_assistant_turn` | system 訊息不在第一則，或 user 與 assistant 沒有從 user 開始輪流；沒有 assistant 訊息 |
 | 400 | `invalid_alpaca` | 缺少 `instruction` 或 `output`，或是空的；`input` 或 `system` 不是文字 |
 | 400 | `too_few_examples` | 範例少於 10 筆 |
-| 413 | `file_too_large` | 超過 200 MiB |
+| 413 | `file_too_large` | 超過 200 MiB（匯入時：split 列出的大小或實際下載量） |
+| 400 | `invalid_repo`、`invalid_revision`、`unknown_split` | （Hub 匯入）不是 `owner/name`；不是分支、標籤或 commit；沒有這個 split（訊息會列出有哪些 split） |
+| 400 | `unsupported_files`、`no_data_files` | （Hub 匯入）split 的檔案是 Parquet、CSV 或其他格式；資料集沒有資料檔 |
+| 400 | `invalid_mapping`、`missing_column` | （Hub 匯入）欄位對應不是兩種格式之一或缺少欄位；某一筆沒有這個欄位 |
+| 403 | `hub_gated` | （Hub 匯入）受限或私人資料集，伺服器的 Hugging Face token 無法讀取 |
+| 404 | `hub_not_found` | （Hub 匯入）沒有這個資料集或 revision |
+| 502 | `hub_unreachable` | （Hub 匯入）連不到 Hugging Face，或回應不如預期 |
 | 403 | `forbidden`、`not_team_operator` | 不是管理員或 operator；不是指定團隊的 operator |
 | 403 | `not_admin` | 不是管理員卻送出 `preemptible: false`（`param`：`preemptible`） |
 | 404 | `team_not_found`、`dataset_not_found`、`job_not_found`、`model_not_found` | 沒有這個團隊（或你不在其中）、你看得到的資料集、工作或目錄模型 |

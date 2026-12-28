@@ -8,6 +8,18 @@ export type TrainingDataset = {
   id: string; object: "training.dataset"; name: string; filename: string; format: DatasetFormat; rows: number;
   bytes: number; sha256: string; report: { roles?: Record<string, number>; longest_row_chars?: number };
   team: TeamBrief | null; created_by: string; created_at: number;
+  source?: DatasetSource | null;   // 1.8.2 (#611): an import from the Hugging Face Hub; null for an upload
+};
+// How a Hub dataset's columns become chat messages (forgeyard/training/hubdata.py).
+export type HubMapping =
+  | { format: "messages"; column: string; role_key: string; content_key: string }
+  | { format: "prompt_response"; prompt: string; input: string | null; response: string; system: string | null };
+export type DatasetSource = { repo: string; commit: string; split: string; mapping: HubMapping; license: string | null };
+export type HubPreview = {
+  repo: string; revision: string; commit: string; license: string | null;
+  splits: { name: string; files: number; bytes: number }[]; other_files: string[]; split: string; files: string[];
+  bytes: number; columns: string[]; mapping: HubMapping | null; suggested: boolean;
+  rows: ({ messages: ChatMessage[] } | { error: { code: string; message: string } })[];
 };
 export type DatasetsResponse = { datasets: TrainingDataset[] };
 export type ChatMessage = { role: string; content: string };

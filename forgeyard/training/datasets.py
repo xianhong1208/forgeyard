@@ -135,7 +135,8 @@ class Upload:
     """One upload: checks the body line by line and writes the chat rows to its .part file. Runs in a worker thread
     (feed); the first problem is kept in `error`, the .part file removed, and everything after it ignored."""
 
-    def __init__(self, where: Path):
+    def __init__(self, where: Path, unit: str = "Line"):
+        self.unit = unit   # what a refusal numbers: an upload's lines, an import's rows (hubdata.py)
         self.public_id = new_public_id()
         self.part = where / f".{self.public_id}.part"
         self.final = where / f"{self.public_id}.jsonl"
@@ -182,7 +183,7 @@ class Upload:
             fmt, messages = read_row(raw)
         except DatasetError as e:
             e.line = self.line_no
-            e.message = f"Line {self.line_no}: {e.message}"
+            e.message = f"{self.unit} {self.line_no}: {e.message}"
             raise
         if self.format is None:
             self.format = fmt

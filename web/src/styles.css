@@ -2409,3 +2409,14 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .backups-schedule .field { min-width: 0; margin: 0; }
 .backups-schedule input[type="number"], .backups-schedule select { min-width: 0; max-width: 100%; }
 .backups-head > .notice { flex-basis: 100%; margin: 0; }
+/* 1.8.2 (#611): a dataset from the Hugging Face Hub */
+.ft-add-how { margin: 0 0 12px; }
+.ft-hub-found { display: grid; gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); min-width: 0; }
+.ft-hub-found h3 { font-size: 14px; margin: 6px 0 0; text-transform: none; }
+.ft-hub-found > p { margin: 0; }
+.ft-hub-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 8px 18px; margin: 0; }
+.ft-hub-facts dt { color: var(--muted); font-size: 12px; }
+.ft-hub-facts dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+.ft-hub-found .ft-preview { padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); }
+.ft-row-error { margin: 0; color: var(--bad); font-size: 13px; }
+.ft-ds-source { overflow-wrap: anywhere; }

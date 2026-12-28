@@ -4,6 +4,9 @@ names of OpenAI's fine-tuning API. No /v1 endpoint: training is an operator's ac
 - `POST /api/training/datasets` (the body is the file; `?name=`, `?team=`, `X-Filename`), `GET /api/training/datasets`,
   `GET` and `DELETE /api/training/datasets/{id}`, `GET /api/training/datasets/{id}/rows` (the first rows as stored,
   for the console's preview): forgeyard/training/datasets.py.
+- `POST /api/training/datasets/hub/preview` and `POST /api/training/datasets/hub` (1.8.2, #611): a dataset from the
+  Hugging Face Hub: the commit, licence and splits of a repository and its first rows through a column mapping, then
+  the import of one split as a dataset that keeps its source: forgeyard/training/hubdata.py.
 - `POST /api/training/jobs`, `GET /api/training/jobs`, `GET /api/training/jobs/{id}`, `POST …/{id}/cancel`,
   `GET …/{id}/events`: forgeyard/training/jobs.py. `GET …/{id}/system`: the job's GPU memory and utilisation
   samples (1.8.1, #603), never part of the events list: forgeyard/training/system.py.
@@ -18,6 +21,7 @@ Who sees and acts on what: forgeyard/training/access.py. Times are Unix seconds,
 from __future__ import annotations
 
 import secrets
+from contextlib import closing
 from typing import Any, Optional
 from urllib.parse import unquote
 
@@ -30,7 +34,7 @@ from starlette.concurrency import run_in_threadpool
 from forgeyard import audit, extensions, teams as tm
 from forgeyard.api.deps import Caller, current, fail, require_admin
 from forgeyard.db import CatalogModel, Dataset, Team, TrainingEvent, TrainingJob, get_db, new_session, utcnow
-from forgeyard.training import access, datasets as ds, jobs as tj, system, window as tw
+from forgeyard.training import access, datasets as ds, hubdata as hub, jobs as tj, system, window as tw
 from forgeyard.training.recipes import METHOD_NAMES
 
 router = APIRouter(prefix="/api/training", tags=["training"])
@@ -43,9 +47,12 @@ def _teams(db: DbSession, ids) -> dict[int, dict]:
 
 # ------------------------------------------------------------------ datasets
 def dataset_out(d: Dataset, team: Optional[dict]) -> dict:
+    source = None if d.source_repo is None else {
+        "repo": d.source_repo, "commit": d.source_commit, "split": d.source_split, "mapping": d.source_mapping,
+        "license": d.source_license}
     return {"id": d.public_id, "object": "training.dataset", "name": d.name, "filename": d.filename,
             "format": d.format, "rows": d.rows, "bytes": d.bytes, "sha256": d.sha256, "report": d.report or {},
-            "team": team, "created_by": d.created_by, "created_at": tj.ts(d.created_at)}
+            "team": team, "created_by": d.created_by, "created_at": tj.ts(d.created_at), "source": source}
 
 
 def _dataset(db: DbSession, caller: Caller, public_id: str) -> Dataset:
@@ -68,17 +75,23 @@ def _upload_owner(request: Request, team_name: Optional[str]) -> tuple[Caller, O
 
 
 def _store(up: ds.Upload, caller: Caller, team_id: Optional[int], team_name: Optional[str], name: str,
-           filename: str) -> dict:
+           filename: str, source: Optional[dict] = None) -> dict:
     db = new_session()
     try:
         row = Dataset(public_id=up.public_id, name=name, filename=filename, team_id=team_id,
                       user_id=None if team_id else caller.user.id, created_by=caller.user.username,
                       format=up.format, rows=up.rows, bytes=up.bytes, sha256=up.sha.hexdigest(),
-                      path=f"{ds.DIR}/{up.final.name}", report=up.report(), created_at=utcnow())
+                      path=f"{ds.DIR}/{up.final.name}", report=up.report(), created_at=utcnow(),
+                      **{f"source_{k}": v for k, v in (source or {}).items()})
         db.add(row)
         db.flush()
-        audit.record(db, "training.dataset_uploaded", actor=caller.user, target=name, ip=caller.ip,
-                     dataset=row.public_id, team=team_name, format=row.format, rows=row.rows, bytes=row.bytes)
+        if source is None:
+            audit.record(db, "training.dataset_uploaded", actor=caller.user, target=name, ip=caller.ip,
+                         dataset=row.public_id, team=team_name, format=row.format, rows=row.rows, bytes=row.bytes)
+        else:
+            audit.record(db, "training.dataset_imported", actor=caller.user, target=name, ip=caller.ip,
+                         dataset=row.public_id, team=team_name, repo=source["repo"], commit=source["commit"],
+                         split=source["split"], rows=row.rows, bytes=row.bytes)
         db.commit()
         return dataset_out(row, _teams(db, [team_id]).get(team_id))
     except Exception:
@@ -120,6 +133,94 @@ async def upload_dataset(request: Request, name: Optional[str] = Query(default=N
         return await run_in_threadpool(_store, up, caller, team_id, team_name, label, filename)
     finally:
         await run_in_threadpool(up.discard)
+
+
+# ------------------------------------------------------------------ datasets from the Hugging Face Hub (1.8.2, #611)
+class HubPreviewIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    repo: str = Field(max_length=hub.REPO_MAX)
+    revision: Optional[str] = Field(default=None, max_length=128)
+    split: Optional[str] = Field(default=None, max_length=hub.SPLIT_MAX)
+    mapping: Optional[dict[str, Any]] = None
+
+
+class HubImportIn(HubPreviewIn):
+    mapping: dict[str, Any]
+    name: Optional[str] = Field(default=None, max_length=ds.NAME_MAX)
+    team: Optional[str] = Field(default=None, max_length=64)
+
+
+def _hub_access(db: DbSession) -> dict:
+    from forgeyard.models import catalog, hf_token
+
+    return {"endpoint": catalog.get_sources(db)["hf_endpoint"], "policy": catalog.hf_policy(), "token": hf_token.get(db)}
+
+
+def _hub_preview(caller: Caller, body: HubPreviewIn) -> dict:
+    db = new_session()
+    try:
+        how = _hub_access(db)
+    finally:
+        db.close()
+    snap = hub.snapshot(body.repo, body.revision, **how)
+    split, files = hub.split_of(snap, body.split)
+    sample = []
+    with closing(hub.rows(snap, files[:1], **how)) as items:   # closed: the rest of the file is never downloaded
+        for row in items:
+            sample.append(row)
+            if len(sample) >= hub.PREVIEW_ROWS:
+                break
+    mapping = hub.check_mapping(body.mapping) if body.mapping is not None else hub.suggest(sample)
+    return {"repo": snap.repo, "revision": body.revision or "main", "commit": snap.commit, "license": snap.license,
+            "splits": [{"name": k, "files": len(v), "bytes": sum(f["size"] for f in v)} for k, v in snap.splits.items()],
+            "other_files": snap.other[:20], "split": split, "files": [f["path"] for f in files],
+            "bytes": sum(f["size"] for f in files), "columns": hub.columns_of(sample), "mapping": mapping,
+            "suggested": body.mapping is None, "rows": [hub.preview_row(r, mapping) for r in sample]}
+
+
+@router.post("/datasets/hub/preview")
+async def preview_hub_dataset(body: HubPreviewIn, request: Request):
+    """A dataset on the Hugging Face Hub before it is imported: the commit the revision is, its licence and splits,
+    and the first rows of a split as chat messages through the mapping given (or the one suggested)."""
+    caller, _, _ = await run_in_threadpool(_upload_owner, request, None)
+    try:
+        return await run_in_threadpool(_hub_preview, caller, body)
+    except ds.DatasetError as e:
+        raise _refused(e) from None
+
+
+def _hub_import(caller: Caller, team_id: Optional[int], team_name: Optional[str], body: HubImportIn) -> dict:
+    mapping = hub.check_mapping(body.mapping)
+    db = new_session()
+    try:
+        how = _hub_access(db)
+    finally:
+        db.close()
+    snap = hub.snapshot(body.repo, body.revision, **how)
+    split, files = hub.split_of(snap, body.split)
+    up = ds.Upload(ds.ensure_folder(), unit="Row")
+    try:
+        hub.fill(up, hub.rows(snap, files, **how), mapping)
+        if up.error is not None:
+            raise up.error
+        up.finish()
+        label = ds.clean_name(body.name, ds.NAME_MAX) or f"{snap.repo.split('/')[1]} ({split})"[:ds.NAME_MAX]
+        source = {"repo": snap.repo, "commit": snap.commit, "split": split, "mapping": mapping,
+                  "license": snap.license}
+        return _store(up, caller, team_id, team_name, label, f"hf://datasets/{snap.repo}"[:ds.FILENAME_MAX], source)
+    finally:
+        up.discard()
+
+
+@router.post("/datasets/hub", status_code=201)
+async def import_hub_dataset(body: HubImportIn, request: Request):
+    """Import one split of a Hugging Face dataset at the commit its revision is now: downloaded by the server, mapped
+    to chat messages, checked as an upload is and stored as a dataset that keeps its source."""
+    caller, team_id, team_name = await run_in_threadpool(_upload_owner, request, body.team)
+    try:
+        return await run_in_threadpool(_hub_import, caller, team_id, team_name, body)
+    except ds.DatasetError as e:
+        raise _refused(e) from None
 
 
 @router.get("/datasets")

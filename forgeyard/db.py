@@ -870,6 +870,13 @@ class Dataset(Base):
     report: Mapped[dict] = mapped_column(JSON, default=dict)              # roles counted, the longest row
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # 1.8.2 (#611): where an import from the Hugging Face Hub came from (forgeyard/training/hubdata.py); all empty for
+    # an uploaded file.
+    source_repo: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)      # <owner>/<name>
+    source_commit: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)     # the commit it was read at
+    source_split: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)     # train, <config>/<split>
+    source_mapping: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)         # columns -> chat messages
+    source_license: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)    # the card's; empty: none
 
 
 class TrainingJob(Base):

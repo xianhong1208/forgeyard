@@ -199,6 +199,87 @@ describe("uploading a dataset", () => {
   });
 });
 
+describe("importing a dataset from Hugging Face", () => {
+  const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+  const share = (i: number) => ({ messages: [{ role: "user", content: `hi ${i}` }, { role: "assistant", content: `hello ${i}` }] });
+  const SUGGESTED = { format: "messages", column: "conversations", role_key: "from", content_key: "value" };
+  const previewOf = (body: Record<string, unknown>) => ({
+    repo: "acme/share", revision: "main", commit: COMMIT, license: "apache-2.0",
+    splits: [{ name: "train", files: 1, bytes: 2048 }, { name: "test", files: 1, bytes: 512 }], other_files: [],
+    split: (body.split as string) ?? "train", files: ["train.jsonl"], bytes: 2048, columns: ["conversations", "id"],
+    mapping: body.mapping ?? SUGGESTED, suggested: !body.mapping,
+    rows: body.mapping && (body.mapping as { column?: string }).column === "id"
+      ? [{ error: { code: "invalid_messages", message: "the column 'id' is not a list of messages." } }]
+      : [share(0), share(1)],
+  });
+
+  it("FY-WEB-1442 looks at a dataset, shows the commit, licence and first rows as chat, re-checks a changed column and imports the pinned commit", async () => {
+    const posts: { url: string; body: Record<string, unknown> }[] = [];
+    let imported = false;
+    server(OPA, (url, init) => {
+      if (url === "/api/training/datasets") {
+        return { status: 200, body: { datasets: imported ? [dataset({ name: "share (train)", rows: 12, source: { repo: "acme/share", commit: COMMIT, split: "train", mapping: SUGGESTED as never, license: "apache-2.0" } })] : [] } };
+      }
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        posts.push({ url, body });
+        if (url === "/api/training/datasets/hub/preview") {
+          return body.repo === "acme/missing"
+            ? { status: 404, body: { detail: { code: "hub_not_found", message: "acme/missing (or that revision) is not a dataset on Hugging Face." } } }
+            : { status: 200, body: previewOf(body) };
+        }
+        if (url === "/api/training/datasets/hub") {
+          imported = true;
+          return { status: 201, body: dataset({ name: "share (train)", rows: 12 }) };
+        }
+      }
+      return undefined;
+    });
+    mount("/fine-tuning?tab=datasets");
+    fireEvent.click(await screen.findByRole("button", { name: "Import from Hugging Face" }));
+    expect(screen.queryByRole("heading", { name: "Upload a dataset" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Look at it/ }));
+    expect(await screen.findByText("Type the dataset's name first, as owner/name.")).toBeTruthy();
+    expect(posts).toEqual([]);
+    fireEvent.change(screen.getByLabelText("Dataset"), { target: { value: "acme/missing" } });
+    fireEvent.click(screen.getByRole("button", { name: /Look at it/ }));
+    expect(await screen.findByText("acme/missing (or that revision) is not a dataset on Hugging Face.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Dataset"), { target: { value: "acme/share" } });
+    fireEvent.click(screen.getByRole("button", { name: /Look at it/ }));
+    const region = await screen.findByRole("region", { name: "First rows of acme/share" });
+    expect(within(region).getByText("hello 1")).toBeTruthy();
+    expect(screen.getByText(COMMIT.slice(0, 12))).toBeTruthy();
+    expect(screen.getByText("apache-2.0")).toBeTruthy();
+    expect(posts.at(-1)!.body).toEqual({ repo: "acme/share", revision: null, split: null, mapping: null });
+    expect((screen.getByLabelText("Turns column") as HTMLSelectElement).value).toBe("conversations");
+    expect((screen.getByLabelText("Speaker key") as HTMLInputElement).value).toBe("from");
+    // A column that does not hold turns: the row's error, and Import is off; the commit stays the one shown.
+    fireEvent.change(screen.getByLabelText("Turns column"), { target: { value: "id" } });
+    expect(await screen.findByText("the column 'id' is not a list of messages.")).toBeTruthy();
+    expect(posts.at(-1)!.body).toEqual({ repo: "acme/share", revision: COMMIT, split: "train", mapping: { ...SUGGESTED, column: "id" } });
+    expect((screen.getByRole("button", { name: /^Import$/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Turns column"), { target: { value: "conversations" } });
+    await waitFor(() => expect((screen.getByRole("button", { name: /^Import$/ }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: /^Import$/ }));
+    expect(await screen.findByText("Imported share (train): 12 examples.")).toBeTruthy();
+    expect(posts.at(-1)).toEqual({ url: "/api/training/datasets/hub", body: { repo: "acme/share", revision: COMMIT, split: "train", mapping: SUGGESTED } });
+    expect(await screen.findByText(`Hugging Face: acme/share · train · ${COMMIT.slice(0, 7)}`)).toBeTruthy();
+  });
+
+  it("FY-WEB-1443 shows the import in Chinese", async () => {
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    server(OPA, (url, init) => (url === "/api/training/datasets" ? { status: 200, body: { datasets: [] } }
+      : init?.method === "POST" ? { status: 200, body: previewOf({}) } : undefined));
+    mount("/fine-tuning?tab=datasets");
+    fireEvent.click(await screen.findByRole("button", { name: "從 Hugging Face 匯入" }));
+    fireEvent.change(screen.getByLabelText("資料集"), { target: { value: "acme/share" } });
+    fireEvent.click(screen.getByRole("button", { name: /查看/ }));
+    expect(await screen.findByRole("heading", { name: "對話在哪些欄位" })).toBeTruthy();
+    expect(screen.getByText("已依前幾筆資料自動填入。如果下方預覽不對，請調整。")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^匯入$/ })).toBeTruthy();
+  });
+});
+
 describe("the new-job form", () => {
   const formServer = (user: Record<string, unknown>, onPost: (body: Record<string, unknown>) => Reply, extra?: (url: string) => Reply | undefined) =>
     server(user, (url, init) => {
