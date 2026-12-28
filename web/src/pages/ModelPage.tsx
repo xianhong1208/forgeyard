@@ -20,6 +20,7 @@ import { abilities, startImage } from "../lib/imageEdit";
 import { API_LABEL, VISION_TASKS, gib, mediaText, params, shortSource, taskLabel } from "../lib/models";
 import { catalogKind, cpuMemory, engineHref, filesLine, headlineEstimate, hfRepo, machineFit, modelHref, presenceText, type MachineFit } from "../lib/pages";
 import { useDocumentTitle } from "../lib/title";
+import { methodName } from "../lib/training";
 import type { Accelerator, CatalogModel, Deployment, DeploymentsResponse, Machine, MachinesResponse, ModelPage as Page, ModelPageMachine } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { DeploymentRow } from "./Serving";
@@ -264,7 +265,7 @@ function ModelAbout({ p }: { p: Page }) {
       <div className="fact"><dt>{t("modelpage.fact.task")}</dt><dd>{taskLabel(m)}{path && <><span className="muted small">{t("modelpage.fact.at")}</span><code>{path}</code></>}</dd></div>
       {/* 1.7.2 (#471): a LoRA adapter's base (deployed with it) and its rank. */}
       {m.base && <div className="fact"><dt>{t("modelpage.fact.base")}</dt><dd><Link to={modelHref(m.base.name)} className="mono">{m.base.name}</Link>
-        {m.adapter && <span className="muted small"> · {m.adapter.peft_type}, rank {m.adapter.rank}</span>}</dd></div>}
+        {m.adapter && <span className="muted small"> · {t("modelpage.fact.adapterKind", { type: methodName(m.adapter.peft_type), rank: String(m.adapter.rank) })}</span>}</dd></div>}
       {m.task === "chat" && <div className="fact"><dt>{t("modelpage.fact.takes")}</dt><dd>{m.modalities === null || m.modalities === undefined ? <span className="muted">{t("modelpage.fact.notRecorded")}</span> : m.modalities.length ? t("modelpage.fact.textAnd", { media: String(mediaText(m.modalities)?.toLowerCase()) }) : t("modelpage.fact.text")}</dd></div>}
       <div className="fact"><dt>{t("modelpage.fact.architecture")}</dt><dd>{m.summary.architecture ?? m.vision?.architecture ?? "—"}{m.summary.params ? t("modelpage.fact.paramsSuffix", { params: params(m.summary.params) }) : ""}{m.summary.dtype ? ` · ${m.summary.dtype}` : ""}</dd></div>
       {(m.summary.layers || m.summary.max_context) ? (

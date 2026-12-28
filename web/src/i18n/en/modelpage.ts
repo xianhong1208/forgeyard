@@ -47,6 +47,7 @@ export default {
   "modelpage.fact.gated": " · gated: needs a Hugging Face token",
   "modelpage.fact.task": "Task",
   "modelpage.fact.base": "Base model",
+  "modelpage.fact.adapterKind": "{type}, rank {rank}",
   "modelpage.fact.at": " at ",
   "modelpage.fact.takes": "Takes",
   "modelpage.fact.notRecorded": "not recorded",
