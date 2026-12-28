@@ -915,7 +915,8 @@ class TrainingJob(Base):
 class TrainingEvent(Base):
     """What happened to a training job (1.8.1, #41), as OpenAI's fine-tuning events: `seq` counts from 1 per job;
     `type` message or metrics (`data`: step, epoch, loss, …), or system (1.8.1, #603: a sample of the job's GPU
-    memory and utilisation, forgeyard/training/system.py; never in the events list)."""
+    memory and utilisation, forgeyard/training/system.py; never in the events list), or samples (1.8.2, #605: the
+    sample answers' settings, prompts and rounds, forgeyard/training/samples.py; never in the events list either)."""
 
     __tablename__ = "training_events"
     __table_args__ = (Index("ix_training_events_job", "job_id", "seq", unique=True),)
@@ -925,7 +926,7 @@ class TrainingEvent(Base):
     seq: Mapped[int] = mapped_column(Integer)
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     level: Mapped[str] = mapped_column(String(8))                         # info | warn | error
-    type: Mapped[str] = mapped_column(String(8))                          # message | metrics | system
+    type: Mapped[str] = mapped_column(String(8))                          # message | metrics | system | samples
     message: Mapped[str] = mapped_column(String(1000))
     data: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
 

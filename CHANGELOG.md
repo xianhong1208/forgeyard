@@ -85,6 +85,17 @@ version until 1.0.
   still answers only `message` and `metrics`. The job page draws them in a System group under the training curves, by
   minutes since the job started, and its status line shows tokens per second and the time left while the job runs,
   worked out in the console from the last five metrics lines (nothing new stored).
+- Fine-tuning, sample answers before and after (#605): the trainer answers a few questions with the base model before
+  the first step and again at evenly spaced points (default 4: 25/50/75/100 % of the steps), saving a checkpoint at each
+  point; those checkpoints are kept (the others still rotate, the newest two kept). Greedy, with the job's seed; the
+  base comes from the same weights with the adapter turned off (a QLoRA job's base is the 4-bit model). On by default
+  for GPU jobs, off for CPU jobs; `samples` on `POST /api/training/jobs` sets `enabled`, `count` (1-20, 5), `max_tokens`
+  (16-1024, 256), `points` (1-10, 4) and up to 5 own `prompts`; otherwise the first rows of the validation file, else of
+  the training file (marked as seen in training). Stored as training events of type `samples` (no migration), read from
+  the new `GET /api/training/jobs/{id}/samples` (the job's visibility), never in the events list; deleted with the job,
+  in backups. The job page shows them under the system charts, base, each step and final side by side; the new-job form
+  has a Sample answers panel. **Agent and trainer image change**: the agent forwards the trainer's `samples.jsonl` (an
+  older agent sends none and keeps working; an older server ignores them), so this release goes through an rc.
 - Fine-tuning, token accuracy and perplexity (#604): the trainer also writes TRL's `mean_token_accuracy`,
   `eval_mean_token_accuracy` and `num_tokens` to each metrics line; the server keeps them in the `metrics` events as
   `token_accuracy`, `valid_token_accuracy` and `tokens`. The job page charts token accuracy (training and validation,

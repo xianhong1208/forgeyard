@@ -1535,7 +1535,12 @@ See [LoRA adapters through the API](reference.md#lora-adapters-through-the-api).
    one of its fields): the **Trainer recipe** (the built-in `trl-lora`, or one an admin added), batch size, learning
    rate multiplier, LoRA rank, alpha and dropout, the **Suffix** (part of the adapter's name), seed and team. Every
    number starts at the recipe's value (alpha at twice the rank) and carries a one-line hint on what raising or
-   lowering it does; the numbers shown are the numbers sent. **Start training**.
+   lowering it does; the numbers shown are the numbers sent. (1.8.2) **Sample answers** (closed until opened): when
+   to make them (**Automatic**: on a GPU, not on a CPU, where each round takes minutes; **On**; **Off**), how many
+   **Questions** (5), the **Answer length** in tokens (256), the **Points in training** (4: at 25, 50, 75 and 100 %,
+   each also saved as a checkpoint) and up to 5 **questions of your own**, one a line, which replace the dataset's.
+   On an A100 a round of 5 questions and 256 tokens is expected to take seconds for a small model and up to about half a
+   minute for a 7-8B QLoRA job (an estimate, not measured). **Start training**.
 3. The job's page says what happens next, then shows its status in plain words and the **Training curves**: one
    chart per metric the trainer reports (loss with training and validation lines, learning rate, gradient norm,
    token accuracy — the share of next tokens the model guessed right — and perplexity, worked out as exp(loss)),
@@ -1549,6 +1554,14 @@ See [LoRA adapters through the API](reference.md#lora-adapters-through-the-api).
    was placed with) and **GPU utilisation**; a CPU job shows the machine's CPU utilisation instead (agents do not
    report a process's RAM). The job's own GPU memory needs a 1.7.2 or later agent; with an older one the chart says it
    is not reported and still draws the card. No agent update is needed for these charts.
+   (1.8.2) Under them, **Sample answers** puts the same few questions next to the answers of the **Base model** (before
+   training), of each point in training (**Step 250 (25%)** ...) and the **Final** one, so you can see what the
+   training changed. A wide screen shows a table, one row per question, that scrolls inside its box; a phone shows one
+   question at a time and two answers picked from menus. Each question says where it comes from (the validation data,
+   the training data — which the model has seen — or your own) and opens the dataset's answer; an answer that reached
+   the length limit or was shortened says so. Answers are chosen without randomness, with the job's seed, by the
+   trainer on its own GPU, so a deployed model may answer slightly differently; a QLoRA job's base is the 4-bit model
+   it trains on. They need the 1.8.2 agent; with an older one the section says none came back.
    Below: the facts, the hyperparameters it runs with (each with its hint), the memory estimate, and the **Events**
    (where it started, why it waits, when a deployment or the training window stopped it and from which step it
    resumes). **Cancel job** stops it.

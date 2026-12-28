@@ -30,7 +30,7 @@ from starlette.concurrency import run_in_threadpool
 from forgeyard import audit, extensions, teams as tm
 from forgeyard.api.deps import Caller, current, fail, require_admin
 from forgeyard.db import CatalogModel, Dataset, Team, TrainingEvent, TrainingJob, get_db, new_session, utcnow
-from forgeyard.training import access, datasets as ds, jobs as tj, system, window as tw
+from forgeyard.training import access, datasets as ds, jobs as tj, samples as sample_answers, system, window as tw
 from forgeyard.training.recipes import METHOD_NAMES
 
 router = APIRouter(prefix="/api/training", tags=["training"])
@@ -218,6 +218,8 @@ class JobIn(BaseModel):
     # 1.8.1 (#579): a deployment that needs the machine stops the job (it resumes from its checkpoint); only an admin
     # may make a job that is never stopped.
     preemptible: bool = True
+    # 1.8.2 (#605): sample answers (forgeyard/training/samples.py), a Forgeyard field OpenAI's API does not have.
+    samples: Optional[dict[str, Any]] = None
 
 
 def _job(db: DbSession, caller: Caller, public_id: str) -> TrainingJob:
@@ -244,6 +246,7 @@ def create_job(body: JobIn, caller: Caller = Depends(current), db: DbSession = D
     try:
         adapter, how = tj.method(body.method)
         meta = tj.metadata(body.metadata)
+        sample_cfg = sample_answers.settings(body.samples)
     except tj.JobError as e:
         raise _refuse(e) from None
     if body.suffix is not None and not tj.SUFFIX_RE.match(body.suffix):
@@ -295,6 +298,8 @@ def create_job(body: JobIn, caller: Caller = Depends(current), db: DbSession = D
     tj.add_event(db, job, f"Job created: {METHOD_NAMES.get(adapter, adapter)} on {base.name} with {files['training_file'].rows} "
                           "examples.", data={"code": "created", "method": adapter, "base": base.name,
                                             "rows": files["training_file"].rows})
+    if body.samples is not None:   # without it the defaults apply (samples.settings_of)
+        sample_answers.record_settings(db, job, sample_cfg)
     if job.status == tj.PENDING_APPROVAL:
         tj.add_event(db, job, "Waiting for approval.", data={"code": "pending_approval"})
     audit.record(db, "training.job_created", actor=caller.user, target=job.suffix or job.public_id, ip=caller.ip,
@@ -353,8 +358,9 @@ def job_events(public_id: str, after: Optional[str] = Query(default=None, max_le
                caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
     """A job's events, newest first, as OpenAI's list: `after` an event's id (the ones before it), `has_more`."""
     j = _job(db, caller, public_id)
-    # Only `message` and `metrics`: the system samples (#603) have their own endpoint, below.
-    q = select(TrainingEvent).where(TrainingEvent.job_id == j.id, TrainingEvent.type != system.TYPE) \
+    # Only `message` and `metrics`: the system samples (#603) and the sample answers (#605) have their own endpoints.
+    q = select(TrainingEvent).where(TrainingEvent.job_id == j.id,
+                                    TrainingEvent.type.not_in((system.TYPE, sample_answers.TYPE))) \
         .order_by(TrainingEvent.seq.desc())
     if after:
         seq = after.removeprefix("ftevent-")
@@ -370,3 +376,10 @@ def job_system(public_id: str, caller: Caller = Depends(current), db: DbSession 
     """A job's system samples (1.8.1, #603), oldest first, at most system.MAX_POINTS (evenly thinned): who sees the
     job sees them; anyone else gets 404 as for the job."""
     return system.samples(db, _job(db, caller, public_id))
+
+
+@router.get("/jobs/{public_id}/samples")
+def job_samples(public_id: str, caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
+    """A job's sample answers (1.8.2, #605; forgeyard/training/samples.py): who sees the job sees them; anyone else
+    gets 404 as for the job."""
+    return sample_answers.answer(db, _job(db, caller, public_id))

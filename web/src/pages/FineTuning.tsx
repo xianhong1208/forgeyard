@@ -9,6 +9,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from "reac
 import { useAuth } from "../auth";
 import { clockAt, PRESETS } from "./Batches";
 import { MetricCharts, SystemCharts } from "../components/LossChart";
+import { sampleProblems as samplesProblems, SampleAnswers, SamplesFields, type SampleFieldProblems } from "../components/SampleAnswers";
 import { TimeOfDay } from "../components/TimeOfDay";
 import { TimeZonePick, browserZone } from "../components/TimeZonePick";
 import { Notice, PageHeader } from "../components/ui";
@@ -22,6 +23,7 @@ import {
   type DatasetRows, type DatasetsResponse, type EventsResponse, type FormProblems, type HpName, type JobEvent, type JobForm,
   type EstimatePart, type JobsResponse, type SystemResponse, type JobStatus, type Trainer, type TrainersResponse, type TrainingDataset, type TrainingJob,
 } from "../lib/training";
+import { emptySamplesForm, samplesBody, samplesFormFrom, type SamplesForm, type SamplesResponse } from "../lib/samples";
 import type { CatalogResponse, TeamsResponse, User } from "../lib/types";
 import { useApi } from "../lib/useApi";
 
@@ -469,13 +471,15 @@ export function NewJobPage() {
   const from = search.get("from");
   const dataset = search.get("dataset");
   const source = useApi<TrainingJob>(from ? `/training/jobs/${encodeURIComponent(from)}` : null);
+  const sourceSamples = useApi<SamplesResponse>(from ? `/training/jobs/${encodeURIComponent(from)}/samples` : null);   // #605
   const back = <p className="crumb"><Link to="/fine-tuning"><IconArrowLeft size={14} aria-hidden="true" /> {t("training.back")}</Link></p>;
   const header = <PageHeader index={t("training.index")} title={t("training.form.title")} lead={from ? t("training.form.leadAgain", { name: source.data ? jobName(source.data) : from }) : t("training.form.lead")} />;
-  if (from && !source.data) {
+  if (from && (!source.data || (!sourceSamples.data && !sourceSamples.error))) {
     return <>{back}{header}{source.error ? <Notice tone="error">{source.error}</Notice> : <p className="muted">{t("common.loading")}</p>}</>;
   }
   const initial = source.data ? formFromJob(source.data) : { ...emptyJobForm(), training_file: dataset ?? "" };
-  return <>{back}{header}<JobFormView key={from ?? dataset ?? ""} initial={initial} /></>;
+  const samples = sourceSamples.data ? samplesFormFrom(sourceSamples.data.settings) : emptySamplesForm();
+  return <>{back}{header}<JobFormView key={from ?? dataset ?? ""} initial={initial} initialSamples={samples} /></>;
 }
 
 const PARAM_FIELD: Record<string, string> = {
@@ -486,7 +490,7 @@ const PARAM_FIELD: Record<string, string> = {
 const ADVANCED_HP: HpName[] = ["batch_size", "learning_rate_multiplier", "lora_rank", "lora_alpha", "lora_dropout"];
 const ADVANCED_FIELDS = new Set<string>(["ft-trainer", "ft-suffix", "ft-seed", "ft-team", "ft-preemptible", ...ADVANCED_HP.map((n) => `ft-hp-${n}`)]);
 
-function JobFormView({ initial }: { initial: JobForm }) {
+function JobFormView({ initial, initialSamples }: { initial: JobForm; initialSamples: SamplesForm }) {
   const t = useT();
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -503,6 +507,10 @@ function JobFormView({ initial }: { initial: JobForm }) {
   const [error, setError] = useState<{ text: string; field: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const [advanced, setAdvanced] = useState(false);
+  // #605: the sample answers' settings, their problems, and whether their panel is open
+  const [sf, setSf] = useState<SamplesForm>(initialSamples);
+  const [sampleProblems, setSampleProblems] = useState<SampleFieldProblems>({});
+  const [samplesOpen, setSamplesOpen] = useState(false);
   const set = <K extends keyof JobForm>(k: K, v: JobForm[K]) => setF((x) => ({ ...x, [k]: v }));
   const setHp = (n: HpName, v: string) => {
     setF((x) => ({ ...x, hp: { ...x.hp, [n]: v } }));
@@ -532,21 +540,25 @@ function JobFormView({ initial }: { initial: JobForm }) {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const p = check();
+    const sp = samplesProblems(t, sf);
     setProblems(p);
+    setSampleProblems(sp);
     setError(null);
-    if (Object.keys(p).length) {
+    if (Object.keys(sp).length) setSamplesOpen(true);
+    if (Object.keys(p).length || Object.keys(sp).length) {
       if (Object.keys(p).some((k) => ADVANCED_FIELDS.has(k === "suffix" || k === "seed" ? `ft-${k}` : `ft-hp-${k}`))) setAdvanced(true);
       return;
     }
     setBusy(true);
     try {
-      const job = await api<TrainingJob>("/training/jobs", { method: "POST", body: jobBody({ ...f, hp, trainer: trainer?.name ?? f.trainer }, admin) });
+      const job = await api<TrainingJob>("/training/jobs", { method: "POST", body: { ...jobBody({ ...f, hp, trainer: trainer?.name ?? f.trainer }, admin), ...samplesBody(sf) } });
       navigate(`/fine-tuning/${encodeURIComponent(job.id)}`, { state: { created: true } });
     } catch (err) {
       const param = err instanceof ApiError && typeof err.detail.param === "string" ? err.detail.param : null;
       const field = param ? (PARAM_FIELD[param] ?? (HP_NAMES.includes(param as HpName) ? `ft-hp-${param}` : null)) : null;
       setError({ text: errorText(err), field });
       if (field && ADVANCED_FIELDS.has(field)) setAdvanced(true);
+      if (param?.startsWith("samples")) setSamplesOpen(true);
       setBusy(false);
     }
   };
@@ -669,6 +681,8 @@ function JobFormView({ initial }: { initial: JobForm }) {
         )}
       </details>
 
+      <SamplesFields f={sf} set={setSf} problems={sampleProblems} open={samplesOpen} onToggle={setSamplesOpen} />
+
       <div className="form-foot">
         <p className="muted small">{t("training.form.foot")}</p>
         <button type="submit" className="btn btn-primary" disabled={busy}>{t("training.form.submit")}</button>
@@ -788,6 +802,8 @@ export function JobDetailPage() {
   const { events, error: eventsError, refresh } = useEvents(id, live);
   const system = useApi<SystemResponse>(`/training/jobs/${encodeURIComponent(id)}/system`);
   usePoll(live ? system.reload : NOOP, SYSTEM_POLL_MS);
+  const sampleAnswers = useApi<SamplesResponse>(`/training/jobs/${encodeURIComponent(id)}/samples`);   // #605
+  usePoll(live ? sampleAnswers.reload : NOOP, SYSTEM_POLL_MS);
   const sets = useApi<DatasetsResponse>("/training/datasets");
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -934,6 +950,8 @@ export function JobDetailPage() {
           </>
         ) : <p className="ft-chart-empty muted">{isFinished(j.status) ? t("training.system.none") : t("training.system.soon")}</p>}
       </section>
+
+      <SampleAnswers data={sampleAnswers.data} error={sampleAnswers.error} finished={isFinished(j.status)} seed={j.seed} />
 
       <div className="ft-two">
         <section className="panel" aria-labelledby="ft-hp">

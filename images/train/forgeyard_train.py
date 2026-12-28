@@ -14,10 +14,25 @@ may run another program that keeps the same contract (docs/design.md, "Fine-tuni
   PEFT adapter: adapter_config.json and adapter_model.safetensors) and `result.json` once it is written;
 - exit code 0: the adapter is in `out/adapter`; 75 (EX_TEMPFAIL): stopped by SIGTERM or SIGINT, after saving a
   checkpoint when training had begun, to be started again later (a preempted job); anything else: failed.
+- 1.8.2 (#605), only when job.json has `samples`: `samples.jsonl`, sample answers (below). A trainer that writes none
+  is still valid: the job page then says the trainer sent no sample answers.
 
 job.json: {"job": "ftjob-…", "base_repo": "<the base's Hugging Face repo>", "method": "lora" | "qlora",
 "hyperparameters": {"n_epochs", "batch_size", "learning_rate", "lora_rank", "lora_alpha", "lora_dropout"} (numbers,
-resolved by the server), "micro_batch", "max_length", "seed", "save_minutes", "validation": bool}.
+resolved by the server), "micro_batch", "max_length", "seed", "save_minutes", "validation": bool, and from 1.8.2
+"samples": {"count", "max_tokens", "points", "prompts"} or null (no sample answers)}.
+
+Sample answers (1.8.2, #605): the trainer answers the same few prompts with the base model (the adapter disabled:
+the same weights, so a QLoRA job's base is the 4-bit base) before the first step and again at `points` evenly spaced
+steps (25/50/75/100 % for 4), saving a checkpoint at each of them; those checkpoints stay (the others rotate, the
+newest two kept). Prompts: `samples.prompts` (written by the person)
+or the first `count` rows of valid.jsonl, else of train.jsonl (marked as seen in training). Greedy decoding, the job's
+seed, at most `max_tokens` new tokens, eval mode with the KV cache, then back to training with its random state as
+it was (a job trains the same with and without them). No round while stopping on
+SIGTERM; a resumed job does not redo the rounds already in the file. samples.jsonl gets one line with the prompts,
+then one line per round: {"kind": "round", "label": "base" | "step" | "final", "step", "total_steps", "seconds",
+"answers": [{"i", "text", "tokens", "stop": "eos" | "length", "cut"}]}. Texts are cut at MAX_TEXT characters (and
+shorter when a line would pass LINE_BYTES), with `cut` set; the raw text is kept, a `<think>` part included.
 
 The adapter vLLM serves (1.7.2's adapter checks, forgeyard/models/adapters.py): LoRA on the linear layers only (no
 embeddings, no lm_head, no `modules_to_save`, no DoRA, no bias), a rank vLLM takes, and `base_model_name_or_path`
@@ -30,12 +45,17 @@ import argparse
 import json
 import math
 import os
+import shutil
 import signal
 import sys
 import time
 from pathlib import Path
 
 EXIT_PREEMPTED = 75
+MAX_TEXT = 4000            # characters of one prompt message, reference or answer in samples.jsonl (#605)
+LINE_BYTES = 96 * 1024     # one samples.jsonl line at most (the agent forwards a line up to 128 KiB)
+PROMPT_MESSAGES = 8        # the last messages of a prompt kept in the file (the trainer answers the whole prompt)
+GEN_BATCH = 5              # prompts generated together
 ADAPTER_FILES = ("adapter_config.json", "adapter_model.safetensors")
 _stop = {"asked": False, "training": False}
 
@@ -72,6 +92,134 @@ def read_rows(path: Path) -> list[dict]:
     return rows
 
 
+def sample_points(total_steps: int, points: int) -> list[int]:
+    """The steps of the sample rounds after the base: `points` evenly spaced, the last one the last step."""
+    return sorted({max(1, -(-total_steps * k // points)) for k in range(1, points + 1)})
+
+
+def sample_prompts(cfg: dict, valid_rows: list[dict] | None, train_rows: list[dict]) -> list[dict]:
+    """The prompts of the sample rounds: the person's own, else the first rows of the validation file, else of the
+    training file. A row's prompt is its messages before the last assistant turn; the reference is that turn."""
+    own = [p for p in (cfg.get("prompts") or []) if isinstance(p, str) and p.strip()]
+    if own:
+        return [{"messages": [{"role": "user", "content": p}], "reference": None, "source": "user"} for p in own]
+    rows, source = (valid_rows, "valid") if valid_rows else (train_rows, "train")
+    out = []
+    for row in rows[:int(cfg.get("count") or 5)]:
+        msgs = list(row["messages"])
+        last = max((k for k, m in enumerate(msgs) if m.get("role") == "assistant"), default=None)
+        reference = msgs[last].get("content") if last is not None else None
+        prompt = msgs[:last] if last is not None else msgs
+        if prompt:
+            out.append({"messages": prompt, "reference": reference, "source": source})
+    return out
+
+
+def cut(text, limit: int) -> tuple[str, bool]:
+    text = "" if text is None else str(text)
+    return (text, False) if len(text) <= limit else (text[:limit], True)
+
+
+def fit_line(make) -> str:
+    """make(limit) -> the line's object with its texts cut at `limit` characters; the JSON line of the largest limit
+    up to MAX_TEXT that keeps it within LINE_BYTES."""
+    limit = MAX_TEXT
+    while True:
+        line = json.dumps(make(limit))
+        if len(line.encode("utf-8")) <= LINE_BYTES or limit <= 16:
+            return line
+        limit = int(limit * 0.7)
+
+
+def prompts_line(prompts: list[dict], cfg: dict, total: int, points: list[int], quantized: bool) -> str:
+    def make(limit: int) -> dict:
+        out = []
+        for i, p in enumerate(prompts):
+            msgs = p["messages"][-PROMPT_MESSAGES:]
+            was_cut = len(msgs) < len(p["messages"])
+            kept = []
+            for m in msgs:
+                text, c = cut(m.get("content"), limit)
+                was_cut |= c
+                kept.append({"role": str(m.get("role"))[:16], "content": text})
+            ref, c = cut(p["reference"], limit) if p["reference"] is not None else (None, False)
+            out.append({"i": i, "messages": kept, "reference": ref, "source": p["source"], "cut": was_cut or c})
+        return {"kind": "prompts", "prompts": out, "max_tokens": int(cfg["max_tokens"]), "total_steps": total,
+                "points": points, "quantized": "4bit" if quantized else None}
+    return fit_line(make)
+
+
+def generate(model, tokenizer, prompts: list[dict], max_tokens: int, max_length: int, seed: int, torch) -> list[dict]:
+    """Greedy answers to the prompts, in eval mode with the KV cache, then back to the mode the model was in."""
+    from transformers import GenerationConfig
+
+    was_training = model.training
+    side, trunc = tokenizer.padding_side, tokenizer.truncation_side
+    eos = model.generation_config.eos_token_id if getattr(model, "generation_config", None) else None
+    eos = set(eos if isinstance(eos, list) else [eos] if eos is not None else []) | {tokenizer.eos_token_id}
+    eos.discard(None)
+    gen = GenerationConfig(max_new_tokens=max_tokens, do_sample=False, use_cache=True,
+                           pad_token_id=tokenizer.pad_token_id, eos_token_id=sorted(eos) or None)
+    device = next(model.parameters()).device
+    answers = []
+    model.eval()
+    tokenizer.padding_side, tokenizer.truncation_side = "left", "left"
+    # The training's random state is put back afterwards: a job trains the same with and without sample answers.
+    rng = torch.random.fork_rng(devices=[device] if device.type == "cuda" else [])
+    rng.__enter__()
+    try:
+        for start in range(0, len(prompts), GEN_BATCH):
+            chunk = prompts[start:start + GEN_BATCH]
+            texts = [tokenizer.apply_chat_template(p["messages"], tokenize=False, add_generation_prompt=True)
+                     for p in chunk]
+            enc = tokenizer(texts, return_tensors="pt", padding=True, truncation=True, max_length=max_length,
+                            add_special_tokens=False).to(device)
+            torch.manual_seed(seed)
+            with torch.no_grad():
+                out = model.generate(**enc, generation_config=gen)
+            for row in out[:, enc["input_ids"].shape[1]:].tolist():
+                end = next((k for k, t in enumerate(row) if t in eos), None)
+                ids = row if end is None else row[:end]
+                answers.append({"text": tokenizer.decode(ids, skip_special_tokens=True), "tokens": len(ids),
+                                "stop": "length" if end is None else "eos"})
+    finally:
+        rng.__exit__(None, None, None)
+        tokenizer.padding_side, tokenizer.truncation_side = side, trunc
+        if was_training:
+            model.train()
+    return answers
+
+
+def round_line(label: str, step: int, total: int, seconds: float, answers: list[dict]) -> str:
+    def make(limit: int) -> dict:
+        out = []
+        for i, a in enumerate(answers):
+            text, c = cut(a["text"], limit)
+            out.append({"i": i, "text": text, "tokens": a["tokens"], "stop": a["stop"], "cut": c})
+        return {"kind": "round", "label": label, "step": step, "total_steps": total, "seconds": round(seconds, 3),
+                "answers": out}
+    return fit_line(make)
+
+
+def rounds_done(path: Path) -> tuple[bool, set[int]]:
+    """(the prompts line is there, the steps of the rounds already written: 0 for the base)."""
+    header, steps = False, set()
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return False, steps
+    for raw in lines:
+        try:
+            line = json.loads(raw)
+        except ValueError:
+            continue
+        if line.get("kind") == "prompts":
+            header = True
+        elif line.get("kind") == "round" and isinstance(line.get("step"), int):
+            steps.add(line["step"])
+    return header, steps
+
+
 def last_checkpoint(folder: Path) -> Path | None:
     found = []
     for p in folder.glob("checkpoint-*"):
@@ -79,6 +227,19 @@ def last_checkpoint(folder: Path) -> Path | None:
         if p.is_dir() and tail.isdigit() and (p / "trainer_state.json").is_file():
             found.append((int(tail), p))
     return max(found)[1] if found else None
+
+
+def prune_checkpoints(folder: Path, keep_steps, keep: int = 2) -> list[int]:
+    """1.8.2 (#605): after a save, remove all but the newest `keep` checkpoints, never one at a sample point (each
+    stays, to be deployed from the job page's table later); returns the steps removed. Without sample points this is
+    what save_total_limit=2 did."""
+    others = sorted(int(p.name.removeprefix("checkpoint-")) for p in folder.glob("checkpoint-*")
+                    if p.is_dir() and p.name.removeprefix("checkpoint-").isdigit()
+                    and int(p.name.removeprefix("checkpoint-")) not in set(keep_steps))
+    gone = others[:-keep] if keep > 0 else others
+    for step in gone:
+        shutil.rmtree(folder / f"checkpoint-{step}")
+    return gone
 
 
 def precision(torch) -> dict:
@@ -159,6 +320,57 @@ def main(argv: list[str] | None = None) -> int:
                              lora_dropout=float(hp["lora_dropout"]), target_modules="all-linear", bias="none",
                              task_type="CAUSAL_LM")
     save_minutes = float(job.get("save_minutes") or 15)
+    max_length = int(job.get("max_length") or 2048)
+    samples_cfg = job.get("samples") if isinstance(job.get("samples"), dict) else None
+    prompts = sample_prompts(samples_cfg, valid_rows, train_rows) if samples_cfg else []
+    samples_path = out / "samples.jsonl"
+
+    class Samples(TrainerCallback):
+        """1.8.2 (#605): the sample rounds (the module's docstring): the base before the first step, then at each
+        sample point, where a checkpoint is saved too."""
+
+        def __init__(self):
+            self.total, self.points = total_steps, []
+
+        def write(self, line: str) -> None:
+            with samples_path.open("a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+
+        def round(self, model, label: str, step: int) -> None:
+            began = time.monotonic()
+            if label == "base":
+                with model.disable_adapter():
+                    answers = generate(model, tokenizer, prompts, int(samples_cfg["max_tokens"]), max_length, seed,
+                                       torch)
+            else:
+                answers = generate(model, tokenizer, prompts, int(samples_cfg["max_tokens"]), max_length, seed, torch)
+            seconds = time.monotonic() - began
+            self.write(round_line(label, step, self.total, seconds, answers))
+            print(f"forgeyard-train: sample answers ({label}, step {step}) in {seconds:.1f} s.", flush=True)
+
+        def label(self, step: int) -> str:
+            return "final" if step == self.points[-1] else "step"
+
+        def on_train_begin(self, a, state, control, model=None, **kw):  # noqa: ARG002
+            self.total = state.max_steps or total_steps
+            self.points = sample_points(self.total, int(samples_cfg["points"]))
+            header, done = rounds_done(samples_path)
+            if not header:
+                self.write(prompts_line(prompts, samples_cfg, self.total, self.points, qlora))
+            if 0 not in done:
+                self.round(model, "base", 0)
+            # Resumed from a checkpoint saved at a sample point whose round the stop skipped: these are its weights.
+            step = state.global_step
+            if step in self.points and step not in done:
+                self.round(model, self.label(step), step)
+
+        def on_step_end(self, a, state, control, model=None, **kw):  # noqa: ARG002
+            step = state.global_step
+            if step in self.points:
+                control.should_save = True
+                if not _stop["asked"]:
+                    self.round(model, self.label(step), step)
+            return control
 
     class Report(TrainerCallback):
         """One JSON line per log to metrics.jsonl; a checkpoint at least every save_minutes and when stopped."""
@@ -192,21 +404,24 @@ def main(argv: list[str] | None = None) -> int:
 
         def on_save(self, a, state, control, **kw):  # noqa: ARG002
             self.saved_at = time.monotonic()
+            prune_checkpoints(out / "checkpoints", samples.points if samples else [])
 
     config = SFTConfig(
         output_dir=str(out / "checkpoints"), num_train_epochs=int(hp["n_epochs"]),
         per_device_train_batch_size=micro, gradient_accumulation_steps=accum,
         learning_rate=float(hp["learning_rate"]), lr_scheduler_type="cosine", warmup_steps=round(0.03 * total_steps),
-        logging_steps=1, save_strategy="no", save_total_limit=2, report_to=[], seed=seed,
+        logging_steps=1, save_strategy="no", report_to=[], seed=seed,
         bf16=prec["bf16"], fp16=prec["fp16"], use_cpu=not torch.cuda.is_available(),
-        gradient_checkpointing=torch.cuda.is_available(), max_length=int(job.get("max_length") or 2048),
+        gradient_checkpointing=torch.cuda.is_available(), max_length=max_length,
         packing=False, dataloader_num_workers=0, dataset_num_proc=1,
         eval_strategy="epoch" if valid_rows else "no", per_device_eval_batch_size=micro,
         optim="paged_adamw_8bit" if qlora else "adamw_torch")
     report = Report()
+    samples = Samples() if prompts else None
     trainer = SFTTrainer(model=model, args=config, train_dataset=Dataset.from_list(train_rows),
                          eval_dataset=Dataset.from_list(valid_rows) if valid_rows else None,
-                         processing_class=tokenizer, peft_config=peft_config, callbacks=[report])
+                         processing_class=tokenizer, peft_config=peft_config,
+                         callbacks=[report, samples] if samples else [report])
     resume = last_checkpoint(out / "checkpoints")
     if resume is not None:
         print(f"forgeyard-train: resuming from {resume.name}.", flush=True)
