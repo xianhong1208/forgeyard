@@ -15,7 +15,7 @@ from forgeyard.db import (Deployment, EngineTrial, GatewayRoute, Replica, UsageD
                           new_session, utcnow)
 from forgeyard.models import trials
 from forgeyard.workloads import autoscale, placement, sleep
-from tests.conftest import add_user, sign_in
+from tests.conftest import add_user, server_stopped, sign_in
 from tests.gateway_helpers import api_client, new_key
 from tests.test_deploy_edit import GIB, PW, audit, card, cpu_row
 from tests.test_engine_switch import COPY, add_copy, llama_copy
@@ -804,13 +804,14 @@ def test_fy_trial_031_the_engine_trials_table_goes_down_and_up(client):
     from forgeyard.db import get_engine
     from forgeyard.migrate import alembic_config, upgrade
 
-    cfg = alembic_config()
-    with get_engine().begin() as conn:
-        cfg.attributes["connection"] = conn
-        command.downgrade(cfg, "0017_engine_downloads")
-        assert "engine_trials" not in inspect(conn).get_table_names()
-        assert "deployments" in inspect(conn).get_table_names()
-    upgrade()
+    with server_stopped(client):
+        cfg = alembic_config()
+        with get_engine().begin() as conn:
+            cfg.attributes["connection"] = conn
+            command.downgrade(cfg, "0017_engine_downloads")
+            assert "engine_trials" not in inspect(conn).get_table_names()
+            assert "deployments" in inspect(conn).get_table_names()
+        upgrade()
     with get_engine().connect() as conn:
         cols = {c["name"] for c in inspect(conn).get_columns("engine_trials")}
     assert {"recipe", "builtin", "model_name", "machine_name", "checks", "comparison", "state", "deployment_id"} <= cols

@@ -2650,10 +2650,11 @@ What the servers share, and how exactly:
   stop, a download or a new replica reaches the agent through that server, so no "offline" reason
   is written. An agent that drops its connection still counts as connected on the other servers
   until its machine goes offline (no heartbeat for the offline threshold).
-- **Console actions that talk to an agent** (live log tail, cache and engine image removal, image
-  list and copy, image upload) work on the server that holds the agent's stream. On another server
-  they answer 409 `agent_on_other_server`, and a log tail shows the lines kept when the replica
-  last ended. The servers do not forward these actions to each other.
+- **Console actions that talk to an agent**: from 1.8.1 the live log tail, cache removal, and
+  engine image list and removal work on every server: a server without the agent's stream sends
+  the request to the server that holds it (it needs `FORGEYARD_INTERNAL_URL`, as below). Image
+  upload and image copy still work only on the server that holds the agent's stream; on another
+  server they answer 409 `agent_on_other_server`.
 - **Replicas reached through the agent's tunnel** ([Through the agent's tunnel](#through-the-agents-tunnel))
   answer only on the server that holds that agent's stream. From 1.8.1 a `/v1` request for one of
   them that reaches another server is forwarded there, as described in the next section.

@@ -171,6 +171,12 @@ version until 1.0.
   job with a checkpoint now runs only on the machine that holds it and waits for it, saying why; when that machine is
   removed or stays offline longer than the days a checkpoint is kept, the job starts from step 0 on any machine and
   its `checkpoint_lost` event says so. "Start over on any machine" does that at once. Server change only.
+- Several servers on one database (enterprise edition): the live log tail, cache removal and prune, and engine image
+  list and removal now work on a server that does not hold the machine's agent stream (#571); before, they answered
+  409 `agent_on_other_server`. The extension interface has a new hook, `agent_request`, asked for these actions
+  (`AGENT_REQUESTS`) when another server holds the stream; the enterprise package sends the message to that server.
+  Image upload and image copy still answer 409 there. Without the enterprise package, or on one server, nothing
+  changes (FY-HA-046 unchanged).
 - The memory estimate counted every layer of a Qwen3.5 model as full attention, so its KV cache came out about 4
   times too high and placement kept free cards for it (#634). Qwen3.5, dense and MoE (GGUF architectures `qwen35`
   and `qwen35moe`, config.json `qwen3_5_text` and `qwen3_5_moe_text`), is a gated-delta-net hybrid like Qwen3-Next:
@@ -179,6 +185,12 @@ version until 1.0.
   Q4_0 on llama.cpp at a context of 80,000 x 2, KV cache 39.67 to 9.77 GiB plus 0.29 GiB of recurrent state.
   Other models are estimated as before. No migration: the layout is read when a model is added, so a Qwen3.5
   model added before this keeps its old estimate until it is added again. Server change only.
+- The GGUF estimate counted the MTP blocks at the end of a file (`nextn_predict_layers`, counted in `block_count`)
+  in its weights and its KV cache (#635). llama.cpp does not load their tensors unless MTP speculation is asked for,
+  which the llama-cpp recipe never does, and keeps no KV cache for them in the main context of a non-hybrid model.
+  Example: GLM-4.5-Air Q2_K at 32,768 x 2, weights 42.01 to 40.64 GiB and KV cache 11.75 to 11.50 GiB. Files
+  without MTP blocks are estimated as before; hybrid models other than Qwen3-Next and Qwen3.5 keep their KV layers as
+  before. As with #634, a model added before this keeps its old estimate until it is added again. Server change only.
 - A request for a replica reached through its agent's tunnel, sent while the agent's stream closes (the agent moves
   to another server, or goes away), waited 10 s for a tunnel that never came and then answered 502 (#572). The wait
   now ends as soon as the stream closes. With the enterprise package and several servers, the `forward_tunnel` hook is

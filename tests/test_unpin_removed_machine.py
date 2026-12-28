@@ -10,6 +10,7 @@ from sqlalchemy import select, text
 
 from forgeyard.db import AuditEvent, Workload, get_engine, new_session
 from forgeyard.workloads import placement
+from tests.conftest import server_stopped
 from tests.test_deploy_edit import rows, sweep
 from tests.test_gpu_choice import GGUF, KEY4
 from tests.test_scheduler import MODELS, deploy, seed_catalog
@@ -118,12 +119,13 @@ def test_fy_unpin_004_the_migration_repairs_deployments_left_pinned_to_a_removed
             cfg.attributes["connection"] = conn
             how(cfg, target)
 
-    migrate(command.downgrade, "0034_lora_adapters")
-    with get_engine().begin() as conn:   # what a removal before 1.7.3 left: the machine gone, the pin kept
-        conn.execute(text("DELETE FROM replicas WHERE node_id = :n"), {"n": nid})
-        conn.execute(text("DELETE FROM accelerators WHERE node_id = :n"), {"n": nid})
-        conn.execute(text("DELETE FROM nodes WHERE id = :n"), {"n": nid})
-    migrate(command.upgrade, "head")
+    with server_stopped(c):
+        migrate(command.downgrade, "0034_lora_adapters")
+        with get_engine().begin() as conn:   # what a removal before 1.7.3 left: the machine gone, the pin kept
+            conn.execute(text("DELETE FROM replicas WHERE node_id = :n"), {"n": nid})
+            conn.execute(text("DELETE FROM accelerators WHERE node_id = :n"), {"n": nid})
+            conn.execute(text("DELETE FROM nodes WHERE id = :n"), {"n": nid})
+        migrate(command.upgrade, "head")
     got = c.get(f"/api/deployments/{d['id']}").json()
     assert got["deployment"]["pinned"] is None and got["deployment"]["gpu_keys"] == []
     assert any(e["kind"] == "unpinned" for e in got["events"])

@@ -13,6 +13,7 @@ from sqlalchemy import select
 from forgeyard.config import get_settings
 from forgeyard.db import AuditEvent, CatalogModel, GatewayRoute, Replica, Workload, new_session
 from forgeyard.gateway.usage import recorder
+from tests.conftest import server_stopped
 from tests.gateway_helpers import FakeEngine, api_client, make_ready, new_key
 from tests.model_helpers import FakeHF, Repo, add_catalog, qwen4b_repo, safetensors_bytes
 from tests.test_scheduler import MODELS, deploy, seed_catalog
@@ -446,15 +447,16 @@ def test_fy_lora_010_going_down_leaves_what_an_older_server_knows(owner):
     add_adapter("sql", "qwen3-4b", rank=16)
     make_node("a100", allowlist=[4], features=ADAPTERS)
     d = deploy(owner, "chat4b", "qwen3-4b", "vllm", params={"context": 4096}, adapters=[{"model": "sql"}])["deployment"]
-    cfg = alembic_config()
-    with get_engine().begin() as conn:
-        cfg.attributes["connection"] = conn
-        command.downgrade(cfg, "0033_node_public_key")
-    with get_engine().connect() as conn:
-        routes = conn.execute(text("SELECT served_name, deployment_id FROM gateway_routes")).all()
-        assert [tuple(r) for r in routes] == [("chat4b", d["id"])]
-        assert conn.execute(text("SELECT count(*) FROM route_targets WHERE upstream_model = 'sql'")).scalar() == 0
-        assert conn.execute(text("SELECT count(*) FROM models WHERE task = 'adapter'")).scalar() == 0
-        assert conn.execute(text("SELECT count(*) FROM models WHERE name = 'qwen3-4b'")).scalar() == 1
-    upgrade()
+    with server_stopped(owner):
+        cfg = alembic_config()
+        with get_engine().begin() as conn:
+            cfg.attributes["connection"] = conn
+            command.downgrade(cfg, "0033_node_public_key")
+        with get_engine().connect() as conn:
+            routes = conn.execute(text("SELECT served_name, deployment_id FROM gateway_routes")).all()
+            assert [tuple(r) for r in routes] == [("chat4b", d["id"])]
+            assert conn.execute(text("SELECT count(*) FROM route_targets WHERE upstream_model = 'sql'")).scalar() == 0
+            assert conn.execute(text("SELECT count(*) FROM models WHERE task = 'adapter'")).scalar() == 0
+            assert conn.execute(text("SELECT count(*) FROM models WHERE name = 'qwen3-4b'")).scalar() == 1
+        upgrade()
     assert owner.get(f"/api/deployments/{d['id']}").json()["deployment"]["adapters"] == []

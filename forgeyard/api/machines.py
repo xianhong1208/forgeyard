@@ -603,7 +603,7 @@ async def remove_engine_image(machine_id: int, body: EngineImageRemoveIn, reques
     wanted = images.normalize(body.image)
     if wanted is None:
         raise fail(422, "bad_image", "Name the image by its id (sha256:…), as the machine lists it.")
-    conn = hub.get(node.id)
+    conn = hub.reach(node)   # 1.8.1 (#571): a Remote when another server holds the stream
     if conn is None and hub.held_elsewhere(node):   # 1.8.0 (#196)
         raise fail(409, OTHER_SERVER, hub.other_server_text(node.name))
     if conn is None:

@@ -160,7 +160,7 @@ export default {
   "machine.lastHeartbeat": "last heartbeat {ago}",
   "machine.onOtherServer": "agent connected to another server",
   "machine.onOtherServerTitle":
-    "Several servers share this database. This page comes from a server the agent is not connected to: changes reach the agent, but live output and image uploads work only on the server it is connected to.",
+    "Several servers share this database. This page comes from a server the agent is not connected to: changes, live output and removals reach the agent through the server it is connected to, but image uploads and copies work only on that server.",
   "machine.revokeQuestion":
     "Revoke {name}? Its agent is disconnected now and its credential stops working. To bring it back it has to join again with a new token.",
   "machine.revoked": "Revoked {name}; its agent was disconnected.",

@@ -19,7 +19,7 @@ from forgeyard.gateway.quirks import Usage
 from forgeyard.gateway.usage import Recorder, recorder, summary
 from forgeyard.migrate import alembic_config, upgrade
 from tests.cloud_helpers import FakeCatalog, FakeCloud, add_provider, cloud_key, model_id, or_model, set_tiers
-from tests.conftest import add_user, sign_in
+from tests.conftest import add_user, server_stopped, sign_in
 from tests.gateway_helpers import api_client, set_state
 from tests.test_routing import chat, mixed  # noqa: F401  (the fixture)
 
@@ -209,21 +209,22 @@ def test_fy_cst_006_a_provider_inside_your_network_costs_nothing(owner, monkeypa
 def test_fy_cst_007_the_migration_adds_cost_to_old_rows(owner):
     """FY-CST-007: usage rows and provider models from before 0010 come through the upgrade with cost
     0 and nothing unpriced, and the downgrade drops the new columns again."""
-    cfg = alembic_config()
-    with get_engine().begin() as conn:
-        cfg.attributes["connection"] = conn
-        command.downgrade(cfg, "0009_providers")
-    with get_engine().begin() as conn:
-        cols = {r[1] for r in conn.execute(text("PRAGMA table_info(usage_daily)"))} \
-            if conn.dialect.name == "sqlite" else \
-            {r[0] for r in conn.execute(text("SELECT column_name FROM information_schema.columns "
-                                             "WHERE table_name = 'usage_daily'"))}
-        assert "cost_micros" not in cols and "cached_tokens" in cols
-        conn.execute(text("INSERT INTO usage_daily (day, source, key_id, user_id, username, model, target, requests, "
-                          "errors, limited, prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, spilled, "
-                          "latency_ms_sum, latency_buckets) VALUES ('2026-11-01', 'api', 1, 1, 'owner', 'gpt', 'pm:9', "
-                          "4, 0, 0, 100, 50, 0, 0, 0, 40, '[]')"))
-    upgrade()
+    with server_stopped(owner):
+        cfg = alembic_config()
+        with get_engine().begin() as conn:
+            cfg.attributes["connection"] = conn
+            command.downgrade(cfg, "0009_providers")
+        with get_engine().begin() as conn:
+            cols = {r[1] for r in conn.execute(text("PRAGMA table_info(usage_daily)"))} \
+                if conn.dialect.name == "sqlite" else \
+                {r[0] for r in conn.execute(text("SELECT column_name FROM information_schema.columns "
+                                                 "WHERE table_name = 'usage_daily'"))}
+            assert "cost_micros" not in cols and "cached_tokens" in cols
+            conn.execute(text("INSERT INTO usage_daily (day, source, key_id, user_id, username, model, target, requests, "
+                              "errors, limited, prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, spilled, "
+                              "latency_ms_sum, latency_buckets) VALUES ('2026-11-01', 'api', 1, 1, 'owner', 'gpt', 'pm:9', "
+                              "4, 0, 0, 100, 50, 0, 0, 0, 40, '[]')"))
+        upgrade()
     with get_engine().connect() as conn:
         row = conn.execute(text("SELECT requests, cost_micros, unpriced, cost_reported, cost_estimated "
                                 "FROM usage_daily WHERE model = 'gpt'")).one()
