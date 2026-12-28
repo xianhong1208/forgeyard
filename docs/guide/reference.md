@@ -2051,7 +2051,7 @@ window closed at <HH:MM> (<tz>); ...`), its trainer gets `stop_grace` to save a 
 `queued` (`Back in the queue: the training window closed; it resumes from step <n>`); it resumes from that checkpoint
 when the window opens again. A job with `preemptible: false` runs to its end.
 
-The audit log records `training.dataset_uploaded`, `training.dataset_imported` (1.8.2: repo, commit, split),
+The audit log records `training.dataset_uploaded`, `training.dataset_imported` (1.8.2: repo, commit, split; `skipped` when invalid rows were skipped),
 `training.dataset_deleted`, `training.job_created`,
 `training.job_cancelled` and `training.settings_changed` (the window, before and after).
 

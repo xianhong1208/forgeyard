@@ -1392,7 +1392,7 @@ curl -s --cacert forgeyard-ca.pem -b fy.cookies -H "X-Forgeyard: 1" -H "X-Filena
 
 **訓練時段。** 管理員可以限制整台伺服器只在一天中的某些時段訓練，例如晚上：`PUT /api/training/settings` 送出 `{"run_window": {"start": "20:00", "end": "08:00", "tz": "Asia/Taipei"}}`（沒給 `tz` 就是 `UTC`；結束時間早於開始時間時會跨過午夜；送 `null` 取消時段）。沒有設定時段時，工作隨時都能執行。`GET` 會回 `run_window`、現在是否 `open`，以及時段關閉時的 `opens_at`（Unix 秒）。時段外不會啟動任何工作：排隊中的工作會有一則事件 `Waiting for the training window: it opens at <HH:MM> (<tz>).`。時段結束時，每個執行中、可被搶占的工作會有一則 `warn` 事件（`Stopping: the training window closed at <HH:MM> (<tz>); ...`），訓練程式有 `stop_grace` 可以存 checkpoint，接著工作回到 `queued`（`Back in the queue: the training window closed; it resumes from step <n>`），等時段再次開始時從那個 checkpoint 接續。`preemptible: false` 的工作會一直跑到結束。
 
-稽核紀錄會記下 `training.dataset_uploaded`、`training.dataset_imported`（1.8.2：repo、commit、split）、`training.dataset_deleted`、`training.job_created`、`training.job_cancelled` 和 `training.settings_changed`（時段變更前後的值）。
+稽核紀錄會記下 `training.dataset_uploaded`、`training.dataset_imported`（1.8.2：repo、commit、split；略過不合格資料時另有 `skipped`）、`training.dataset_deleted`、`training.job_created`、`training.job_cancelled` 和 `training.settings_changed`（時段變更前後的值）。
 
 | 狀態 | `code` | 時機 |
 |---|---|---|
