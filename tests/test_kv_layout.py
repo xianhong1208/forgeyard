@@ -6,8 +6,8 @@ files, not gated), google/gemma-4-{E2B,E4B,12B,26B-A4B,31B}-it, mistralai/Mistra
 mistralai/Ministral-8B-Instruct-2410, deepseek-ai/DeepSeek-V2-Lite-Chat, deepseek-ai/DeepSeek-V3,
 moonshotai/Kimi-K2-Instruct, Qwen/Qwen3-Next-80B-A3B-Instruct, ibm-granite/granite-4.0-h-{small,tiny},
 openai/gpt-oss-20b, tiiuae/Falcon-H1-7B-Instruct, Qwen/Qwen3.5-27B, Qwen/Qwen3.5-35B-A3B; GGUF headers (each file's
-own `source`), read by range requests, with only the architecture's metadata kept, and the tensor list for four of
-them.
+own `source`; GLM-4.5-Air and Ling mini 2.0 since #635), read by range requests, with only the architecture's metadata
+kept, and the tensor list for six of them.
 """
 
 import json
@@ -385,3 +385,47 @@ def test_fy_kvl_015_qwen35_llama_cpp_estimate_of_the_reported_case():
     assert p["KV cache"] == 16 * 4 * (256 + 256) * 160000 * 2
     assert round(p["KV cache"] / GIB, 2) == 9.77 and round(65 * 4 * 512 * 160000 * 2 / GIB, 2) == 39.67
     assert p["Recurrent state"] == 48 * (30720 + 786432) * 4 * 2
+
+
+# ------------------------------------------------------------------ MTP blocks in GGUF files (1.8.1, #635)
+# A GGUF's MTP blocks come after the trunk and are counted in block_count (`nextn_predict_layers` of them). llama.cpp
+# b12359 keeps no KV cache for them in the main context (create_memory: a KV cache of `il < n_layer()`,
+# n_layer() = block_count - nextn) and does not load their tensors unless MTP speculation is asked for (TENSOR_SKIP:
+# llama_model_base::nextn_flags; glm4, bailingmoe2 and exaone skip them always). The llama-cpp recipe never asks.
+def mtp_bytes(name: str, block: int) -> int:
+    return sum(t.nbytes for t in header(name).tensors if t.name.startswith(f"blk.{block}."))
+
+
+def test_fy_kvl_016_mtp_blocks_keep_no_kv_cache():
+    """FY-KVL-016: GLM-4.5-Air (glm4moe, 47 blocks, 1 MTP) keeps KV on its 46 trunk layers only; a file whose
+    nextn_predict_layers is 0 (Ling mini 2.0) stays plain; a hybrid llama.cpp lets pick its own layers (Granite 4)
+    is left as it was."""
+    air = header("glm-4.5-air-q2_k")
+    lay = layout_of("glm-4.5-air-q2_k")
+    assert lay["kinds"] == "F" * 46 + "-" and lay["full"] == {"heads": 8, "values": 128 + 128}
+    assert air.summary()["nextn_layers"] == 1
+    ling = header("ling-mini-2.0-q4_k_m").summary()
+    assert "kv_layout" not in ling and "nextn_layers" not in ling
+    g = header("granite-4.0-h-tiny-q4_k_m")
+    with_mtp = {**g.metadata, "granitehybrid.nextn_predict_layers": 1}
+    assert kvlayout.from_gguf(with_mtp, "granitehybrid", 40, g.array_lengths) == layout_of("granite-4.0-h-tiny-q4_k_m")
+
+
+def test_fy_kvl_017_mtp_blocks_hold_no_weights_or_kv_in_the_estimate():
+    """FY-KVL-017: the llama.cpp estimate of GLM-4.5-Air Q2_K (32,768 x 2, f16) leaves out the MTP block's weights
+    (1.37 GiB) and its KV cache, on a GPU and on the CPU; with one layer offloaded the GPU holds only the MTP block,
+    so nothing; Qwen3.8 27B's MTP block (#634) is left out of its weights as well."""
+    g = header("glm-4.5-air-q2_k").summary()
+    blk = mtp_bytes("glm-4.5-air-q2_k", 46)
+    assert round(blk / GIB, 2) == 1.37
+    gpu = kv({"gguf": g}, "llama-cpp", context=32768, concurrency=2)
+    assert gpu["KV cache"] == 46 * 8 * 256 * 65536 * 2
+    assert gpu["Weights"] == sum(g["layer_bytes"][:46]) + g["output_bytes"]
+    cpu = kv({"gguf": g}, "llama-cpp", context=32768, concurrency=2, gpus=0)
+    assert cpu["Weights"] == g["tensor_bytes"] - blk and cpu["KV cache"] == gpu["KV cache"]
+    one = kv({"gguf": g}, "llama-cpp", context=32768, concurrency=2, gpu_layers=1)
+    assert one["Weights"] == 0 and one["KV cache"] == 0
+    q = header("qwen3.8-27b-q4_0").summary()
+    assert kv({"gguf": q}, "llama-cpp", context=8192, concurrency=1)["Weights"] == \
+        q["tensor_bytes"] - q["layer_bytes"][64] - sum(t.nbytes for t in header("qwen3.8-27b-q4_0").tensors
+                                                         if t.name == "token_embd.weight")

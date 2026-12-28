@@ -132,6 +132,11 @@ class GGUFHeader:
             "data_offset": self.data_offset,
             "elements": sum(t.elements for t in self.tensors),
         }
+        # 1.8.1 (#635): the MTP blocks at the end (`nextn_predict_layers`), which llama.cpp does not load unless MTP
+        # speculation is asked for (TENSOR_SKIP: llama_model_base::nextn_flags and the models that skip them always).
+        nextn = self.arch_value("nextn_predict_layers")
+        if isinstance(nextn, int) and not isinstance(nextn, bool) and 0 < nextn < layers:
+            out["nextn_layers"] = nextn
         # 1.4.5 (#167): sliding-window, MLA, recurrent and KV-shared layers, for files that have them.
         layout = kvlayout.from_gguf(self.metadata, self.architecture, layers, self.array_lengths)
         if layout is not None:
