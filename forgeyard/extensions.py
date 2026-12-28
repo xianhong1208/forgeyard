@@ -59,6 +59,7 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `settings_changed(fn(name))` (1.8.0, #196) | after a change to a setting this server keeps in memory was committed (`SHARED_SETTINGS`): the hook tells the other servers, which call `reload_setting(name)`. One that raises is logged | — |
 | `lock(fn(name, db) -> context manager)` (1.8.0, #196) | `registry.locked(name, db)` around a count and the row it allows (`LOCKS`): a lock in the caller's transaction, given back when the caller commits or rolls back at the end of the block. A hook that raises refuses the action | the process-wide lock of that action only |
 | `forward_tunnel(async fn(request, node_id, uid) -> httpx.Response or None)` (1.8.1, #547) | the gateway's request to a replica reached through its agent's tunnel (`machines/tunnel.py` TunnelTransport), when the machine's agent stream is not connected to this server and the request is not itself a forwarded one, and (#572) when the stream closed while a tunnel was being opened on it (the agent moved away; nothing was sent): hand it to the server that holds the stream. The first answer that is not None is used | as without a hook: the agent is not connected here, the replica is not reached (502 `upstream_unreachable` when no other replica answers) |
+| `agent_request(fn(node_id, message, timeout) -> answer dict or None)` (1.8.1, #571) | a console action that asks an agent one message and waits for its answer (a live log tail, a cache removal or prune, an engine image list or removal; the types in `AGENT_REQUESTS`) when the machine's agent stream is held by another server (`hub.held_elsewhere`): send `message` to that agent and return its answer (the dict the agent sent). Runs in a worker thread and may block up to `timeout` seconds; raise TimeoutError when the agent did not answer in time, ConnectionError when it cannot be reached. The first answer that is not None is used | 409 `agent_on_other_server` (a log tail shows the lines kept instead) |
 | `training_admit(fn(db, caller, job) -> None or (status, code, text) or "hold")` (1.8.1, #41) | POST /api/training/jobs, before the job is stored: a refusal answers that status and code (team GPU-hour quotas); "hold" stores it as `pending_approval` (approval), and the extension moves it on | admitted, `queued` |
 | `training_hold(fn(db, job, now) -> None or reason)` (1.8.1, #41) | `forgeyard.training.jobs.startable`, which the training dispatcher calls each round: a held job stays queued and is not placed until no hook holds it (schedules, per-team windows); (#582) also asked each round about every running preemptible job, and one held is stopped as at the training window's end (it saves a checkpoint and goes back to the queue) | never held |
 
@@ -233,7 +234,10 @@ deployment (the idle sweeper), the lines and (#546) where the leader's autoscale
 here, so the other servers read it again (`reload_setting`). `lock`: a count and the row it allows ("batch create")
 under one lock across servers. A console action that asks an agent something (a log tail, a cache or image removal,
 an image list or copy, an upload) needs the server that holds its stream; on another server it is answered 409
-`agent_on_other_server` (a log tail shows the lines kept instead), `hub.held_elsewhere`. What the pages say about a
+`agent_on_other_server` (a log tail shows the lines kept instead), `hub.held_elsewhere`. 1.8.1 (#571): the actions
+that are one message and one answer (`AGENT_REQUESTS`: log tail, cache removal and prune, engine image list and
+removal) go through `hub.reach(node)`, which gives a `Remote` when `agent_request` hooks exist; the hook sends the
+message to the server that holds the stream. An upload and an image copy still answer 409 there. What the pages say about a
 machine (`connected`, a stop's or a download's reason, a replica not picked up) counts an agent connected to any
 server (`hub.connected_anywhere`, #546).
 
@@ -289,6 +293,9 @@ LOCKS = ("batch create",)
 # 1.8.1 (#547): forwarding a tunnel request to the server that holds the agent's stream (`forward_tunnel`). The
 # extension's route lives under FORWARD_PATH; headers that start with FORWARDED_HEADER_PREFIX reach no other route.
 FORWARD_PATH = "/internal/forward/"
+# 1.8.1 (#571): the agent messages a console action may send to an agent whose stream another server holds
+# (`agent_request`): one message, one answer. An extension that serves them for another server refuses any other type.
+AGENT_REQUESTS = ("logs_request", "cache_remove", "cache_prune", "image_list", "image_remove")
 FORWARDED_HEADER_PREFIX = "x-forgeyard-forwarded"
 
 
@@ -499,6 +506,7 @@ class Registry:
     settings_hooks: list[Callable] = field(default_factory=list)
     locks: list[Callable] = field(default_factory=list)
     forward_tunnel_hooks: list[Callable] = field(default_factory=list)   # 1.8.1 (#547)
+    agent_request_hooks: list[Callable] = field(default_factory=list)    # 1.8.1 (#571)
     training_admits: list[Callable] = field(default_factory=list)        # 1.8.1 (#41)
     training_holds: list[Callable] = field(default_factory=list)         # 1.8.1 (#41)
     hook_logged: dict = field(default_factory=dict)   # a failing cloud hook's name -> when its traceback was logged
@@ -657,6 +665,9 @@ class Registry:
     def forward_tunnel(self, fn: Callable) -> None:
         self.forward_tunnel_hooks.append(fn)
 
+    def agent_request(self, fn: Callable) -> None:
+        self.agent_request_hooks.append(fn)
+
     # ---------------------------------------------------------------- what community code asks
     def training_admit(self, fn: Callable) -> None:
         self.training_admits.append(fn)
@@ -782,6 +793,24 @@ class Registry:
                 raise TunnelForwardError(502, "upstream_unreachable",
                                          f"Forwarding the request to the server that holds machine {node_id}'s agent "
                                          "failed (see the server log).") from None
+            if answer is not None:
+                return answer
+        return None
+
+    def agent_requested(self, node_id: int, message: dict, timeout: float) -> Optional[dict]:
+        """1.8.1 (#571): the agent's answer to `message` (a type in AGENT_REQUESTS) from the first agent_request hook
+        that handles it, or None. A hook's exception reaches the caller (the console says the agent did not answer);
+        one other than a timeout or a connection error is logged first."""
+        if message.get("type") not in AGENT_REQUESTS:
+            raise ValueError(f"agent message {message.get('type')!r} is not one another server may send")
+        for fn in self.agent_request_hooks:
+            try:
+                answer = fn(node_id, message, timeout)
+            except (TimeoutError, ConnectionError):
+                raise
+            except Exception:
+                log.exception("Extension agent_request hook %s failed for machine %s", _name(fn), node_id)
+                raise
             if answer is not None:
                 return answer
         return None

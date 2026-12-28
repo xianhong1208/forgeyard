@@ -136,12 +136,12 @@ describe("a machine's page in zh-TW", () => {
     const { unmount } = mount("/machines/1");
     const zh = await screen.findByText("agent 連在另一台伺服器上");
     expect(zh.closest("span")?.parentElement?.textContent).toBe(" 線上 · 心跳 4 秒前 · agent 連在另一台伺服器上");
-    expect(zh.getAttribute("title")).toBe("這個資料庫由多台伺服器共用。這個頁面來自 agent 沒有連線的那台伺服器：變更一樣會送到 agent，但即時輸出和上傳映像檔只能在它連線的那台伺服器上操作。");
+    expect(zh.getAttribute("title")).toBe("這個資料庫由多台伺服器共用。這個頁面來自 agent 沒有連線的那台伺服器：變更、即時輸出和刪除會透過它連線的那台伺服器送到 agent，但上傳和複製映像檔只能在那台伺服器上操作。");
     unmount();
     mount("/machines/1", "en");
     const en = await screen.findByText("agent connected to another server");
     expect(en.closest("span")?.parentElement?.textContent).toBe(" online · heartbeat 4 s ago · agent connected to another server");
-    expect(en.getAttribute("title")).toBe("Several servers share this database. This page comes from a server the agent is not connected to: changes reach the agent, but live output and image uploads work only on the server it is connected to.");
+    expect(en.getAttribute("title")).toBe("Several servers share this database. This page comes from a server the agent is not connected to: changes, live output and removals reach the agent through the server it is connected to, but image uploads and copies work only on that server.");
   });
 
   it("FY-WEB-1358 one server (no on_other_server, or false): the facts line has nothing about another server (#546)", async () => {

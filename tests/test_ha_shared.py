@@ -489,3 +489,76 @@ def test_fy_ha_047_without_hooks_nothing_from_elsewhere():
         pass
     assert {"autoscale", "sleep"} <= set(extensions.LEADER_WORK)
     assert balancer_module.extensions is extensions
+
+
+def test_fy_ha_056_one_message_actions_go_through_the_agent_request_hook(owner, monkeypatch):
+    """FY-HA-056 (#571): on a server that shares its database, with an agent_request hook, the console actions that
+    are one message and one answer reach an agent another server holds through the hook: a cache removal, an engine
+    image removal, an image list (also the copy page's source list) and a replica's live log tail, each asked once
+    with the machine, the message and the caller's wait, and the agent's answer is the API's answer; the removal and
+    listing notes are clear. An upload to it and an image copy from it still answer 409 agent_on_other_server. A hook
+    that times out, or no hook answering, is the console's agent_no_answer. A message type outside AGENT_REQUESTS never reaches a hook. On a
+    lone server the hook is never asked."""
+    import asyncio
+
+    from forgeyard.db import Node, User
+    from forgeyard.machines import cache, engineimages, imagecopy, upload
+    from forgeyard.machines.hub import OTHER_SERVER
+    from forgeyard.machines.protocol import (FEATURE_CACHE_ADMIN, FEATURE_IMAGE_REMOVE, FEATURE_IMAGE_SAVE,
+                                             FEATURE_WORKLOADS)
+
+    nid = make_node("held-there", features=(FEATURE_WORKLOADS, FEATURE_CACHE_ADMIN, FEATURE_IMAGE_REMOVE,
+                                            FEATURE_IMAGE_SAVE))
+    w = create_workload(owner, service("web"))["workload"]
+    asked = []
+    answers = {"cache_remove": {"ok": True, "freed_bytes": 7}, "image_remove": {"ok": True, "freed_bytes": 9},
+               "image_list": {"ok": True, "images": [{"id": "sha256:" + "c" * 64, "tags": ["x:1"]}]},
+               "logs_request": {"ok": True, "text": "line from the agent", "truncated": False}}
+
+    def hook(node_id, message, timeout):
+        asked.append((node_id, message["type"], timeout))
+        if message["type"] == "image_remove" and message["image"] == "slow":
+            raise TimeoutError("the agent did not answer")
+        return answers[message["type"]]
+
+    extensions.registry.agent_request(hook)
+
+    def node():
+        db = new_session()
+        try:
+            return db.get(Node, nid), db.query(User).first()
+        finally:
+            db.close()
+
+    n, user = node()
+    r = owner.get(f"/api/workloads/{w['id']}/replicas/0/logs")
+    assert r.json()["source"] == "stored" and asked == []        # a lone server: the hook is never asked
+    monkeypatch.setattr(serverlock.lock, "shared", True)
+    assert cache.ask(n, {"type": "cache_remove", "key": "x"})["freed_bytes"] == 7
+    assert asyncio.run(engineimages.ask_remove(n, "sha256:" + "c" * 64))["freed_bytes"] == 9
+    assert asyncio.run(imagecopy.list_answer(n))["images"][0]["tags"] == ["x:1"]
+    r = owner.get(f"/api/machines/{nid}/images")
+    assert r.status_code == 200 and r.json()["images"][0]["tags"] == ["x:1"], r.text
+    logs = owner.get(f"/api/workloads/{w['id']}/replicas/0/logs").json()
+    assert logs["source"] == "live" and logs["text"] == "line from the agent", logs
+    assert asked == [(nid, "cache_remove", cache.TIMEOUT), (nid, "image_remove", engineimages.REMOVE_TIMEOUT),
+                     (nid, "image_list", imagecopy.LIST_TIMEOUT), (nid, "image_list", imagecopy.LIST_TIMEOUT),
+                     (nid, "logs_request", 5.0)]
+    assert (cache.remove_note(n, user), engineimages.remove_note(n, user), engineimages.listing_note(n)) == \
+        (None, None, None)
+    for call in (lambda: upload.precheck(n), lambda: imagecopy._source_conn(n)):
+        with pytest.raises(Exception) as e:
+            call()
+        assert getattr(e.value, "code", None) == OTHER_SERVER
+    with pytest.raises(Exception) as e:
+        asyncio.run(engineimages.ask_remove(n, "slow"))
+    assert e.value.detail["code"] == "agent_no_answer"
+    extensions.registry.agent_request_hooks[:] = [lambda node_id, message, timeout: None]   # nobody handles it
+    with pytest.raises(Exception) as e:
+        cache.ask(n, {"type": "cache_remove", "key": "x"})
+    assert e.value.detail["code"] == "agent_no_answer"
+    extensions.registry.agent_request_hooks[:] = [hook]
+    asked.clear()
+    with pytest.raises(ValueError):
+        extensions.registry.agent_requested(nid, {"type": "image_save", "path": "/x"}, 5)
+    assert asked == []
