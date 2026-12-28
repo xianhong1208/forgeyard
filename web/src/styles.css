@@ -2409,3 +2409,7 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .backups-schedule .field { min-width: 0; margin: 0; }
 .backups-schedule input[type="number"], .backups-schedule select { min-width: 0; max-width: 100%; }
 .backups-head > .notice { flex-basis: 100%; margin: 0; }
+
+/* 1.8.1 (#623): the days a failed job's checkpoints are kept: a short number with its unit beside it */
+.ft-keep-row { display: flex; align-items: center; gap: 0.5rem; }
+.ft-keep-row .ft-keep-input { width: 6rem; flex: none; }

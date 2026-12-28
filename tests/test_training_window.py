@@ -50,7 +50,8 @@ def test_fy_trn_064_an_admin_sets_the_window_and_everyone_reads_it(people):  # n
     anyone signed in. Only an admin may change it (403 otherwise); a value that is not a window is 422
     bad_run_window and changes nothing; tz is UTC when left out; a change (only a change) is stored as the server setting
     `training.run_window` and audited with before and after; a closed window answers when it opens; null removes it."""
-    assert people.uwe.get("/api/training/settings").json() == {"run_window": None, "open": True, "opens_at": None}
+    assert people.uwe.get("/api/training/settings").json() == {"run_window": None, "open": True, "opens_at": None,
+                                                               "failed_checkpoint_days": 7}   # 1.8.1 (#623)
     r = people.opa.put("/api/training/settings", json={"run_window": NIGHTS})
     assert r.status_code == 403
     for bad in ({"start": "20:00", "end": "20:00", "tz": "UTC"}, {"start": "8:00", "end": "20:00"},
@@ -86,7 +87,8 @@ def test_fy_trn_064_an_admin_sets_the_window_and_everyone_reads_it(people):  # n
     assert f"{opens:%H:%M}" == start and 0 < seen["opens_at"] - now.timestamp() <= 180
 
     set_window(people, None)
-    assert people.uwe.get("/api/training/settings").json() == {"run_window": None, "open": True, "opens_at": None}
+    assert people.uwe.get("/api/training/settings").json() == {"run_window": None, "open": True, "opens_at": None,
+                                                               "failed_checkpoint_days": 7}   # 1.8.1 (#623)
     assert len(audit("training.settings_changed")) == 3
 
 
