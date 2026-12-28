@@ -1909,6 +1909,8 @@ own. Anyone else gets 404 for it, as if it did not exist.
 | `GET /api/training/datasets/{id}` | `{"dataset": {...}}` |
 | `GET /api/training/datasets/{id}/rows` | `{"object": "list", "data": [{"messages": [...]}, ...], "has_more"}`: the first rows as stored (an alpaca file's rows converted to chat); `limit` (1-20, 5). The console's preview |
 | `DELETE /api/training/datasets/{id}` | Deletes it and its file. Refused while a job that is not finished uses it |
+| `POST /api/training/datasets/hub/preview` | (1.8.2) A dataset on the Hugging Face Hub before it is imported: `{"repo", "revision"?, "split"?, "mapping"?}`. Answers `{repo, revision, commit, license, splits: [{name, files, bytes}], other_files, split, files, bytes, columns, mapping, suggested, rows}`: the commit the revision is now, the split's files, the columns and the first 5 rows of its first file through the mapping (the one sent, or one suggested from the rows; `null` when nothing fits), each `{"messages": [...]}` or `{"error": {code, message}}` |
+| `POST /api/training/datasets/hub` | (1.8.2) Import one split: `{"repo", "revision"?, "split"?, "mapping", "name"?, "team"?, "skip_invalid"?}`. Answers 201 with the dataset, its `source` filled in |
 | `POST /api/training/jobs` | Make a job (below). Answers 201 with the job |
 | `GET /api/training/jobs` | `{"object": "list", "data": [...], "has_more"}`, newest first; `limit` (1-100, 20) and `after` (a job's id) |
 | `GET /api/training/jobs/{id}` | The job |
@@ -1928,8 +1930,38 @@ on the next line, the input, then the output as the assistant's turn). A file ne
 most 200 MiB. It is stored as chat JSONL in the data directory (`datasets/`, readable only by the server's account).
 
 A dataset: `{id, object: "training.dataset", name, filename, format (what was uploaded: chat or alpaca), rows, bytes,
-sha256 (of the stored chat file), report: {roles: {system, user, assistant}, longest_row_chars}, team, created_by,
-created_at}`.
+sha256 (of the stored chat file), report: {roles: {system, user, assistant}, longest_row_chars, skipped?}, team, created_by,
+created_at, source}`. `source` (1.8.2) is `null` for an upload, and for an import from the Hugging Face Hub
+`{repo, commit, split, mapping, license}` (`license`: what the dataset card declares, `null` when it declares none).
+
+**Datasets from the Hugging Face Hub** (1.8.2). The server reads the dataset repository at one commit through the
+server's Hugging Face endpoint (`HF_ENDPOINT`) with the same guarded requests as a model inspection (public addresses
+only, every redirect checked), and with the server's Hugging Face token (**Models → Sources**) for a gated or private
+dataset. `revision` is a branch, tag or commit (default `main`); the import reads the commit it is at that moment and
+records it, so send the preview's `commit` to import exactly what was previewed. `repo` is `owner/name` (a pasted
+`https://huggingface.co/datasets/owner/name` works too).
+
+- *Splits*: the dataset card's `configs` (`data_files` per split); without them the file names, as the `datasets`
+  library reads them (`train`; `test` or `eval`; `validation`, `valid`, `dev` or `val`; no split word anywhere: every
+  data file is `train`). A config other than the default one names its splits `<config>/<split>`. Default: `train`.
+- *Files*: JSON Lines (`.jsonl`, `.ndjson`) and JSON (`.json`: an array of objects, or one object per line), each also
+  gzipped (`.gz`), and Parquet (`.parquet`, the format of most curated Hub datasets; read with pyarrow, from the
+  server's extras, a row group at a time over range requests that never reach past the size the Hub lists). A split
+  stored as CSV or Arrow is refused (`unsupported_files`): convert it to JSONL and upload it.
+- *Mapping*: `{"format": "messages", "column": "messages", "role_key": "role", "content_key": "content"}` for a column
+  holding a list of turns (ShareGPT: `"column": "conversations", "role_key": "from", "content_key": "value"`; the
+  roles `human` and `gpt` are read as `user` and `assistant`), or `{"format": "prompt_response", "prompt":
+  "instruction", "input": "input", "response": "output", "system": null}` (`input` and `system` optional): the user's
+  turn is the prompt, and the input on the next line when it is not empty.
+- *Checks and limits*: each mapped row goes through the upload's checks, so the same codes apply, with `line` and the
+  message naming the row (`Row 7: …`). The split's listed size and the bytes downloaded are at most 200 MiB.
+- *Skipping invalid rows* (`"skip_invalid": true`, off by default; uploads have no such option): a row that fails a
+  check is left out instead of refusing the split. The dataset's `report.skipped` is `{rows, codes, first}`: how many
+  were skipped, how many per error code, and `{file, row, code}` for the first 20 (`row` counts from 1 within that
+  file). When more than 5 % of the split's rows are invalid the import is refused with 400 `too_many_invalid_rows`
+  and `skipped`, `total` and `codes`. The kept rows still need at least 10 (`too_few_examples`). An import without
+  the option has no `skipped`.
+- The import runs while the request waits (a large split takes minutes) and keeps nothing of the token.
 
 ```bash
 curl -s --cacert forgeyard-ca.pem -b fy.cookies -H "X-Forgeyard: 1" -H "X-Filename: sql.jsonl" \
@@ -2019,7 +2051,8 @@ window closed at <HH:MM> (<tz>); ...`), its trainer gets `stop_grace` to save a 
 `queued` (`Back in the queue: the training window closed; it resumes from step <n>`); it resumes from that checkpoint
 when the window opens again. A job with `preemptible: false` runs to its end.
 
-The audit log records `training.dataset_uploaded`, `training.dataset_deleted`, `training.job_created`,
+The audit log records `training.dataset_uploaded`, `training.dataset_imported` (1.8.2: repo, commit, split; `skipped` when invalid rows were skipped),
+`training.dataset_deleted`, `training.job_created`,
 `training.job_cancelled` and `training.settings_changed` (the window, before and after).
 
 | Status | `code` | When |
@@ -2030,7 +2063,15 @@ The audit log records `training.dataset_uploaded`, `training.dataset_deleted`, `
 | 400 | `bad_role_order`, `no_assistant_turn` | A system message after the first message, or user and assistant not taking turns from the user; no assistant message |
 | 400 | `invalid_alpaca` | `instruction` or `output` missing or empty; `input` or `system` not text |
 | 400 | `too_few_examples` | Fewer than 10 examples |
-| 413 | `file_too_large` | Over 200 MiB |
+| 413 | `file_too_large` | Over 200 MiB (an import: the split's listed size, or the bytes downloaded) |
+| 400 | `invalid_repo`, `invalid_revision`, `unknown_split` | (Hub import) Not `owner/name`; not a branch, tag or commit; no such split (the message names the splits) |
+| 400 | `unsupported_files`, `no_data_files` | (Hub import) The split's files are CSV, Arrow or another format; the dataset has no data files |
+| 400 | `invalid_parquet` | (Hub import) A Parquet file cannot be read (not Parquet, or larger than the Hub lists it) |
+| 400 | `invalid_mapping`, `missing_column` | (Hub import) The mapping is not one of the two formats or lacks a column; a row has no such column |
+| 403 | `hub_gated` | (Hub import) Gated or private, and the server's Hugging Face token may not read it |
+| 404 | `hub_not_found` | (Hub import) No such dataset or revision |
+| 400 | `too_many_invalid_rows` | (Hub import with `skip_invalid`) More than 5 % of the rows are invalid; `skipped`, `total`, `codes` |
+| 502 | `hub_unreachable` | (Hub import) Hugging Face could not be reached or answered something unexpected |
 | 403 | `forbidden`, `not_team_operator` | Not an admin or an operator; not an operator of the team named |
 | 403 | `not_admin` | `preemptible: false` from someone who is not an admin (`param`: `preemptible`) |
 | 404 | `team_not_found`, `dataset_not_found`, `job_not_found`, `model_not_found` | No such team (or one you are not in), dataset, job or catalog model you can see |

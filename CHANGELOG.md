@@ -8,6 +8,23 @@ version until 1.0.
 
 ### Added
 
+- Fine-tuning, datasets from the Hugging Face Hub (#611): **Fine-tuning → Datasets → Import from Hugging Face** (and
+  `POST /api/training/datasets/hub/preview`, `POST /api/training/datasets/hub`). The server reads one split of a
+  dataset repository at the commit its revision is (shown before the import), maps its columns to chat messages
+  (a list of turns, OpenAI's role/content or ShareGPT's from/value; or prompt/response columns, alpaca style) with a
+  preview of the first rows, runs the upload's checks and limits (200 MiB, at least 10 rows, the same error codes with
+  the row number) and stores an ordinary dataset. It reaches the Hub like a model inspection (`HF_ENDPOINT`, public
+  addresses only) and uses the server's Hugging Face token for gated datasets. JSON Lines and JSON files (also
+  gzipped) and Parquet (a row group at a time, over range requests); a split stored as CSV or Arrow is refused
+  (`unsupported_files`). **New server dependency:** pyarrow (Apache-2.0) in the `server` extra, which the server
+  image installs; about 186 MiB installed. Migration `0037_dataset_source` adds
+  five empty columns to `datasets` (`source_repo`, `source_commit`, `source_split`, `source_mapping`,
+  `source_license`); a dataset's `source` in the API is `null` for an upload. Audit: `training.dataset_imported`.
+  **Skip invalid rows** (`skip_invalid`, off by default; uploads stay strict): rows that fail a check are left out
+  instead of refusing the split, up to 5 % of its rows (more: 400 `too_many_invalid_rows` with the counts); the
+  dataset's `report.skipped` keeps the count, the count per error code and the file and row of the first 20, shown
+  in the dataset's preview. No new column.
+  Agents need no update.
 - Fine-tuning, the trainer (#41, #576): Forgeyard's own trainer image (`images/train`, published as
   `docker.io/tonyhuang1101/forgeyard-train`: X.Y.Z for the CPU, X.Y.Z-cuda for NVIDIA, X.Y.Z-rocm for AMD) runs one
   LoRA or QLoRA job with TRL's SFTTrainer and PEFT (bitsandbytes for QLoRA). Its program reads the job and the

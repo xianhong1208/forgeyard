@@ -548,7 +548,7 @@ def test_fy_trn_017_the_migration_keeps_gpu_hours_and_counts_training_rows_for_t
     assert [r[1] for r in after] == [3, 4, 5] and after[0][5] == 3_601_000
     upgrade()
     with get_engine().connect() as conn:
-        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0036_training"
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0037_dataset_source"
 
 
 def test_fy_trn_018_the_gpu_hour_meter_still_writes_deployment_rows_with_no_job(client):

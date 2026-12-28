@@ -2,7 +2,7 @@
 // again from a job), and a job's page with its loss curve, events, hyperparameters and estimate, cancel and "deploy
 // the adapter". What each person sees and may do is the training API's (forgeyard/training/access.py): admins every
 // job and dataset, a team's operators and managers the team's, everyone else their own.
-import { IconArrowLeft, IconChartLine, IconClockPause, IconPlus, IconRefresh, IconRepeat, IconRocket, IconTrash, IconUpload } from "@tabler/icons-react";
+import { IconArrowLeft, IconChartLine, IconClockPause, IconDownload, IconPlus, IconRefresh, IconRepeat, IconRocket, IconSearch, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 
@@ -17,6 +17,7 @@ import { api, ApiError, errorText, notifyUnauthorized } from "../lib/api";
 import { exact, when } from "../lib/format";
 import { usePoll } from "../lib/poll";
 import {
+  type HubMapping, type HubPreview, type SkippedReport,
   autoValue, canCompare, checkHp, COMPARE_MAX, COMPARE_MIN, compareHref, emptyJobForm, fillDefaults, finalLosses, formFromJob, HP_NAMES,
   isFinished, jobBody, jobName, latestMetrics, lossPoints, pace, seqOf, SEED_MAX, SUFFIX_RE, systemPoints, VLLM_RANKS,
   type DatasetRows, type DatasetsResponse, type EventsResponse, type FormProblems, type HpName, type JobEvent, type JobForm,
@@ -282,6 +283,7 @@ function DatasetsTab({ may }: { may: boolean }) {
   const { data, error, reload } = useApi<DatasetsResponse>("/training/datasets");
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  const [how, setHow] = useState<"upload" | "hub">("upload");
 
   const remove = async (d: TrainingDataset) => {
     if (!window.confirm(t("training.ds.deleteQuestion", { name: d.name }))) return;
@@ -295,7 +297,15 @@ function DatasetsTab({ may }: { may: boolean }) {
   };
   return (
     <>
-      {may && <UploadPanel onDone={(d) => { setMessage({ tone: "ok", text: t("training.ds.uploaded", { name: d.name, rows: t.num(d.rows) }) }); reload(); }} />}
+      {may && (
+        <div className="segmented ft-add-how" role="group" aria-label={t("training.ds.addHow")}>
+          {(["upload", "hub"] as const).map((m) => (
+            <button key={m} type="button" className={how === m ? "on" : ""} aria-pressed={how === m} onClick={() => setHow(m)}>{t(`training.ds.how.${m}`)}</button>
+          ))}
+        </div>
+      )}
+      {may && how === "upload" && <UploadPanel onDone={(d) => { setMessage({ tone: "ok", text: t("training.ds.uploaded", { name: d.name, rows: t.num(d.rows) }) }); reload(); }} />}
+      {may && how === "hub" && <HubImportPanel onDone={(d) => { setMessage({ tone: "ok", text: d.report?.skipped?.rows ? t("training.hub.importedSkipped", { name: d.name, rows: t.num(d.rows), skipped: t.num(d.report.skipped.rows) }) : t("training.hub.imported", { name: d.name, rows: t.num(d.rows) }) }); reload(); }} />}
       {error && <Notice tone="error">{error}</Notice>}
       {message && <Notice tone={message.tone}>{message.text}</Notice>}
       {data && (
@@ -325,7 +335,10 @@ function DatasetRow({ d, may, open, onToggle, onDelete }: { d: TrainingDataset; 
   return (
     <>
       <tr>
-        <td data-label={t("training.ds.col.name")}><div><strong className="ft-ds-name">{d.name}</strong><div className="muted small mono">{d.filename}</div></div></td>
+        <td data-label={t("training.ds.col.name")}><div><strong className="ft-ds-name">{d.name}</strong>
+          {d.source
+            ? <div className="muted small mono ft-ds-source" title={d.source.commit}>{t("training.hub.from", { repo: d.source.repo, split: d.source.split, commit: d.source.commit.slice(0, 7) })}</div>
+            : <div className="muted small mono">{d.filename}</div>}</div></td>
         <td data-label={t("training.ds.col.format")}><span className="chip">{t.maybe(`training.ds.format.${d.format}`, d.format)}</span></td>
         <td data-label={t("training.ds.col.rows")} className="num">{t.num(d.rows)}</td>
         <td data-label={t("training.ds.col.size")}>{t.bytes(d.bytes)}</td>
@@ -342,6 +355,26 @@ function DatasetRow({ d, may, open, onToggle, onDelete }: { d: TrainingDataset; 
   );
 }
 
+// The rows a Hub import with "skip invalid rows" left out: how many, per reason, and where the first ones are.
+function Skipped({ s }: { s: SkippedReport }) {
+  const t = useT();
+  if (s.rows === 0) return <p className="muted small">{t("training.ds.skippedNone")}</p>;
+  const reasons = Object.entries(s.codes).map(([code, n]) => t("training.ds.skippedReason", { reason: t.maybe(`training.skipCode.${code}`, code), count: t.num(n) })).join(t("training.ds.skippedSep"));
+  return (
+    <div className="ft-skipped">
+      <p className="small">{t("training.ds.skipped", { count: t.num(s.rows), reasons })}</p>
+      {s.first.length > 0 && (
+        <details>
+          <summary className="small">{t("training.ds.skippedWhere", { count: t.num(s.first.length) })}</summary>
+          <ul className="ft-skipped-list mono small">
+            {s.first.map((x, i) => <li key={i}>{t("training.ds.skippedAt", { file: x.file, row: t.num(x.row), reason: t.maybe(`training.skipCode.${x.code}`, x.code) })}</li>)}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
 // The first rows as the trainer reads them (an alpaca file after its conversion to chat).
 function Preview({ d }: { d: TrainingDataset }) {
   const t = useT();
@@ -351,6 +384,8 @@ function Preview({ d }: { d: TrainingDataset }) {
     <div className="ft-preview" aria-label={t("training.ds.previewOf", { name: d.name })} role="region">
       <p className="muted small">{t("training.ds.roles", { system: t.num(roles.system ?? 0), user: t.num(roles.user ?? 0), assistant: t.num(roles.assistant ?? 0) })}
         {d.format === "alpaca" && <> {t("training.ds.converted")}</>}</p>
+      {d.source && <p className="muted small">{t("training.hub.sourceLine", { repo: d.source.repo, split: d.source.split, commit: d.source.commit, license: d.source.license ?? t("training.hub.noLicense") })}</p>}
+      {d.report?.skipped && <Skipped s={d.report.skipped} />}
       {error && <Notice tone="error">{error}</Notice>}
       {!data && !error && <p className="muted small">{t("common.loading")}</p>}
       {data && (
@@ -459,6 +494,219 @@ function UploadPanel({ onDone }: { onDone: (d: TrainingDataset) => void }) {
       )}
       {error && <Notice tone="error">{error}</Notice>}
     </section>
+  );
+}
+
+// A dataset from the Hugging Face Hub (1.8.2, #611): the repository (and optional revision and split), then how its
+// columns become chat messages with the first rows as the trainer will read them, then the import. The server pins
+// the commit the revision is when the preview is made, and the import reads that commit.
+const NONE = "";
+const emptyMapping = (columns: string[]): HubMapping => ({ format: "messages", column: columns[0] ?? "messages", role_key: "role", content_key: "content" });
+
+function HubImportPanel({ onDone }: { onDone: (d: TrainingDataset) => void }) {
+  const t = useT();
+  const { user } = useAuth();
+  const teams = useApi<TeamsResponse>("/teams");
+  const [repo, setRepo] = useState("");
+  const [revision, setRevision] = useState("");
+  const [split, setSplit] = useState("");
+  const [seen, setSeen] = useState<HubPreview | null>(null);
+  const [mapping, setMapping] = useState<HubMapping | null>(null);
+  const [name, setName] = useState("");
+  const [team, setTeam] = useState("");
+  const [skip, setSkip] = useState(false);
+  const [busy, setBusy] = useState<"look" | "import" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const mine = (teams.data?.teams ?? []).filter((x) => user?.role === "admin" || x.my_role === "operator" || x.my_role === "manager");
+
+  const look = async (over: { split?: string; mapping?: HubMapping | null; fresh?: boolean } = {}) => {
+    if (!repo.trim()) {
+      setError(t("training.hub.needRepo"));
+      return;
+    }
+    setBusy("look");
+    setError(null);
+    const fresh = over.fresh ?? false;
+    try {
+      const p = await api<HubPreview>("/training/datasets/hub/preview", { method: "POST", body: {
+        repo: repo.trim(),
+        // Once looked at, the commit stays the one shown: a new split or mapping never moves it.
+        revision: fresh ? (revision.trim() || null) : (seen?.commit ?? (revision.trim() || null)),
+        split: (over.split ?? (fresh ? split : seen?.split ?? split)).trim() || null,
+        mapping: fresh ? null : (over.mapping !== undefined ? over.mapping : mapping),
+      } });
+      setSeen(p);
+      setMapping(p.mapping ?? emptyMapping(p.columns));
+    } catch (e) {
+      setError(errorText(e));
+      if (fresh) setSeen(null);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const change = (m: HubMapping) => { setMapping(m); void look({ mapping: m }); };
+  const save = async () => {
+    if (!seen || !mapping) return;
+    setBusy("import");
+    setError(null);
+    try {
+      const d = await api<TrainingDataset>("/training/datasets/hub", { method: "POST", body: {
+        repo: seen.repo, revision: seen.commit, split: seen.split, mapping, skip_invalid: skip,
+        ...(name.trim() ? { name: name.trim() } : {}), ...(team ? { team } : {}),
+      } });
+      setSeen(null);
+      setRepo(""); setRevision(""); setSplit(""); setName(""); setSkip(false);
+      onDone(d);
+    } catch (e) {
+      setError(e instanceof ApiError && e.code === "too_many_invalid_rows" && typeof e.detail.skipped === "number" && typeof e.detail.total === "number"
+        ? t("training.hub.tooManyInvalid", { skipped: t.num(e.detail.skipped), total: t.num(e.detail.total) })
+        : errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const bad = seen ? seen.rows.filter((r) => "error" in r).length : 0;
+  return (
+    <section className="panel ft-upload" aria-labelledby="ft-hub-title">
+      <h2 id="ft-hub-title">{t("training.hub.title")}</h2>
+      <p className="muted small">{t("training.hub.lead")}</p>
+      <form className="ft-upload-form" onSubmit={(e) => { e.preventDefault(); void look({ fresh: true }); }}>
+        <div className="field">
+          <label htmlFor="ft-hub-repo">{t("training.hub.repo")}</label>
+          <input id="ft-hub-repo" value={repo} maxLength={200} placeholder="databricks/databricks-dolly-15k" spellCheck={false} autoCapitalize="off"
+            onChange={(e) => { setRepo(e.target.value); setSeen(null); }} aria-describedby="ft-hub-repo-hint" />
+          <p className="field-hint" id="ft-hub-repo-hint">{t("training.hub.repoHint")}</p>
+        </div>
+        <div className="field">
+          <label htmlFor="ft-hub-rev">{t("training.hub.revision")}</label>
+          <input id="ft-hub-rev" value={revision} maxLength={128} placeholder="main" spellCheck={false} autoCapitalize="off"
+            onChange={(e) => { setRevision(e.target.value); setSeen(null); }} aria-describedby="ft-hub-rev-hint" />
+          <p className="field-hint" id="ft-hub-rev-hint">{t("training.hub.revisionHint")}</p>
+        </div>
+        <div className="field">
+          <label htmlFor="ft-hub-split">{t("training.hub.split")}</label>
+          {seen && seen.splits.length > 0
+            ? <select id="ft-hub-split" value={seen.split} onChange={(e) => void look({ split: e.target.value, mapping: null })} aria-describedby="ft-hub-split-hint">
+                {seen.splits.map((x) => <option key={x.name} value={x.name}>{t("training.hub.splitOption", { name: x.name, size: t.bytes(x.bytes) })}</option>)}
+              </select>
+            : <input id="ft-hub-split" value={split} maxLength={200} placeholder="train" spellCheck={false} autoCapitalize="off"
+                onChange={(e) => setSplit(e.target.value)} aria-describedby="ft-hub-split-hint" />}
+          <p className="field-hint" id="ft-hub-split-hint">{t("training.hub.splitHint")}</p>
+        </div>
+        <div className="ft-upload-go">
+          <button type="submit" className="btn" disabled={busy !== null}><IconSearch size={16} aria-hidden="true" /> {busy === "look" && !seen ? t("training.hub.looking") : t("training.hub.look")}</button>
+        </div>
+      </form>
+      {error && <Notice tone="error">{error}</Notice>}
+      {seen && mapping && (
+        <div className="ft-hub-found">
+          <dl className="ft-hub-facts">
+            <div><dt>{t("training.hub.commit")}</dt><dd className="mono" title={seen.commit}>{seen.commit.slice(0, 12)}</dd></div>
+            <div><dt>{t("training.hub.license")}</dt><dd>{seen.license ?? t("training.hub.noLicense")}</dd></div>
+            <div><dt>{t("training.hub.size")}</dt><dd>{t("training.hub.sizeValue", { size: t.bytes(seen.bytes), files: t.num(seen.files.length) })}</dd></div>
+          </dl>
+          <p className="muted small">{t("training.hub.pinned")} {t("training.hub.licenseHint")}</p>
+          <h3>{t("training.hub.mapTitle")}</h3>
+          <p className="muted small">{seen.suggested && seen.mapping ? t("training.hub.mapSuggested") : t("training.hub.mapLead")}</p>
+          <MappingFields mapping={mapping} columns={seen.columns} onChange={change} />
+          <h3>{t("training.hub.previewTitle")}</h3>
+          <div className="ft-preview" role="region" aria-label={t("training.hub.previewOf", { repo: seen.repo })} aria-busy={busy === "look"}>
+            {bad > 0 && <Notice tone={skip ? "warn" : "error"}>{t(skip ? "training.hub.badRowsSkipped" : "training.hub.badRows", { bad: t.num(bad), shown: t.num(seen.rows.length) })}</Notice>}
+            <ol className="ft-rows">
+              {seen.rows.map((row, i) => (
+                <li key={i}>
+                  {"error" in row
+                    ? <p className="ft-row-error">{row.error.message}</p>
+                    : row.messages.map((m, k) => (
+                      <div key={k} className={`ft-msg ft-msg-${m.role}`}><span className="ft-role">{t.maybe(`training.role.${m.role}`, m.role)}</span><span className="ft-text">{m.content}</span></div>
+                    ))}
+                </li>
+              ))}
+            </ol>
+            {seen.rows.length === 0 && <p className="muted small">{t("training.hub.noRows")}</p>}
+          </div>
+          <div className="ft-upload-form ft-hub-save">
+            <div className="field">
+              <label htmlFor="ft-hub-name">{t("training.ds.name")}</label>
+              <input id="ft-hub-name" value={name} maxLength={120} placeholder={`${seen.repo.split("/")[1]} (${seen.split})`} onChange={(e) => setName(e.target.value)} />
+            </div>
+            {mine.length > 0 && (
+              <div className="field">
+                <label htmlFor="ft-hub-team">{t("teams.field.label")}</label>
+                <select id="ft-hub-team" value={team} onChange={(e) => setTeam(e.target.value)}>
+                  <option value="">{t("training.form.noTeam")}</option>
+                  {mine.map((x) => <option key={x.id} value={x.name}>{x.title || x.name}</option>)}
+                </select>
+              </div>
+            )}
+            <div className="field ft-hub-skip">
+              <label className="check">
+                <input type="checkbox" checked={skip} onChange={(e) => setSkip(e.target.checked)} aria-describedby="ft-hub-skip-hint" /> {t("training.hub.skip")}
+              </label>
+              <p className="field-hint" id="ft-hub-skip-hint">{t("training.hub.skipHint")}</p>
+            </div>
+            <div className="ft-upload-go">
+              <button type="button" className="btn btn-primary" disabled={busy !== null || (bad > 0 && (!skip || bad === seen.rows.length))} onClick={() => void save()}>
+                <IconDownload size={16} aria-hidden="true" /> {busy === "import" ? t("training.hub.importing") : t("training.hub.import")}
+              </button>
+            </div>
+          </div>
+          {busy === "import" && <p className="muted small" role="status">{t("training.hub.importingHint")}</p>}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function MappingFields({ mapping, columns, onChange }: { mapping: HubMapping; columns: string[]; onChange: (m: HubMapping) => void }) {
+  const t = useT();
+  const pick = (id: string, label: string, hint: string, value: string | null, set: (v: string | null) => void, optional = false) => (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <select id={id} value={value ?? NONE} onChange={(e) => set(e.target.value === NONE ? null : e.target.value)} aria-describedby={`${id}-hint`}>
+        {optional && <option value={NONE}>{t("training.hub.noColumn")}</option>}
+        {value && !columns.includes(value) && <option value={value}>{value}</option>}
+        {columns.map((c) => <option key={c} value={c}>{c}</option>)}
+      </select>
+      <p className="field-hint" id={`${id}-hint`}>{hint}</p>
+    </div>
+  );
+  const key = (id: string, label: string, hint: string, value: string, set: (v: string) => void) => (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <input id={id} defaultValue={value} key={value} maxLength={128} spellCheck={false} autoCapitalize="off" aria-describedby={`${id}-hint`}
+        onBlur={(e) => { if (e.target.value.trim() && e.target.value.trim() !== value) set(e.target.value.trim()); }} />
+      <p className="field-hint" id={`${id}-hint`}>{hint}</p>
+    </div>
+  );
+  return (
+    <div className="ft-upload-form ft-hub-map">
+      <div className="field">
+        <label htmlFor="ft-hub-format">{t("training.hub.format")}</label>
+        <select id="ft-hub-format" value={mapping.format} aria-describedby="ft-hub-format-hint"
+          onChange={(e) => onChange(e.target.value === "messages"
+            ? emptyMapping(columns)
+            : { format: "prompt_response", prompt: columns[0] ?? "", input: null, response: columns[1] ?? columns[0] ?? "", system: null })}>
+          <option value="messages">{t("training.hub.format.messages")}</option>
+          <option value="prompt_response">{t("training.hub.format.prompt_response")}</option>
+        </select>
+        <p className="field-hint" id="ft-hub-format-hint">{t("training.hub.formatHint")}</p>
+      </div>
+      {mapping.format === "messages" ? (
+        <>
+          {pick("ft-hub-col", t("training.hub.column"), t("training.hub.columnHint"), mapping.column, (v) => onChange({ ...mapping, column: v ?? "" }))}
+          {key("ft-hub-role", t("training.hub.roleKey"), t("training.hub.roleKeyHint"), mapping.role_key, (v) => onChange({ ...mapping, role_key: v }))}
+          {key("ft-hub-content", t("training.hub.contentKey"), t("training.hub.contentKeyHint"), mapping.content_key, (v) => onChange({ ...mapping, content_key: v }))}
+        </>
+      ) : (
+        <>
+          {pick("ft-hub-prompt", t("training.hub.prompt"), t("training.hub.promptHint"), mapping.prompt, (v) => onChange({ ...mapping, prompt: v ?? "" }))}
+          {pick("ft-hub-input", t("training.hub.input"), t("training.hub.inputHint"), mapping.input, (v) => onChange({ ...mapping, input: v }), true)}
+          {pick("ft-hub-response", t("training.hub.response"), t("training.hub.responseHint"), mapping.response, (v) => onChange({ ...mapping, response: v ?? "" }))}
+          {pick("ft-hub-system", t("training.hub.system"), t("training.hub.systemHint"), mapping.system, (v) => onChange({ ...mapping, system: v }), true)}
+        </>
+      )}
+    </div>
   );
 }
 

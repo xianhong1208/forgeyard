@@ -48,9 +48,11 @@ _ID_CHARS = string.ascii_letters + string.digits
 class DatasetError(Exception):
     """A dataset refused: the status, `code` and text for the API, and the line it is about (None: the file)."""
 
-    def __init__(self, status: int, code: str, message: str, line: Optional[int] = None):
+    def __init__(self, status: int, code: str, message: str, line: Optional[int] = None,
+                 extra: Optional[dict] = None):
         super().__init__(message)
         self.status, self.code, self.message, self.line = status, code, message, line
+        self.extra = extra or {}   # more fields for the API's answer
 
 
 def new_public_id() -> str:
@@ -135,7 +137,8 @@ class Upload:
     """One upload: checks the body line by line and writes the chat rows to its .part file. Runs in a worker thread
     (feed); the first problem is kept in `error`, the .part file removed, and everything after it ignored."""
 
-    def __init__(self, where: Path):
+    def __init__(self, where: Path, unit: str = "Line"):
+        self.unit = unit   # what a refusal numbers: an upload's lines, an import's rows (hubdata.py)
         self.public_id = new_public_id()
         self.part = where / f".{self.public_id}.part"
         self.final = where / f"{self.public_id}.jsonl"
@@ -151,6 +154,7 @@ class Upload:
         self.pending = bytearray()
         self.error: Optional[DatasetError] = None
         self.done = False
+        self.skipped: Optional[dict] = None   # an import that skipped invalid rows: hubdata.Skipped.report()
 
     def feed(self, chunk: bytes, last: bool = False) -> None:
         if self.error is not None:
@@ -182,7 +186,7 @@ class Upload:
             fmt, messages = read_row(raw)
         except DatasetError as e:
             e.line = self.line_no
-            e.message = f"Line {self.line_no}: {e.message}"
+            e.message = f"{self.unit} {self.line_no}: {e.message}"
             raise
         if self.format is None:
             self.format = fmt
@@ -224,7 +228,8 @@ class Upload:
         self.done = True
 
     def report(self) -> dict:
-        return {"roles": {r: self.roles.get(r, 0) for r in ROLES}, "longest_row_chars": self.longest}
+        out = {"roles": {r: self.roles.get(r, 0) for r in ROLES}, "longest_row_chars": self.longest}
+        return out if self.skipped is None else {**out, "skipped": self.skipped}
 
 
 def clean_name(name: Optional[str], limit: int) -> str:

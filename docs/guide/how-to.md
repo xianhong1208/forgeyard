@@ -1529,6 +1529,19 @@ See [LoRA adapters through the API](reference.md#lora-adapters-through-the-api).
    (`{"messages": [{"role": "user", ...}, {"role": "assistant", ...}]}`) or the alpaca format (`{"instruction",
    "input", "output"}`, stored as chat). The server checks every line; a refused file names its first bad line.
    **Preview** shows the first examples as they will be trained. Pick a team if the team should see the dataset.
+   Or (1.8.2) **Import from Hugging Face**: type the dataset's name (`owner/name`, or paste its page's address), an
+   optional version (branch, tag or commit; empty is `main`) and split (empty is `train`), then **Look at it**. The
+   page shows the commit the import will read, the licence the dataset card declares, the size, which columns hold
+   the conversation (filled in from the first rows: a list of turns such as `messages` or ShareGPT's `conversations`,
+   or prompt and response columns such as alpaca's `instruction`/`output`) and the first rows as the model will see
+   them. Change a column and the preview follows; **Import** stays off while a previewed row cannot be read, unless
+   **Skip invalid rows** is ticked: then rows that fail a check (an empty message, two assistant turns in a row…)
+   are left out, the import is refused only when more than 5% of the rows are invalid, and the dataset's
+   **Preview** lists how many were skipped, why, and where the first 20 are. Uploads stay strict. The
+   server downloads the split at that commit, checks every row like an upload and keeps the repo, commit, split,
+   column mapping and licence with the dataset (shown in the list). JSON Lines, JSON and Parquet files, up to 200 MiB;
+   a dataset stored as CSV is refused with a message (convert it to JSONL and upload it). Gated datasets need
+   the server's Hugging Face token (**Models → Sources**). Check that the licence allows your use.
 2. **Train on it** opens the new-job form with the dataset. **Basics**: the **Base model** (a safetensors chat model
    from Hugging Face in the catalog), an optional **Validation dataset** (a validation loss after each epoch),
    **LoRA** or **QLoRA**, and the **Epochs**. **Advanced settings** (closed until opened, or opened by a problem in
