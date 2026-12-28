@@ -160,6 +160,9 @@ version until 1.0.
   now ends as soon as the stream closes. With the enterprise package and several servers, the `forward_tunnel` hook is
   then asked, so the request can go to the server that holds the stream now; without it, the same 502
   `upstream_unreachable` as before, at once.
+- An agent at a release candidate (X.Y.ZrcN) now counts as older than a server at X.Y.Z: the machine page offers
+  the update and Setup shows "<machine> runs an older agent". Before, the rc suffix was dropped and the two
+  compared equal (#618). Server change only.
 - A training job whose base-model download is cancelled (preempted or cancelled) now says "the training job was
   stopped" or "removed", not "the deployment" (#609). Agent change; 1.8.1 agents.
 - An agent given a desired list that takes a replica away while that replica's start is still running (its process
@@ -191,6 +194,13 @@ version until 1.0.
 - Tests on PostgreSQL run with a role that is not a superuser: a fresh copy of the test database no longer uses
   `DROP DATABASE … WITH (FORCE)`, which a non-superuser may not use while autovacuum works in that database. The
   server-lock tests count only the locks on their own database, so several test runs can share one PostgreSQL.
+
+## [1.8.0] — 2026-12-28
+
+1.8.0 is 1.8.0rc1 with its version changed: the same code, verified on real machines before this release (see
+`docs/verified-hardware.md`). What is new in 1.8.0 and how to upgrade from 1.7.x: the 1.8.0rc1 notes below. **The
+agent changes** from 1.7.x: update the agents to 1.8.0. An agent at 1.8.0rc1 runs
+the same code and keeps working; the server treats it as current (it compares 1.8.0rc1 and 1.8.0 as the same version).
 
 ## [1.8.0rc1] — 2026-12-25
 
