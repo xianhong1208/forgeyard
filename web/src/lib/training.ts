@@ -216,6 +216,74 @@ export function latestMetrics(events: JobEvent[]): Partial<MetricsData> | null {
 
 export const seqOf = (e: JobEvent) => Number(e.id.replace("ftevent-", "")) || 0;
 
+// ---------------------------------------------------------------- pace (#603)
+// Tokens per second and time left, worked out from the stored metrics lines (nothing is stored for them): over the
+// last PACE_POINTS training lines of the current attempt (a step lower than the one before starts a resumed run
+// again), tokens/s = tokens trained between the first and the last of them / the seconds between their events;
+// time left = the steps still to go x the mean step time over the same lines. Null when it cannot be worked out:
+// fewer than two lines, no time between them, no token counts (an agent before 1.8.1), no total steps.
+export const PACE_POINTS = 5;
+export function pace(events: JobEvent[]): { tokensPerSecond: number | null; secondsLeft: number | null } {
+  const lines = events.filter((e) => e.type === "metrics" && e.data && typeof e.data.step === "number" && num(e.data.train_loss) !== null)
+    .sort((a, b) => seqOf(a) - seqOf(b));
+  const run: JobEvent[] = [];
+  for (const e of lines) {
+    const prev = run[run.length - 1];
+    if (prev && (e.data!.step as number) < (prev.data!.step as number)) run.length = 0;   // resumed from a checkpoint
+    else if (prev && e.data!.step === prev.data!.step) run.pop();                           // the same step again: the newest
+    run.push(e);
+  }
+  const recent = run.slice(-PACE_POINTS);
+  const none = { tokensPerSecond: null, secondsLeft: null };
+  if (recent.length < 2) return none;
+  const first = recent[0];
+  const last = recent[recent.length - 1];
+  const seconds = last.created_at - first.created_at;
+  const steps = (last.data!.step as number) - (first.data!.step as number);
+  if (!(seconds > 0) || !(steps > 0)) return none;
+  const t0 = num(first.data!.tokens);
+  const t1 = num(last.data!.tokens);
+  const total = num(last.data!.total_steps);
+  const left = total !== null ? total - (last.data!.step as number) : null;
+  return {
+    tokensPerSecond: t0 !== null && t1 !== null && t1 > t0 ? (t1 - t0) / seconds : null,
+    secondsLeft: left !== null && left > 0 ? (left * seconds) / steps : null,
+  };
+}
+
+// ---------------------------------------------------------------- system samples (#603)
+// GET /api/training/jobs/{id}/system (forgeyard/training/system.py): one sample per 15 s of a running job, at most
+// 2000 (evenly thinned). A GPU job's: the cards its replica holds and the replica's own GPU memory (null with a code
+// when not measured: `not_reported` from an agent before 1.7.2); a CPU job's: the machine's CPU utilisation.
+export type SystemGpu = { key: string; index: number | null; used: number | null; total: number | null; utilization: number | null };
+export type SystemSample = {
+  at: number; device: "gpu" | "cpu"; gpus?: SystemGpu[]; replica_memory?: number | null; replica_memory_code?: string;
+  cpu_utilization?: number | null;
+};
+export type SystemResponse = { object: "list"; data: SystemSample[]; total: number; thinned: boolean };
+// A sample on the time axis: minutes since the job started; memory in bytes (the job's own, its cards' used and
+// total, summed over its cards), utilisation in percent (GPU: the mean of its cards).
+export type SystemPoint = {
+  minutes: number; own: number | null; ownCode: string | null; used: number | null; total: number | null; util: number | null; cpu: number | null;
+};
+
+export function systemPoints(samples: SystemSample[], startedAt: number | null): SystemPoint[] {
+  if (!samples.length) return [];
+  const origin = Math.min(startedAt ?? Infinity, samples[0].at);
+  const sum = (vs: (number | null)[]) => (vs.length && vs.every((v) => v !== null) ? (vs as number[]).reduce((a, b) => a + b, 0) : null);
+  return samples.map((s) => {
+    const gpus = s.gpus ?? [];
+    const utils = gpus.map((g) => num(g.utilization)).filter((v): v is number => v !== null);
+    return {
+      minutes: (s.at - origin) / 60,
+      own: num(s.replica_memory), ownCode: s.device === "gpu" && num(s.replica_memory) === null ? (s.replica_memory_code ?? "not_reported") : null,
+      used: sum(gpus.map((g) => num(g.used))), total: sum(gpus.map((g) => num(g.total))),
+      util: utils.length ? utils.reduce((a, b) => a + b, 0) / utils.length : null,
+      cpu: num(s.cpu_utilization),
+    };
+  });
+}
+
 // Axis ticks from 0 to above the largest loss: 1, 2 or 5 times a power of ten (a loss is often below 1).
 export function lossTicks(max: number, count = 4): number[] {
   if (!(max > 0)) return [0, 1];

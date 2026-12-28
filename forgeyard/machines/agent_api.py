@@ -270,6 +270,9 @@ def _heartbeat(db: DbSession, node_id: int, hb: HeartbeatIn, ip: str) -> bool:
     if node is None:
         return False
     store.apply_heartbeat(db, node, hb.metrics, ip, hb.replicas)
+    from forgeyard.training import system
+
+    system.record(db, node)   # 1.8.1 (#603): the running training jobs' GPU samples, from the readings just applied
     return True
 
 
