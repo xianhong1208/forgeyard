@@ -155,6 +155,14 @@ version until 1.0.
   what ran on each kind of machine to `docs/verified-hardware.md`, and the "What's new" sections are in this file.
 ### Fixed
 
+- The memory estimate counted every layer of a Qwen3.5 model as full attention, so its KV cache came out about 4
+  times too high and placement kept free cards for it (#634). Qwen3.5, dense and MoE (GGUF architectures `qwen35`
+  and `qwen35moe`, config.json `qwen3_5_text` and `qwen3_5_moe_text`), is a gated-delta-net hybrid like Qwen3-Next:
+  every fourth layer keeps a KV cache, the other three a fixed *Recurrent state* per sequence. A GGUF's MTP layer
+  (`nextn_predict_layers`, Qwen3.5 and Qwen3-Next) keeps no cache either, as in llama.cpp. Example: Qwen3.8 27B
+  Q4_0 on llama.cpp at a context of 80,000 x 2, KV cache 39.67 to 9.77 GiB plus 0.29 GiB of recurrent state.
+  Other models are estimated as before. No migration: the layout is read when a model is added, so a Qwen3.5
+  model added before this keeps its old estimate until it is added again. Server change only.
 - A request for a replica reached through its agent's tunnel, sent while the agent's stream closes (the agent moves
   to another server, or goes away), waited 10 s for a tunnel that never came and then answered 502 (#572). The wait
   now ends as soon as the stream closes. With the enterprise package and several servers, the `forward_tunnel` hook is
