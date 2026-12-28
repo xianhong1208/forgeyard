@@ -301,6 +301,39 @@ describe("the new-job form", () => {
       method: { type: "supervised", supervised: { adapter: "lora", hyperparameters: ran } },
     });
   });
+  it("FY-WEB-1448 Create again from a job whose datasets and base model were deleted leaves them out, says what is missing, and asks for them", async () => {
+    // #647: the job's training and validation datasets are no longer in the list, its base no longer in the catalog
+    const posts: Record<string, unknown>[] = [];
+    formServer(OPA, (b) => { posts.push(b); return { status: 201, body: job({ id: "ftjob-again" }) }; },
+      (url) => (url === "/api/training/jobs/ftjob-aaa111" ? { status: 200, body: job({ status: "succeeded", training_file: "ds-gone", validation_file: "ds-gone-valid", model: "qwen-gone" }) } : undefined));
+    mount("/fine-tuning/new?from=ftjob-aaa111");
+    const notice = (await screen.findByText("Some settings of that job were not filled in: what they name was deleted.")).closest(".notice") as HTMLElement;
+    expect(within(notice).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Its training dataset was deleted. Choose another.",
+      "Its validation dataset was deleted. Choose another, or none.",
+      "Its base model qwen-gone is no longer in the catalog. Choose another.",
+    ]);
+    const train = screen.getByLabelText("Training dataset") as HTMLSelectElement;
+    const base = screen.getByLabelText("Base model") as HTMLSelectElement;
+    expect([train.value, (screen.getByLabelText("Validation dataset") as HTMLSelectElement).value, base.value]).toEqual(["", "", ""]);
+    const offered = (sel: HTMLSelectElement) => Array.from(sel.options).map((o) => o.value);
+    expect(offered(train)).toEqual(["", "ds-sql", "ds-valid"]);
+    expect(offered(base)).toEqual(["", "smollm2-135m"]);
+    expect((screen.getByLabelText("Suffix") as HTMLInputElement).value).toBe("sums");   // the rest is still filled in
+    fireEvent.click(screen.getByRole("button", { name: "Start training" }));
+    expect(await screen.findByText("Choose the dataset to train on.")).toBeTruthy();
+    expect(screen.getByText("Choose the base model.")).toBeTruthy();
+    expect(posts).toHaveLength(0);
+    cleanup();
+    vi.unstubAllGlobals();
+    // nothing deleted: no notice
+    formServer(OPA, () => ({ status: 201, body: job() }), (url) => (url === "/api/training/jobs/ftjob-aaa111" ? { status: 200, body: job({ status: "succeeded" }) } : undefined));
+    mount("/fine-tuning/new?from=ftjob-aaa111");
+    await waitFor(() => expect((screen.getByLabelText("Base model") as HTMLSelectElement).value).toBe("smollm2-135m"));
+    expect((screen.getByLabelText("Training dataset") as HTMLSelectElement).value).toBe("ds-sql");
+    expect(screen.queryByText(/were not filled in/)).toBeNull();
+  });
+
   it("FY-WEB-1415 every hyperparameter has a plain hint; the advanced part is closed at first, says what is in it and what the recipe fixes", async () => {
     formServer(OPA, () => ({ status: 201, body: job() }));
     mount("/fine-tuning/new?dataset=ds-sql");
@@ -477,15 +510,74 @@ describe("a job's page", () => {
     expect(await screen.findByText("The job failed (training_failed).")).toBeTruthy();
     expect(screen.getByText(/CUDA out of memory/)).toBeTruthy();
     expect(screen.getByText("No loss values were reported.")).toBeTruthy();
-    expect(screen.getByText("Stopped because of an error; the message below says why.")).toBeTruthy();
+    // #647: the error box is above the status line, and the hint says so
+    expect(screen.getByText("Stopped because of an error; the message above says why.")).toBeTruthy();
+    expect(screen.getByText("The job failed (training_failed).").compareDocumentPosition(screen.getByText(/the message above says why/)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     cleanup();
     vi.unstubAllGlobals();
-    jobServer(OPA, job({ status: "queued", started_at: null }), [[ev(2, { message: "Waiting for a machine: no online machine has an agent that trains" }), ev(1, { message: "Job created." })]]);
+    jobServer(OPA, job({ status: "queued", started_at: null }), [[ev(2, { message: "Waiting for a machine: lab: needs 2 free GPUs", data: { code: "waiting", reason: "lab: needs 2 free GPUs" } }), ev(1, { message: "Job created." })]]);
     mount("/fine-tuning/ftjob-aaa111");
-    expect(await screen.findAllByText("Waiting for a machine: no online machine has an agent that trains")).toHaveLength(2);
-    expect(screen.getByText("Waiting in line for a machine with a free GPU or enough memory. It starts on its own.")).toBeTruthy();
+    expect(await screen.findAllByText("Waiting for a machine: lab: needs 2 free GPUs")).toHaveLength(2);
+    // #647: the notice gives the real reason, so the general hint steps aside
+    expect(screen.queryByText("Waiting in line for a machine with a free GPU or enough memory. It starts on its own.")).toBeNull();
     expect(screen.getByText(/^The chart fills in once the trainer logs its first step/)).toBeTruthy();
     expect(screen.getByText("Auto values become numbers when the job starts.")).toBeTruthy();
+  });
+
+  it("FY-WEB-1447 the time a job ran counts only its runs: Running for while it runs, Trained so far while it waits again, Took once finished", async () => {
+    // #647: a job that ran 6 minutes, failed, sat and was retried; the server's run_seconds is 360 (not the hours it sat)
+    const shown = async (j: TrainingJob) => {
+      jobServer(OPA, j, [[]]);
+      mount("/fine-tuning/ftjob-aaa111");
+      const key = (await screen.findByRole("region", { name: "About this job" })).querySelector('[data-key="time"]') as HTMLElement;
+      const got = [key.querySelector(".k")!.textContent, key.querySelector(".v")!.textContent];
+      cleanup();
+      vi.unstubAllGlobals();
+      return got;
+    };
+    expect(await shown(job({ status: "queued", started_at: NOW - 86400, run_seconds: 360 }))).toEqual(["Trained so far", "6 min 00 s"]);
+    expect(await shown(job({ status: "queued", started_at: null, run_seconds: null }))).toEqual(["Trained so far", "—"]);
+    expect(await shown(job({ status: "running", started_at: NOW - 86400, run_seconds: 425 }))).toEqual(["Running for", "7 min 05 s"]);
+    expect(await shown(job({ status: "failed", started_at: NOW - 86400, finished_at: NOW, run_seconds: 1147 }))).toEqual(["Took", "19 min 07 s"]);
+  });
+
+  it("FY-WEB-1449 a queued job's hint gives way to the real reason: the training window, the machine with its checkpoint; with no reason yet it says it waits in line", async () => {
+    const LINE = "Waiting in line for a machine with a free GPU or enough memory. It starts on its own.";
+    const windowWait = ev(3, { message: "Waiting for the training window: it opens at 22:00 (UTC).", data: { code: "window_waiting", opens: "22:00", tz: "UTC" } });
+    jobServer(OPA, job({ status: "queued", started_at: null }), [[windowWait, ev(2, { message: "Job created.", data: { code: "created" } })]]);
+    mount("/fine-tuning/ftjob-aaa111");
+    expect(await screen.findAllByText("Waiting for the training window: it opens at 22:00 (UTC).")).toHaveLength(2);   // notice + event
+    expect(screen.queryByText(LINE)).toBeNull();
+    cleanup();
+    vi.unstubAllGlobals();
+    // retried, waiting for the machine that holds its checkpoint: the panel says so (an operator sees it), no hint
+    const holder = ev(4, { message: "Waiting for gpu-box, which holds its checkpoint at step 49: it is offline.", data: { code: "checkpoint_waiting", machine: "gpu-box", step: 49, online: false, until: null, reason: null } });
+    jobServer(OPA, job({ status: "queued", checkpoint: { step: 49, machine: "gpu-box", online: false, kept_until: null } }), [[holder]]);
+    mount("/fine-tuning/ftjob-aaa111");
+    expect(await screen.findByRole("heading", { name: "Waiting for gpu-box" })).toBeTruthy();
+    expect(screen.queryByText(LINE)).toBeNull();
+    cleanup();
+    vi.unstubAllGlobals();
+    // just retried, no waiting event yet: the newest message is not a reason, so the general hint shows and no notice
+    jobServer(OPA, job({ status: "queued" }), [[ev(5, { message: "Retried by opa; it resumes from step 49 on gpu-box.", data: { code: "retried", by: "opa", resume_step: 49, machine: "gpu-box" } })]]);
+    mount("/fine-tuning/ftjob-aaa111");
+    expect(await screen.findByText(LINE)).toBeTruthy();
+    expect(screen.getAllByText("Retried by opa; it resumes from step 49 on gpu-box.")).toHaveLength(1);   // the event only
+  });
+
+  it("FY-WEB-1450 a succeeded job whose adapter was deleted says so instead of pointing to the Models page; a queued job's run time reads in Chinese", async () => {
+    jobServer(OPA, job({ status: "succeeded", fine_tuned_model: null, finished_at: NOW - 30, run_seconds: 120 }), [[]]);
+    mount("/fine-tuning/ftjob-aaa111");
+    expect(await screen.findByText("Finished. Its adapter has since been removed from the catalog.")).toBeTruthy();
+    expect(screen.queryByText("Finished. The adapter is on the Models page, ready to deploy.")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Deploy the adapter" })).toBeNull();
+    cleanup();
+    vi.unstubAllGlobals();
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    jobServer(OPA, job({ status: "queued", run_seconds: 360 }), [[]]);
+    mount("/fine-tuning/ftjob-aaa111");
+    const key = (await screen.findByRole("region", { name: "這次訓練" })).querySelector('[data-key="time"]') as HTMLElement;
+    expect(key.querySelector(".k")!.textContent).toBe("目前已訓練");
   });
 
   it("FY-WEB-1412 an unknown job shows the server's answer", async () => {
@@ -696,7 +788,7 @@ describe("the charts' controls (as in Weights & Biases)", () => {
   it("FY-WEB-1428 the job page says what the job is first (its result, base and method, final loss and how long it took), with every setting one click away, then the curves", async () => {
     // #602 (Tony, 2026-12-27): opening a job showed the chart before anything said what the job was; layout B chosen.
     localStorage.setItem(LANG_KEY, "zh-TW");
-    const j = job({ status: "succeeded", fine_tuned_model: "smollm2-135m-sums-aaa111", started_at: NOW - 150, finished_at: NOW, trained_tokens: 20880 });
+    const j = job({ status: "succeeded", fine_tuned_model: "smollm2-135m-sums-aaa111", started_at: NOW - 150, finished_at: NOW, trained_tokens: 20880, run_seconds: 150 });
     const evs = [metric(7, 12, 0.19, 1.4377), metric(6, 12, 1.5), metric(5, 1, 1.84)];
     server(OPA, (url) => {
       if (url === "/api/training/jobs/ftjob-aaa111") return { status: 200, body: j };
@@ -725,10 +817,10 @@ describe("the charts' controls (as in Weights & Biases)", () => {
   });
 
   it("FY-WEB-1429 a running job says how long it has run so far; durations read in seconds, minutes, or hours", () => {
-    const t0 = Date.parse("2026-12-27T00:00:00Z");
-    expect(jobDuration({ started_at: null, finished_at: null }, t0)).toEqual({ seconds: null, running: false });
-    expect(jobDuration({ started_at: t0 / 1000 - 3725, finished_at: null }, t0)).toEqual({ seconds: 3725, running: true });
-    expect(jobDuration({ started_at: t0 / 1000 - 45, finished_at: t0 / 1000 }, t0 + 999_000)).toEqual({ seconds: 45, running: false });
+    // #647: the time is the server's run_seconds (the spans the job ran); "Running for" only while it runs
+    expect(jobDuration({ status: "queued", run_seconds: null })).toEqual({ seconds: null, label: "ranSoFar" });
+    expect(jobDuration({ status: "running", run_seconds: 3725 })).toEqual({ seconds: 3725, label: "runningFor" });
+    expect(jobDuration({ status: "succeeded", run_seconds: 45 })).toEqual({ seconds: 45, label: "took" });
     const en = (k: string, v?: Record<string, string>) => `${k}:${JSON.stringify(v)}`;
     expect(durationText(en as never, 45)).toBe('training.duration.s:{"s":"45"}');
     expect(durationText(en as never, 150)).toBe('training.duration.m:{"m":"2","s":"30"}');
@@ -914,6 +1006,21 @@ describe("comparing jobs", () => {
     fireEvent.click(within(legend).getByRole("button", { name: /run-a1/ }));
     for (const p of panels) expect(p.querySelector('[data-series="ftjob-a1"]')).toBeNull();
     expect(train.querySelector('[data-series="ftjob-b2"]')).toBeTruthy();
+  });
+
+  it("FY-WEB-1451 the settings table says it scrolls sideways only while it is wider than its box", async () => {
+    // #648: at 390 px the third job's column was cut off with no cue. jsdom lays nothing out: the box's widths are set here.
+    let wide = true;
+    const watchers: (() => void)[] = [];
+    vi.stubGlobal("ResizeObserver", class { constructor(cb: () => void) { watchers.push(cb); } observe() { watchers.at(-1)!(); } disconnect() {} });
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) { return this.classList.contains("cmp-wrap") && wide ? 568 : 322; });
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => 322);
+    compareServer([done("ftjob-a1"), done("ftjob-b2"), done("ftjob-c3")]);
+    mount("/fine-tuning/compare?jobs=ftjob-a1,ftjob-b2,ftjob-c3");
+    expect(await screen.findByText("The table is wider than the screen: scroll it sideways to see every job.")).toBeTruthy();
+    wide = false;
+    act(() => watchers.forEach((w) => w()));
+    expect(screen.queryByText(/scroll it sideways/)).toBeNull();
   });
 
   it("FY-WEB-1432 the settings table marks the rows that differ, and Only differences hides the rows that are equal", async () => {

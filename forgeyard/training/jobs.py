@@ -198,6 +198,39 @@ def job_out(job: TrainingJob, files: dict[int, str], team: Optional[dict], model
             "estimate": job.estimate or None}
 
 
+# 1.8.1 (#647): the events that open and close a span of running. A job runs from "started" (placed on a machine) to
+# the event that takes it off it: back in the queue, finished, failed or cancelled.
+RUN_OPENS = "started"
+RUN_CLOSES = frozenset({"requeued", "finished", "failed", "cancelled"})
+
+
+def run_seconds(db: DbSession, jobs: list[TrainingJob], now: Optional[datetime] = None) -> dict[int, Optional[int]]:
+    """How long each job has run, the sum of its spans of running (#647), not the time from its first start to its
+    end: a job that failed, sat and was retried does not count the time it sat. A span still open counts up to `now`.
+    None for a job that never started."""
+    now = as_utc(now or utcnow())
+    ids = [j.id for j in jobs]
+    rows = db.execute(select(TrainingEvent.job_id, TrainingEvent.at, TrainingEvent.data)
+                      .where(TrainingEvent.job_id.in_(ids), TrainingEvent.type == "message")
+                      .order_by(TrainingEvent.job_id, TrainingEvent.seq)).all()
+    state = {i: [0.0, None, False] for i in ids}   # job id -> [seconds so far, open since, ever started]
+    for job_id, at, data in rows:
+        code = (data or {}).get("code")
+        s = state[job_id]
+        if code == RUN_OPENS:
+            s[1], s[2] = as_utc(at), True
+        elif code in RUN_CLOSES and s[1] is not None:
+            s[0] += (as_utc(at) - s[1]).total_seconds()
+            s[1] = None
+    out: dict[int, Optional[int]] = {}
+    for j in jobs:
+        total, since, ran = state[j.id]
+        if since is not None:
+            total += (now - since).total_seconds()
+        out[j.id] = round(total) if ran else None
+    return out
+
+
 def event_out(ev: TrainingEvent) -> dict:
     return {"object": "fine_tuning.job.event", "id": f"ftevent-{ev.seq}", "created_at": ts(ev.at),
             "level": ev.level, "type": ev.type, "message": ev.message, "data": ev.data}

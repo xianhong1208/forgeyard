@@ -2,7 +2,7 @@
 // again from a job), and a job's page with its loss curve, events, hyperparameters and estimate, cancel and "deploy
 // the adapter". What each person sees and may do is the training API's (forgeyard/training/access.py): admins every
 // job and dataset, a team's operators and managers the team's, everyone else their own.
-import { IconArrowLeft, IconChartLine, IconClockPause, IconPlus, IconRefresh, IconRepeat, IconRocket, IconRotateClockwise, IconTrash, IconUpload } from "@tabler/icons-react";
+import { IconArrowLeft, IconChartLine, IconPlus, IconRefresh, IconRepeat, IconRocket, IconRotateClockwise, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 
@@ -18,8 +18,8 @@ import { exact, when } from "../lib/format";
 import { usePoll } from "../lib/poll";
 import {
   autoValue, canCompare, canRetry, checkHp, COMPARE_MAX, COMPARE_MIN, compareHref, emptyJobForm, fillDefaults, finalLosses, formFromJob, HP_NAMES,
-  isFinished, jobBody, jobName, KEEP_DAYS_MAX, latestMetrics, lossPoints, pace, seqOf, SEED_MAX, SUFFIX_RE, systemPoints, VLLM_RANKS, waitsForCheckpoint,
-  type DatasetRows, type DatasetsResponse, type EventsResponse, type FormProblems, type HpName, type JobEvent, type JobForm,
+  isFinished, jobBody, jobName, KEEP_DAYS_MAX, latestMetrics, lossPoints, pace, seqOf, SEED_MAX, SUFFIX_RE, methodName, systemPoints, VLLM_RANKS, waitsForCheckpoint, withoutGone,
+  type DatasetRows, type DatasetsResponse, type EventsResponse, type FormProblems, type GoneField, type HpName, type JobEvent, type JobForm,
   type EstimatePart, type JobsResponse, type TrainingSettings, type SystemResponse, type JobStatus, type Trainer, type TrainersResponse, type TrainingDataset, type TrainingJob,
 } from "../lib/training";
 import type { CatalogResponse, TeamsResponse, User } from "../lib/types";
@@ -90,7 +90,7 @@ function WindowBanner({ settings }: { settings: TrainingSettings | null }) {
   const here = clockAt(settings.opens_at, browserZone());
   const vars = { start: win.start, end: win.end, tz: win.tz, time: there };
   return (
-    <Notice><span className="ft-wait"><IconClockPause size={16} aria-hidden="true" />
+    <Notice><span className="ft-wait">
       {here === there ? t("training.window.closed", vars) : t("training.window.closedLocal", { ...vars, local: here })}</span></Notice>
   );
 }
@@ -557,7 +557,7 @@ export function NewJobPage() {
     return <>{back}{header}{source.error ? <Notice tone="error">{source.error}</Notice> : <p className="muted">{t("common.loading")}</p>}</>;
   }
   const initial = source.data ? formFromJob(source.data) : { ...emptyJobForm(), training_file: dataset ?? "" };
-  return <>{back}{header}<JobFormView key={from ?? dataset ?? ""} initial={initial} /></>;
+  return <>{back}{header}<JobFormView key={from ?? dataset ?? ""} initial={initial} again={!!source.data} /></>;
 }
 
 const PARAM_FIELD: Record<string, string> = {
@@ -568,7 +568,7 @@ const PARAM_FIELD: Record<string, string> = {
 const ADVANCED_HP: HpName[] = ["batch_size", "learning_rate_multiplier", "lora_rank", "lora_alpha", "lora_dropout"];
 const ADVANCED_FIELDS = new Set<string>(["ft-trainer", "ft-suffix", "ft-seed", "ft-team", "ft-preemptible", ...ADVANCED_HP.map((n) => `ft-hp-${n}`)]);
 
-function JobFormView({ initial }: { initial: JobForm }) {
+function JobFormView({ initial, again = false }: { initial: JobForm; again?: boolean }) {
   const t = useT();
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -597,6 +597,14 @@ function JobFormView({ initial }: { initial: JobForm }) {
   const datasets = sets.data?.datasets ?? [];
   const chosen = datasets.find((d) => d.id === f.training_file);
   const mine = (teams.data?.teams ?? []).filter((x) => admin || x.my_role === "operator" || x.my_role === "manager");
+  // #647: Create again from a job whose dataset or base model was deleted since: once both lists are in, those fields
+  // are emptied (a deleted item is never offered) and a notice says what is missing. Null: not looked at yet.
+  const [gone, setGone] = useState<GoneField[] | null>(again ? null : []);
+  if (gone === null && sets.data && cat.data) {
+    const got = withoutGone(f, sets.data.datasets, cat.data.models.filter((m) => m.task === "chat" && m.format === "safetensors").map((m) => m.name));
+    setF(got.form);
+    setGone(got.gone);
+  }
 
   const check = (): FormProblems => {
     const p: FormProblems = {};
@@ -658,6 +666,10 @@ function JobFormView({ initial }: { initial: JobForm }) {
   return (
     <form className="wl-form ft-form" onSubmit={(e) => void submit(e)} aria-label={t("training.form.title")} noValidate>
       {error && <Notice tone="error">{error.text}</Notice>}
+      {gone && gone.length > 0 && (
+        <Notice tone="warn"><strong>{t("training.form.goneTitle")}</strong>
+          <ul className="ft-gone">{gone.map((k) => <li key={k}>{t(`training.form.gone.${k}`, { name: k === "model" ? initial.model : "" })}</li>)}</ul></Notice>
+      )}
       <section className="panel" aria-labelledby="ft-basic">
         <h2 id="ft-basic">{t("training.form.basic")}</h2>
         <div className="grid-2">
@@ -666,7 +678,6 @@ function JobFormView({ initial }: { initial: JobForm }) {
             <select id="ft-train" value={f.training_file} onChange={(e) => set("training_file", e.target.value)} {...invalid("ft-train", problems.training_file)}>
               <option value="">{t("training.form.choose")}</option>
               {datasets.map((d) => <option key={d.id} value={d.id}>{d.name} · {t("training.form.rows", { rows: t.num(d.rows) })}</option>)}
-              {f.training_file && sets.data && !chosen && <option value={f.training_file}>{f.training_file}</option>}
             </select>
             {hint("ft-train", problems.training_file) ?? (chosen ? <p className="field-hint">{t("training.form.datasetHint")} {t.maybe(`training.ds.format.${chosen.format}`, chosen.format)} · {t.bytes(chosen.bytes)}</p>
               : sets.data && datasets.length === 0 ? <p className="field-hint"><Link to="/fine-tuning?tab=datasets">{t("training.form.uploadFirst")}</Link></p> : <p className="field-hint">{t("training.form.datasetHint")}</p>)}
@@ -684,7 +695,6 @@ function JobFormView({ initial }: { initial: JobForm }) {
             <select id="ft-model" value={f.model} onChange={(e) => set("model", e.target.value)} {...invalid("ft-model", problems.model)}>
               <option value="">{t("training.form.choose")}</option>
               {bases.map((m) => <option key={m.id} value={m.name}>{m.title ?? m.name}</option>)}
-              {f.model && cat.data && !bases.some((m) => m.name === f.model) && <option value={f.model}>{f.model}</option>}
             </select>
             {hint("ft-model", problems.model) ?? <p className="field-hint">{cat.data && bases.length === 0 ? t("training.form.noBase") : t("training.form.baseHint")}</p>}
           </div>
@@ -827,18 +837,18 @@ function eventText(t: Translator, e: JobEvent): string {
   });
 }
 
-/** LoRA / QLoRA as written in the papers; anything else as the server sent it. */
-export function methodName(m: string): string {
-  return ({ lora: "LoRA", qlora: "QLoRA" } as Record<string, string>)[m.toLowerCase()] ?? m;
+export { methodName };
+
+/** How long the job ran (#647: the server's sum of its spans of running, not the time from its first start to its
+ * end) and what to call it: "Running for" only while it runs, "Took" once it is finished, "Trained so far" while it
+ * waits (a queued job may have run before a retry). Null seconds before it first starts. */
+export function jobDuration(j: Pick<TrainingJob, "status" | "run_seconds">): { seconds: number | null; label: "runningFor" | "took" | "ranSoFar" } {
+  const label = j.status === "running" ? "runningFor" : isFinished(j.status) ? "took" : "ranSoFar";
+  return { seconds: j.run_seconds ?? null, label };
 }
 
-/** How long the job ran (finished - started), or has run so far; null before it starts. */
-export function jobDuration(j: Pick<TrainingJob, "started_at" | "finished_at">, now: number = Date.now()): { seconds: number | null; running: boolean } {
-  const start = j.started_at ? Date.parse(iso(j.started_at) ?? "") : NaN;
-  if (Number.isNaN(start)) return { seconds: null, running: false };
-  const end = j.finished_at ? Date.parse(iso(j.finished_at) ?? "") : now;
-  return { seconds: Math.max(0, Math.round((end - start) / 1000)), running: !j.finished_at };
-}
+// The events that say why a queued job waits (forgeyard/training/dispatch.py tick and place).
+const WAIT_CODES = new Set(["waiting", "no_trainer", "held", "checkpoint_waiting", "window_waiting"]);
 
 /** "45 s", "2 min 30 s", "3 h 05 min" in the reader's words. */
 export function durationText(t: Translator, seconds: number): string {
@@ -927,7 +937,13 @@ export function JobDetailPage() {
   // #603: tokens/s and time left while the job runs, worked out from the metrics lines; hidden when not computable
   const speed = j.status === "running" ? pace(events) : { tokensPerSecond: null, secondsLeft: null };
   const samples = system.data?.data ?? [];
-  const waiting = (j.status === "queued" || j.status === "pending_approval") ? events.find((e) => e.type === "message") : undefined;
+  // #647: the newest message says why a queued job waits, when it is a waiting event (not "Retried by …" or "Job created").
+  const newest = j.status === "queued" ? events.find((e) => e.type === "message") : undefined;
+  const waiting = newest && WAIT_CODES.has(String((newest.data ?? {}).code)) ? newest : undefined;
+  const holderShown = may && waitsForCheckpoint(j) && !!j.checkpoint;
+  // The status hint steps aside for a queued job when the panel or the waiting notice gives the real reason.
+  const hint = j.status === "queued" && (holderShown || waiting) ? null
+    : t(j.status === "succeeded" && !j.fine_tuned_model ? "training.statusHint.succeededGone" : `training.statusHint.${j.status}`);
   const adapter = j.fine_tuned_model;
   const dataset = (ref: string | null) => (ref ? (names.get(ref) ?? <span className="mono">{ref}</span>) : "—");
   const method = (j.method?.supervised?.adapter ?? "lora") === "qlora" ? "QLoRA" : "LoRA";
@@ -957,7 +973,7 @@ export function JobDetailPage() {
       [t("training.field.created"), <span className="ft-nowrap">{exact(iso(j.created_at))}</span>],
       [t("training.field.started"), j.started_at ? <span className="ft-nowrap">{exact(iso(j.started_at))}</span> : "—"],
       [t("training.field.finished"), j.finished_at ? <span className="ft-nowrap">{exact(iso(j.finished_at))}</span> : "—"],
-      [took.running ? t("training.field.runningFor") : t("training.field.took"), took.seconds === null ? "—" : durationText(t, took.seconds)],
+      [t(`training.field.${took.label}`), took.seconds === null ? "—" : durationText(t, took.seconds)],
     ] },
   ];
   const shown = events.filter((e) => steps || e.type !== "metrics");
@@ -994,7 +1010,7 @@ export function JobDetailPage() {
           )}
         </section>
       )}
-      {may && waitsForCheckpoint(j) && j.checkpoint && (
+      {holderShown && j.checkpoint && (
         <section className="panel ft-retry" aria-labelledby="ft-wait-title">
           <h2 id="ft-wait-title">{t("training.holder.title", { machine: j.checkpoint.machine })}</h2>
           <p>{j.checkpoint.online ? t("training.holder.online", { machine: j.checkpoint.machine, step: t.num(j.checkpoint.step) })
@@ -1005,11 +1021,16 @@ export function JobDetailPage() {
         </section>
       )}
       {created && <Notice tone="ok"><strong>{t("training.next.title")}</strong> {t("training.next.body")}</Notice>}
-      <p className="ft-status-line"><JobStatusChip status={j.status} /> <span>{t(`training.statusHint.${j.status}`)}</span>
-        {speed.tokensPerSecond !== null && <span className="ft-pace" data-pace="tokens">{t("training.pace.tokens", { rate: t.num(speed.tokensPerSecond, { maximumFractionDigits: speed.tokensPerSecond < 10 ? 1 : 0 }) })}</span>}
-        {speed.secondsLeft !== null && <span className="ft-pace" data-pace="left">{t("training.pace.left", { time: durationText(t, Math.round(speed.secondsLeft)) })}</span>}
+      <p className="ft-status-line"><JobStatusChip status={j.status} /> {hint && <span>{hint}</span>}
+        {/* #648: the pace figures wrap as one group, a dot only between them (never at the start of a line). */}
+        {(speed.tokensPerSecond !== null || speed.secondsLeft !== null) && (
+          <span className="ft-paces">
+            {speed.tokensPerSecond !== null && <span className="ft-pace" data-pace="tokens">{t("training.pace.tokens", { rate: t.num(speed.tokensPerSecond, { maximumFractionDigits: speed.tokensPerSecond < 10 ? 1 : 0 }) })}</span>}
+            {speed.secondsLeft !== null && <span className="ft-pace" data-pace="left">{t("training.pace.left", { time: durationText(t, Math.round(speed.secondsLeft)) })}</span>}
+          </span>
+        )}
       </p>
-      {waiting && !(may && waitsForCheckpoint(j)) && <Notice><span className="ft-wait"><IconClockPause size={16} aria-hidden="true" /> {eventText(t, waiting)}</span></Notice>}
+      {waiting && !holderShown && <Notice><span className="ft-wait">{eventText(t, waiting)}</span></Notice>}
       {j.status === "succeeded" && adapter && <Notice tone="ok">{t.rich("training.succeeded", { name: <Link to={`/models/${encodeURIComponent(adapter)}`} className="mono">{adapter}</Link> })}</Notice>}
 
       {/* #602 (Tony, 2026-12-27, layout B): the four numbers a reader asks first, then every setting on demand. */}
@@ -1021,7 +1042,7 @@ export function JobDetailPage() {
             <div className="v" title={`${j.model} · ${method}`}><span className="mono">{j.model}</span> · {method}</div></div>
           <div className="ft-key" data-key="loss"><div className="k">{lastValid !== null ? t("training.key.lossBoth") : t("training.key.loss")}</div>
             <div className="v mono">{lastTrain === null ? "—" : lastTrain.toFixed(3)}{lastValid !== null && <> / {lastValid.toFixed(3)}</>}</div></div>
-          <div className="ft-key" data-key="time"><div className="k">{took.running ? t("training.field.runningFor") : t("training.field.took")}</div>
+          <div className="ft-key" data-key="time"><div className="k">{t(`training.field.${took.label}`)}</div>
             <div className="v">{took.seconds === null ? "—" : durationText(t, took.seconds)}</div></div>
         </div>
         <details className="panel ft-more">

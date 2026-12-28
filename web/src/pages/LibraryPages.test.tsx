@@ -422,6 +422,10 @@ describe("a LoRA adapter's page (1.7.2, #471)", () => {
     expect(engines.querySelector("h2")!.textContent).toBe("Engines that run it");
     expect(engines.textContent).toContain("vLLM, with LoRA adapters on");
     expect(engines.textContent).not.toContain("No engine runs");
+    // #648: the base model row writes the method as elsewhere (LoRA), not the PEFT type's LORA
+    const baseRow = screen.getByText("Base model").closest(".fact") as HTMLElement;
+    expect(baseRow.textContent).toContain("LoRA, rank 8");
+    expect(baseRow.textContent).not.toContain("LORA");
     // A phone lays a cell out as its label beside one block: the machine's name and its state are that one block.
     const cell = document.querySelector('#machines td[data-label="Machine"]')!;
     expect(cell.children.length).toBe(1);
