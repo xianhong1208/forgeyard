@@ -172,14 +172,22 @@ def test_fy_mem_005_a_changed_recipe_overhead_reaches_new_placements(owner):
         assert rows[1].vram == before + GIB
         d = db.scalar(select(Deployment).where(Deployment.name == "own"))
         assert d.estimate["per_gpu"] == before + GIB
-        # The recipe grows again; the second replica is placed again (its machine went away, say): the estimate is
-        # made from the recipe as it is now, stored, and the change is an event.
+    finally:
+        db.close()
+    # The recipe grows again; the second replica is placed again (its machine went away, say): the estimate is made
+    # from the recipe as it is now, stored, and the change is an event. The recipe changes first (#588): the app's
+    # liveness sweep places pending replicas every 2 s, and one that ran between "pending" and the recipe change
+    # placed the replica from the old recipe.
+    r = owner.put("/api/recipes/own-llama", json={"yaml": text.replace("  overhead: 512MiB\n", "  overhead: 2560MiB\n")})
+    assert r.status_code == 200, r.text
+    db = new_session()
+    try:
         own = db.scalar(select(Workload).where(Workload.name == "own"))
-        rows[1].node_id, rows[1].state, rows[1].gpus = None, "pending", []
+        second = db.scalar(select(Replica).where(Replica.workload_id == own.id, Replica.ordinal == rows[1].ordinal))
+        second.node_id, second.state, second.gpus = None, "pending", []
         db.commit()
     finally:
         db.close()
-    owner.put("/api/recipes/own-llama", json={"yaml": text.replace("  overhead: 512MiB\n", "  overhead: 2560MiB\n")})
     db = new_session()
     try:
         placement.place_pending(db)
