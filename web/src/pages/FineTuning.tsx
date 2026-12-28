@@ -806,7 +806,9 @@ function eventText(t: Translator, e: JobEvent): string {
   const code = typeof d.code === "string" ? d.code : null;
   if (!code || e.type !== "message") return e.message;
   const str = (k: string) => (d[k] === null || d[k] === undefined ? "" : String(d[k]));
-  const resume = typeof d.resume_step === "number" ? t("training.event.resume", { step: t.num(d.resume_step) }) : "";
+  // #656: a job stopped without a checkpoint resumes from the one it saves as it stops, or starts again from step 0.
+  const resume = typeof d.resume_step === "number" ? t("training.event.resume", { step: t.num(d.resume_step) })
+    : d.resume_from === "stop" || d.resume_from === "start" ? t(`training.event.resume_${d.resume_from}`) : "";
   const gpus = Array.isArray(d.gpus) && d.gpus.length ? t("training.event.gpus", { cards: d.gpus.map((g) => `#${g}`).join(", ") }) : "";
   const why = code === "requeued" ? t.maybe(`training.event.why.${str("why")}`, str("why")) : "";
   // 1.8.1 (#623, #624): some codes read differently by a field (from a checkpoint or step 0; online or offline).
@@ -815,7 +817,8 @@ function eventText(t: Translator, e: JobEvent): string {
       : code === "checkpoint_lost" ? `checkpoint_lost.${str("reason")}`
         : code === "checkpoint_waiting" ? (d.online ? (d.reason ? "checkpoint_waiting.busy" : "checkpoint_waiting.online")
           : d.until ? "checkpoint_waiting.offline" : "checkpoint_waiting.away")
-          : code;
+          : code === "preparing" ? `preparing.${str("phase")}${typeof d.bytes === "number" ? "" : "_unsized"}`
+            : code;
   const num = (k: string) => (typeof d[k] === "number" ? t.num(d[k] as number) : str(k));
   return t.maybe(`training.event.${key}`, e.message, {
     by: str("by"), step: typeof d.resume_step === "number" ? num("resume_step") : num("step"), dropped: num("dropped_step"),
@@ -823,8 +826,29 @@ function eventText(t: Translator, e: JobEvent): string {
     method: methodName(str("method")), base: str("base"), rows: typeof d.rows === "number" ? t.num(d.rows) : str("rows"),
     machine: str("machine"), trainer: str("trainer"), variant: str("variant"), gpus, resume, why, model: str("model"),
     reason: str("reason"), name: str("name"), deployment: str("deployment"), start: str("start"), end: str("end"),
-    tz: str("tz"), opens: str("opens"),
+    tz: str("tz"), opens: str("opens"), size: typeof d.bytes === "number" ? t.bytes(d.bytes) : "",
   });
+}
+
+/** A failed job's error: the agent's reason and the end of the trainer's log (#656). The log's last line, where a
+ * traceback names the error, comes first, then the whole text, scrolled to its end. */
+function FailedError({ message }: { message: string }) {
+  const t = useT();
+  const box = useRef<HTMLPreElement>(null);
+  const last = lastLine(message);
+  useEffect(() => {
+    if (box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [message]);
+  return <>
+    {last !== null && <p className="ft-error-last"><span className="muted">{t("training.failed.last")}</span> <code>{last}</code></p>}
+    <pre className="ft-error" ref={box}>{message}</pre>
+  </>;
+}
+
+/** The last non-blank line of a text of several lines; null for a text of one line (shown whole already). */
+export function lastLine(text: string): string | null {
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  return lines.length > 1 ? lines[lines.length - 1] : null;
 }
 
 /** LoRA / QLoRA as written in the papers; anything else as the server sent it. */
@@ -976,7 +1000,7 @@ export function JobDetailPage() {
         </>} />
       {message && <Notice tone={message.tone}>{message.text}</Notice>}
       {j.status === "failed" && j.error && (
-        <Notice tone="error"><strong>{t("training.failed", { code: j.error.code })}</strong><pre className="ft-error">{j.error.message}</pre></Notice>
+        <Notice tone="error"><strong>{t("training.failed", { code: j.error.code })}</strong><FailedError message={j.error.message} /></Notice>
       )}
       {may && j.status === "failed" && j.retry_refused !== undefined && (
         <section className="panel ft-retry" aria-labelledby="ft-retry-title">

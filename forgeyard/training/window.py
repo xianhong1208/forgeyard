@@ -67,17 +67,16 @@ def waiting_data(window: dict, now: datetime) -> dict:
 
 def _stop(db: DbSession, r, text: str, data: dict) -> set[int]:
     """Stop one running preemptible job's replica (as preempt.stop does), with its "Stopping: ..." event; the event's
-    data gets the step it resumes from (`resume_step`)."""
+    data gets what it resumes from (preempt.resume: `resume_step`, `resume_from`)."""
     from forgeyard.machines.hub import hub
-    from forgeyard.training import dispatch
+    from forgeyard.training import dispatch, preempt
     from forgeyard.workloads import state
 
     job = dispatch.job_of(db, r.workload_id)
     nodes = state.stop(db, r.workload, hub.connected_anywhere)
     if job is not None:
-        step = f" from step {job.checkpoint_step}" if job.checkpoint_step else " from its newest checkpoint"
-        tj.add_event(db, job, text.format(step=step), level="warn",
-                     data={**data, "resume_step": job.checkpoint_step or None})
+        words, more = preempt.resume(job, r)
+        tj.add_event(db, job, text.format(resume=words), level="warn", data={**data, **more})
     return nodes
 
 
@@ -88,7 +87,7 @@ def close(db: DbSession, window: dict, now: datetime) -> set[int]:
     nodes: set[int] = set()
     for r in preempt.releasable(db).values():
         nodes |= _stop(db, r, f"Stopping: the training window closed at {window['end']} ({window['tz']}); the job goes "
-                              f"back to the queue and resumes{{step}} when it opens at {window['start']}.",
+                              f"back to the queue and {{resume}} when it opens at {window['start']}.",
                        {"stopped_for": STOPPED_FOR, "code": "window_stopping", "end": window["end"],
                         "start": window["start"], "tz": window["tz"]})
     return nodes
@@ -106,7 +105,7 @@ def hold_running(db: DbSession, now: datetime) -> set[int]:
         job = dispatch.job_of(db, r.workload_id)
         why = extensions.registry.training_held(db, job, now) if job is not None else None
         if why:
-            nodes |= _stop(db, r, f"Stopping: {why}; the job goes back to the queue and resumes{{step}} when it is no "
+            nodes |= _stop(db, r, f"Stopping: {why}; the job goes back to the queue and {{resume}} when it is no "
                                   "longer held.", {"stopped_for": STOPPED_FOR_HOLD, "code": "hold_stopping",
                                                    "reason": why[:300]})
     return nodes

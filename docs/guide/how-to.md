@@ -1550,8 +1550,10 @@ See [LoRA adapters through the API](reference.md#lora-adapters-through-the-api).
    report a process's RAM). The job's own GPU memory needs a 1.7.2 or later agent; with an older one the chart says it
    is not reported and still draws the card. No agent update is needed for these charts.
    Below: the facts, the hyperparameters it runs with (each with its hint), the memory estimate, and the **Events**
-   (where it started, why it waits, when a deployment or the training window stopped it and from which step it
-   resumes). **Cancel job** stops it.
+   (where it started, the base model's download and the trainer image's pull before the first step, why it waits,
+   when a deployment or the training window stopped it and from which step it resumes, or that it starts again from
+   step 0 when it had no checkpoint yet). **Cancel job** stops it. A failed job shows the last line of the trainer's
+   log (where a traceback names the error) above the whole message.
    If the job **failed**, the **Try again** box says what **Retry** does: "Retry resumes from step N on <machine>,
    where its checkpoint is" (and until when the checkpoint is kept), or "No checkpoint left: Retry starts from step
    0". **Retry** puts the same job back in the queue; **Start over** drops the checkpoint and runs from step 0 on any

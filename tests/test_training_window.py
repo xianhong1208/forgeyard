@@ -245,3 +245,18 @@ def test_fy_trn_074_a_running_job_a_hold_hook_holds_is_stopped_and_waits(people)
     assert job_row(job).status == "running" and "resuming from step 6" in messages(job)[-1]
     tick_at(NIGHT)
     assert the_replica(job).workload.desired_state == "running"   # not held: left running
+
+
+def test_fy_trn_117_the_window_stop_of_a_job_without_a_checkpoint(people):  # noqa: F811
+    """FY-TRN-117 (#656): at the window's end a job still loading (no step, no checkpoint) is said to start again from
+    step 0 when the window opens, not to resume from a checkpoint."""
+    node, _ = training_node("cpu")
+    set_window(people, NIGHTS)
+    job = a_job(people)
+    tick_at(NIGHT)
+    report(node, the_replica(job).uid, state="running", training={"metrics": [], "checkpoint_step": None})
+    tick_at(NEXT_DAY)
+    last = events(job)[-1]
+    assert last.message == ("Stopping: the training window closed at 08:00 (Asia/Taipei); the job goes back to the "
+                            "queue and starts again from step 0 when it opens at 20:00.")
+    assert (last.data["resume_step"], last.data["resume_from"]) == (None, "start")

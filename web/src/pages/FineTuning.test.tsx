@@ -475,7 +475,7 @@ describe("a job's page", () => {
     jobServer(OPA, job({ status: "failed", finished_at: NOW, error: { code: "training_failed", message: "exited with code 1\nTraceback: CUDA out of memory", param: null } }), [[ev(3, { level: "error", message: "Failed: exited with code 1" })]]);
     mount("/fine-tuning/ftjob-aaa111");
     expect(await screen.findByText("The job failed (training_failed).")).toBeTruthy();
-    expect(screen.getByText(/CUDA out of memory/)).toBeTruthy();
+    expect(screen.getByText(/CUDA out of memory/, { selector: "pre" })).toBeTruthy();
     expect(screen.getByText("No loss values were reported.")).toBeTruthy();
     expect(screen.getByText("Stopped because of an error; the message below says why.")).toBeTruthy();
     cleanup();
@@ -1306,5 +1306,59 @@ describe("retry and start over", () => {
     mount("/fine-tuning");
     await screen.findByText(/No training jobs yet/);
     expect(screen.queryByRole("heading", { name: "Checkpoints of failed jobs" })).toBeNull();
+  });
+});
+
+describe("what a job's page says around a stop, a failure and the first start (#656)", () => {
+  const jobPage = (j: TrainingJob, evs: JobEvent[]) => server(OPA, (url) => {
+    if (url === `/api/training/jobs/${j.id}`) return { status: 200, body: j };
+    if (url === "/api/training/datasets") return { status: 200, body: { datasets: [dataset()] } };
+    if (url.startsWith(`/api/training/jobs/${j.id}/events`)) return { status: 200, body: list(evs) };
+    return undefined;
+  });
+  const tail = ["exited with code 1", "Traceback (most recent call last):",
+    ...Array.from({ length: 18 }, (_, i) => `  File "/app/x.py", line ${i}, in forward`), "RuntimeError: Failed to find C compiler"].join("\n");
+
+  it("FY-WEB-1460 a failed job's error shows the log's last line first, above the whole text", async () => {
+    jobPage(job({ status: "failed", finished_at: NOW, error: { code: "training_failed", message: tail, param: null } }), []);
+    mount("/fine-tuning/ftjob-aaa111");
+    const head = await screen.findByText("The job failed (training_failed).");
+    const box = head.closest(".notice, [role=alert], div") as HTMLElement;
+    const last = within(box).getByText("RuntimeError: Failed to find C compiler", { selector: "code" });
+    const whole = box.querySelector("pre") as HTMLElement;
+    expect(whole.textContent).toBe(tail);
+    expect(last.compareDocumentPosition(whole) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();   // the line comes first
+    expect(within(box).getByText("Last line:")).toBeTruthy();
+    cleanup();
+    vi.unstubAllGlobals();
+    jobPage(job({ status: "failed", finished_at: NOW, error: { code: "estimate_failed", message: "the model's config.json has no vocab_size, which the training estimate needs", param: "model" } }), []);
+    mount("/fine-tuning/ftjob-aaa111");
+    await screen.findByText("The job failed (estimate_failed).");
+    expect(screen.queryByText("Last line:")).toBeNull();   // one line: shown once
+  });
+
+  it("FY-WEB-1461 a stop without a checkpoint says where the job resumes from, and the first start's download and pull are events, in both languages", async () => {
+    const evs = [
+      ev(6, { level: "warn", message: "Stopping: ...", data: { code: "stopping", deployment: "chat", machine: "gpu-box", resume_step: null, resume_from: "start" } }),
+      ev(5, { level: "warn", message: "Stopping: ...", data: { code: "window_stopping", end: "08:00", start: "20:00", tz: "Asia/Taipei", resume_step: null, resume_from: "stop" } }),
+      ev(4, { message: "Pulling the trainer image on gpu-box before the first step.", data: { code: "preparing", phase: "image", machine: "gpu-box", bytes: null } }),
+      ev(3, { message: "Downloading the base model on gpu-box (3.8 GiB) before the first step.", data: { code: "preparing", phase: "model", machine: "gpu-box", bytes: 4080218931 } }),
+      ev(2, { message: "Started on gpu-box (trl-lora cuda, GPU #4).", data: { code: "started", machine: "gpu-box", trainer: "trl-lora", variant: "cuda", gpus: [4], resume_step: null } }),
+    ];
+    jobPage(job(), evs);
+    mount("/fine-tuning/ftjob-aaa111");
+    expect(await screen.findByText("Stopping: deployment chat needs gpu-box; the job goes back to the queue, starting again from step 0 (it has no checkpoint yet).")).toBeTruthy();
+    expect(screen.getByText("Stopping: the training window closed at 08:00 (Asia/Taipei); the job goes back to the queue and continues when it opens at 20:00, resuming from the checkpoint it saves as it stops.")).toBeTruthy();
+    expect(screen.getByText("Downloading the base model on gpu-box (3.8 GiB) before the first step.")).toBeTruthy();
+    expect(screen.getByText("Pulling the trainer image on gpu-box before the first step.")).toBeTruthy();
+    cleanup();
+    vi.unstubAllGlobals();
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    jobPage(job(), evs);
+    mount("/fine-tuning/ftjob-aaa111");
+    expect(await screen.findByText("停止中：部署 chat 需要 gpu-box，工作會回到佇列，從第 0 步重新開始（還沒有 checkpoint）。")).toBeTruthy();
+    expect(screen.getByText("停止中：訓練時段在 08:00（Asia/Taipei）結束，工作回到佇列，等 20:00 時段開始，從停止時存下的 checkpoint 接續。")).toBeTruthy();
+    expect(screen.getByText(/^第一步之前，正在 gpu-box 下載基礎模型（3\.8 GiB）。$/)).toBeTruthy();
+    expect(screen.getByText("第一步之前，正在 gpu-box 拉取訓練映像檔。")).toBeTruthy();
   });
 });

@@ -324,6 +324,9 @@ class Lifecycle:
             text, _ = await asyncio.to_thread(rt.tail, rec, TAIL_LINES)
             tail = text[-TAIL_CHARS:]
             # 1.8.1 (#579): a trainer stopped for a deployment saved a checkpoint; the server resumes from its step.
+            # The lines it wrote while stopping (the step it stopped on, #656) go with it.
+            if rec.training and self.training_root() is not None:
+                await asyncio.to_thread(self._read_metrics, rec)
             report = await asyncio.to_thread(self.training_report, rec)
         await asyncio.to_thread(rt.remove, rec)
         self.records.pop(rec.id, None)
