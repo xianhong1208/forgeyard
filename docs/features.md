@@ -81,7 +81,8 @@ explains how to use them; [CHANGELOG.md](../CHANGELOG.md) has every change.
   Face (OpenAI's fine-tuning fields, through the console API). The server runs it on a machine whose agent trains
   (NVIDIA, AMD or a CPU), shows the loss as job events, and puts the adapter into the catalog for the base when the job
   succeeds; deploy it with the base like any adapter. Machines fetch the adapter from the server. Serving comes first:
-  a deployment that needs a training job's machine stops the job, which resumes from its checkpoint later.
+  a deployment that needs a training job's machine stops the job, which resumes from its checkpoint later, on the
+  machine that holds it. A failed job can be retried from its last checkpoint (kept 7 days by default) or started over.
 - **Search images by text, classify without training (1.5.4).** Forgeyard's own transformers engine runs on any
   CPU: image embeddings with CLIP, SigLIP 2 or DINOv2 at `/v1/embeddings` (images beside texts, a text finds
   pictures; images never go to a cloud provider), and text classifiers with fixed labels or zero-shot ones that

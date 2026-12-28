@@ -29,7 +29,20 @@ export type TrainingJob = {
   started_at: number | null; trainer: string; preemptible: boolean;
   // 1.8.1 (#581): the memory the job was placed with; null until it first runs (older servers leave it out).
   estimate?: { device: "gpu" | "cpu"; amount: number; parts: EstimatePart[]; variant?: string } | null;
+  // 1.8.1 (#623): where a failed or queued job would resume from (null: from step 0), and why a failed job cannot be
+  // retried (its dataset, base model or trainer is gone). Older servers leave them out.
+  checkpoint?: JobCheckpoint | null;
+  retry_refused?: { code: string; message: string } | null;
 };
+export type JobCheckpoint = { step: number; machine: string; online: boolean; kept_until: number | null };
+export type TrainingSettings = { run_window: { start: string; end: string; tz: string } | null; open: boolean; opens_at: number | null;
+  failed_checkpoint_days?: number };
+export const KEEP_DAYS_MAX = 90;   // forgeyard/training/retry.py MAX_DAYS
+
+/** A queued job that waits for the machine holding its checkpoint (it can start over on any machine instead). */
+export const waitsForCheckpoint = (j: TrainingJob) => j.status === "queued" && !!j.checkpoint;
+/** A failed job that may be retried: not when what it needs is gone. */
+export const canRetry = (j: TrainingJob) => j.status === "failed" && !j.retry_refused;
 export type JobsResponse = { object: "list"; data: TrainingJob[]; has_more: boolean };
 export type MetricsData = {
   step: number; total_steps: number | null; train_loss: number | null; valid_loss: number | null; epoch: number | null;

@@ -2,7 +2,7 @@
 // again from a job), and a job's page with its loss curve, events, hyperparameters and estimate, cancel and "deploy
 // the adapter". What each person sees and may do is the training API's (forgeyard/training/access.py): admins every
 // job and dataset, a team's operators and managers the team's, everyone else their own.
-import { IconArrowLeft, IconChartLine, IconClockPause, IconPlus, IconRefresh, IconRepeat, IconRocket, IconTrash, IconUpload } from "@tabler/icons-react";
+import { IconArrowLeft, IconChartLine, IconClockPause, IconPlus, IconRefresh, IconRepeat, IconRocket, IconRotateClockwise, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 
@@ -17,10 +17,10 @@ import { api, ApiError, errorText, notifyUnauthorized } from "../lib/api";
 import { exact, when } from "../lib/format";
 import { usePoll } from "../lib/poll";
 import {
-  autoValue, canCompare, checkHp, COMPARE_MAX, COMPARE_MIN, compareHref, emptyJobForm, fillDefaults, finalLosses, formFromJob, HP_NAMES,
-  isFinished, jobBody, jobName, latestMetrics, lossPoints, pace, seqOf, SEED_MAX, SUFFIX_RE, systemPoints, VLLM_RANKS,
+  autoValue, canCompare, canRetry, checkHp, COMPARE_MAX, COMPARE_MIN, compareHref, emptyJobForm, fillDefaults, finalLosses, formFromJob, HP_NAMES,
+  isFinished, jobBody, jobName, KEEP_DAYS_MAX, latestMetrics, lossPoints, pace, seqOf, SEED_MAX, SUFFIX_RE, systemPoints, VLLM_RANKS, waitsForCheckpoint,
   type DatasetRows, type DatasetsResponse, type EventsResponse, type FormProblems, type HpName, type JobEvent, type JobForm,
-  type EstimatePart, type JobsResponse, type SystemResponse, type JobStatus, type Trainer, type TrainersResponse, type TrainingDataset, type TrainingJob,
+  type EstimatePart, type JobsResponse, type TrainingSettings, type SystemResponse, type JobStatus, type Trainer, type TrainersResponse, type TrainingDataset, type TrainingJob,
 } from "../lib/training";
 import type { CatalogResponse, TeamsResponse, User } from "../lib/types";
 import { useApi } from "../lib/useApi";
@@ -71,13 +71,14 @@ export function FineTuningPage() {
       <Tabs current={tab} />
       {tab === "jobs" ? <JobsTab may={may} /> : <DatasetsTab may={may} />}
       {tab === "jobs" && user?.role === "admin" && settings.data && <WindowSettings saved={settings.data} onSaved={settings.reload} />}
+      {tab === "jobs" && user?.role === "admin" && settings.data?.failed_checkpoint_days !== undefined
+        && <KeepSettings days={settings.data.failed_checkpoint_days} onSaved={settings.reload} />}
     </>
   );
 }
 
 // ---------------------------------------------------------------- the training window (#580)
 type RunWindow = { start: string; end: string; tz: string };
-type TrainingSettings = { run_window: RunWindow | null; open: boolean; opens_at: number | null };
 
 // While the window is closed: when training runs and when it next opens (also on the viewer's clock when that differs).
 // Nothing when there is no window or it is open.
@@ -169,6 +170,75 @@ function WindowSettings({ saved, onSaved }: { saved: TrainingSettings; onSaved: 
   );
 }
 
+// Admins (1.8.1, #623): how many days a failed job's checkpoints stay on its machine, so Retry can resume from them.
+function KeepSettings({ days, onSaved }: { days: number; onSaved: () => void }) {
+  const t = useT();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const text = draft ?? String(days);
+  const value = Number(text);
+  const valid = /^\d+$/.test(text.trim()) && value >= 0 && value <= KEEP_DAYS_MAX;
+  const changed = draft !== null && valid && value !== days;
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!changed) return;
+    setBusy(true);
+    try {
+      await api("/training/settings", { method: "PUT", body: { failed_checkpoint_days: value } });
+      setMessage({ tone: "ok", text: t("training.keep.saved") });
+      setDraft(null);
+      onSaved();
+    } catch (err) {
+      setMessage({ tone: "error", text: errorText(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="panel req-settings ft-keep" aria-labelledby="ft-keep-title">
+      <h2 id="ft-keep-title">{t("training.keep.title")}</h2>
+      <p className="muted small">{t("training.keep.lead")}</p>
+      {message && <Notice tone={message.tone}>{message.text}</Notice>}
+      <form onSubmit={(e) => void save(e)} className="req-settings-form">
+        <div className="field">
+          <label htmlFor="ft-keep-days">{t("training.keep.label")}</label>
+          <div className="ft-keep-row">
+            <input id="ft-keep-days" type="number" inputMode="numeric" min={0} max={KEEP_DAYS_MAX} step={1} className="ft-keep-input"
+              value={text} onChange={(e) => setDraft(e.target.value)} aria-invalid={!valid} aria-describedby="ft-keep-hint" />
+            <span>{t("training.keep.days")}</span>
+          </div>
+          <p className="field-hint" id="ft-keep-hint">{valid ? (value === 0 ? t("training.keep.none") : t("training.keep.hint", { days: t.num(value) }))
+            : t("training.keep.bad", { max: KEEP_DAYS_MAX })}</p>
+        </div>
+        <div className="row-gap">
+          <button type="submit" className="btn btn-primary btn-small" disabled={!changed || busy}>{t("batches.settings.save")}</button>
+          {draft !== null && <button type="button" className="btn btn-quiet btn-small" onClick={() => setDraft(null)}>{t("common.cancel")}</button>}
+        </div>
+      </form>
+    </section>
+  );
+}
+
+// 1.8.1 (#623): what Retry and Start over do, in one line each (the confirm dialogs and the job page say the same).
+function retrySays(t: Translator, j: TrainingJob): string {
+  const c = j.checkpoint;
+  return c ? t("training.retry.resumes", { step: t.num(c.step), machine: c.machine }) : t("training.retry.fromZero");
+}
+
+async function retryJob(t: Translator, j: TrainingJob): Promise<string | null> {
+  if (!window.confirm(t("training.retry.question", { name: jobName(j), says: retrySays(t, j) }))) return null;
+  await api(`/training/jobs/${encodeURIComponent(j.id)}/retry`, { method: "POST" });
+  return t("training.retry.done", { name: jobName(j) });
+}
+
+async function restartJob(t: Translator, j: TrainingJob): Promise<string | null> {
+  const step = j.checkpoint ? t.num(j.checkpoint.step) : "0";
+  if (!window.confirm(t("training.restart.question", { name: jobName(j), step }))) return null;
+  await api(`/training/jobs/${encodeURIComponent(j.id)}/restart`, { method: "POST" });
+  return t("training.restart.done", { name: jobName(j) });
+}
+
 function JobsTab({ may }: { may: boolean }) {
   const t = useT();
   const { data, error, reload } = useApi<JobsResponse>("/training/jobs");
@@ -203,6 +273,17 @@ function JobsTab({ may }: { may: boolean }) {
       await api(`/training/jobs/${encodeURIComponent(j.id)}/cancel`, { method: "POST" });
       setMessage({ tone: "ok", text: t("training.cancelled", { name: jobName(j) }) });
       reload();
+    } catch (e) {
+      setMessage({ tone: "error", text: errorText(e) });
+    }
+  };
+  const retry = async (j: TrainingJob) => {
+    try {
+      const said = await retryJob(t, j);
+      if (said) {
+        setMessage({ tone: "ok", text: said });
+        reload();
+      }
     } catch (e) {
       setMessage({ tone: "error", text: errorText(e) });
     }
@@ -262,6 +343,7 @@ function JobsTab({ may }: { may: boolean }) {
                   <td data-label={t("training.col.created")} title={exact(iso(j.created_at))}>{when(iso(j.created_at))}</td>
                   <td data-label={t("training.col.finished")} title={exact(iso(j.finished_at))}>{j.finished_at ? when(iso(j.finished_at)) : "—"}</td>
                   <td className="cell-actions">
+                    {may && canRetry(j) && <button type="button" className="btn btn-small" title={retrySays(t, j)} onClick={() => void retry(j)}>{t("training.retry.button")}</button>}
                     {!isFinished(j.status) && <button type="button" className="btn btn-small btn-danger" onClick={() => void cancel(j)}>{t("training.cancel")}</button>}
                   </td>
                 </tr>
@@ -727,7 +809,17 @@ function eventText(t: Translator, e: JobEvent): string {
   const resume = typeof d.resume_step === "number" ? t("training.event.resume", { step: t.num(d.resume_step) }) : "";
   const gpus = Array.isArray(d.gpus) && d.gpus.length ? t("training.event.gpus", { cards: d.gpus.map((g) => `#${g}`).join(", ") }) : "";
   const why = code === "requeued" ? t.maybe(`training.event.why.${str("why")}`, str("why")) : "";
-  return t.maybe(`training.event.${code}`, e.message, {
+  // 1.8.1 (#623, #624): some codes read differently by a field (from a checkpoint or step 0; online or offline).
+  const key = code === "retried" ? (typeof d.resume_step === "number" ? "retried" : "retried_fresh")
+    : code === "restarted" ? (typeof d.dropped_step === "number" ? "restarted" : "restarted_fresh")
+      : code === "checkpoint_lost" ? `checkpoint_lost.${str("reason")}`
+        : code === "checkpoint_waiting" ? (d.online ? (d.reason ? "checkpoint_waiting.busy" : "checkpoint_waiting.online")
+          : d.until ? "checkpoint_waiting.offline" : "checkpoint_waiting.away")
+          : code;
+  const num = (k: string) => (typeof d[k] === "number" ? t.num(d[k] as number) : str(k));
+  return t.maybe(`training.event.${key}`, e.message, {
+    by: str("by"), step: typeof d.resume_step === "number" ? num("resume_step") : num("step"), dropped: num("dropped_step"),
+    days: num("days"), until: typeof d.until === "string" ? exact(d.until) : "",
     method: methodName(str("method")), base: str("base"), rows: typeof d.rows === "number" ? t.num(d.rows) : str("rows"),
     machine: str("machine"), trainer: str("trainer"), variant: str("variant"), gpus, resume, why, model: str("model"),
     reason: str("reason"), name: str("name"), deployment: str("deployment"), start: str("start"), end: str("end"),
@@ -812,6 +904,21 @@ export function JobDetailPage() {
       setBusy(false);
     }
   };
+  const act = async (run: () => Promise<string | null>) => {
+    setBusy(true);
+    try {
+      const said = await run();
+      if (said) {
+        setMessage({ tone: "ok", text: said });
+        reload();
+        refresh();
+      }
+    } catch (e) {
+      setMessage({ tone: "error", text: errorText(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
   const may = canTrain(user);
   const names = new Map((sets.data?.datasets ?? []).map((d) => [d.id, d.name]));
   const points = lossPoints(events);
@@ -871,12 +978,38 @@ export function JobDetailPage() {
       {j.status === "failed" && j.error && (
         <Notice tone="error"><strong>{t("training.failed", { code: j.error.code })}</strong><pre className="ft-error">{j.error.message}</pre></Notice>
       )}
+      {may && j.status === "failed" && j.retry_refused !== undefined && (
+        <section className="panel ft-retry" aria-labelledby="ft-retry-title">
+          <h2 id="ft-retry-title">{t("training.retry.title")}</h2>
+          {j.retry_refused ? <p>{t.maybe(`training.retry.refused.${j.retry_refused.code}`, j.retry_refused.message)}</p> : (
+            <>
+              <p>{retrySays(t, j)}{j.checkpoint?.kept_until ? <> {t("training.retry.keptUntil", { date: exact(iso(j.checkpoint.kept_until)) })}</> : null}</p>
+              <div className="row-gap">
+                <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void act(() => retryJob(t, j))}>
+                  <IconRotateClockwise size={16} aria-hidden="true" /> {t("training.retry.button")}</button>
+                {j.checkpoint && <button type="button" className="btn" disabled={busy} onClick={() => void act(() => restartJob(t, j))}>{t("training.restart.button")}</button>}
+              </div>
+              {j.checkpoint && <p className="muted small">{t("training.restart.hint", { step: t.num(j.checkpoint.step) })}</p>}
+            </>
+          )}
+        </section>
+      )}
+      {may && waitsForCheckpoint(j) && j.checkpoint && (
+        <section className="panel ft-retry" aria-labelledby="ft-wait-title">
+          <h2 id="ft-wait-title">{t("training.holder.title", { machine: j.checkpoint.machine })}</h2>
+          <p>{j.checkpoint.online ? t("training.holder.online", { machine: j.checkpoint.machine, step: t.num(j.checkpoint.step) })
+            : t("training.holder.offline", { machine: j.checkpoint.machine, step: t.num(j.checkpoint.step) })}
+            {!j.checkpoint.online && j.checkpoint.kept_until ? <> {t("training.holder.until", { machine: j.checkpoint.machine, date: exact(iso(j.checkpoint.kept_until)) })}</> : null}</p>
+          <button type="button" className="btn" disabled={busy} onClick={() => void act(() => restartJob(t, j))}>{t("training.restart.anywhere")}</button>
+          <p className="muted small">{t("training.restart.hint", { step: t.num(j.checkpoint.step) })}</p>
+        </section>
+      )}
       {created && <Notice tone="ok"><strong>{t("training.next.title")}</strong> {t("training.next.body")}</Notice>}
       <p className="ft-status-line"><JobStatusChip status={j.status} /> <span>{t(`training.statusHint.${j.status}`)}</span>
         {speed.tokensPerSecond !== null && <span className="ft-pace" data-pace="tokens">{t("training.pace.tokens", { rate: t.num(speed.tokensPerSecond, { maximumFractionDigits: speed.tokensPerSecond < 10 ? 1 : 0 }) })}</span>}
         {speed.secondsLeft !== null && <span className="ft-pace" data-pace="left">{t("training.pace.left", { time: durationText(t, Math.round(speed.secondsLeft)) })}</span>}
       </p>
-      {waiting && <Notice><span className="ft-wait"><IconClockPause size={16} aria-hidden="true" /> {eventText(t, waiting)}</span></Notice>}
+      {waiting && !(may && waitsForCheckpoint(j)) && <Notice><span className="ft-wait"><IconClockPause size={16} aria-hidden="true" /> {eventText(t, waiting)}</span></Notice>}
       {j.status === "succeeded" && adapter && <Notice tone="ok">{t.rich("training.succeeded", { name: <Link to={`/models/${encodeURIComponent(adapter)}`} className="mono">{adapter}</Link> })}</Notice>}
 
       {/* #602 (Tony, 2026-12-27, layout B): the four numbers a reader asks first, then every setting on demand. */}

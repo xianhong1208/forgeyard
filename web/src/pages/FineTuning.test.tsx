@@ -1151,3 +1151,160 @@ describe("the job's system charts and pace (#603)", () => {
     expect(pace(done).secondsLeft).toBeNull();   // nothing left
   });
 });
+
+// #623, #624 (Tony, 2026-12-28): retry a failed job by hand, from its checkpoint while it is kept; start over from
+// step 0 on any machine; a job waits for the machine that holds its checkpoint; admins set the days it is kept.
+describe("retry and start over", () => {
+  const KEPT = Date.UTC(2027, 0, 4, 9, 30) / 1000;
+  const FAILED = { status: "failed" as const, finished_at: NOW - 60, error: { code: "training_failed", message: "exited with code 1", param: null } };
+  const actions = (user: Record<string, unknown>, j: TrainingJob, posts: string[], evs: JobEvent[] = []) =>
+    server(user, (url, init) => {
+      if (init?.method === "POST") {
+        posts.push(url);
+        return { status: 200, body: { ...j, status: "queued", checkpoint: null } };
+      }
+      if (url === `/api/training/jobs/${j.id}`) return { status: 200, body: j };
+      if (url === "/api/training/jobs") return { status: 200, body: list([j]) };
+      if (url === "/api/training/datasets") return { status: 200, body: { datasets: [dataset()] } };
+      if (url.startsWith(`/api/training/jobs/${j.id}/events`)) return { status: 200, body: list(evs) };
+      return undefined;
+    });
+
+  it("FY-WEB-1442 a failed job with a checkpoint says where Retry resumes and until when it is kept; Retry and Start over ask first and send their request", async () => {
+    const posts: string[] = [];
+    const j = job({ ...FAILED, checkpoint: { step: 12, machine: "gpu-box", online: true, kept_until: KEPT }, retry_refused: null });
+    actions(OPA, j, posts);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    mount("/fine-tuning/ftjob-aaa111");
+    const box = (await screen.findByRole("heading", { name: "Try again" })).closest("section") as HTMLElement;
+    expect(within(box).getByText(/^Retry resumes from step 12 on gpu-box, where its checkpoint is\. The checkpoint is kept until /)).toBeTruthy();
+    expect(within(box).getByText("Start over runs from step 0 on any free machine: the 12 steps already trained are dropped.")).toBeTruthy();
+    fireEvent.click(within(box).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("sums is back in the queue.")).toBeTruthy();
+    expect(confirm.mock.calls[0][0]).toBe("Retry the job sums? Retry resumes from step 12 on gpu-box, where its checkpoint is.");
+    fireEvent.click(within(box).getByRole("button", { name: "Start over" }));
+    expect(await screen.findByText("sums starts over from step 0.")).toBeTruthy();
+    expect(confirm.mock.calls[1][0]).toBe("Start sums over from step 0? The 12 steps already trained are dropped.");
+    expect(posts).toEqual(["/api/training/jobs/ftjob-aaa111/retry", "/api/training/jobs/ftjob-aaa111/restart"]);
+  });
+
+  it("FY-WEB-1443 without a checkpoint Retry starts from step 0 and there is no Start over; a job whose dataset is gone says why and offers no Retry, here or in the list; nothing is sent when the question is declined", async () => {
+    const posts: string[] = [];
+    actions(OPA, job({ ...FAILED, checkpoint: null, retry_refused: null }), posts);
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    mount("/fine-tuning/ftjob-aaa111");
+    const box = (await screen.findByRole("heading", { name: "Try again" })).closest("section") as HTMLElement;
+    expect(within(box).getByText("No checkpoint left: Retry starts from step 0.")).toBeTruthy();
+    expect(within(box).queryByRole("button", { name: "Start over" })).toBeNull();
+    fireEvent.click(within(box).getByRole("button", { name: "Retry" }));
+    expect(posts).toEqual([]);
+    cleanup();
+    vi.unstubAllGlobals();
+    const gone = job({ ...FAILED, checkpoint: null, retry_refused: { code: "dataset_gone", message: "The dataset SQL answers was deleted." } });
+    actions(OPA, gone, posts);
+    mount("/fine-tuning/ftjob-aaa111");
+    const refused = (await screen.findByRole("heading", { name: "Try again" })).closest("section") as HTMLElement;
+    expect(within(refused).getByText("Retry is not possible: a dataset of this job was deleted. Use Create again with another dataset.")).toBeTruthy();
+    expect(within(refused).queryByRole("button", { name: "Retry" })).toBeNull();
+    cleanup();
+    vi.unstubAllGlobals();
+    actions(OPA, gone, posts);
+    mount("/fine-tuning");
+    const row = within(await screen.findByRole("table")).getAllByRole("row")[1];
+    await within(row).findByText("SQL answers");
+    expect(within(row).queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("FY-WEB-1444 the list offers Retry on a failed job with the line of where it resumes; a user who cannot train gets no Retry", async () => {
+    const posts: string[] = [];
+    const j = job({ ...FAILED, checkpoint: { step: 40, machine: "gpu-box", online: false, kept_until: KEPT }, retry_refused: null });
+    actions(OPA, j, posts);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    mount("/fine-tuning");
+    const row = within(await screen.findByRole("table")).getAllByRole("row")[1];
+    const button = within(row).getByRole("button", { name: "Retry" });
+    expect(button.getAttribute("title")).toBe("Retry resumes from step 40 on gpu-box, where its checkpoint is.");
+    fireEvent.click(button);
+    expect(await screen.findByText("sums is back in the queue.")).toBeTruthy();
+    expect(posts).toEqual(["/api/training/jobs/ftjob-aaa111/retry"]);
+    cleanup();
+    vi.unstubAllGlobals();
+    actions(UWE, j, posts);
+    mount("/fine-tuning");
+    const viewer = within(await screen.findByRole("table")).getAllByRole("row")[1];
+    expect(within(viewer).queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("FY-WEB-1445 a queued job waiting for its offline machine says so and until when; Start over on any machine warns that the steps are dropped; its events read in Chinese", async () => {
+    const posts: string[] = [];
+    const j = job({ status: "queued", checkpoint: { step: 12, machine: "gpu-box", online: false, kept_until: KEPT }, retry_refused: null });
+    const evs = [
+      ev(5, { message: "Waiting for gpu-box ...", data: { code: "checkpoint_waiting", machine: "gpu-box", step: 12, online: false, until: "2027-01-04T09:30:00+00:00", reason: null } }),
+      ev(4, { message: "Retried by opa; it resumes from step 12 on gpu-box.", data: { code: "retried", by: "opa", resume_step: 12, machine: "gpu-box", reason: null } }),
+      ev(3, { message: "a was away ...", level: "warn", data: { code: "checkpoint_lost", reason: "expired", machine: "a", step: 5, days: 7 } }),
+      ev(2, { message: "Started over by opa; ...", data: { code: "restarted", by: "opa", dropped_step: 8 } }),
+    ];
+    actions(OPA, j, posts, evs);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    mount("/fine-tuning/ftjob-aaa111");
+    const box = (await screen.findByRole("heading", { name: "Waiting for gpu-box" })).closest("section") as HTMLElement;
+    expect(within(box).getByText(/^gpu-box holds this job's checkpoint at step 12 and is offline; the job runs there when it is back\. If gpu-box is not back by /)).toBeTruthy();
+    expect(within(box).getByText("Start over runs from step 0 on any free machine: the 12 steps already trained are dropped.")).toBeTruthy();
+    fireEvent.click(within(box).getByRole("button", { name: "Start over on any machine" }));
+    expect(await screen.findByText("sums starts over from step 0.")).toBeTruthy();
+    expect(confirm.mock.calls[0][0]).toBe("Start sums over from step 0? The 12 steps already trained are dropped.");
+    expect(posts).toEqual(["/api/training/jobs/ftjob-aaa111/restart"]);
+    expect(screen.queryByRole("heading", { name: "Try again" })).toBeNull();
+    cleanup();
+    vi.unstubAllGlobals();
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    actions(OPA, j, posts, evs);
+    mount("/fine-tuning/ftjob-aaa111");
+    expect(await screen.findByRole("heading", { name: "等待 gpu-box" })).toBeTruthy();
+    expect((await screen.findAllByText(/^等待 gpu-box，第 12 步的 checkpoint 在那台機器上，但它目前離線。如果到 .+ 還沒回來，工作會改在任何機器從第 0 步開始。$/)).length).toBe(1);
+    expect(screen.getByText("opa 重試了這個工作；會在 gpu-box 從第 12 步接續。")).toBeTruthy();
+    expect(screen.getByText("a 離線超過 checkpoint 保留的 7 天（第 5 步）；工作改在任何機器從第 0 步開始。")).toBeTruthy();
+    expect(screen.getByText("opa 讓工作從頭開始；捨棄已訓練的 8 步，會在任何機器從第 0 步跑起。")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "改在任何機器從頭開始" })).toBeTruthy();
+  });
+
+  it("FY-WEB-1446 an admin sets how many days a failed job's checkpoints are kept: 0 to 90, explained, saved alone; others see no setting", async () => {
+    const puts: unknown[] = [];
+    let days = 7;
+    const page = (user: Record<string, unknown>) => server(user, (url, init) => {
+      if (url === "/api/training/jobs") return { status: 200, body: list([]) };
+      if (url === "/api/training/datasets") return { status: 200, body: { datasets: [] } };
+      if (url === "/api/training/settings" && init?.method === "PUT") {
+        const b = JSON.parse(String(init.body));
+        puts.push(b);
+        days = b.failed_checkpoint_days;
+        return { status: 200, body: { run_window: null, open: true, opens_at: null, failed_checkpoint_days: days } };
+      }
+      if (url === "/api/training/settings") return { status: 200, body: { run_window: null, open: true, opens_at: null, failed_checkpoint_days: days } };
+      return undefined;
+    });
+    page(OWNER);
+    mount("/fine-tuning");
+    const box = (await screen.findByRole("heading", { name: "Checkpoints of failed jobs" })).closest("section") as HTMLElement;
+    const input = within(box).getByLabelText("Keep a failed job's checkpoints for") as HTMLInputElement;
+    expect(input.value).toBe("7");
+    expect(within(box).getByText("Retry resumes from the checkpoint for 7 days after a job fails; then the checkpoint is deleted.")).toBeTruthy();
+    const save = within(box).getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.change(input, { target: { value: "91" } });
+    expect(within(box).getByText("A whole number from 0 to 90.")).toBeTruthy();
+    expect(save.disabled).toBe(true);
+    fireEvent.change(input, { target: { value: "0" } });
+    expect(within(box).getByText("0: checkpoints are deleted as soon as a job fails, and Retry starts from step 0.")).toBeTruthy();
+    fireEvent.change(input, { target: { value: "14" } });
+    fireEvent.click(save);
+    expect(await within(box).findByText("Saved.")).toBeTruthy();
+    expect(puts).toEqual([{ failed_checkpoint_days: 14 }]);
+    cleanup();
+    vi.unstubAllGlobals();
+    page(OPA);
+    mount("/fine-tuning");
+    await screen.findByText(/No training jobs yet/);
+    expect(screen.queryByRole("heading", { name: "Checkpoints of failed jobs" })).toBeNull();
+  });
+});

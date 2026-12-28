@@ -166,6 +166,17 @@ extension must be its build for 1.8.1rc1.
   training window's end (the trainer saves a checkpoint, the job goes back to the queue with "Back in the queue: held:
   ...") and resumes once no hook holds it. A job an admin made not preemptible runs to its end. Without an extension,
   nothing changes.
+- Fine-tuning, retry a failed job (#623): `POST /api/training/jobs/{id}/retry` puts a failed job back in the queue,
+  the same job (its metrics, events and GPU hours kept), resuming from its last checkpoint on the machine that holds
+  it, or from step 0 when no checkpoint is left, said in its `retried` event. A failed job's machine now keeps its
+  checkpoints for 7 days (admins change it in the training settings: `failed_checkpoint_days`, 0 to 90; 0 deletes them
+  when the job fails, as before). `POST …/restart` ("Start over") drops the checkpoint and runs from step 0 on any
+  machine; after such a fresh start the job's directory on the machine gets a new name (`<job id>R<n>`), so the
+  trainer never resumes from an old checkpoint left there. Both: the owner or an admin, as cancel; audited as `training.job_retried` and `training.job_restarted`;
+  refused (409 `dataset_gone`, `base_gone`, `recipe_gone`) when what the job needs is gone. Jobs answer `checkpoint`
+  and `retry_refused`. The console's failed job has Retry and Start over with a line saying where it resumes; admins
+  set the days below the training window. Retries are by hand only. Server change only: no agent update, no
+  migration.
 
 ### Changed
 
@@ -179,6 +190,11 @@ extension must be its build for 1.8.1rc1.
   what ran on each kind of machine to `docs/verified-hardware.md`, and the "What's new" sections are in this file.
 ### Fixed
 
+- A training job stopped on one machine (a deployment, the training window, an exit 75) and placed on another said
+  "resuming from step N", started from step 0 there, and its checkpoints on the first machine were deleted (#624). A
+  job with a checkpoint now runs only on the machine that holds it and waits for it, saying why; when that machine is
+  removed or stays offline longer than the days a checkpoint is kept, the job starts from step 0 on any machine and
+  its `checkpoint_lost` event says so. "Start over on any machine" does that at once. Server change only.
 - Several servers on one database (enterprise edition): the live log tail, cache removal and prune, and engine image
   list and removal now work on a server that does not hold the machine's agent stream (#571); before, they answered
   409 `agent_on_other_server`. The extension interface has a new hook, `agent_request`, asked for these actions
