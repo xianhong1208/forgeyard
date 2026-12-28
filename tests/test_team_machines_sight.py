@@ -84,6 +84,10 @@ ROUTES = {
     ("DELETE", "/api/training/datasets/{public_id}"): "training datasets, no machine data",
     ("POST", "/api/training/jobs"): "training jobs, not placed yet: no machine data",
     ("POST", "/api/training/jobs/{public_id}/cancel"): "training jobs, not placed yet: no machine data",
+    # 1.8.1 (#623): the answer names only the machine the job ran on (`checkpoint.machine`, as its started event), one
+    # of the job's team's machines when it was placed (training/dispatch.py _candidates); who may: FY-TRN-100
+    ("POST", "/api/training/jobs/{public_id}/retry"): "training jobs: only the job's own machine, as its events",
+    ("POST", "/api/training/jobs/{public_id}/restart"): "training jobs: only the job's own machine, as its events",
     # Removed in 1.5.3: 410 with a deployment's name.
     **{(m, p): "410 Gone (forgeyard/removed.py), names a deployment only" for m, p in (
         ("POST", "/api/workloads"), ("PUT", "/api/workloads/{workload_id}/gateway"),
