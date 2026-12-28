@@ -1,0 +1,49 @@
+# Forgeyard's trainer (1.8.1, #41): LoRA and QLoRA fine-tuning of a text chat model with TRL's SFTTrainer and PEFT
+# (bitsandbytes for QLoRA's 4-bit base), in Forgeyard's own image (images/train, docker.io/tonyhuang1101/forgeyard-train:
+# X.Y.Z for the CPU, X.Y.Z-cuda for NVIDIA, X.Y.Z-rocm for AMD), at the server's version. The program and its contract
+# are in images/train/forgeyard_train.py; what each field means in forgeyard/training/recipes.py.
+#
+# Defaults: rank 16, alpha twice the rank, dropout 0.05, every linear layer of the model (never the embeddings or the
+# output layer, which vLLM's adapter support refuses), learning rate 2e-4 with a cosine schedule, 3 epochs, a batch of
+# 16 rows made of micro-batches of 2, rows up to 2048 tokens. bf16 on GPUs that have it, fp16 on older NVIDIA cards,
+# float32 on a CPU. A checkpoint at least every 15 minutes; stopped, it saves one within stop_grace and exits 75.
+#
+# QLoRA needs bitsandbytes' 4-bit kernels: NVIDIA only here. On AMD and on a CPU this recipe trains LoRA.
+name: trl-lora
+kind: trainer
+title: Forgeyard trainer (TRL + PEFT)
+description: >-
+  LoRA and QLoRA fine-tuning of text chat models, with TRL and PEFT. NVIDIA (LoRA and QLoRA), AMD and CPU (LoRA).
+version: "1.0"
+methods: [lora, qlora]
+defaults: {n_epochs: 3, batch_size: 16, learning_rate: 2.0e-4, lora_rank: 16, lora_alpha: 0, lora_dropout: 0.05}
+micro_batch: 2
+max_length: 2048
+save_minutes: 15
+stop_grace: 120
+estimate:
+  overhead: 1536MiB
+  cpu_overhead: 1GiB
+args: [--job, "{job_in}/job.json", --model, "{model_path}", --data, "{job_in}", --out, "{job_out}"]
+env:
+  HF_HUB_OFFLINE: "1"
+  HF_DATASETS_OFFLINE: "1"
+  TRANSFORMERS_OFFLINE: "1"
+  DO_NOT_TRACK: "1"
+  TOKENIZERS_PARALLELISM: "false"
+variants:
+  - name: cuda
+    # torch +cu130: CUDA 13 runs on Volta (7.0) and newer, with driver 580 or newer.
+    when: {vendor: nvidia, compute_capability: ">=7.0", driver: ">=580"}
+    runtime: container
+    forgeyard_image: train-cuda
+  - name: rocm
+    when: {vendor: amd}
+    runtime: container
+    forgeyard_image: train-rocm
+    unsupported: [qlora]
+  - name: cpu
+    when: {vendor: cpu, arch: [x86_64, aarch64]}
+    runtime: container
+    forgeyard_image: train
+    unsupported: [qlora]

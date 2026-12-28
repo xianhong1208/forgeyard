@@ -20,9 +20,8 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("torch")
-pytest.importorskip("transformers")
-pytest.importorskip("PIL")
+# The torch task only (#584): the vision venv has torch; the main venv does not collect this file (tests/tasks.py).
+pytestmark = pytest.mark.torch
 
 from fastapi.testclient import TestClient  # noqa: E402
 from PIL import Image  # noqa: E402

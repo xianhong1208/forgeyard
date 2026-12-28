@@ -24,7 +24,7 @@ from forgeyard.gateway import requestlog
 from forgeyard.gateway.usage import recorder
 from forgeyard.machines.hub import hub
 from forgeyard.workloads import placement
-from tests.conftest import PG_URL, SETUP_TOKEN, OWNER, make_client
+from tests.conftest import OWNER, SETUP_TOKEN, make_client, server_stopped
 from tests.fixtures import ext_sample
 from tests.gateway_helpers import api_client, new_key
 from tests.test_autoscale import Run, auto, no_background_scaler  # noqa: F401  (the fixture)
@@ -39,7 +39,7 @@ from tests.workload_helpers import make_node
 
 GIB = 1024**3
 SAMPLE = EntryPoint("sample", "tests.fixtures.ext_sample:extension", extensions.GROUP)
-COMMUNITY_HEAD = "0035_unpin_removed_machines"
+COMMUNITY_HEAD = "0036_training"
 COMMUNITY_TABLE = "node_teams"        # made by the community head
 
 
@@ -161,16 +161,17 @@ def test_fy_ext_004_its_migrations_are_a_branch_of_their_own(sample):
 
     from forgeyard.migrate import alembic_config, upgrade
 
-    with make_client():
+    with make_client() as c:
         assert heads() == {"ext_sample_0001"}
         assert inspect(get_engine()).has_table("ext_sample_notes") and inspect(get_engine()).has_table(COMMUNITY_TABLE)
-        cfg = alembic_config()
-        with get_engine().begin() as conn:
-            cfg.attributes["connection"] = conn
-            command.downgrade(cfg, "base")
-        assert not inspect(get_engine()).has_table("ext_sample_notes")
-        assert not inspect(get_engine()).has_table(COMMUNITY_TABLE)
-        upgrade()
+        with server_stopped(c):
+            cfg = alembic_config()
+            with get_engine().begin() as conn:
+                cfg.attributes["connection"] = conn
+                command.downgrade(cfg, "base")
+            assert not inspect(get_engine()).has_table("ext_sample_notes")
+            assert not inspect(get_engine()).has_table(COMMUNITY_TABLE)
+            upgrade()
         assert heads() == {"ext_sample_0001"}
         assert inspect(get_engine()).has_table("ext_sample_notes") and inspect(get_engine()).has_table(COMMUNITY_TABLE)
 
@@ -700,7 +701,7 @@ def test_fy_ext_024_audit_rows_that_commit_late_are_read_after_all(no_extension,
     assert _read_audit(13, horizon_s=0).missing == (16, 18)
 
 
-@pytest.mark.skipif(not PG_URL, reason="PostgreSQL only: SQLite writes one transaction at a time")
+@pytest.mark.postgres  # SQLite writes one transaction at a time
 def test_fy_ext_025_on_postgresql_a_lower_id_committed_after_a_higher_one_is_read(no_extension, client):
     """FY-EXT-025: two real transactions: the first takes an id and commits after the second; a reader that already
     moved past the second's id gets the first's event on its next call (with `recheck`), never losing it."""

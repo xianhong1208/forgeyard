@@ -542,7 +542,7 @@ def test_fy_iedt_013_try_it_edits_with_an_edit_only_model(ed):
 def test_fy_iedt_014_the_openai_sdk_edits(ed):
     """FY-IEDT-014: the official OpenAI SDK's images.edit (one image, then two) is answered in its own types; the
     engine gets the files as sent; images.create_variation gets the SDK's NotFoundError."""
-    openai = pytest.importorskip("openai")
+    import openai
     c = openai.OpenAI(base_url="http://localhost/v1", api_key=ed.key, http_client=ed.api, max_retries=0)
     a, b = png(640, 480, 5), png(320, 320, 6)
     one = c.images.edit(model="klein", image=("a.png", a, "image/png"), prompt="Add a moon.")

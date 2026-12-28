@@ -107,6 +107,12 @@ def backup_cmd(args) -> int:
                     "--pg-dump-file, or back the database up yourself.")
     if made.manifest["missing_batch_files"]:
         log.warning("%d batch file(s) the database names were not on disk.", len(made.manifest["missing_batch_files"]))
+    if made.manifest["missing_dataset_files"]:
+        log.warning("%d training dataset file(s) the database names were not on disk.",
+                    len(made.manifest["missing_dataset_files"]))
+    if made.manifest["missing_adapter_files"]:
+        log.warning("%d trained adapter file(s) the catalog names were not on disk.",
+                    len(made.manifest["missing_adapter_files"]))
     return 0
 
 

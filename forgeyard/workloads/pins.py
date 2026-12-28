@@ -10,14 +10,13 @@ is removed when a recipe is changed or deleted (`prune`).
 from __future__ import annotations
 
 import logging
-from datetime import timezone
 from typing import Optional
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session as DbSession
 
-from forgeyard.db import CustomRecipe, ImagePin, utcnow
+from forgeyard.db import CustomRecipe, ImagePin, as_utc, utcnow
 from forgeyard.workloads import images
 
 log = logging.getLogger("forgeyard")
@@ -70,10 +69,8 @@ def signatures(db: DbSession, refs: list[str]) -> dict[str, dict]:
 
 
 def _iso(at) -> Optional[str]:
-    """In UTC with its offset (SQLite hands back a naive time)."""
-    if at is None:
-        return None
-    return (at if at.tzinfo is not None else at.replace(tzinfo=timezone.utc)).isoformat()
+    """In UTC with its offset (#551: PostgreSQL hands back the session's time zone, SQLite a naive time)."""
+    return None if at is None else as_utc(at).isoformat()
 
 
 def record(db: DbSession, ref: str, entry: dict, signature: Optional[dict], by: str) -> None:

@@ -602,6 +602,198 @@ own model name and route, and a change of adapters restarts the replicas.
 - **Later:** loading and unloading adapters without a restart (vLLM's runtime LoRA endpoints), adapters on other
   engines, adapters from URLs or local folders, and training.
 
+### Fine-tuning (1.8.1, #41)
+
+Single-machine LoRA/QLoRA fine-tuning of text chat models that vLLM serves, from a dataset to an adapter in the
+catalog. Decided with Tony on 2026-12-24 (issue #41): our own trainer image (TRL + PEFT + bitsandbytes) chosen by a
+recipe of kind `trainer`; three new tables and a `training_job_id` on GPU hours; training preemptible by serving, plus
+a server-wide training window (community); adapters uploaded to the server and served through the relay; a console
+API `/api/training/*` with OpenAI's field names and no `/v1` endpoint; chat JSONL and alpaca datasets checked on
+upload; NVIDIA and AMD. Community gets the whole flow on one machine; the enterprise edition adds team GPU-hour quotas
+and machine pools for training, approval, scheduled jobs and export of training audit events. The research
+and the options weighed are on the issue.
+
+**First part (this release): datasets, jobs and the seam.**
+
+- **Datasets** (`forgeyard/training/datasets.py`). The console uploads the file as the request body; the server
+  checks each line as it arrives (JSON object; chat: an optional first system message, then user and assistant in
+  turns from the user, at least one assistant turn; alpaca: text `instruction` and `output`), converts alpaca rows
+  to chat, and writes the chat rows to `data_dir/datasets/.<id>.part` (0600, the folder 0700), renamed to
+  `<id>.jsonl` once the whole body passed. The first problem answers its code and line; at least 10 rows, at most
+  200 MiB. A dataset does not depend on a base model: tokens are counted when a job starts (the trainer has the
+  tokenizer).
+- **Jobs** (`forgeyard/training/jobs.py`). OpenAI's vocabulary: `status` `queued | running | succeeded | failed |
+  cancelled` (validating is not needed: the dataset was checked on upload), `method.type` `supervised` with
+  `adapter` `lora | qlora`, `hyperparameters` `n_epochs`, `batch_size`, `learning_rate_multiplier` and the LoRA ones,
+  each a value or `"auto"` (the recipe's default, resolved when the job starts), `seed`, `suffix`, `metadata`,
+  `error {code, message, param}`, and events `{level, type message|metrics, message, data}`. The base must be a
+  safetensors chat model from Hugging Face: the trained adapter names its repository, which 1.7.2's adapter check
+  requires.
+- **Ownership.** Like a deploy (`forgeyard/training/access.py`): a dataset or job belongs to a team (made by admins
+  and the team's operators and managers) or to the person who made it; it is seen by admins, the team's operators
+  and managers, or that person. Others get 404.
+- **Data shape** (migration 0036). `datasets`, `training_jobs` (the placement columns `workload_id`, `node_id`,
+  `estimate`, `checkpoint_step`, `adapter_model_id`, `preemptible` are there for the next part), `training_events`
+  (`seq` per job). No foreign key to teams, people or catalog models: rows outlive them, as GPU-hour rows do;
+  `base_model` keeps the base's name. `gpu_usage_daily.training_job_id` is 0 on deployment rows; a training job's
+  rows will have `deployment_id` 0 and the job's id, so `gpu_hours.month_total(team_id=…)`, which the enterprise
+  GPU-hour quota reads, counts training without a new reader. The column is not nullable and is part of the unique
+  slot index: a nullable column there would make every deployment row a slot of its own (NULLs are never equal in a
+  unique index), and `add_to_row` relies on the index to refuse a second insert by another server.
+- **Extension hooks.** `training_admit(db, caller, job)` at creation: a refusal answers its status and code (quotas),
+  `"hold"` stores the job as `pending_approval` (approval; the enterprise package moves it on). `training_hold(db,
+  job, now)` in `startable`: a held job stays queued (schedules, per-team windows) and says the hook's reason as an
+  event, "Held: ..." (#582); a running preemptible job a hook holds is stopped as at the training window's end and
+  goes back to the queue (`window.hold_running`; a non-preemptible job runs to its end). The training dispatcher also asks `placement_check`, `placement_filter` and `gpu_filter`
+  about a queued job (#582), with a `Training` context (`forgeyard/training/dispatch.py`: `kind` "training", the
+  job, `team_id`, `device`, `gpus` 1 or 0, `amount` the estimate, one replica, no deployment) and `Ask(adding=1)`, so
+  a team's machine pools, card reservations and GPU quotas apply to its jobs unchanged; a refusal keeps the job
+  queued with the check's text, and a running job is never asked again. Without an extension every job is queued and
+  startable. Training audit records (`training.*`) reach the audit export with no hook.
+- **The seam.** `jobs.startable(db, now)` answers the queued jobs, oldest first, that no hook holds. The training
+  dispatcher of the next part calls it each round, places a job as a task workload on cards no serving replica
+  reserves, sets `running`, and stops the workload of a job cancelled while running.
+
+**Second part: the trainer (#576).**
+
+- **Image** (`images/train`): python 3.13 slim (pinned by digest) with torch 2.14.1 from PyTorch's index (+cpu,
+  +cu130, +rocm7.2), transformers, PEFT, TRL, accelerate, datasets and bitsandbytes, pinned with hashes
+  (`compile.sh`); no model inside, no network at run time, an unprivileged user. Licences: torch BSD-3-Clause, the
+  Hugging Face libraries Apache-2.0, bitsandbytes MIT. Built per variant by `publish-images.yml`; CI's `train-image`
+  job runs `selftest.py` (a real CPU run on a tiny random Qwen2: a LoRA run, SIGTERM then exit 75 with a checkpoint,
+  the resume) in the pinned venv and in the CPU image. Layering on the pinned vLLM image (the research's size idea)
+  was not taken: it would tie the trainer's torch to vLLM's, and the AMD and CPU builds have no such base.
+- **The contract** (`images/train/forgeyard_train.py`): `--job <in>/job.json --model <base> --data <in> --out <out>`.
+  In (read-only): `job.json` (method, resolved hyperparameters, `base_repo`, micro-batch, max length, seed,
+  `save_minutes`) and `train.jsonl` (`valid.jsonl`). Out (writable, kept between attempts): `checkpoints/`,
+  `metrics.jsonl` (one line per logged step: step, total_steps, epoch, loss, learning_rate, grad_norm, eval_loss,
+  at), `adapter/` (adapter_config.json, adapter_model.safetensors) and `result.json` (steps, train_loss,
+  trained_tokens). Exit 0: the adapter is there; 75: stopped by SIGTERM, with a checkpoint when training had begun;
+  else failed. The adapter config is rewritten to what 1.7.2 checks: `base_model_name_or_path` = the base's repo,
+  `modules_to_save` none, target modules by short name. A custom trainer recipe may run any program that keeps this
+  contract.
+- **Recipe kind `trainer`** (`forgeyard/training/recipes.py`): separate from the engine recipes, so nothing that
+  deploys ever sees one. Fields: `methods`, `defaults` (what "auto" means: 3 epochs, batch 16, lr 2e-4 times the
+  multiplier, rank 16, alpha twice the rank, dropout 0.05), `micro_batch`, `max_length`, `save_minutes`,
+  `stop_grace`, `estimate` overheads, `args` with `{model_path}`, `{job_in}`, `{job_out}` (rendered as
+  `${MODEL_PATH}`, `${TRAIN_IN}`, `${TRAIN_OUT}` for the agent), and variants (`forgeyard_image: train | train-cuda |
+  train-rocm`, the image at the server's version, or `image`, or an installed `command`), each with the methods it
+  cannot run (`unsupported`). Custom trainer recipes are stored with the custom engine recipes (`kind: trainer` in the
+  YAML) and left out of every engine list.
+- **Estimate** (`forgeyard/training/estimate.py`): base weights (as stored; NF4 for QLoRA's linear layers; float32 on
+  a CPU) + LoRA parameters with their gradients and AdamW state (16 bytes each, 10 with 8-bit AdamW) + activations
+  (gradient checkpointing on GPUs) + float32 logits and their gradients + the recipe's overhead. Not calibrated yet:
+  #583 measures the peak on the lab GPUs.
+
+**Third part: jobs run (#577).**
+
+- **Dispatcher** (`forgeyard/training/dispatch.py`, a leader-only loop every 5 s, `LEADER_WORK` "training"): follows
+  the running jobs, then places `jobs.startable(db)` oldest first under the placement lock. Machines: online, with the
+  agent feature `training` (declared as `runtime_info.training`), the team's when the team has machines, the last
+  attempt's first. On a machine the first variant of the trainer that matches its hardware, trains the method and
+  fits (`placement.fit`, plus the RAM pool for a CPU variant) runs. A GPU job takes one whole card (`share:
+  exclusive`, `vram` = the estimate); a CPU job holds the estimate in the RAM pool (`Replica.vram`), not as
+  `resources.memory`, which the process runtime turns into an address-space limit that a trainer's threads exceed.
+- **Workload**: runtime `training`, kind task, `restart: never`, no retries, one replica created already placed, its
+  model block the base. `placement.place_pending` skips such replicas; a replica that loses its machine sends the job
+  back to the queue. The job's columns from phase 1 hold the rest (`workload_id`, `node_id`, `estimate` with the
+  variant, `checkpoint_step`, `trained_tokens`); `hyperparameters` become the resolved numbers at the first start.
+- **Agent** (`agent/workloads/training.py`): the desired replica carries `training` beside its spec (job, job.json,
+  the dataset files with SHA-256 and server path, `stop_grace`). The agent makes `<model cache>/training/<job>/in`
+  (job.json, the files fetched from `/agent/v1/training/<replica>/<file>` with its credential) and `out` (0777 inside
+  0711: the trainer runs as another account), mounts them at /job/in (read-only) and /job/out, reports new metrics
+  lines every 5 s at most, and the checkpoint step and `result.json` at the end. `desired.training_jobs` lists the
+  job directories a machine keeps (jobs not finished that last ran there); the rest are removed.
+- **Endings**: exit 0 succeeded; exit 75 back to `queued` (the next attempt prefers the machine with the checkpoint);
+  other exits failed with the agent's reason and the last 20 log lines. Cancel removes the workload; the agent stops
+  the trainer with the recipe's `stop_grace`. Metrics events: one per job every 10 s at most, every line with an
+  evaluation loss, and the last line (the agent repeats it in each later status, so a throttled last line is not lost).
+- **GPU hours**: training replicas are metered like deployments' replicas, in rows with deployment_id 0 and the job's
+  id in `training_job_id` (the slot of 0036); the usage page groups them per job.
+
+**Fourth part: the adapter (#578).**
+
+- **Upload** (`training/agentapi.py`): when the trainer exits 0, the agent POSTs `adapter_config.json` and
+  `adapter_model.safetensors` from `out/adapter` to `/agent/v1/training/<replica>/adapter/<file>` (its credential,
+  Content-Length; three tries a file) and checks the size and SHA-256 the server answers, before it reports the
+  replica ended; a failed upload fails the replica with the reason. The server takes it only for a training replica
+  of that machine, not ended, of a running job, and only with room on its disk (a 1 GiB margin); each file goes
+  through a `.part` into `data_dir/adapters/<job id>/` (0600 files, 0700 folders).
+- **Landing** (`training/adapters.py`): the dispatcher turns a replica that exited 0 into a catalog entry: model kind
+  `trained` (beside `hf`, `url`, `local`), task `adapter`, `base_model_id` the job's base, `meta.files` the two files
+  with sizes and SHA-256, `meta.training_job` and `meta.training_job_id`, source `trained://<job>`. Its checks are
+  1.7.2's (`models/adapters.py` summary and base_problem: LoRA that vLLM loads, trained on the base's repository)
+  plus a safetensors header with tensors. The name is `<base>-<suffix or ft>-<6 characters of the job id>`, cut to
+  64 characters, made unique. `training_jobs.adapter_model_id` (0036) points at it; the API's `fine_tuned_model` is
+  its name while it is in the catalog. A check that fails fails the job (`adapter_missing`, `adapter_invalid`); a job
+  that does not succeed has its uploaded files removed after the dispatcher's round commits.
+- **Serving**: a deployment of the base adds it like any adapter (routes, vLLM's `--lora-modules`, the estimate's
+  slots). Its model block is `{kind: trained, name, path: /agent/v1/training/adapter/<model id>, files}`; the agent
+  fetches each file from the server into `<model cache>/trained/<24 hex of the files' SHA-256>` (0644 in 0755) and
+  checks it, once per content. The server serves a file only to a machine with a replica (wanted, not ended) whose
+  model block names that adapter. An agent before 1.8.1 refuses any adapter that is not from Hugging Face, so the
+  scheduler places a deployment with a trained adapter only on machines with the feature `training`. Trained adapters
+  are not offered for downloads ahead (`trained_adapter`); removing the catalog entry removes the folder. Not yet in
+  backups (they hold `datasets/` since #575).
+
+**Fifth part: serving comes first (#579).**
+
+- **Which jobs** (`training/preempt.py` `releasable`): placed, not-ended replicas of training workloads still desired
+  running whose job is `running` and `preemptible` (the 0036 column, default true; `false` only from an admin).
+- **When**: `scheduler.place_replica` (every placement of a deployment's replica: create, scale, wake, a replica placed
+  again) and `scheduler.preview` call `preempt.room` only when `choose` finds nothing. It evaluates the machines again
+  with those replicas in placement's `release` (their holds ignored, the memory they use now credited back), takes
+  the machine `choose` would pick, and adds that machine's releasable replicas newest-started first until
+  `evaluate_node` fits: the fewest jobs, with the least lost work. No other machine's jobs are touched.
+- **Stopping**: `preempt.stop` stops each workload like a person's Stop (`state.stop`): the replica leaves the
+  machine's desired state, which also carries the serving replica, so one poke does both. The agent runs every stop
+  before any start (`Supervisor.reconcile_once`), so the serving replica starts only after the trainer, given
+  `stop_grace` after SIGTERM, saved and exited; no gate was added for it. `desired.training_jobs` still lists the job,
+  so its directory and checkpoint stay. The agent's status for the removed trainer (`state: stopped`) carries its
+  `training` part, so the server learns the step of the checkpoint saved on the way out.
+- **Requeue** (`training/dispatch.py` `follow`): a job whose workload is no longer desired running is over once its
+  replica is ended (final, or `stopped` when a full status no longer has it); exit 0 and `exited` still succeeds,
+  anything else goes back to `queued` with its `checkpoint_step`. The serving replica holds the card from the moment
+  it is placed, so the job cannot be placed back onto it in the next round; it prefers the same machine later.
+- **The same device kind** (#592, Tony 2026-12-27): a job that ran before keeps the device kind of that attempt
+  (`job.estimate.device`). `dispatch.place` skips the variants of the other kind, so a job stopped on a GPU waits for
+  a GPU and never resumes on the CPU variant (float32, 1-2 orders of magnitude slower, holding the RAM the whole
+  time); its waiting reason says so.
+- **Preview**: each placed replica that would stop jobs carries `stops_training` (public job ids); `plan_for` drops it
+  for a machine the caller does not see.
+- **A trainer's reservation** (`workloads/state.py` apply_status): a replica without a health check is ready, so its
+  reservation stops counting once the machine reports its memory again, as soon as it runs. A trainer's memory grows
+  until its first step, so a training replica is ready only once its status carries a metrics line. Before that a
+  CPU job's estimate counts in the RAM (a second job or a deployment cannot take it), and releasing the job credits
+  nothing back.
+
+**Sixth part: the training window (#580).**
+
+- **The setting**: `training.run_window`, a `server_settings` row like `batch.run_window` (no migration), checked and
+  evaluated by the same helpers, now in `forgeyard/runwindow.py` (batches import them from there). A missing row or a
+  stored value that is not a window means always, so a server that never sets it behaves as before. Community, like
+  batches' window (#41 decisions 3 and 8); per-team windows and per-job schedules stay behind `training_hold`.
+- **API**: `GET /api/training/settings` for everyone signed in (`run_window`, `open`, `opens_at`), `PUT` for admins
+  (the batch settings' permission), audited as `training.settings_changed`.
+- **The round** (`training/dispatch.py` `tick`, now with an injectable `now`): the window is read once per round under
+  the placement lock. While it is closed, `training/window.py` `close` stops every replica `preempt.releasable`
+  returns (running preemptible jobs) with `state.stop`, as a deployment's preemption does, and gives each job a `warn`
+  event whose `data.stopped_for` is `window`; a stopped workload is no longer releasable, so a job is stopped once.
+  `follow` requeues it as for #579 and reads that event to say why. No job is placed; each startable job gets
+  `Waiting for the training window: it opens at …` (written only when it is not already the job's newest event).
+  When the window opens, the jobs are placed as usual and resume from `checkpoint_step`. A non-preemptible job is not
+  releasable and runs to its end.
+
+**Seventh part: the console (#581).** One Fine-tuning page (`web/src/pages/FineTuning.tsx`) beside Usage in the menu, for admins
+and operators (`is_operator`); what each person sees is what the API answers them. Tabs Jobs and Datasets (upload
+with the request body as the file, as the API takes it; a preview from `GET …/datasets/{id}/rows`, the first rows as
+stored, at most 20); a new-job form that checks each field against the API's ranges before sending and puts a refusal
+next to the field its `param` names; and a job's page. The page reads every event once (100 a page) and then the
+newest page every 5 s while the job is not finished; the loss chart is built from the `metrics` events (a step
+reported again after a resume keeps its newest values) with the usage charts' parts, its x axis running to
+`total_steps`. The job answers the memory `estimate` it was placed with. "Deploy the adapter" opens the deploy form
+with `?model=<base>&adapter=<adapter>` (1.7.2's flow); "Create again" fills the form from the job.
+
 ## Gateway and API keys
 
 Every deployment answers at **`https://<server>:7860/v1`**, OpenAI-compatible, on the console's own
@@ -1297,5 +1489,12 @@ on one database") and behaves as before without them. Decided on #196: PostgreSQ
   connected here, or online while held elsewhere); `on_other_server` marks the second case.
 - **Counts that allow one more row** (a key's active batches) take a lock across servers (`lock`).
 - **Requests to an agent** need the server that holds its stream: the agent's own connections get 409
-  `agent_elsewhere` elsewhere (the load balancer keeps `/agent/v1` on one server by source address), console actions
-  get 409 `agent_on_other_server`.
+  `agent_elsewhere` elsewhere (the load balancer keeps `/agent/v1` on one server by source address). Console actions
+  that are one message and one answer (log tail, cache removal, engine image list and removal: `AGENT_REQUESTS`) go
+  to the holding server through the `agent_request` hook (1.8.1, #571); an upload or an image copy gets 409
+  `agent_on_other_server`.
+- **Replicas reached through an agent's tunnel** answer through any server (1.8.1, #547): on a server that does not
+  hold the agent's stream, the gateway's tunnel transport asks the `forward_tunnel` hook, and the enterprise package
+  sends the request to the holding server's `FORGEYARD_INTERNAL_URL` (same port, each hop signed with a key derived
+  from `secret.key`, bodies streamed both ways). The receiver serves it through its own tunnel or not at all, never
+  forwarding it again. Without the hook nothing changes.

@@ -123,9 +123,9 @@ def remove_note(node: Node, user: User) -> Optional[str]:
         return "Only admins and operators can remove models from a machine's cache."
     if FEATURE_CACHE_ADMIN not in (node.features or []):
         return "This machine's agent is too old to remove models from its cache. Update the agent."
-    if hub.held_elsewhere(node):   # 1.8.0 (#196)
-        return hub.other_server_text(node.name)
-    if not hub.connected(node.id):
+    if hub.reach(node) is None:   # 1.8.1 (#571): also through the server that holds the stream
+        if hub.held_elsewhere(node):   # 1.8.0 (#196)
+            return hub.other_server_text(node.name)
         return "The agent is not connected, so nothing can be removed now."
     return None
 
@@ -183,7 +183,7 @@ def view(db: DbSession, node: Node, user: User) -> dict:
 def ask(node: Node, message: dict) -> dict:
     """Send a removal to the agent and wait for its answer; a refusal or a failure becomes the error
     the console shows."""
-    conn = hub.get(node.id)
+    conn = hub.reach(node)   # 1.8.1 (#571): a Remote when another server holds the stream
     if conn is None and hub.held_elsewhere(node):   # 1.8.0 (#196)
         raise fail(409, OTHER_SERVER, hub.other_server_text(node.name))
     if conn is None:
@@ -191,7 +191,7 @@ def ask(node: Node, message: dict) -> dict:
     if FEATURE_CACHE_ADMIN not in conn.features:
         raise fail(409, "agent_too_old", f"{node.name}'s agent is too old to remove models from its cache. "
                                          "Update the agent.")
-    fut = conn.request({"v": PROTOCOL_VERSION, **message})
+    fut = conn.request({"v": PROTOCOL_VERSION, **message}, TIMEOUT)
     try:
         answer = fut.result(timeout=TIMEOUT)
     except Exception:

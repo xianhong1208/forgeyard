@@ -11,7 +11,7 @@ from datetime import timedelta
 import pytest
 
 from forgeyard.config import get_settings
-from forgeyard.db import JoinToken, Node, new_session, reset_engine, utcnow
+from forgeyard.db import JoinToken, Node, as_utc, new_session, reset_engine, utcnow
 from forgeyard.machines import store
 from forgeyard.security import crypto
 from forgeyard.security.sessions import token_hash
@@ -178,7 +178,7 @@ def test_fy_onehost_009_unused_it_is_valid_15_minutes_from_each_start(monkeypatc
     with server(monkeypatch, TOKEN) as c:
         db = new_session()
         row = db.get(JoinToken, token_hash(TOKEN))
-        left = row.expires_at.replace(tzinfo=None) - utcnow().replace(tzinfo=None)
+        left = as_utc(row.expires_at) - utcnow()
         assert timedelta(minutes=14, seconds=50) < left <= timedelta(minutes=15)
         row.expires_at = utcnow() - timedelta(seconds=1)
         db.commit()

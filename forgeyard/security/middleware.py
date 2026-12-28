@@ -8,7 +8,9 @@
    cross-site form cannot send without a CORS preflight, which we never grant) and, when
    the browser sends Origin or Referer, it must be our own origin.
 3. A per-IP request budget for /api (429, never a sign-out).
-4. Security headers on every answer; Strict-Transport-Security only with your own certificate
+4. Headers of a request forwarded between servers (1.8.1, #547: `X-Forgeyard-Forwarded*`) are removed from every
+   request outside the forwarding route (extensions.FORWARD_PATH).
+5. Security headers on every answer; Strict-Transport-Security only with your own certificate
    (see hsts()); a Content-Security-Policy on everything but the gateway (1.6.5, CSP below).
 
 The gateway (`/v1/*`, M4, and `/x/*`, the passthrough to apps of 1.3, which answers 410 since 1.5.3) gets only the
@@ -100,6 +102,22 @@ def is_gateway(path: str) -> bool:
     return path in ("/v1", "/x") or path.startswith(("/v1/", "/x/"))
 
 
+def strip_forwarded(scope: dict, path: str) -> dict:
+    """1.8.1 (#547): a request whose path is not under extensions.FORWARD_PATH loses every header that starts with
+    FORWARDED_HEADER_PREFIX (the hop headers of a request forwarded between servers), so a client cannot send them to
+    any route; the extension's route under FORWARD_PATH checks them itself."""
+    from forgeyard.extensions import FORWARD_PATH, FORWARDED_HEADER_PREFIX
+
+    if path.startswith(FORWARD_PATH):
+        return scope
+    prefix = FORWARDED_HEADER_PREFIX.encode()
+    headers = scope.get("headers") or []
+    kept = [(k, v) for k, v in headers if not k.lower().startswith(prefix)]
+    if len(kept) == len(headers):
+        return scope
+    return {**scope, "headers": kept}
+
+
 def _error(status: int, code: str, message: str, headers: dict | None = None) -> JSONResponse:
     return JSONResponse({"detail": {"code": code, "message": message}}, status_code=status, headers=headers)
 
@@ -119,8 +137,9 @@ class GuardMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        request = Request(scope)
         path = scope.get("path", "")
+        scope = strip_forwarded(scope, path)
+        request = Request(scope)
         if not host_allowed(request.headers.get("host", "")):
             message = "This server does not answer to that host name."
             if is_gateway(path):  # the gateway answers in OpenAI's error shape

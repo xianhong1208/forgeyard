@@ -16,7 +16,7 @@ from forgeyard.machines import relay
 from forgeyard.migrate import alembic_config, upgrade
 from forgeyard.models import reach, recipes
 from forgeyard.workloads import pins, registry as oci
-from tests.conftest import add_user, sign_in
+from tests.conftest import add_user, server_stopped, sign_in
 from tests.image_helpers import FakeRegistry, build_image
 from tests.machines_helpers import agent_client, bearer, connect, joined
 from tests.test_prefetch import DOCKER, ENGINE_SHA, FEATURES, actions, by_name, cache, gguf_id, online, rows, status
@@ -105,16 +105,17 @@ def test_fy_edl_001_migration_0017_makes_model_id_nullable_and_back(owner):
                          requested_by="owner", created_at=utcnow()))
     db.commit()
     db.close()
-    cfg = alembic_config()
-    with get_engine().begin() as conn:
-        cfg.attributes["connection"] = conn
-        command.downgrade(cfg, "0016_image_pins")
-    assert not nullable()
-    with get_engine().connect() as conn:
-        left = conn.execute(text("SELECT model_id, recipe, state FROM model_downloads")).all()
-        assert [tuple(r) for r in left] == [(mid, "llama-cpp", "done")]
-        assert {r[0] for r in conn.execute(text("SELECT name FROM nodes"))} == {"cpu-a"}
-    upgrade()
+    with server_stopped(owner):
+        cfg = alembic_config()
+        with get_engine().begin() as conn:
+            cfg.attributes["connection"] = conn
+            command.downgrade(cfg, "0016_image_pins")
+        assert not nullable()
+        with get_engine().connect() as conn:
+            left = conn.execute(text("SELECT model_id, recipe, state FROM model_downloads")).all()
+            assert [tuple(r) for r in left] == [(mid, "llama-cpp", "done")]
+            assert {r[0] for r in conn.execute(text("SELECT name FROM nodes"))} == {"cpu-a"}
+        upgrade()
     assert nullable()
     with get_engine().connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM model_downloads")).scalar() == 1

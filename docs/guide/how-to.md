@@ -1520,6 +1520,71 @@ Only LoRA adapters from Hugging Face with `adapter_model.safetensors` are taken,
 `modules_to_save`, trained biases). Only the vLLM engine serves them; other engines refuse a deployment with adapters.
 See [LoRA adapters through the API](reference.md#lora-adapters-through-the-api).
 
+## Fine-tune a model
+
+(1.8.1) Train a LoRA or QLoRA adapter of a chat model on your own examples, on a machine whose agent trains (agent
+1.8.1 or later). Admins and operators open **Fine-tuning** in the menu:
+
+1. **Datasets → Upload a dataset**: a JSONL file with at least 10 examples, one a line, in the chat format
+   (`{"messages": [{"role": "user", ...}, {"role": "assistant", ...}]}`) or the alpaca format (`{"instruction",
+   "input", "output"}`, stored as chat). The server checks every line; a refused file names its first bad line.
+   **Preview** shows the first examples as they will be trained. Pick a team if the team should see the dataset.
+2. **Train on it** opens the new-job form with the dataset. **Basics**: the **Base model** (a safetensors chat model
+   from Hugging Face in the catalog), an optional **Validation dataset** (a validation loss after each epoch),
+   **LoRA** or **QLoRA**, and the **Epochs**. **Advanced settings** (closed until opened, or opened by a problem in
+   one of its fields): the **Trainer recipe** (the built-in `trl-lora`, or one an admin added), batch size, learning
+   rate multiplier, LoRA rank, alpha and dropout, the **Suffix** (part of the adapter's name), seed and team. Every
+   number starts at the recipe's value (alpha at twice the rank) and carries a one-line hint on what raising or
+   lowering it does; the numbers shown are the numbers sent. **Start training**.
+3. The job's page says what happens next, then shows its status in plain words and the **Training curves**: one
+   chart per metric the trainer reports (loss with training and validation lines, learning rate, gradient norm,
+   token accuracy — the share of next tokens the model guessed right — and perplexity, worked out as exp(loss)),
+   filling while the job trains. **Smoothing** averages out the noise (the raw values stay as a faint line), **X axis**
+   switches between step and epoch, a click on a legend item hides or shows its line, a drag across a chart zooms
+   into that range (**Reset zoom** or a double click goes back), and hovering shows every line's value at a step.
+   While the job runs, its status line also shows **tokens per second** and **about … left**, worked out from the
+   last five metrics lines (hidden until there are two, or when the trainer reports no token counts or total steps).
+   Under the curves, **System** charts what the machine reports every 15 seconds, by minutes since the job started:
+   **GPU memory** (the job's own processes, the whole card in use, the card's total, and the memory estimate the job
+   was placed with) and **GPU utilisation**; a CPU job shows the machine's CPU utilisation instead (agents do not
+   report a process's RAM). The job's own GPU memory needs a 1.7.2 or later agent; with an older one the chart says it
+   is not reported and still draws the card. No agent update is needed for these charts.
+   Below: the facts, the hyperparameters it runs with (each with its hint), the memory estimate, and the **Events**
+   (where it started, why it waits, when a deployment or the training window stopped it and from which step it
+   resumes). **Cancel job** stops it.
+   If the job **failed**, the **Try again** box says what **Retry** does: "Retry resumes from step N on <machine>,
+   where its checkpoint is" (and until when the checkpoint is kept), or "No checkpoint left: Retry starts from step
+   0". **Retry** puts the same job back in the queue; **Start over** drops the checkpoint and runs from step 0 on any
+   free machine. A failed job in the Jobs list has a **Retry** button too. When the job's dataset, base model or
+   trainer is gone, the box says why and offers no Retry (use **Create again**).
+4. When it has succeeded, the adapter is in the catalog as `<base>-<suffix>-<6 characters of the job id>`. **Deploy
+   the adapter** opens the deploy form with the base model and the adapter ticked; deploy it on vLLM as in [Serve LoRA
+   adapters](#serve-lora-adapters).
+
+**Create again** opens the form filled from a job (the numbers it ran with), to change one thing and train again. A
+job waits in the queue while no machine has room; a deployment that needs the machine stops a running job, which
+resumes later from its checkpoint, unless an admin ticked **Never stop this job for a deployment**. Admins set the
+**Training window** at the bottom of the Jobs tab (any time, or from–until in a time zone, with quick picks): outside
+it no job starts, and running jobs that can be paused save a checkpoint and continue when it opens; while it is
+closed the page says when it opens next.
+
+A job's checkpoint is only on the machine it last ran on, so a job that stopped there (for a deployment, the window,
+or a retry) runs there again: the job page says **Waiting for <machine>** and why (no room yet, or offline). If the
+machine stays offline longer than the days a checkpoint is kept, or is removed, the job starts from step 0 on any
+machine and its events say so. **Start over on any machine** does that at once; the steps already trained are
+dropped. Admins set **Keep a failed job's checkpoints for N days** (7 by default, 0 to 90; 0 deletes them when the job
+fails) below the training window. See [Fine-tuning through the API](reference.md#fine-tuning-through-the-api).
+
+**Compare jobs**: tick 2 to 8 jobs in the Jobs list and press **Compare**. The first job ticked is the baseline. The
+compare page overlays the jobs' training loss, validation loss, learning rate, gradient norm, training token accuracy
+and training perplexity, one colour per job
+and the baseline bolder, with the same smoothing, zoom and axis controls as a job's page; a click on a job in the
+legend hides or shows it in every chart. **Settings side by side** puts each job's model, data, method,
+hyperparameters, duration and final losses in a column: a row whose values differ is marked, a value that differs
+from the baseline is highlighted, and **Only differences** hides the rest. The jobs are in the page's address, so the
+link opens the same comparison for anyone who may see those jobs; a job they may not see is named in a notice
+instead.
+
 ## Add a cloud provider
 
 Admins: open **Cloud → Providers**, choose **Add a provider**, pick OpenAI, Anthropic, Google
@@ -2487,6 +2552,13 @@ Every server needs:
   its tunnels, image uploads and file sends next to it; those need the server that holds its
   stream. Send every `/agent/v1/` request of one address to one server. The console and `/v1`
   need no affinity.
+- **`FORGEYARD_INTERNAL_URL`** (1.8.1) on each server: the address the other servers reach this
+  server at, scheme, host and port only, such as `http://192.0.2.11:7860` (servers with `TLS=off`
+  behind the load balancer) or `https://192.0.2.11:7860`. A `/v1` request for a replica reached
+  through an agent's tunnel ([below](#replicas-reached-through-the-agents-tunnel)) goes to the
+  server that holds that agent's stream at this address. Set it explicitly: the server does not
+  guess it. Use an IP address, or a host name listed in `ALLOWED_HOSTS`; with TLS on, a name or
+  address the server's certificate carries.
 
 HAProxy:
 
@@ -2578,17 +2650,47 @@ What the servers share, and how exactly:
   stop, a download or a new replica reaches the agent through that server, so no "offline" reason
   is written. An agent that drops its connection still counts as connected on the other servers
   until its machine goes offline (no heartbeat for the offline threshold).
-- **Console actions that talk to an agent** (live log tail, cache and engine image removal, image
-  list and copy, image upload) work on the server that holds the agent's stream. On another server
-  they answer 409 `agent_on_other_server`, and a log tail shows the lines kept when the replica
-  last ended. The servers do not forward these actions to each other.
+- **Console actions that talk to an agent**: from 1.8.1 the live log tail, cache removal, and
+  engine image list and removal work on every server: a server without the agent's stream sends
+  the request to the server that holds it (it needs `FORGEYARD_INTERNAL_URL`, as below). Image
+  upload and image copy still work only on the server that holds the agent's stream; on another
+  server they answer 409 `agent_on_other_server`.
 - **Replicas reached through the agent's tunnel** ([Through the agent's tunnel](#through-the-agents-tunnel))
-  answer only on the server that holds that agent's stream. A `/v1` request that reaches another
-  server gets 502 `upstream_unreachable` at once, so with a load balancer that spreads `/v1` across
-  servers about half of such requests fail. With several servers, give the gateway a direct path
-  to every machine (VPN, open ports, an SSH tunnel from each server's host) and set **How the
-  gateway reaches replicas** to **Direct only** or **Auto**. Machines that can only be reached
-  through the agent's tunnel need forwarding between servers, planned for 1.8.1 (#547).
+  answer only on the server that holds that agent's stream. From 1.8.1 a `/v1` request for one of
+  them that reaches another server is forwarded there, as described in the next section.
+
+#### Replicas reached through the agent's tunnel
+
+A machine whose replicas are reached through its agent's tunnel (behind NAT, or **How the gateway
+reaches replicas** set to **Through the agent's tunnel**) keeps its agent stream on one server. From
+1.8.1, a `/v1` request for such a replica that reaches another server is forwarded to the server
+that holds the stream:
+
+1. Each server writes which agent streams it holds to the database within a second of a stream
+   opening or closing. A server that has not been seen for 15 seconds is never chosen.
+2. The server that got the request sends it to the holder's `FORGEYARD_INTERNAL_URL`, on the same
+   port as everything else, at `/internal/forward/…`. Request and answer bodies stream in both
+   directions: a streamed chat answer arrives piece by piece, as from a replica on the same server.
+3. Each hop is signed with a key derived from `secret.key` (HMAC-SHA256 over the method, the path,
+   the machine, the replica, the time and a random nonce). The receiver refuses a hop whose
+   signature is wrong, whose time differs from its clock by more than 60 seconds, or whose nonce it
+   has already seen. Every server already shares `secret.key` through the shared `DATA_DIR`. Keep
+   the servers' clocks in sync (NTP).
+4. The receiver sends a forwarded request through its own tunnel or not at all; it never forwards
+   it again. A client's own `X-Forgeyard-Forwarded*` headers are removed before any route sees them.
+
+What the client sees when forwarding cannot help:
+
+| Answer | Why | What to do |
+|---|---|---|
+| 502 `tunnel_on_other_server` | The server that holds the stream has no `FORGEYARD_INTERNAL_URL`, cannot be reached at it, or refused the signed request | Set `FORGEYARD_INTERNAL_URL` on every server; check that the servers reach each other at it, run the same version and share one `secret.key` |
+| 503 `replica_moved` | The agent moved to another server between the lookup and the request | Retry: the next request finds the new server |
+| 502 `upstream_unreachable` | No server holds the agent's stream | The machine's agent is not connected: see the machine's page |
+
+Setup health warns (*N server(s) have no internal URL*) while a server that shares the database has
+no `FORGEYARD_INTERNAL_URL` and a machine is reached through its agent's tunnel. A firewall between
+the servers must let them reach each other's port. Forwarding is part of the `high_availability`
+licence feature; a community server, alone on its database, never forwards anything.
 
 ## Upgrade the server and the agents
 
@@ -3025,7 +3127,7 @@ machines, memory, spend) is read from the database at each scrape: scrape every 
    `python -m forgeyard backup` on the server, which works while the server runs.
 
 Each archive, `forgeyard-backup-<version>-<time>.fybak` in `data/backups/`, holds a consistent copy of the database,
-`secret.key`, the CA (`tls/ca.key`, `tls/ca.crt`) and the batch files, encrypted with the passphrase
+`secret.key`, the CA (`tls/ca.key`, `tls/ca.crt`), the batch files and (1.8.1) the training dataset files and trained adapters, encrypted with the passphrase
 ([format](reference.md#the-backup-archive)). Put it on another disk with `BACKUP_DIR` (Setup health says when it
 shares a disk with the data) or copy the archives off the machine. On **PostgreSQL** the archive holds everything
 but the database: run `pg_dump` yourself, and pass it with `forgeyard backup --pg-dump-file FILE` to put both in one

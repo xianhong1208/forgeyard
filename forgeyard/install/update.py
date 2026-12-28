@@ -47,8 +47,13 @@ NVIDIA_NODE = re.compile(r"^/dev/nvidia[A-Za-z0-9_-]{1,32}$")
 
 
 def version_tuple(v: Optional[str]) -> tuple[int, ...]:
-    m = re.match(r"\d+(?:\.\d+)*", (v or "").strip().lstrip("v"))
-    return tuple(int(x) for x in m.group(0).split(".")) if m else ()
+    """A version as a tuple that sorts in PEP 440 order for the versions Forgeyard tags: X.Y.ZrcN comes before
+    X.Y.Z (#618). The release digits, then (0, N) for an rc or (1, 0) for a final release; () when unparsable."""
+    m = re.match(r"(\d+(?:\.\d+)*)(?:rc(\d+))?", (v or "").strip().lstrip("v"))
+    if not m:
+        return ()
+    release = tuple(int(x) for x in m.group(1).split("."))
+    return release + ((0, int(m.group(2))) if m.group(2) else (1, 0))
 
 
 # ------------------------------------------------------------------ behind (#122)

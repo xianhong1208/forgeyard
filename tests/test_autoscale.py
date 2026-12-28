@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import select
 
 from forgeyard.db import Workload, new_session, utcnow
+from forgeyard.machines import liveness
 from forgeyard.workloads import autoscale, placement, sleep
 from forgeyard.workloads.autoscale import Autoscaler
 from tests.test_deploy_edit import CPU_BODY, cpu_row, ready, rows, set_replica, workload
@@ -25,7 +26,9 @@ AUTO = {"autoscale": True}
 
 @pytest.fixture(autouse=True)
 def no_background_scaler(monkeypatch):
-    """The app's own pass every 2 s would tick the shared autoscaler on the real clock: these tests tick their own."""
+    """The app's own pass every 2 s would tick the shared autoscaler on the real clock: these tests tick their own.
+    The liveness sweep is idle too: every 2 s it places and rolls replicas, so on a slow machine it finished an
+    edit's restart in the middle of a test that ticks through it (FY-ASC-013, 2026-12-25)."""
     async def idle_loop(interval: float = 2.0):
         import asyncio
 
@@ -33,6 +36,7 @@ def no_background_scaler(monkeypatch):
             await asyncio.sleep(3600)
 
     monkeypatch.setattr(autoscale, "run_forever", idle_loop)
+    monkeypatch.setattr(liveness, "run_forever", idle_loop)
     placement._previous.clear()
     yield
     placement._previous.clear()

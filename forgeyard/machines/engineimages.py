@@ -144,21 +144,21 @@ def remove_note(node: Node, user: User) -> Optional[str]:
         return "Only admins can remove engine images."
     if FEATURE_IMAGE_REMOVE not in (node.features or []):
         return "This machine's agent is too old to remove engine images. Update the agent."
-    if hub.held_elsewhere(node):   # 1.8.0 (#196)
-        return hub.other_server_text(node.name)
-    if not hub.connected(node.id):
+    if hub.reach(node) is None:   # 1.8.1 (#571): also through the server that holds the stream
+        if hub.held_elsewhere(node):   # 1.8.0 (#196)
+            return hub.other_server_text(node.name)
         return "The agent is not connected, so nothing can be removed now."
     return None
 
 
 def listing_note(node: Node) -> Optional[str]:
     """Why this machine's images cannot be listed now (None: they can)."""
-    if hub.held_elsewhere(node):   # 1.8.0 (#196)
-        return hub.other_server_text(node.name)
-    if not hub.connected(node.id):
+    conn = hub.reach(node)   # 1.8.1 (#571): also through the server that holds the stream
+    if conn is None:
+        if hub.held_elsewhere(node):   # 1.8.0 (#196)
+            return hub.other_server_text(node.name)
         return "The agent is not connected: its engine images are listed once it is."
-    conn = hub.get(node.id)
-    if conn is None or FEATURE_IMAGE_SAVE not in conn.features:
+    if FEATURE_IMAGE_SAVE not in conn.features:
         return ("This machine's agent cannot list its engine images: it has no container engine, or it is older than "
                 "1.4.1 (update the agent).")
     return None
@@ -217,14 +217,14 @@ def precheck(db: DbSession, node: Node, item: Optional[dict], answer: dict) -> t
 async def ask_remove(node: Node, image_id: str) -> dict:
     """Ask the agent to remove the image; its answer (ok or not). Raises the console's error when it cannot be
     asked or does not answer."""
-    conn = hub.get(node.id)
+    conn = hub.reach(node)   # 1.8.1 (#571): a Remote when another server holds the stream
     if conn is None and hub.held_elsewhere(node):   # 1.8.0 (#196)
         raise fail(409, OTHER_SERVER, hub.other_server_text(node.name))
     if conn is None:
         raise fail(409, "machine_offline", f"{node.name}'s agent is not connected. Try again once it is online.")
     if FEATURE_IMAGE_REMOVE not in conn.features:
         raise fail(409, "agent_too_old", f"{node.name}'s agent is too old to remove engine images. Update the agent.")
-    fut = conn.request({"v": PROTOCOL_VERSION, "type": "image_remove", "image": image_id})
+    fut = conn.request({"v": PROTOCOL_VERSION, "type": "image_remove", "image": image_id}, REMOVE_TIMEOUT)
     try:
         return await asyncio.wait_for(asyncio.wrap_future(fut), REMOVE_TIMEOUT)
     except asyncio.TimeoutError:

@@ -270,6 +270,9 @@ def _heartbeat(db: DbSession, node_id: int, hb: HeartbeatIn, ip: str) -> bool:
     if node is None:
         return False
     store.apply_heartbeat(db, node, hb.metrics, ip, hb.replicas)
+    from forgeyard.training import system
+
+    system.record(db, node)   # 1.8.1 (#603): the running training jobs' GPU samples, from the readings just applied
     return True
 
 
@@ -462,6 +465,9 @@ async def stream(ws: WebSocket):
         pass
     finally:
         conn.fail_pending()
+        from forgeyard.machines.tunnel import tunnels
+
+        tunnels.stream_closed(conn)   # 1.8.1 (#572): a tunnel asked for on it will never come
         if hub.detach(conn):
             # Shielded: when the handler is cancelled (the server shutting down, or a test client
             # cancelling right after the close) the machine must still be recorded offline, or it

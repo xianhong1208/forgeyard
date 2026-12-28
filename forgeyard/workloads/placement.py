@@ -324,11 +324,12 @@ def runtime_problem(node: Node, spec: WorkloadSpec) -> Optional[str]:
 
 def choose_gpus(node: Node, spec: WorkloadSpec, taken: dict[str, str],
                 container_nvidia: bool = True, holds: Optional[dict[str, list[Hold]]] = None,
-                skip_vendors: frozenset[str] = frozenset()
+                skip_vendors: frozenset[str] = frozenset(), only: Optional[Collection[str]] = None
                 ) -> tuple[Optional[list[Accelerator]], Optional[str]]:
     """The cards for one replica, or the reason there are none. Only allowed, free cards (or, for
     workloads sharing VRAM, cards shared only with such workloads and with enough memory left).
-    `skip_vendors` (1.4.5, #202): vendors whose cards a new process here cannot open; not chosen."""
+    `skip_vendors` (1.4.5, #202): vendors whose cards a new process here cannot open; not chosen.
+    `only` (1.8.1, #582): the accelerator keys an extension's GPU filter left (None: every card)."""
     want = spec.resources.gpus
     if want.wanted == 0:
         return [], None
@@ -336,7 +337,7 @@ def choose_gpus(node: Node, spec: WorkloadSpec, taken: dict[str, str],
         holds = {k: [Hold(w, "exclusive", None, False)] for k, w in taken.items()}
     vendor = want.vendor
     cards = [a for a in node.accelerators if is_gpu(a) and (vendor is None or a.vendor == vendor)]
-    allowed = [a for a in cards if is_allowed(node, a)]
+    allowed = [a for a in cards if is_allowed(node, a) and (only is None or a.key in only)]
     allowed_text = _cards(sorted(a.index for a in node.accelerators if is_allowed(node, a)))
     if want.indices is not None:
         chosen = []
@@ -375,9 +376,10 @@ def choose_gpus(node: Node, spec: WorkloadSpec, taken: dict[str, str],
     return None, f"needs {want.count} free {label}GPU{'s' if want.count > 1 else ''}, {best} free of the allowed ({allowed_text})"
 
 
-def fit(db: DbSession, node: Node, spec: WorkloadSpec, exclude: Optional[int] = None
-        ) -> tuple[Optional[list[Accelerator]], Optional[str]]:
-    """The GPUs to give one replica of `spec` on `node` (possibly none), or why it does not fit."""
+def fit(db: DbSession, node: Node, spec: WorkloadSpec, exclude: Optional[int] = None,
+        only: Optional[Collection[str]] = None) -> tuple[Optional[list[Accelerator]], Optional[str]]:
+    """The GPUs to give one replica of `spec` on `node` (possibly none), or why it does not fit. `only`: the cards
+    (accelerator keys) it may get (choose_gpus)."""
     problem = runtime_problem(node, spec)
     if problem:
         return None, problem
@@ -404,7 +406,7 @@ def fit(db: DbSession, node: Node, spec: WorkloadSpec, exclude: Optional[int] = 
         if res.gpus.vendor in failing or (res.gpus.vendor is None and failing and gpu_vendors <= failing):
             return None, gpu_access.process_problem(node, failing if res.gpus.vendor is None else {res.gpus.vendor})
         skip = frozenset(failing)
-    return choose_gpus(node, spec, used.gpu_keys, container_nvidia, used.cards, skip)
+    return choose_gpus(node, spec, used.gpu_keys, container_nvidia, used.cards, skip, only)
 
 
 def gpu_ref(a: Accelerator, *, kfd: bool = True) -> dict:
@@ -506,6 +508,8 @@ def place_pending(db: DbSession) -> set[int]:
                                                  Workload.desired_state == "running")
             .order_by(Workload.id, Replica.ordinal)).all()
         for r in rows:
+            if r.workload.runtime == "training":
+                continue  # 1.8.1 (#577): the training dispatcher places its own replicas (training/dispatch.py)
             if r.workload.runtime == "model":
                 from forgeyard.models import scheduler
 

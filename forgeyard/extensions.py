@@ -15,9 +15,9 @@ and `register(reg)`, which calls the registration methods below. The server logs
 |---|---|---|
 | `router(APIRouter)` | create_app, after the community routers | no route |
 | `migrations(path)` | migrate.upgrade(): the path joins Alembic's version locations; `upgrade heads` | `heads` = `head` |
-| `placement_filter(fn(db, ctx, nodes) -> nodes)` | scheduler.evaluate(): machines left out are refused with a reason | every machine |
-| `gpu_filter(fn(db, ctx, node, cards) -> cards or (cards, reason))` (1.7.1, #465) | scheduler.evaluate_node(): the GPUs of a machine (Accelerator rows, already on the machine's GPU allowlist and the deployment's GPU choice) the deployment may use; the others are never picked, and a machine left with none says the filter's reason, or "none of the GPUs it may use here" | every card |
-| `placement_check(fn(db, ctx, ask) -> None or (code, text))` | scheduler.preview() (deploy, edit, trials, model pages), scheduler.place_replica() (start, wake, restart, move, new replicas), autoscale's room check | allowed |
+| `placement_filter(fn(db, ctx, nodes) -> nodes)` | scheduler.evaluate(): machines left out are refused with a reason; (1.8.1, #582) the training dispatcher, over a job's machines | every machine |
+| `gpu_filter(fn(db, ctx, node, cards) -> cards or (cards, reason))` (1.7.1, #465) | scheduler.evaluate_node(): the GPUs of a machine (Accelerator rows, already on the machine's GPU allowlist and the deployment's GPU choice) the deployment may use; the others are never picked, and a machine left with none says the filter's reason, or "none of the GPUs it may use here"; (1.8.1, #582) the training dispatcher, for a job's GPU variant | every card |
+| `placement_check(fn(db, ctx, ask) -> None or (code, text))` | scheduler.preview() (deploy, edit, trials, model pages), scheduler.place_replica() (start, wake, restart, move, new replicas), autoscale's room check; (1.8.1, #582) the training dispatcher, before it places a queued job (a refusal keeps it queued with the text) | allowed |
 | `gateway_check(fn(caller, route) -> None or (status, code, text[, extra]))` | the gateway, before the key's rate limits and before routing (forward(), video jobs) | allowed |
 | `usage_observer(fn(rows))` | the usage recorder, after each write: the counts it added | — |
 | `findings(fn(advisor_ctx) -> findings)` | the setup advisor | none |
@@ -58,6 +58,10 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `peers(fn() -> view or None)` (1.8.0, #196) | the gateway and the scheduling loops, at each use: what the other servers on the database report (the `Peers` class below: their rpm/tpm windows per key, requests in flight per replica, lines, drains, the use of each deployment, and (#546) the leader's autoscaling status, which the deployment page shows on every server). The first hook that answers a view is used | `NO_PEERS` (nothing from elsewhere) |
 | `settings_changed(fn(name))` (1.8.0, #196) | after a change to a setting this server keeps in memory was committed (`SHARED_SETTINGS`): the hook tells the other servers, which call `reload_setting(name)`. One that raises is logged | — |
 | `lock(fn(name, db) -> context manager)` (1.8.0, #196) | `registry.locked(name, db)` around a count and the row it allows (`LOCKS`): a lock in the caller's transaction, given back when the caller commits or rolls back at the end of the block. A hook that raises refuses the action | the process-wide lock of that action only |
+| `forward_tunnel(async fn(request, node_id, uid) -> httpx.Response or None)` (1.8.1, #547) | the gateway's request to a replica reached through its agent's tunnel (`machines/tunnel.py` TunnelTransport), when the machine's agent stream is not connected to this server and the request is not itself a forwarded one, and (#572) when the stream closed while a tunnel was being opened on it (the agent moved away; nothing was sent): hand it to the server that holds the stream. The first answer that is not None is used | as without a hook: the agent is not connected here, the replica is not reached (502 `upstream_unreachable` when no other replica answers) |
+| `agent_request(fn(node_id, message, timeout) -> answer dict or None)` (1.8.1, #571) | a console action that asks an agent one message and waits for its answer (a live log tail, a cache removal or prune, an engine image list or removal; the types in `AGENT_REQUESTS`) when the machine's agent stream is held by another server (`hub.held_elsewhere`): send `message` to that agent and return its answer (the dict the agent sent). Runs in a worker thread and may block up to `timeout` seconds; raise TimeoutError when the agent did not answer in time, ConnectionError when it cannot be reached. The first answer that is not None is used | 409 `agent_on_other_server` (a log tail shows the lines kept instead) |
+| `training_admit(fn(db, caller, job) -> None or (status, code, text) or "hold")` (1.8.1, #41) | POST /api/training/jobs, before the job is stored: a refusal answers that status and code (team GPU-hour quotas); "hold" stores it as `pending_approval` (approval), and the extension moves it on | admitted, `queued` |
+| `training_hold(fn(db, job, now) -> None or reason)` (1.8.1, #41) | `forgeyard.training.jobs.startable`, which the training dispatcher calls each round: a held job stays queued and is not placed until no hook holds it (schedules, per-team windows); (#582) also asked each round about every running preemptible job, and one held is stopped as at the training window's end (it saves a checkpoint and goes back to the queue) | never held |
 
 Also part of the interface (1.7.0): `forgeyard.backup.state.outbound_held()` is True on a restored copy (`restore --copy`)
 until an admin clears it; an extension that sends anything out of the server (an exporter) checks it and sends nothing.
@@ -70,6 +74,19 @@ not started yet), oldest first; the answer is the order to serve them in. A cand
 after the ones it names, so a hook cannot make a batch disappear. `batch_hold` gets the Batch and Deployment rows in a
 worker thread; a held batch keeps its lines waiting (its window still counts). A hook that raises is logged and
 ignored: admitted, oldest first, not held.
+
+**Training** (1.8.1, #41; forgeyard/training/jobs.py). `training_admit` gets the console caller
+(`forgeyard.api.deps.Caller`) and the TrainingJob row about to be stored (its team, base model, dataset, method and
+hyperparameters; no id yet). A refusal (status 400-599) wins over "hold" from another hook. `training_hold` gets the
+queued TrainingJob. Both run in a worker thread and may read the database; a hook that raises is logged and ignored:
+admitted, not held; a held job's reason becomes a job event ("Held: <reason>", once while it lasts). A job the extension
+holds as `pending_approval` is moved on by the extension itself (status `queued`, or `cancelled` with its
+`finished_at`). Training audit records are `training.*` (`audit.rows_after`). The training dispatcher asks
+`placement_check`, `placement_filter` and `gpu_filter` about a job (1.8.1, #582) with a `ctx` that is a
+`forgeyard.training.dispatch.Training`: `ctx.kind` "training", `ctx.job` the TrainingJob, `ctx.team_id`, `ctx.device`
+(the variant tried: gpu or cpu), `ctx.gpus` (1 or 0), `ctx.share` "exclusive", `ctx.amount` (the training estimate),
+`ctx.replicas` 1, `ctx.machine_id` and `ctx.deployment` None; `ask` is `Ask(adding=1)`. A running job is never asked
+again, so a check never stops one.
 
 **Identity** (1.6.8, #336). `sso_resolve` gets the IdentityProvider row and the ID token's verified claims; an
 answer that is a User row of the same session (one the hook added is flushed) gets the provider account linked to it
@@ -188,7 +205,7 @@ provider outside your network).
 on one PostgreSQL database; without them a server behaves as it always has. The leader hook is asked by name, once per
 tick, by the work that must run on one server only (`LEADER_WORK`): "liveness moves" (replicas moved off a machine
 offline for 10 minutes; the offline marking itself runs on every server), "trials" (engine trials, and ending the
-trials left running at a start), "batches" (the batch dispatcher; a server that stops leading reads the batches again
+trials left running at a start), "training" (1.8.1: the training dispatcher, forgeyard/training/dispatch.py), "batches" (the batch dispatcher; a server that stops leading reads the batches again
 before its next round as leader), "videos" (the video job sweeper), "alerts" (the alert evaluator; a skipped tick still
 counts as a round for the heartbeat), "backups" (the backup schedule), "request log prune", "batch files prune" and
 "notifications prune", "autoscale" (the autoscaler; a server that stops leading ends its drains and forgets its load
@@ -217,9 +234,29 @@ deployment (the idle sweeper), the lines and (#546) where the leader's autoscale
 here, so the other servers read it again (`reload_setting`). `lock`: a count and the row it allows ("batch create")
 under one lock across servers. A console action that asks an agent something (a log tail, a cache or image removal,
 an image list or copy, an upload) needs the server that holds its stream; on another server it is answered 409
-`agent_on_other_server` (a log tail shows the lines kept instead), `hub.held_elsewhere`. What the pages say about a
+`agent_on_other_server` (a log tail shows the lines kept instead), `hub.held_elsewhere`. 1.8.1 (#571): the actions
+that are one message and one answer (`AGENT_REQUESTS`: log tail, cache removal and prune, engine image list and
+removal) go through `hub.reach(node)`, which gives a `Remote` when `agent_request` hooks exist; the hook sends the
+message to the server that holds the stream. An upload and an image copy still answer 409 there. What the pages say about a
 machine (`connected`, a stop's or a download's reason, a replica not picked up) counts an agent connected to any
 server (`hub.connected_anywhere`, #546).
+
+**Forwarding to the server that holds a tunnel** (1.8.1, #547). A replica reached through its agent's tunnel
+answers only on the server that holds the agent's stream. TunnelTransport asks the `forward_tunnel` hooks when that
+stream is not connected here, and (#572) when the stream closed while the transport waited for a tunnel it asked for
+on it (the agent moves to another server; the request was not sent, so it may still go elsewhere): `request` is the httpx.Request the gateway built for the replica (its URL names the
+machine and the replica, `tunnel.host_for`; its body streams, `request.stream`; its read timeout is in
+`request.extensions["timeout"]`), `node_id` and `uid` the machine and the replica. A hook answers an httpx.Response
+whose body streams (the gateway passes it on as from the replica), None (not handled: the next hook, then the
+community's path), or raises: `TunnelForwardError` (below; an httpx.ConnectError, so nothing reached an engine and the
+gateway tries the next replica; when none is left the client gets its status, code and text), or an httpx error as a
+direct connection raises it (a read timeout, a connection that broke after the request was sent). Any other exception
+is logged and counts as a TunnelForwardError with `upstream_unreachable`. The hook runs on the event loop: database
+reads go to a worker thread. A TunnelTransport made with `forward=False` never asks the hooks: the receiving server
+serves a forwarded request through its own tunnel or not at all, never forwarding it again.
+The hop's headers start with FORWARDED_HEADER_PREFIX. The guard (security/middleware.py) removes every such header
+from a request whose path is not under FORWARD_PATH, so a client cannot send them to any other route; the
+extension's route under FORWARD_PATH checks them itself.
 
 Community code never checks a licence; it only asks the registry.
 """
@@ -235,6 +272,8 @@ from importlib.metadata import EntryPoint, entry_points
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
+import httpx
+
 from forgeyard import __version__
 
 log = logging.getLogger("forgeyard")
@@ -243,7 +282,7 @@ GROUP = "forgeyard.extensions"
 COMMUNITY = "community"
 COMMUNITY_PROVIDERS = 1   # identity providers without an extension (identity_provider_limit)
 # 1.8.0 (#196): the names the leader hook is asked with (the module docstring says what each one is)
-LEADER_WORK = ("liveness moves", "trials", "batches", "videos", "alerts", "backups", "request log prune",
+LEADER_WORK = ("liveness moves", "trials", "training", "batches", "videos", "alerts", "backups", "request log prune",
                "batch files prune", "notifications prune", "autoscale", "sleep")
 # 1.8.0 (#196): the settings a server keeps in memory and reads again when another server changed them
 # (`reload_setting`): the request log's settings, the recorded ids of engine copies' images, a restored copy's hold.
@@ -251,6 +290,13 @@ SHARED_SETTINGS = ("request log", "image pins", "restored")
 # 1.8.0 (#196): the actions that count rows and add one under a lock (`registry.locked`): a new batch (at most
 # MAX_ACTIVE per key, forgeyard/gateway/batches.py).
 LOCKS = ("batch create",)
+# 1.8.1 (#547): forwarding a tunnel request to the server that holds the agent's stream (`forward_tunnel`). The
+# extension's route lives under FORWARD_PATH; headers that start with FORWARDED_HEADER_PREFIX reach no other route.
+FORWARD_PATH = "/internal/forward/"
+# 1.8.1 (#571): the agent messages a console action may send to an agent whose stream another server holds
+# (`agent_request`): one message, one answer. An extension that serves them for another server refuses any other type.
+AGENT_REQUESTS = ("logs_request", "cache_remove", "cache_prune", "image_list", "image_remove")
+FORWARDED_HEADER_PREFIX = "x-forgeyard-forwarded"
 
 
 @dataclass(frozen=True)
@@ -389,6 +435,16 @@ def _refusal(answer: Any) -> bool:
             and bool(answer[1]) and isinstance(answer[2], str))
 
 
+class TunnelForwardError(httpx.ConnectError):
+    """1.8.1 (#547): a forward_tunnel hook could not hand the request to the server that holds the agent's stream, and
+    nothing reached an engine. The gateway tries the next replica; when none is left, the client gets `status`,
+    `code` and `text`."""
+
+    def __init__(self, status: int, code: str, text: str):
+        super().__init__(text)
+        self.status, self.code, self.text = status, code, text
+
+
 class ExtensionError(RuntimeError):
     """An extension that cannot be loaded: the server does not start."""
 
@@ -449,6 +505,10 @@ class Registry:
     peer_hooks: list[Callable] = field(default_factory=list)
     settings_hooks: list[Callable] = field(default_factory=list)
     locks: list[Callable] = field(default_factory=list)
+    forward_tunnel_hooks: list[Callable] = field(default_factory=list)   # 1.8.1 (#547)
+    agent_request_hooks: list[Callable] = field(default_factory=list)    # 1.8.1 (#571)
+    training_admits: list[Callable] = field(default_factory=list)        # 1.8.1 (#41)
+    training_holds: list[Callable] = field(default_factory=list)         # 1.8.1 (#41)
     hook_logged: dict = field(default_factory=dict)   # a failing cloud hook's name -> when its traceback was logged
 
     def reset(self) -> None:
@@ -602,7 +662,19 @@ class Registry:
     def lock(self, fn: Callable) -> None:
         self.locks.append(fn)
 
+    def forward_tunnel(self, fn: Callable) -> None:
+        self.forward_tunnel_hooks.append(fn)
+
+    def agent_request(self, fn: Callable) -> None:
+        self.agent_request_hooks.append(fn)
+
     # ---------------------------------------------------------------- what community code asks
+    def training_admit(self, fn: Callable) -> None:
+        self.training_admits.append(fn)
+
+    def training_hold(self, fn: Callable) -> None:
+        self.training_holds.append(fn)
+
     def is_leader(self, name: str) -> bool:
         """1.8.0 (#196): may this server run the work `name` (a leader-only loop's tick) now? True without a hook; with
         hooks, only when every one says so. A hook that raises counts as False (logged at most once a minute): two
@@ -706,6 +778,42 @@ class Registry:
             for fn in self.locks:
                 stack.enter_context(fn(name, db))
             yield
+
+    async def tunnel_forwarded(self, request, node_id: int, uid: str):
+        """1.8.1 (#547): the first answer of the forward_tunnel hooks for a tunnel request whose agent stream is not
+        connected here, or None (no hook, or none handled it). A TunnelForwardError or an httpx error a hook raises goes
+        to the gateway; any other exception is logged and becomes a TunnelForwardError (nothing was sent)."""
+        for fn in self.forward_tunnel_hooks:
+            try:
+                answer = await fn(request, node_id, uid)
+            except httpx.HTTPError:
+                raise
+            except Exception:
+                log.exception("Extension forward_tunnel hook %s failed for machine %s", _name(fn), node_id)
+                raise TunnelForwardError(502, "upstream_unreachable",
+                                         f"Forwarding the request to the server that holds machine {node_id}'s agent "
+                                         "failed (see the server log).") from None
+            if answer is not None:
+                return answer
+        return None
+
+    def agent_requested(self, node_id: int, message: dict, timeout: float) -> Optional[dict]:
+        """1.8.1 (#571): the agent's answer to `message` (a type in AGENT_REQUESTS) from the first agent_request hook
+        that handles it, or None. A hook's exception reaches the caller (the console says the agent did not answer);
+        one other than a timeout or a connection error is logged first."""
+        if message.get("type") not in AGENT_REQUESTS:
+            raise ValueError(f"agent message {message.get('type')!r} is not one another server may send")
+        for fn in self.agent_request_hooks:
+            try:
+                answer = fn(node_id, message, timeout)
+            except (TimeoutError, ConnectionError):
+                raise
+            except Exception:
+                log.exception("Extension agent_request hook %s failed for machine %s", _name(fn), node_id)
+                raise
+            if answer is not None:
+                return answer
+        return None
 
     def server_stopping(self) -> None:
         """1.8.0 (#196): run the stopping hooks at the server's shutdown; one that raises is logged."""
@@ -836,6 +944,36 @@ class Registry:
                 why = fn(db, batch, deployment, now)
             except Exception:
                 log.exception("Extension batch hold %s failed; the batch is not held", _name(fn))
+                continue
+            if why:
+                return str(why)
+        return None
+
+    def training_admitted(self, db, caller, job):
+        """None (admitted), "hold" (stored as pending_approval) or (status, code, text) for a new training job
+        (1.8.1). A refusal from any hook wins over a hold."""
+        held = False
+        for fn in self.training_admits:
+            try:
+                answer = fn(db, caller, job)
+            except Exception:
+                log.exception("Extension training admission %s failed; admitted", _name(fn))
+                continue
+            if answer == "hold":
+                held = True
+            elif _refusal(answer):
+                return int(answer[0]), str(answer[1]), str(answer[2])
+            elif answer:
+                log.error("Extension training admission %s answered %r; admitted", _name(fn), answer)
+        return "hold" if held else None
+
+    def training_held(self, db, job, now) -> Optional[str]:
+        """Why a queued training job may not be placed now (1.8.1), or None."""
+        for fn in self.training_holds:
+            try:
+                why = fn(db, job, now)
+            except Exception:
+                log.exception("Extension training hold %s failed; the job is not held", _name(fn))
                 continue
             if why:
                 return str(why)

@@ -1,0 +1,10 @@
+# The trainer's dependencies (1.8.1, #41). requirements-cpu.txt, requirements-cuda.txt and requirements-rocm.txt are
+# compiled from this (with hashes) by `sh compile.sh`; torch comes from PyTorch's own index for each variant.
+# Licences: torch BSD-3-Clause, transformers, peft, trl, accelerate, datasets Apache-2.0, bitsandbytes MIT.
+torch==2.14.1
+transformers==5.23.0
+peft==0.22.0
+trl==1.20.0
+accelerate==1.16.0
+datasets==5.2.0
+bitsandbytes==0.51.0

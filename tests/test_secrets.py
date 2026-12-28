@@ -14,7 +14,7 @@ from forgeyard.config import get_settings
 from forgeyard.db import Deployment, Replica, Workload, WorkloadEvent, get_engine, new_session, reset_engine
 from forgeyard.security import crypto
 from forgeyard.workloads import state as wstate
-from tests.conftest import make_client
+from tests.conftest import make_client, server_stopped
 from tests.test_scheduler import MODELS, deploy, seed_catalog
 from tests.workload_helpers import make_node
 
@@ -132,41 +132,42 @@ def test_fy_sec_004_migration_encrypts_plain_rows_and_the_downgrade_restores_the
     db = new_session()
     plain = {"hf": HF, "secret": db.scalar(select(Replica.secret).where(Replica.secret.is_not(None)))}
     db.close()
-    cfg = alembic_config()
-    with get_engine().begin() as conn:
-        cfg.attributes["connection"] = conn
-        command.downgrade(cfg, "0007_preferences")
-    assert raw("SELECT hf_token FROM deployments")[0][0] == HF  # decrypted again
-    assert raw("SELECT secret FROM replicas WHERE secret IS NOT NULL")[0][0] == plain["secret"]
-    assert raw("SELECT count(*) FROM server_settings WHERE key = 'secret_key'")[0][0] == 0
-    # A row written in plain text by 1.0, after the downgrade:
-    with get_engine().begin() as conn:
-        conn.execute(text("UPDATE deployments SET hf_token = 'hf_written_by_1_0'"))
-    # Up to 0018, as forgeyard.migrate.upgrade() does (with its scrub), not to head: 0019 (1.5.3, #89) removes the
-    # plain workload "web" whose environment this checks.
-    with get_engine().begin() as conn:
-        cfg.attributes["connection"] = conn
-        command.upgrade(cfg, "0018_engine_trials")
-    if crypto.scrub_after_migration:
-        scrub()
-    token = raw("SELECT hf_token FROM deployments")[0][0]
-    assert crypto.is_sealed(token)
-    if get_engine().dialect.name == "sqlite":
-        # No plain-text copy left behind in old pages: the migration rewrote the database.
-        data_dir = get_settings().data_dir
-        on_disk = b"".join(p.read_bytes() for p in data_dir.glob("forgeyard.db*"))
-        assert b"hf_written_by_1_0" not in on_disk and b"env-secret-456" not in on_disk
-        assert not crypto.scrub_after_migration
-    specs = [json.loads(s) if isinstance(s, str) else s for (s,) in raw("SELECT spec FROM workloads")]
-    assert all(crypto.is_sealed(v) for s in specs for v in (s.get("env") or {}).values())
-    db = new_session()
-    try:
-        # Only the column read (the database is at 0018: deployments.team_id comes with 0022, 1.6.1).
-        assert db.scalar(select(Deployment.hf_token)) == "hf_written_by_1_0"
-        assert db.scalar(select(Replica.secret).where(Replica.secret.is_not(None))) == plain["secret"]
-        assert db.scalar(select(Workload).where(Workload.name == "web")).spec["env"]["API_TOKEN"] == "env-secret-456"
-    finally:
-        db.close()
+    with server_stopped(owner):
+        cfg = alembic_config()
+        with get_engine().begin() as conn:
+            cfg.attributes["connection"] = conn
+            command.downgrade(cfg, "0007_preferences")
+        assert raw("SELECT hf_token FROM deployments")[0][0] == HF  # decrypted again
+        assert raw("SELECT secret FROM replicas WHERE secret IS NOT NULL")[0][0] == plain["secret"]
+        assert raw("SELECT count(*) FROM server_settings WHERE key = 'secret_key'")[0][0] == 0
+        # A row written in plain text by 1.0, after the downgrade:
+        with get_engine().begin() as conn:
+            conn.execute(text("UPDATE deployments SET hf_token = 'hf_written_by_1_0'"))
+        # Up to 0018, as forgeyard.migrate.upgrade() does (with its scrub), not to head: 0019 (1.5.3, #89) removes the
+        # plain workload "web" whose environment this checks.
+        with get_engine().begin() as conn:
+            cfg.attributes["connection"] = conn
+            command.upgrade(cfg, "0018_engine_trials")
+        if crypto.scrub_after_migration:
+            scrub()
+        token = raw("SELECT hf_token FROM deployments")[0][0]
+        assert crypto.is_sealed(token)
+        if get_engine().dialect.name == "sqlite":
+            # No plain-text copy left behind in old pages: the migration rewrote the database.
+            data_dir = get_settings().data_dir
+            on_disk = b"".join(p.read_bytes() for p in data_dir.glob("forgeyard.db*"))
+            assert b"hf_written_by_1_0" not in on_disk and b"env-secret-456" not in on_disk
+            assert not crypto.scrub_after_migration
+        specs = [json.loads(s) if isinstance(s, str) else s for (s,) in raw("SELECT spec FROM workloads")]
+        assert all(crypto.is_sealed(v) for s in specs for v in (s.get("env") or {}).values())
+        db = new_session()
+        try:
+            # Only the column read (the database is at 0018: deployments.team_id comes with 0022, 1.6.1).
+            assert db.scalar(select(Deployment.hf_token)) == "hf_written_by_1_0"
+            assert db.scalar(select(Replica.secret).where(Replica.secret.is_not(None))) == plain["secret"]
+            assert db.scalar(select(Workload).where(Workload.name == "web")).spec["env"]["API_TOKEN"] == "env-secret-456"
+        finally:
+            db.close()
     # After the migration a plain value is an error, never silently accepted.
     with get_engine().begin() as conn:
         conn.execute(text("UPDATE deployments SET hf_token = 'hf_plain_again'"))

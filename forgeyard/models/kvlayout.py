@@ -12,7 +12,7 @@ attention with the same heads. Others keep less, and the estimate counted them a
   values, with no separate V (vLLM: MLAAttentionSpec; llama.cpp: a K-only cache when the GGUF has
   `attention.key_length_mla`, src/llama-kv-cache.cpp). vLLM keeps the whole latent on every GPU of a tensor-parallel
   replica;
-- hybrid and linear-attention models (Qwen3-Next, Granite 4 hybrids, Falcon-H1, Jamba): only the attention layers
+- hybrid and linear-attention models (Qwen3-Next, Qwen3.5, Granite 4 hybrids, Falcon-H1, Jamba): only the attention layers
   grow with the context; a Mamba or gated-delta-net layer keeps a fixed state per sequence (its convolution window
   and its recurrent state: vllm/model_executor/layers/mamba/mamba_utils.py, llama.cpp's llama_hparams::n_embd_r and
   n_embd_s);
@@ -44,6 +44,11 @@ _PATTERN = {"gemma2": 2, "gemma3": 6, "gemma3_text": 6, "cohere2": 4}
 
 # Qwen2-family configs: a sliding window only with use_sliding_window, from layer max_window_layers on.
 _QWEN2 = ("qwen2", "qwen2_moe", "qwen3", "qwen3_moe")
+
+# Gated-delta-net hybrids: Qwen3-Next and the text part of Qwen3.5, dense and MoE (transformers'
+# Qwen3_5TextConfig, Qwen3_5MoeTextConfig). vLLM builds both from layer_types with Qwen3-Next's state
+# (models/qwen3_5.py: Qwen3_5DecoderLayer, get_mamba_state_shape_from_config).
+_GDN = ("qwen3_next", "qwen3_5_text", "qwen3_5_moe_text")
 
 
 def _int(v) -> int:
@@ -79,7 +84,7 @@ def _attention_kinds(text: dict, n: int) -> list[str]:
 
 def _state(text: dict, mt: str) -> Optional[dict]:
     """A recurrent layer's state per sequence, in values: its convolution window and its recurrent state."""
-    if mt == "qwen3_next":  # gated delta net (vLLM: gated_delta_net_state_shape)
+    if mt in _GDN:  # gated delta net (vLLM: gated_delta_net_state_shape)
         kh, vh = _int(text.get("linear_num_key_heads")), _int(text.get("linear_num_value_heads"))
         kd, vd = _int(text.get("linear_key_head_dim")), _int(text.get("linear_value_head_dim"))
         k = _int(text.get("linear_conv_kernel_dim"))
@@ -106,7 +111,7 @@ def _state(text: dict, mt: str) -> Optional[dict]:
 
 
 def _hybrid_kinds(text: dict, mt: str, n: int) -> Optional[list[str]]:
-    if mt == "qwen3_next":
+    if mt in _GDN:
         interval = _int(text.get("full_attention_interval")) or 4
         return [FULL if (i + 1) % interval == 0 else STATE for i in range(n)]
     if mt == "jamba":
@@ -140,7 +145,7 @@ def from_config(text: dict) -> Optional[dict]:
     if kinds is None:
         return None
     if not kinds:
-        kinds = _hybrid_kinds(text, mt, n) if (mt in ("qwen3_next", "jamba", "falcon_h1")
+        kinds = _hybrid_kinds(text, mt, n) if (mt in (*_GDN, "jamba", "falcon_h1")
                                                or mt.startswith("nemotron_h")) else _attention_kinds(text, n)
         if kinds is None:
             return None
@@ -189,7 +194,18 @@ def from_config(text: dict) -> Optional[dict]:
 GGUF_SWA = {"gemma2": (2, 4096), "gemma3": (6, 0), "gemma3n": (5, 0), "cohere2": (4, 0), "gpt-oss": (2, 0),
             "exaone4": (4, 0), "gemma4": (0, 0)}
 # Recurrent layers: which ones, per architecture (src/models/*.cpp: is_recr_impl).
-GGUF_HYBRID = ("qwen3next", "granitehybrid", "jamba", "falcon-h1", "nemotron_h", "mamba", "mamba2")
+GGUF_HYBRID = ("qwen3next", "qwen35", "qwen35moe", "granitehybrid", "jamba", "falcon-h1", "nemotron_h", "mamba",
+               "mamba2")
+# Gated-delta-net hybrids (src/models/qwen3next.cpp, qwen35.cpp, qwen35moe.cpp): three layers of four recurrent
+# unless the file lists them.
+GGUF_GDN = ("qwen3next", "qwen35", "qwen35moe")
+# llama.cpp's hybrid architectures (llm_arch_is_hybrid, src/llama-arch.cpp at b12359). The MTP blocks after the trunk
+# (`nextn_predict_layers`, counted in block_count) keep no cache in the main context of every other architecture
+# (llama_model::create_memory: a KV cache of `il < n_layer()`) and of the gated-delta-net hybrids (their trunk
+# filter); the other hybrids pick their own layers, so they are left as they are.
+LLAMA_HYBRID = ("jamba", "falcon-h1", "plamo2", "granitehybrid", "lfm2", "lfm2moe", "lfm3", "nemotron_h",
+                "nemotron_h_moe", "metis16", "qwen3next", "kimi-linear", "bailingmoe3", "kimi-k3", "kimi-k31",
+                "glm5-next", "qwen35", "qwen35moe", "clover_moe", "qwen4exp", "deepseek4", "deepseek41", "minimax-01")
 
 
 def _pattern(n_pattern: int, n: int) -> list[bool]:
@@ -250,7 +266,7 @@ def from_gguf(md: dict, arch: str, n: int, lengths: Optional[dict] = None) -> Op
         if not (d_conv and d_inner and d_state):
             return None
         state = {"conv": (d_conv - 1) * (d_inner + 2 * groups * d_state), "ssm": d_state * d_inner}
-        if arch == "qwen3next":
+        if arch in GGUF_GDN:
             listed = get("attention.recurrent_layers")
             if isinstance(listed, list) and len(listed) >= n:
                 recr = [bool(x) for x in listed[:n]]
@@ -265,11 +281,16 @@ def from_gguf(md: dict, arch: str, n: int, lengths: Optional[dict] = None) -> Op
         else:  # granitehybrid, jamba, nemotron_h: a layer is recurrent iff it has no KV heads
             recr = [k == 0 for k in per_layer_kv]
     shared = _int(get("attention.shared_kv_layers"))
-    first_shared = n - shared if 0 < shared < n else n  # Gemma 4: the last layers reuse earlier layers' KV
+    # Layers from first_none on keep nothing of their own: Gemma 4's last layers reuse earlier layers' KV, and the
+    # MTP blocks keep none in the main context.
+    first_none = n - shared if 0 < shared < n else n
+    nextn = _int(get("nextn_predict_layers")) if arch in GGUF_GDN or arch not in LLAMA_HYBRID else 0
+    if 0 < nextn < n:
+        first_none = n - nextn
     kinds = []
     for il in range(n):
         attn = per_layer_kv[il] > 0 and (arch == "falcon-h1" or not recr[il])
-        if il >= first_shared:
+        if il >= first_none:
             kinds.append(NONE)
         elif attn and recr[il]:
             kinds.append(BOTH)

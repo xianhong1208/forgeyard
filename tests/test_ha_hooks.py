@@ -15,6 +15,7 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import event, func, insert, select
 
+from forgeyard.training import dispatch as training_dispatch
 from forgeyard import extensions
 from forgeyard.backup import runs as backup_runs
 from forgeyard.db import GpuUsageDaily, Node, Replica, UsageDaily, Workload, get_engine, new_session, utcnow
@@ -284,9 +285,11 @@ def _loops(monkeypatch, work: list) -> dict:
         monkeypatch.setattr(mod, "prune", did)
     monkeypatch.setattr(autoscale.autoscaler, "tick", did)
     monkeypatch.setattr(sleep, "sweep_once", did)
+    monkeypatch.setattr(training_dispatch, "tick_and_poke", did)
     return {
         "liveness moves": lambda: liveness.run_forever(interval=0.01),
         "trials": lambda: trials.run_forever(interval=0.01),
+        "training": lambda: training_dispatch.run_forever(interval=0.01),
         "batches": lambda: batches.Dispatcher().run_forever(),
         "videos": lambda: videojobs.run_forever(interval=0.01),
         "alerts": lambda: notify_events.run_forever(),
@@ -461,7 +464,7 @@ def test_fy_ha_012_the_app_wires_an_installed_extensions_hooks_at_its_start(monk
 
 # ---------------------------------------------------------------- one server per database (1.8.0, #196 PR b)
 
-pg_only = pytest.mark.skipif(not PG_URL, reason="PostgreSQL only (TEST_DATABASE_URL): the advisory lock")
+pg_only = pytest.mark.postgres  # the advisory lock
 
 
 @contextlib.contextmanager
@@ -585,7 +588,7 @@ def _pid_alive(engine, pid: int) -> bool:
         return bool(conn.execute(text("SELECT count(*) FROM pg_stat_activity WHERE pid = :p"), {"p": pid}).scalar())
 
 
-@pytest.mark.skipif(bool(PG_URL), reason="SQLite only: one file, one server")
+@pytest.mark.sqlite  # one file, one server
 def test_fy_ha_017_sqlite_takes_no_lock():
     """FY-HA-017: on SQLite nothing changes: no lock is taken and a second start is not refused here."""
     from forgeyard import serverlock
@@ -672,7 +675,8 @@ def _terminate(pid: int) -> None:
 
 
 def _holders() -> list[tuple[int, str]]:
-    """(pid, mode) of every session that holds the server lock, from pg_locks."""
+    """(pid, mode) of every session that holds the server lock on this database, from pg_locks (which lists the
+    whole PostgreSQL server: a server on another database holds its own lock under the same key)."""
     from sqlalchemy import text
 
     from forgeyard import serverlock
@@ -680,6 +684,7 @@ def _holders() -> list[tuple[int, str]]:
     with get_engine().connect() as conn:
         return [tuple(r) for r in conn.execute(text(
             "SELECT pid, mode FROM pg_locks WHERE locktype = 'advisory' AND granted AND objsubid = 1 "
+            "AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) "
             "AND classid::bigint = :hi AND objid::bigint = :lo"), {"hi": serverlock.KEY >> 32,
                                                                  "lo": serverlock.KEY & 0xFFFFFFFF}).all()]
 
@@ -911,3 +916,30 @@ def test_fy_ha_024_a_lock_connection_that_answers_without_the_lock_counts_as_gon
     assert lock.check() is True
     [(holder, mode)] = _holders()
     assert holder != pid and mode == "ExclusiveLock" and lock.held
+
+
+@pg_only
+@pytest.mark.parametrize("shared", [False, True])
+def test_fy_ha_055_a_stopped_servers_lock_is_free_before_its_session_ends(monkeypatch, shared):
+    """FY-HA-055: when a server stops, the next server can take the database at once, even while the stopped one's
+    session has not ended yet (the database ends it a moment after the client hangs up). Before the fix a restart in
+    that moment was refused as "another server is running"."""
+    from forgeyard import serverlock
+
+    kept = []
+    monkeypatch.setattr(serverlock, "_close", kept.append)   # the session lives on, as before the database ends it
+    extensions.registry.several_servers_hooks[:] = [lambda: shared]
+    lock = serverlock.lock
+    lock.claim()
+    extensions.registry.several_servers_hooks[:] = []
+    pid = _lock_pid(lock)
+    lock.release()
+    try:
+        assert kept and _pid_alive(get_engine(), pid)
+        with other_server() as other:   # one that runs alone: refused by any holder, shared or not
+            assert [p for p, _ in _holders()] == [_lock_pid(other)]
+    finally:
+        monkeypatch.undo()
+        for conn in kept:
+            serverlock._close(conn)
+

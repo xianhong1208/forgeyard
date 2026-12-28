@@ -23,7 +23,7 @@ from forgeyard.config import get_settings
 from forgeyard.db import AuditEvent, IdentityProvider, Session, User, UserIdentity, new_session, utcnow
 from forgeyard.security import oidc, sso, totp
 from forgeyard.security.ratelimit import limiter
-from tests.conftest import OWNER, add_user, make_client, sign_in
+from tests.conftest import OWNER, add_user, make_client, server_stopped, sign_in
 
 ISSUER = "https://idp.example.test/realms/forge"
 CLIENT_ID = "forgeyard-console"
@@ -783,22 +783,24 @@ def test_fy_sso_025_the_migration_adds_two_tables_and_two_session_columns_and_go
     with get_engine().connect() as conn:
         users, sessions_n = (conn.execute(text("SELECT count(*) FROM users")).scalar(),
                              conn.execute(text("SELECT count(*) FROM sessions")).scalar())
-    cfg = alembic_config()
-    with get_engine().begin() as conn:
-        cfg.attributes["connection"] = conn
-        command.downgrade(cfg, "0020_two_factor")
-    down_tables, down_cols = shape()
-    # teams and team_members (0022, 1.6.1), gpu_usage_daily (0023), request_log (0025, 1.6.3) and the notification
-    # tables (0026, 1.6.4), the batch tables (0027, 1.6.6) and backup_runs (0031, 1.7.0) come with later migrations,
-    # so going down to 0020 drops them too.
-    assert down_tables == tables - {"identity_providers", "user_identities", "teams", "team_members", "gpu_usage_daily",
-                                    "request_log", "notify_channels", "notify_alerts", "notify_deliveries",
-                                    "batch_files", "batches", "backup_runs", "node_teams"}
-    assert down_cols == cols - {"auth_method", "fresh_until"}
-    with get_engine().connect() as conn:
-        assert conn.execute(text("SELECT count(*) FROM users")).scalar() == users
-        assert conn.execute(text("SELECT count(*) FROM sessions")).scalar() == sessions_n
-    upgrade()
+    with server_stopped(owner):
+        cfg = alembic_config()
+        with get_engine().begin() as conn:
+            cfg.attributes["connection"] = conn
+            command.downgrade(cfg, "0020_two_factor")
+        down_tables, down_cols = shape()
+        # teams and team_members (0022, 1.6.1), gpu_usage_daily (0023), request_log (0025, 1.6.3) and the notification
+        # tables (0026, 1.6.4), the batch tables (0027, 1.6.6) and backup_runs (0031, 1.7.0) come with later migrations,
+        # so going down to 0020 drops them too.
+        assert down_tables == tables - {"identity_providers", "user_identities", "teams", "team_members", "gpu_usage_daily",
+                                        "request_log", "notify_channels", "notify_alerts", "notify_deliveries",
+                                        "batch_files", "batches", "backup_runs", "node_teams",
+                                        "datasets", "training_jobs", "training_events"}
+        assert down_cols == cols - {"auth_method", "fresh_until"}
+        with get_engine().connect() as conn:
+            assert conn.execute(text("SELECT count(*) FROM users")).scalar() == users
+            assert conn.execute(text("SELECT count(*) FROM sessions")).scalar() == sessions_n
+        upgrade()
     assert shape() == (tables, cols)
     with get_engine().connect() as conn:
         assert {r[0] for r in conn.execute(text("SELECT auth_method FROM sessions"))} == {"password"}

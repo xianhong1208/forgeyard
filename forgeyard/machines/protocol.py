@@ -357,6 +357,32 @@ MAX_ADAPTERS = 16
 ADAPTER_PATH_VAR = "ADAPTER_PATH_{}"
 # The name an engine serves an adapter under: a served name (api/deployments.py SERVED_NAME_RE): never `=` or a space.
 ADAPTER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+# 1.8.1 (#41, #577): fine-tuning. A desired replica of a training workload (Workload.runtime "training", a task) carries
+# beside its spec a `training` block: {job, files: [{name: train.jsonl|valid.jsonl, sha256, size, path}], job_json}.
+# The agent makes <model cache>/training/<job>/in (job.json, and each file fetched from the server at `path` with its
+# machine credential, checked against its SHA-256) and .../out (writable by the workload, kept between attempts so a
+# stopped job resumes from its checkpoint), gives the trainer ${TRAIN_IN} and ${TRAIN_OUT} (/job/in read-only and /job/out
+# in a container, the directories themselves for a process), and reports the trainer's progress as the replica
+# status's `training`: {metrics: [...], checkpoint_step, result}. `desired.training_jobs` lists the jobs whose
+# directories the machine keeps; the agent removes the others. The agent declares it as hello's
+# `runtime_info.training: true` (outside `features`, like "adapters"); the server places training only on machines
+# that have it, so an older agent is never sent a training replica.
+FEATURE_TRAINING = "training"
+TRAINING_PATH = "/agent/v1/training"
+TRAIN_IN_VAR, TRAIN_OUT_VAR = "TRAIN_IN", "TRAIN_OUT"
+TRAIN_IN_MOUNT, TRAIN_OUT_MOUNT = "/job/in", "/job/out"
+TRAIN_FILES = ("train.jsonl", "valid.jsonl")
+MAX_TRAINING_METRICS = 50   # metrics lines in one replica status
+EXIT_PREEMPTED = 75         # the trainer stopped on SIGTERM (EX_TEMPFAIL), with a checkpoint once training started
+# 1.8.1 (#578): the trained adapter. After the trainer exits 0, the agent POSTs each of ADAPTER_FILES from out/adapter to
+# TRAINING_PATH/<replica id>/adapter/<file> (its credential, Content-Length; the answer names the SHA-256 the server
+# stored, which the agent checks) before it reports the replica ended. The server makes a catalog entry of model kind
+# TRAINED_KIND (task "adapter") from them. A deployment's model block names such an adapter as {kind: "trained", name,
+# path: TRAINING_PATH/adapter/<model id>, files: [{path, size, sha256}]}; the agent fetches each file from the server
+# into <model cache>/trained/<SHA-256 of the weights, 24 hex> and checks it. Only an agent with the feature "training"
+# knows that kind: the scheduler places a deployment serving a trained adapter only on such machines.
+TRAINED_KIND = "trained"
+ADAPTER_FILES = ("adapter_config.json", "adapter_model.safetensors")
 SERVER_FEATURES = (FEATURE_WORKLOADS, FEATURE_MODELS, FEATURE_REPLICA_KEYS, FEATURE_PULL_PROGRESS,
                    FEATURE_CACHE_ADMIN, FEATURE_PREFETCH, FEATURE_RELAY, FEATURE_RELAY_IMAGES, FEATURE_IMAGE_LOAD,
                    FEATURE_RELAY_SOURCE, FEATURE_IMAGE_SAVE, FEATURE_IMAGE_REMOVE, FEATURE_GUARD_TLS,

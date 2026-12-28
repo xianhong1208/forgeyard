@@ -24,6 +24,7 @@ from forgeyard.gateway.usage import recorder
 from forgeyard.migrate import alembic_config, upgrade
 from forgeyard.models import inspect as inspector, recipes, recommended as rec
 from forgeyard.models.estimate import GIB, estimate, frames_for, video_shape
+from tests.conftest import server_stopped
 from tests.gateway_helpers import api_client, make_ready, new_key
 from tests.model_helpers import add_catalog
 from tests.test_scheduler import MODELS, deploy
@@ -784,21 +785,23 @@ def test_fy_vid_026_the_migration_adds_only_the_jobs_table(owner):
 
     before, n = tables(), keys()
     assert "video_jobs" in before
-    cfg = alembic_config()
-    with get_engine().begin() as conn:
-        cfg.attributes["connection"] = conn
-        command.downgrade(cfg, "0013_passthrough")
-    # model_downloads (0015), image_pins (0016, 1.5.2), engine_trials (0018), the two-factor tables (0020, 1.6.0) and
-    # the single sign-on tables (0021), the team tables (0022, 1.6.1), gpu_usage_daily (0023), request_log (0025,
-    # 1.6.3), the notification tables (0026, 1.6.4) and the batch tables (0027, 1.6.6) and backup_runs (0031) come with later migrations, so
-    # going down to 0013 drops them too.
-    assert tables() == before - {"video_jobs", "model_downloads", "image_pins", "engine_trials", "mfa_factors",
-                                 "recovery_codes", "login_challenges", "identity_providers",
-                                 "user_identities", "teams", "team_members", "gpu_usage_daily",
-                                 "request_log", "notify_channels", "notify_alerts",
-                                 "notify_deliveries", "batch_files", "batches",
-                                 "backup_runs", "node_teams"} and keys() == n
-    upgrade()
+    with server_stopped(owner):
+        cfg = alembic_config()
+        with get_engine().begin() as conn:
+            cfg.attributes["connection"] = conn
+            command.downgrade(cfg, "0013_passthrough")
+        # model_downloads (0015), image_pins (0016, 1.5.2), engine_trials (0018), the two-factor tables (0020, 1.6.0) and
+        # the single sign-on tables (0021), the team tables (0022, 1.6.1), gpu_usage_daily (0023), request_log (0025,
+        # 1.6.3), the notification tables (0026, 1.6.4) and the batch tables (0027, 1.6.6) and backup_runs (0031) come with later migrations, so
+        # going down to 0013 drops them too.
+        assert tables() == before - {"video_jobs", "model_downloads", "image_pins", "engine_trials", "mfa_factors",
+                                     "recovery_codes", "login_challenges", "identity_providers",
+                                     "user_identities", "teams", "team_members", "gpu_usage_daily",
+                                     "request_log", "notify_channels", "notify_alerts",
+                                     "notify_deliveries", "batch_files", "batches",
+                                     "backup_runs", "node_teams", "datasets", "training_jobs",
+                                     "training_events"} and keys() == n
+        upgrade()
     assert tables() == before and keys() == n
     with get_engine().connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM video_jobs")).scalar() == 0

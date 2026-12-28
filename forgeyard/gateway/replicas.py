@@ -15,6 +15,7 @@ from typing import Optional, Union
 import httpx
 from starlette.responses import Response
 
+from forgeyard import extensions
 from forgeyard.gateway import imageedit, imagegen, speech, waiting, waking
 from forgeyard.gateway.balancer import Target, balancer
 from forgeyard.gateway.body import streams, upstream_body
@@ -373,6 +374,9 @@ class ReplicaSending:
             return await self.serve(response, out_headers, strip, release=pick.uid, who="replica")
         if refused is not None:
             return Failed("refused", answer=refused)
+        if isinstance(last_exc, extensions.TunnelForwardError):
+            # 1.8.1 (#547): the replica's agent is connected to another server, and forwarding there failed: say why.
+            return Failed("unavailable", GatewayError(last_exc.status, last_exc.code, last_exc.text))
         return Failed("unavailable", GatewayError(502, "upstream_unreachable",
                                                   f"No replica of {route.served_name!r} could be reached "
                                                   f"({type(last_exc).__name__ if last_exc else 'none tried'})."

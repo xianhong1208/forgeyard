@@ -438,6 +438,12 @@ def both(w):
     return a, b, ready
 
 
+def target_done(b) -> None:
+    """The target agent has answered every request (#642): a copy that breaks off is answered by the server at
+    once, while the target is still stopping its `docker load` (killed before its input ends, then waited for)."""
+    wait_until(lambda: not b.agent._answers, "the target's load ended", 15)
+
+
 def test_fy_icp_007_a_real_agent_copies_an_image_to_another_real_agent(live, img):
     """FY-ICP-007 (real agents, real HTTP and WebSocket): the source lists its image, an admin copies it: the
     source's engine saves it, the server passes it on, the target's engine loads exactly that archive; the answer
@@ -501,6 +507,7 @@ def test_fy_icp_008_a_save_that_breaks_off_or_is_too_large_loads_nothing(live, i
         # the 15 s the whole slow save would take.
         wait_until(lambda: imagecopy._sends == {} and upload._uploads == {} and not a.agent._saving,
                    "the copy forgotten, and the source's save stopped", 8)
+        target_done(b)
     recs = audits()
     assert [r["ok"] for r in recs] == [False, False, False] and all(r["from_machine"] == "src" for r in recs)
     assert recs[0]["reason"] == BROKE_OFF[:200]
@@ -571,6 +578,7 @@ def test_fy_icp_009_a_source_that_stops_part_way_is_reported_the_same_whichever_
         assert w.tfake.images() == []
         wait_until(lambda: imagecopy._sends == {} and upload._uploads == {} and not a.agent._saving,
                    "the copy forgotten, and the source's save stopped", 15)
+        target_done(b)
     if first == "the source's answer":
         assert seen["read then"] == [0]  # the server had not read a byte of the POST when the answer came
         assert w.tfake.loads() == []     # and the target was never asked to load

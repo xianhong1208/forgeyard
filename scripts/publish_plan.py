@@ -58,6 +58,7 @@ def plan(version: str, namespace: str, ref_type: str, ref_name: str, have_secret
     agent = images.published_repository(images.AGENT_REPOSITORY, ns)
     server = images.published_repository(images.SERVER_REPOSITORY, ns)
     vision = images.published_repository(images.VISION_REPOSITORY, ns)
+    train = images.published_repository(images.TRAIN_REPOSITORY, ns)
     tags = image_tags(version)
     return {
         "version": version,
@@ -73,6 +74,12 @@ def plan(version: str, namespace: str, ref_type: str, ref_name: str, have_secret
         "vision_repository": vision,
         "vision_tags": ",".join(f"{vision}:{t}" for t in tags),
         "vision_cuda_tags": ",".join(f"{vision}:{t}-cuda" for t in tags),
+        # The trainer the built-in trainer recipe runs (1.8.1, #41): the CPU build under the same tags, the CUDA and
+        # ROCm builds with -cuda and -rocm after each.
+        "train_repository": train,
+        "train_tags": ",".join(f"{train}:{t}" for t in tags),
+        "train_cuda_tags": ",".join(f"{train}:{t}-cuda" for t in tags),
+        "train_rocm_tags": ",".join(f"{train}:{t}-rocm" for t in tags),
     }
 
 

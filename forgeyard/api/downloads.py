@@ -21,6 +21,7 @@ from forgeyard.api.deps import Caller, can_run_workloads, current, fail, require
 from forgeyard.db import CatalogModel, ModelDownload, Node, get_db
 from forgeyard.machines import sight
 from forgeyard.machines.hub import hub
+from forgeyard.machines.protocol import TRAINED_KIND
 from forgeyard.models import prefetch
 from forgeyard.models.catalog import all_recipes
 
@@ -36,6 +37,9 @@ def _model(db: DbSession, model_id: int) -> CatalogModel:
     if model.kind == "local":
         raise fail(422, "local_model", f"{model.name} is a directory on the machines themselves: there is nothing "
                                        "to download.")
+    if model.kind == TRAINED_KIND:
+        raise fail(422, "trained_adapter", f"{model.name} is an adapter made by a training job: a machine fetches it "
+                                           "from the server when a deployment serves it.")
     return model
 
 

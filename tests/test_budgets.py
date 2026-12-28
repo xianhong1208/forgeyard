@@ -19,7 +19,7 @@ from forgeyard.gateway.pricing import Prices
 from forgeyard.gateway.usage import recorder
 from forgeyard.migrate import alembic_config, upgrade
 from tests.cloud_helpers import FakeCloud, add_provider, cloud_key, model_id, set_tiers
-from tests.conftest import add_user, sign_in
+from tests.conftest import add_user, server_stopped, sign_in
 from tests.gateway_helpers import api_client, new_key, set_state
 from tests.test_cost import GPT
 from tests.test_routing import _Fixed, background, chat, in_flight_soon, mixed  # noqa: F401  (the fixture)
@@ -398,7 +398,9 @@ def test_fy_bdg_012_concurrent_requests_do_not_overspend(priced):
     threads = [background(lambda: send(m)) for _ in range(12)]
     try:
         wait_until(lambda: sum(not t.is_alive() for t, _ in threads) == 8, "8 requests refused", timeout=30)
-        assert len(m.cloud.posts()) == 4     # held at the provider while the other 8 were refused
+        # The 4 let through may still be on their way to the provider when the 8th refusal returns: wait for them
+        # (a fifth would show in the counts below, after the gate opens).
+        wait_until(lambda: len(m.cloud.posts()) == 4, "4 requests held at the provider", timeout=30)
     finally:
         m.cloud.gate.set()
     for t, _ in threads:
@@ -563,17 +565,18 @@ def test_fy_bdg_015_the_migration_adds_no_budget(owner):
             db.commit()
         finally:
             db.close()
-        cfg = alembic_config()
-        with get_engine().begin() as conn:
-            cfg.attributes["connection"] = conn
-            command.downgrade(cfg, "0010_cost")
-        with get_engine().connect() as conn:
-            assert conn.execute(text("SELECT count(*) FROM api_keys")).scalar() == 1
-            tables = {r[0] for r in conn.execute(text(
-                "SELECT name FROM sqlite_master WHERE type = 'table'" if conn.dialect.name == "sqlite" else
-                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"))}
-            assert "budget_alerts" not in tables
-        upgrade()
+        with server_stopped(owner):
+            cfg = alembic_config()
+            with get_engine().begin() as conn:
+                cfg.attributes["connection"] = conn
+                command.downgrade(cfg, "0010_cost")
+            with get_engine().connect() as conn:
+                assert conn.execute(text("SELECT count(*) FROM api_keys")).scalar() == 1
+                tables = {r[0] for r in conn.execute(text(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'" if conn.dialect.name == "sqlite" else
+                    "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"))}
+                assert "budget_alerts" not in tables
+            upgrade()
         db = new_session()
         try:
             k = db.scalar(select(ApiKey).where(ApiKey.name == "old-key"))

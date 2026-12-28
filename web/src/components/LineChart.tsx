@@ -12,7 +12,7 @@ const HEIGHT = 240;
 const NARROW = 520;   // below this width: a shorter chart and fewer axis labels
 const PAD = { top: 14, right: 14, bottom: 30 };
 
-function useWidth() {
+export function useWidth() {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(720);
   useEffect(() => {

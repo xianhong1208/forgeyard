@@ -150,7 +150,7 @@ export default {
   "machine.title": "機器",
   "machine.lastHeartbeat": "最後心跳 {ago}",
   "machine.onOtherServer": "agent 連在另一台伺服器上",
-  "machine.onOtherServerTitle": "這個資料庫由多台伺服器共用。這個頁面來自 agent 沒有連線的那台伺服器：變更一樣會送到 agent，但即時輸出和上傳映像檔只能在它連線的那台伺服器上操作。",
+  "machine.onOtherServerTitle": "這個資料庫由多台伺服器共用。這個頁面來自 agent 沒有連線的那台伺服器：變更、即時輸出和刪除會透過它連線的那台伺服器送到 agent，但上傳和複製映像檔只能在那台伺服器上操作。",
   "machine.revokeQuestion": "要撤銷 {name} 嗎？它的 agent 會立刻中斷連線，憑據也會失效。要讓它回來，必須用新的權杖重新加入。",
   "machine.revoked": "已撤銷 {name}，它的 agent 已中斷連線。",
   "machine.removeExtra": "它的 agent 會中斷連線，憑據也會失效。",

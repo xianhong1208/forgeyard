@@ -365,7 +365,7 @@ def test_fy_i2v_011_nothing_of_the_start_image_is_kept(iv, caplog):
 def test_fy_i2v_012_the_openai_sdk_sends_a_start_image(iv):
     """FY-I2V-012: the official OpenAI SDK's videos.create(input_reference=<file>) is answered with its Video type; the
     engine gets the file as sent; a model that needs a start image answers the SDK's BadRequestError without one."""
-    openai = pytest.importorskip("openai")
+    import openai
     import warnings
 
     c = openai.OpenAI(base_url="http://localhost/v1", api_key=iv.key, http_client=iv.api, max_retries=0)

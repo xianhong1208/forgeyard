@@ -15,7 +15,7 @@ from sqlalchemy import inspect, select, text
 from forgeyard import removed
 from forgeyard.db import ApiKey, AuditEvent, Deployment, Replica, Workload, WorkloadEvent, get_engine, new_session, utcnow
 from forgeyard.migrate import alembic_config, upgrade as upgrade_to_head
-from tests.conftest import add_user, sign_in
+from tests.conftest import add_user, server_stopped, sign_in
 from tests.gateway_helpers import api_client, new_key
 from tests.machines_helpers import connect, joined
 from tests.test_scheduler import deploy, fleet  # noqa: F401 (the fixture)
@@ -210,11 +210,12 @@ def test_fy_apprm_005_the_migration_records_and_removes_apps_and_keys_access_and
     environment variables by name only) and per key with /x/ access, the apps with their replicas and events gone,
     the model deployment untouched, the columns dropped."""
     c, a100, rtx = fleet
-    s = _seed_1_5_2(c, a100, rtx)
-    # Never a deployment's workload, whatever its runtime says (here: made to look like an app).
-    mid = s["model"]["workload"]["id"]
-    sql("UPDATE workloads SET runtime = 'container' WHERE id = :i", i=mid)
-    upgrade()
+    with server_stopped(c):
+        s = _seed_1_5_2(c, a100, rtx)
+        # Never a deployment's workload, whatever its runtime says (here: made to look like an app).
+        mid = s["model"]["workload"]["id"]
+        sql("UPDATE workloads SET runtime = 'container' WHERE id = :i", i=mid)
+        upgrade()
     sql("UPDATE workloads SET runtime = 'model' WHERE id = :i", i=mid)
     assert "workloads" not in columns("api_keys") and "workload_list" not in columns("api_keys")
     assert "workloads_locked_by" not in columns("api_keys") and "gateway" not in columns("workloads")
@@ -254,14 +255,15 @@ def test_fy_apprm_006_down_brings_the_columns_back_not_the_apps_and_up_again_rec
     """FY-APPRM-006: going down adds the four columns back (every key "none"); the apps stay gone (the way back is the
     backup); up again runs clean and writes no second audit entry."""
     c, a100, rtx = fleet
-    s = _seed_1_5_2(c, a100, rtx)
-    upgrade()
-    down_to_1_5_2()
-    assert {"workloads", "workload_list", "workloads_locked_by"} <= columns("api_keys") and "gateway" in columns("workloads")
-    with get_engine().connect() as conn:
-        assert {r[0] for r in conn.execute(text("SELECT workloads FROM api_keys"))} == {"none"}
-        assert conn.execute(text("SELECT count(*) FROM workloads WHERE runtime <> 'model'")).scalar() == 0
-    upgrade()
+    with server_stopped(c):
+        s = _seed_1_5_2(c, a100, rtx)
+        upgrade()
+        down_to_1_5_2()
+        assert {"workloads", "workload_list", "workloads_locked_by"} <= columns("api_keys") and "gateway" in columns("workloads")
+        with get_engine().connect() as conn:
+            assert {r[0] for r in conn.execute(text("SELECT workloads FROM api_keys"))} == {"none"}
+            assert conn.execute(text("SELECT count(*) FROM workloads WHERE runtime <> 'model'")).scalar() == 0
+        upgrade()
     assert len(audit("workload.removed_in_upgrade")) == 2 and len(audit("api_key.x_access_removed")) == 2
     assert c.get(f"/api/deployments/{s['model']['id']}").status_code == 200
 
@@ -274,28 +276,30 @@ def test_fy_apprm_007_the_agent_stops_a_removed_app_when_it_is_next_sent_its_wor
     from tests.workload_helpers import alive
 
     j = joined(owner)
-    down_to_1_5_2()
     sup, rt = make(tmp_path)
 
     async def feed(msg):
         sup.set_desired(msg)
 
     try:
-        with connect(owner, j["credential"]) as ws:
-            online(ws)
-            recv_type(ws, "desired")
-            create_workload(owner, sleeper("notebook", machine_id=j["node_id"]))
-            msg = recv_type(ws, "desired")
-        [rep] = msg["replicas"]
+        with server_stopped(owner):   # the app runs on the 1.5.2 database; the upgrade is offline
+            down_to_1_5_2()
+            with connect(owner, j["credential"]) as ws:
+                online(ws)
+                recv_type(ws, "desired")
+                create_workload(owner, sleeper("notebook", machine_id=j["node_id"]))
+                msg = recv_type(ws, "desired")
+            [rep] = msg["replicas"]
 
-        async def running():
-            await feed(msg)
-            await converge(sup, lambda s: rep["id"] in s.records and s.records[rep["id"]].state == "running")
-        asyncio.run(running())
-        pid = sup.records[rep["id"]].pid
-        assert alive(pid)
+            async def running():
+                await feed(msg)
+                await converge(sup, lambda s: rep["id"] in s.records and s.records[rep["id"]].state == "running")
+            asyncio.run(running())
+            pid = sup.records[rep["id"]].pid
+            assert alive(pid)
 
-        upgrade()   # the server is upgraded (in a real upgrade it restarts, and agents reconnect)
+            upgrade()
+        # the agent reconnects to the started server
         with connect(owner, j["credential"]) as ws:
             online(ws)
             again = recv_type(ws, "desired")
@@ -355,28 +359,29 @@ def test_fy_apprm_009_check_apps_lists_what_the_upgrade_will_remove_and_then_wha
     from forgeyard.cli import main
 
     c, a100, rtx = fleet
-    down_to_1_5_2()
-    assert main(["check-apps"]) == 0
-    assert "Nothing to remove" in capsys.readouterr().out
-    upgrade()
-    s = _seed_1_5_2(c, a100, rtx)
-    assert main(["check-apps"]) == 1
-    out = capsys.readouterr().out
-    assert "Upgrading to Forgeyard 1.5.3 will remove" in out
-    assert "app notebook (id" in out and "exposed at /x/notebook" in out and "container python:3.13-slim" in out
-    assert "app nightly" in out and "process sh -c echo hi" in out and "embed" not in out
-    assert "API key listed-key" in out and "/x/ access listed: notebook" in out and "plain-key" not in out
-    assert main(["check-apps", "--json"]) == 1
-    found = json.loads(capsys.readouterr().out)
-    assert found["state"] == "pending" and [a["name"] for a in found["apps"]] == ["notebook", "nightly"]
-    assert "s3cret" not in json.dumps(found)
-    assert "workloads" in columns("api_keys")                     # it changed nothing
-    db = new_session()                                            # closed before the upgrade: an open read holds a
-    try:                                                          # lock that PostgreSQL's DROP COLUMN waits on forever
-        assert db.get(Workload, s["web"]) is not None
-    finally:
-        db.close()
-    upgrade()
+    with server_stopped(c):
+        down_to_1_5_2()
+        assert main(["check-apps"]) == 0
+        assert "Nothing to remove" in capsys.readouterr().out
+        upgrade()
+        s = _seed_1_5_2(c, a100, rtx)
+        assert main(["check-apps"]) == 1
+        out = capsys.readouterr().out
+        assert "Upgrading to Forgeyard 1.5.3 will remove" in out
+        assert "app notebook (id" in out and "exposed at /x/notebook" in out and "container python:3.13-slim" in out
+        assert "app nightly" in out and "process sh -c echo hi" in out and "embed" not in out
+        assert "API key listed-key" in out and "/x/ access listed: notebook" in out and "plain-key" not in out
+        assert main(["check-apps", "--json"]) == 1
+        found = json.loads(capsys.readouterr().out)
+        assert found["state"] == "pending" and [a["name"] for a in found["apps"]] == ["notebook", "nightly"]
+        assert "s3cret" not in json.dumps(found)
+        assert "workloads" in columns("api_keys")                     # it changed nothing
+        db = new_session()                                            # closed before the upgrade: an open read holds a
+        try:                                                          # lock that PostgreSQL's DROP COLUMN waits on forever
+            assert db.get(Workload, s["web"]) is not None
+        finally:
+            db.close()
+        upgrade()
     assert main(["check-apps"]) == 0
     out = capsys.readouterr().out
     assert "already on 1.5.3" in out and "app notebook: container python:3.13-slim" in out

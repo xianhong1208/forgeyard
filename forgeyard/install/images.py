@@ -7,6 +7,9 @@ linux/arm64, tagged X.Y.Z, X.Y and latest:
     docker.io/<DOCKERHUB_NAMESPACE>/forgeyard-agent   the agent (Dockerfile.agent)
     docker.io/<DOCKERHUB_NAMESPACE>/forgeyard-vision  the vision server (images/vision; the vision recipe pins it;
                                                       X.Y.Z for the CPU, X.Y.Z-cuda for NVIDIA, amd64)
+    docker.io/<DOCKERHUB_NAMESPACE>/forgeyard-train   the trainer (images/train, 1.8.1; the trl-lora trainer recipe
+                                                      runs it at the server's version: X.Y.Z for the CPU,
+                                                      X.Y.Z-cuda for NVIDIA and X.Y.Z-rocm for AMD, amd64)
 
 DOCKERHUB_NAMESPACE is the one place the namespace is written: the publish workflow reads it from
 here, and so does the server when it shows the agent's `docker run`. Empty: nothing is published
@@ -30,6 +33,10 @@ AGENT_REPOSITORY = "forgeyard-agent"
 # The vision server (images/vision) the built-in `vision` engine runs (1.4): tag X.Y.Z (CPU, amd64 and arm64) and
 # X.Y.Z-cuda (NVIDIA, amd64). (It began as the image of the 1.3 workload templates, removed with apps in 1.5.3.)
 VISION_REPOSITORY = "forgeyard-vision"
+# Forgeyard's trainer (images/train, 1.8.1, #41), run by the built-in trainer recipe: X.Y.Z (CPU, amd64 and arm64),
+# X.Y.Z-cuda (NVIDIA, amd64) and X.Y.Z-rocm (AMD, amd64).
+TRAIN_REPOSITORY = "forgeyard-train"
+TRAIN_VARIANTS = ("cpu", "cuda", "rocm")
 # A local build of the agent image (Dockerfile.agent) while nothing is published.
 LOCAL_AGENT_IMAGE = AGENT_REPOSITORY
 
@@ -94,3 +101,12 @@ def vision_image(version: str, variant: str = "cpu", namespace: str | None = Non
     recipe pins its image by digest instead (1.4.1, #113)."""
     repository = published_repository(VISION_REPOSITORY, namespace) or VISION_REPOSITORY
     return f"{repository}:{version}{'-cuda' if variant == 'cuda' else ''}"
+
+
+def train_image(version: str, variant: str = "cpu", namespace: str | None = None) -> str:
+    """The trainer's image for a server of `version` (1.8.1, #41): the published one (X.Y.Z, X.Y.Z-cuda,
+    X.Y.Z-rocm), else a local build's tag (forgeyard-train:X.Y.Z)."""
+    if variant not in TRAIN_VARIANTS:
+        raise ValueError(f"no trainer image variant {variant!r}")
+    repository = published_repository(TRAIN_REPOSITORY, namespace) or TRAIN_REPOSITORY
+    return f"{repository}:{version}{'' if variant == 'cpu' else '-' + variant}"

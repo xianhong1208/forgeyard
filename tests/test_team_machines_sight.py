@@ -25,7 +25,7 @@ from sqlalchemy import select
 
 from forgeyard.db import (EngineTrial, GpuUsageDaily, ModelDownload, Node, RequestLog, User, Workload, WorkloadEvent,
                           new_session, utcnow)
-from tests.conftest import add_user, sign_in
+from tests.conftest import add_user, server_stopped, sign_in
 from tests.gateway_helpers import make_ready
 from tests.test_scheduler import MODELS, deploy, seed_catalog
 from tests.workload_helpers import make_node
@@ -79,6 +79,15 @@ ROUTES = {
     ("POST", "/api/playground/vision/{workload}/{task}"): "the gateway's answer (names no machine)",
     ("POST", "/api/playground/{endpoint:path}"): "the gateway's answer (names no machine)",
     ("POST", "/api/providers/where"): "cloud providers' regions, no machine data",
+    # 1.8.1 (#41) training datasets and jobs: no machine is named until jobs are placed (a later phase).
+    ("POST", "/api/training/datasets"): "training datasets, no machine data",
+    ("DELETE", "/api/training/datasets/{public_id}"): "training datasets, no machine data",
+    ("POST", "/api/training/jobs"): "training jobs, not placed yet: no machine data",
+    ("POST", "/api/training/jobs/{public_id}/cancel"): "training jobs, not placed yet: no machine data",
+    # 1.8.1 (#623): the answer names only the machine the job ran on (`checkpoint.machine`, as its started event), one
+    # of the job's team's machines when it was placed (training/dispatch.py _candidates); who may: FY-TRN-100
+    ("POST", "/api/training/jobs/{public_id}/retry"): "training jobs: only the job's own machine, as its events",
+    ("POST", "/api/training/jobs/{public_id}/restart"): "training jobs: only the job's own machine, as its events",
     # Removed in 1.5.3: 410 with a deployment's name.
     **{(m, p): "410 Gone (forgeyard/removed.py), names a deployment only" for m, p in (
         ("POST", "/api/workloads"), ("PUT", "/api/workloads/{workload_id}/gateway"),
@@ -94,6 +103,7 @@ ROUTES = {
         ("POST", "/api/users/{user_id}/password-link"), ("POST", "/api/users/{user_id}/sign-out"),
         ("POST", "/api/users/{user_id}/mfa-reset"), ("POST", "/api/teams"), ("PATCH", "/api/teams/{name}"),
         ("DELETE", "/api/teams/{name}"), ("PUT", "/api/requests/settings"), ("PUT", "/api/batches/settings"),
+        ("PUT", "/api/training/settings"),
         ("POST", "/api/notify/channels"), ("PATCH", "/api/notify/channels/{channel_id}"),
         ("DELETE", "/api/notify/channels/{channel_id}"), ("POST", "/api/notify/channels/{channel_id}/test"),
         ("PATCH", "/api/notify/kinds/{kind}"), ("POST", "/api/notify/alerts/{alert_id}/mute"),
@@ -398,12 +408,13 @@ def test_fy_team_016_an_operator_from_before_sees_and_deploys_as_before(owner):
         add_user(owner, name)
     for name, role in (("ola", "member"), ("oli", "manager"), ("uwe", "member")):
         assert owner.put(f"/api/teams/ml/members/{name}", json={"role": role}).status_code == 200
-    cfg = alembic_config()
-    with get_engine().begin() as conn:
-        cfg.attributes["connection"] = conn
-        command.downgrade(cfg, "0031_backup_runs")
-    _sql("UPDATE users SET role = 'operator' WHERE username IN ('ola', 'oli')")
-    upgrade()
+    with server_stopped(owner):
+        cfg = alembic_config()
+        with get_engine().begin() as conn:
+            cfg.attributes["connection"] = conn
+            command.downgrade(cfg, "0031_backup_runs")
+        _sql("UPDATE users SET role = 'operator' WHERE username IN ('ola', 'oli')")
+        upgrade()
     rows = _sql("SELECT u.username, u.role, u.pool_operator, m.role FROM users u JOIN team_members m ON m.user_id = u.id "
                 "ORDER BY u.username")
     assert sorted((a, b, bool(c), d) for a, b, c, d in rows) == [("ola", "user", True, "operator"),
@@ -420,14 +431,15 @@ def test_fy_team_016_an_operator_from_before_sees_and_deploys_as_before(owner):
             assert r.status_code == 200 and r.json()["placement"]["fits"], r.text
     assert deploy(ola, "mine", **{**body, "team": "ml"}, wait=True)["deployment"]["team"]["name"] == "ml"
     assert deploy(uwe, "not-mine", **body, status=403, wait=True)["detail"]["code"] == "forbidden"
-    with get_engine().begin() as conn:
-        cfg.attributes["connection"] = conn
-        command.downgrade(cfg, "0031_backup_runs")
-    assert sorted(tuple(r) for r in _sql("SELECT u.username, u.role, m.role FROM users u JOIN team_members m "
-                                         "ON m.user_id = u.id")) == [("ola", "operator", "member"),
-                                                                    ("oli", "operator", "manager"),
-                                                                    ("uwe", "user", "member")]
-    upgrade()
+    with server_stopped(owner):
+        with get_engine().begin() as conn:
+            cfg.attributes["connection"] = conn
+            command.downgrade(cfg, "0031_backup_runs")
+        assert sorted(tuple(r) for r in _sql("SELECT u.username, u.role, m.role FROM users u JOIN team_members m "
+                                             "ON m.user_id = u.id")) == [("ola", "operator", "member"),
+                                                                        ("oli", "operator", "manager"),
+                                                                        ("uwe", "user", "member")]
+        upgrade()
     assert [m["name"] for m in sign_in(owner, "ola", PW).get("/api/machines").json()["machines"]] == admin_view
 
 

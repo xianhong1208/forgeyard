@@ -662,9 +662,14 @@ def remove_model(model_id: int, caller: Caller = Depends(require_admin), db: DbS
 
     # Its downloads ahead of a deployment (1.4) go with it (ON DELETE CASCADE); their agents stop them.
     downloading = {r.node_id for r in prefetch.active_rows(db, model_id=m.id)}
+    from forgeyard.training import adapters as trained
+
+    trained_job = trained.job_of_model(m)   # 1.8.1 (#578): a trained adapter's files go with it
     db.delete(m)
     audit.record(db, "model.removed", actor=caller.user, target=name, ip=caller.ip, model_id=model_id)
     db.commit()
+    if trained_job is not None:
+        trained.remove(trained_job)
     for node_id in downloading:
         hub.poke(node_id)
     return {"ok": True}
@@ -735,9 +740,46 @@ def _parse(text: str) -> Recipe:
         raise fail(422, "invalid_recipe", str(e)) from None
 
 
+def _parse_trainer(text: str):
+    from forgeyard.training import recipes as trainers
+
+    try:
+        return trainers.parse_trainer(text)
+    except trainers.TrainerRecipeError as e:
+        raise fail(422, "invalid_recipe", str(e)) from None
+
+
+def _trainer_images(r) -> list:
+    from forgeyard import __version__
+
+    return [v.image_ref(__version__) or v.command for v in r.variants]
+
+
+def trainers_builtin() -> dict:
+    from forgeyard.training import recipes as trainers
+
+    return trainers.builtin_trainers()
+
+
 @router.post("/recipes", status_code=201)
 def add_recipe(body: RecipeIn, caller: Caller = Depends(require_admin), db: DbSession = Depends(get_db)):
+    from forgeyard.training import recipes as trainers
+
+    if trainers.is_trainer_yaml(body.yaml):
+        # 1.8.1 (#576): a custom trainer recipe (`kind: trainer`), kept with the custom engine recipes.
+        t = _parse_trainer(body.yaml)
+        if t.name in recipes.builtin_recipes() or t.name in trainers.builtin_trainers():
+            raise fail(409, "builtin_name", f"{t.name} is a built-in recipe; give yours another name.")
+        if db.scalar(select(CustomRecipe.id).where(CustomRecipe.name == t.name)) is not None:
+            raise fail(409, "name_taken", f"A recipe named {t.name} already exists.")
+        db.add(CustomRecipe(name=t.name, yaml=body.yaml, created_by=caller.user.username))
+        audit.record(db, "recipe.created", actor=caller.user, target=t.name, ip=caller.ip, engine="trainer",
+                     images=_trainer_images(t))
+        db.commit()
+        return {"recipe": trainers.trainer_out(t, body.yaml)}
     r = _parse(body.yaml)
+    if r.name in trainers_builtin():
+        raise fail(409, "builtin_name", f"{r.name} is a built-in recipe; give yours another name.")
     if r.name in recipes.builtin_recipes():
         raise fail(409, "builtin_name", f"{r.name} is a built-in recipe; give yours another name.")
     if db.scalar(select(CustomRecipe.id).where(CustomRecipe.name == r.name)) is not None:
@@ -756,6 +798,20 @@ def change_recipe(name: str, body: RecipeIn, caller: Caller = Depends(require_ad
         if name in recipes.builtin_recipes():
             raise fail(409, "builtin", "Built-in recipes cannot be changed; add a custom one with another name.")
         raise fail(404, "not_found", "No such recipe.")
+    from forgeyard.training import recipes as trainers
+
+    if trainers.is_trainer_yaml(row.yaml) or trainers.is_trainer_yaml(body.yaml):
+        if not (trainers.is_trainer_yaml(row.yaml) and trainers.is_trainer_yaml(body.yaml)):
+            raise fail(422, "kind_changed", "A trainer recipe stays a trainer recipe, and an engine recipe an engine "
+                                            "recipe; add a new recipe instead.")
+        t = _parse_trainer(body.yaml)
+        if t.name != name:
+            raise fail(422, "name_changed", "The recipe's name cannot change; add a new recipe instead.")
+        row.yaml = body.yaml
+        row.updated_at = utcnow()
+        audit.record(db, "recipe.updated", actor=caller.user, target=name, ip=caller.ip, images=_trainer_images(t))
+        db.commit()
+        return {"recipe": trainers.trainer_out(t, body.yaml)}
     r = _parse(body.yaml)
     if r.name != name:
         raise fail(422, "name_changed", "The recipe's name cannot change; add a new recipe instead.")
@@ -779,6 +835,14 @@ def remove_recipe(name: str, caller: Caller = Depends(require_admin), db: DbSess
         raise fail(404, "not_found", "No such recipe.")
     from forgeyard.models import trials
 
+    from forgeyard.db import TrainingJob
+    from forgeyard.training import jobs as tj
+
+    jobs = db.scalars(select(TrainingJob.public_id).where(TrainingJob.recipe == name,
+                                                          TrainingJob.status.not_in(tj.FINISHED))).all()
+    if jobs:
+        raise fail(409, "recipe_in_use", f"{name} is the trainer of {len(jobs)} training jobs that are not finished. "
+                                         "Cancel them first.", jobs=list(jobs))
     if db.scalar(select(EngineTrial.id).where(EngineTrial.recipe == name, EngineTrial.state == trials.RUNNING)):
         raise fail(409, "trial_running", f"A trial of {name} is running. Cancel it on the engine's page first.")
     used = db.scalars(select(Deployment.name).where(Deployment.recipe == name, trials.not_trial())).all()

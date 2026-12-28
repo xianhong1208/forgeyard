@@ -30,14 +30,15 @@ fail() { printf 'FAIL %s\n' "$*" >&2; [ -f "$WORK/server.log" ] && tail -n 40 "$
 want_version="$(python3 -c 'import re; print(re.search(r"__version__ = \"(.+)\"", open("forgeyard/__init__.py").read()).group(1))')"
 
 # ------------------------------------------------------------------ 1. contents
-docker run --rm "$IMAGE" --help | grep -q "forgeyard agent" || fail "--help"
+# Output goes to grep as a here-string: with pipefail, `cmd | grep -q` fails when grep stops reading early (SC2337).
+grep -q "forgeyard agent" <<< "$(docker run --rm "$IMAGE" --help)" || fail "--help"
 ok "forgeyard agent --help"
 got="$(docker run --rm --entrypoint forgeyard "$IMAGE" --version)"
 [ "$got" = "forgeyard $want_version" ] || fail "version: $got, expected forgeyard $want_version"
 ok "$got"
-docker run --rm --entrypoint docker "$IMAGE" --version | grep -q "Docker version" || fail "docker CLI"
+grep -q "Docker version" <<< "$(docker run --rm --entrypoint docker "$IMAGE" --version)" || fail "docker CLI"
 ok "docker CLI present"
-docker run --rm --entrypoint id "$IMAGE" forgeyard-run | grep -q "uid=990" || fail "forgeyard-run account"
+grep -q "uid=990" <<< "$(docker run --rm --entrypoint id "$IMAGE" forgeyard-run)" || fail "forgeyard-run account"
 ok "forgeyard-run account"
 docker run --rm --entrypoint python "$IMAGE" -c "import pynvml" || fail "nvidia-ml-py"
 ok "nvidia-ml-py importable"

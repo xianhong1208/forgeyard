@@ -18,11 +18,11 @@ import pytest
 from sqlalchemy import select, text, update
 
 from forgeyard.config import get_settings
-from forgeyard.db import AuditEvent, NotifyDelivery, get_engine, new_session, utcnow
+from forgeyard.db import AuditEvent, NotifyDelivery, as_utc, get_engine, new_session, utcnow
 from forgeyard.gateway import egress
 from forgeyard.notify import outbox, senders
 from forgeyard.security import signing
-from tests.conftest import add_user, sign_in
+from tests.conftest import add_user, server_stopped, sign_in
 from tests.notify_helpers import (HOOK_TOKEN, LINE_TOKEN, LINE_USER, NTFY_TOKEN, PD_KEY, TELEGRAM_TOKEN, FakeService,
                                   SmtpSink, add_channel, tls_material)
 
@@ -277,7 +277,7 @@ def test_fy_ntf_005_a_429_waits_as_long_as_the_service_asks(owner, private_ok):
             assert tick() == 1
             d = [x for x in deliveries() if x.id == row.id][0]
             wanted = {"discord": 7.5, "telegram": 31, "slack": 12}[kind]
-            waited = (d.next_at.replace(tzinfo=before.tzinfo) - before).total_seconds()
+            waited = (as_utc(d.next_at) - as_utc(before)).total_seconds()
             assert d.status == "failed" and wanted - 1 <= waited <= wanted + 5, (kind, waited)
             assert tick(before + timedelta(seconds=wanted - 2)) == 0          # not yet
             assert tick(before + timedelta(seconds=wanted + 6)) == 1
@@ -381,7 +381,7 @@ def test_fy_ntf_009_each_channel_has_a_cap_per_minute(owner, private_ok):
         assert tick() == 16
         waiting = [d for d in deliveries() if d.status == "pending"]
         assert len(s.seen) == 15 and len(other.seen) == 1 and len(waiting) == 5
-        assert all(d.attempts == 0 and d.next_at.replace(tzinfo=None) > utcnow().replace(tzinfo=None) for d in waiting)
+        assert all(d.attempts == 0 and as_utc(d.next_at) > utcnow() for d in waiting)
         later = utcnow() + timedelta(seconds=30)
         outbox.buckets._state[ch["id"]] = (outbox.buckets._state[ch["id"]][0], outbox.buckets._state[ch["id"]][1] - 30)
         assert tick(later) == 5 and len(s.seen) == 20
@@ -740,16 +740,17 @@ def test_fy_ntf_023_the_migration_adds_and_drops_three_tables(owner):
     db.execute(text("INSERT INTO server_settings (key, value, updated_at) VALUES ('notify.kinds', '{}', '2026-11-30')"))
     db.commit()
     db.close()
-    cfg = alembic_config()
-    with get_engine().begin() as conn:
-        cfg.attributes["connection"] = conn
-        command.downgrade(cfg, "0025_request_log")
-    # The batch tables (0027, 1.6.6) and the backup runs (0031, 1.7.0) come with later migrations.
-    assert tables() == before - {"notify_channels", "notify_alerts", "notify_deliveries", "batch_files", "batches",
-                                 "backup_runs", "node_teams"}
-    with get_engine().connect() as conn:
-        assert conn.execute(text("SELECT count(*) FROM server_settings WHERE key LIKE 'notify.%'")).scalar() == 0
-    upgrade()
+    with server_stopped(owner):
+        cfg = alembic_config()
+        with get_engine().begin() as conn:
+            cfg.attributes["connection"] = conn
+            command.downgrade(cfg, "0025_request_log")
+        # The batch tables (0027, 1.6.6) and the backup runs (0031, 1.7.0) come with later migrations.
+        assert tables() == before - {"notify_channels", "notify_alerts", "notify_deliveries", "batch_files", "batches",
+                                     "backup_runs", "node_teams", "datasets", "training_jobs", "training_events"}
+        with get_engine().connect() as conn:
+            assert conn.execute(text("SELECT count(*) FROM server_settings WHERE key LIKE 'notify.%'")).scalar() == 0
+        upgrade()
     assert tables() == before
     assert owner.get("/api/notify/channels").json()["channels"] == []
 

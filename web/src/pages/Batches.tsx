@@ -52,7 +52,7 @@ function rate(t: Translator, b: BatchRow): string {
 }
 
 // "20:00" for a Unix time on a time zone's clock (24-hour), as the run window is set.
-function clockAt(at: number, tz: string): string {
+export function clockAt(at: number, tz: string): string {
   try {
     return new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: tz }).format(new Date(at * 1000));
   } catch {
@@ -343,7 +343,7 @@ function FileLine({ b, f, which, none }: { b: BatchRow; f: BatchFileInfo | null 
 
 // One click for the usual run windows (the "Any time" choice is no window).
 type PresetKey = "batches.settings.preset.nights" | "batches.settings.preset.smallHours" | "batches.settings.preset.offHours";
-const PRESETS: [PresetKey, string, string][] = [
+export const PRESETS: [PresetKey, string, string][] = [
   ["batches.settings.preset.nights", "20:00", "08:00"],
   ["batches.settings.preset.smallHours", "00:00", "06:00"],
   ["batches.settings.preset.offHours", "18:00", "09:00"],

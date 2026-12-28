@@ -66,6 +66,11 @@ image to a machine without registry access. `scripts/pin_images.py` checks both 
   image) to the new version and runs `pin_images.py --write` (FY-VIS-001, FY-VIS-019 and FY-TFM-001 name the pinned
   references; FY-TFM-004 expects the old image's refusal until the pin reaches 1.5.4). A release that did not change it keeps the pin:
   a server upgrade alone never changes the image a vision model runs.
+- **Forgeyard's trainer image** (`images/train`, 1.8.1, the `trl-lora` trainer recipe) is not pinned by digest:
+  the recipe names `forgeyard-train` at the server's own version (`forgeyard_image`), so a server always runs the
+  trainer of its release. Its Python dependencies are pinned with hashes: change `images/train/requirements.in`,
+  run `images/train/compile.sh`, and CI's `train-image` job runs `selftest.py` (a real CPU training run, a stop with
+  exit 75 and a resume) in the pinned venv and in the CPU image.
 
 ## Extensions
 
@@ -266,6 +271,17 @@ depends on the durations file. Refresh it after many tests were added or became 
 `uv run --no-sync python -m pytest -q --store-durations --durations-path tests/durations.json`. One shard locally:
 `uv run --no-sync python -m pytest -q --splits 4 --group 2 --durations-path tests/durations.json`.
 
+**Tasks, and no skipped tests (#584).** One suite runs in several environments, and a test that does not apply to
+one is not skipped there: it belongs to the tasks its marker names (`tests/tasks.py`), and each task selects only its
+own tests. An unmarked test runs in the `sqlite` and `postgres` tasks; `@pytest.mark.sqlite` and
+`@pytest.mark.postgres` keep a test to one database; `@pytest.mark.torch` marks the vision server's tests, which run
+in that server's own venv (`-p tests.tasks -p tests.shard_report --noconftest`); `@pytest.mark.root` marks the tests
+that run a workload as another user, which run as root. The task comes from `FORGEYARD_TASK`, or from
+`TEST_DATABASE_URL` when that is unset, so a plain `pytest` runs the SQLite task. A test that skips while running
+fails: a missing tool (shellcheck, curl, a C compiler) is a failure to fix, not a gap. In CI the required `backend`
+check waits for every task and runs `scripts/check_shards.py --tasks sqlite,postgres,torch,root` over all their
+reports: every collected test ran (union) and each ran in exactly the tasks its marker names (intersection).
+
 **One migrated database per test run.** Every test that starts the app gets a new data directory, and the start used
 to run all migrations on its empty database (0.3 s on SQLite, 0.7 s on PostgreSQL, each time). The test session now
 migrates one template first (`tests/dbtemplate.py`: a SQLite file; on PostgreSQL a second database,
@@ -332,6 +348,7 @@ migrations`); FY-DBT-001 checks that the copy has exactly the schema the migrati
 | `scripts/accept_tts.py` | the real-hardware acceptance of text to speech (also the `tts` group of `accept_all.py`) |
 | `scripts/accept_img.py` | the real-hardware acceptance of image generation (also the `img` group of `accept_all.py`) |
 | `images/vision/` | the vision server the `vision` recipe runs (detection, segmentation, depth, image classification) and, 1.5.4, the `transformers` recipe (image embeddings, text classification): its Dockerfile, pinned models and dependencies, smoke test and its tiny test models (`tinymodels.py`) |
+| `images/train/` | the trainer the `trl-lora` trainer recipe runs (1.8.1): its Dockerfile, its dependencies pinned with hashes (`compile.sh`), the runner `forgeyard_train.py`, its tiny test model (`tinymodel.py`) and the CPU self-test (`selftest.py`) |
 | `scripts/accept_scale.py` | the real-hardware acceptance of sleep when idle, waking and automatic replicas (also the `scale` group of `accept_all.py`; [how](guide/how-to.md#check-sleep-waking-and-automatic-replicas)) |
 | `scripts/accept_sso.py` | the acceptance of single sign-on against a real OpenID Connect provider (Keycloak, …) in a browser; it runs alone, not as a group of `accept_all.py`, because it changes the server's sign-in setup for a few minutes |
 | `scripts/check_recommended.py`, `pin_images.py` | check the recommended models against Hugging Face; pin the recipes' images by digest |

@@ -786,6 +786,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | `X-Forgeyard-Spilled` | 回應 | 請求離開第一層的原因：`unavailable`、`busy`、`refused`、`too_long` 或 `budget`。第一層回答時沒有這個標頭 |
 | `X-Forgeyard-Voice` | 回應 | 文字轉語音：請求沒指定聲音、或指定了模型沒有的 OpenAI 聲音時，閘道所選的聲音；模型只有自己的一種聲音時為 `default` |
 | `X-Forgeyard-Dropped-Params` | 回應 | Forgeyard 在送往回答的供應商途中拿掉的請求參數（只有推論引擎才有的，例如 `top_k`、`chat_template_kwargs`；模型自己的拿掉清單），以逗號分隔。該供應商回錯誤時也會帶上。沒有拿掉任何參數時沒有這個標頭（[結構化輸出](cloud-providers.md#when-a-request-spills)永遠不會被拿掉：這種請求會略過那個供應商） |
+| `X-Forgeyard-Forwarded` | 請求 | 1.8.1：只用在共用資料庫的伺服器之間（企業版），放在轉送到握著 agent 通道那台伺服器的請求上，另外還有 `X-Forgeyard-Forwarded-At`、`-Nonce`、`-Timeout` 和 `-Signature`。客戶端請求帶的一律移除：送了也沒有作用 |
 | `X-Forgeyard-Kept-Local` | 回應 | 1.7.0：擴充功能（企業版的個人資料政策）讓這個請求留在內網，沒有嘗試任何內網以外的供應商。值是擴充功能的代碼；擴充功能的檢查無法執行時是 `pii_filter_unavailable`。其他情況沒有這個標頭 |
 | `X-Forgeyard-Budget-Exhausted` | 回應 | 讓請求無法送往雲端供應商的預算，以逗號分隔：`key`、`person`、`team`（1.6.1）或 `provider:<name>`。由其他目標成功回答時也會帶上 |
 | `X-Request-Id` | 回應 | 1.6.3：`/v1`（以及試用區）的每個回應都有，錯誤也不例外：26 個字元（ULID：前 10 個字元是時間，所以依時間排序）。把它告訴管理員，就能在[請求紀錄](#the-request-log)找到這個請求。不會讀取用戶端自己送來的 `X-Request-Id` |
@@ -900,6 +901,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | 429 | `too_many_jobs` | 影片：這把金鑰（或這個人）在部署上已經有 *Jobs per key* 段影片在等待或製作中 | 等待 `Retry-After` 秒，或刪掉一段 |
 | 500 | `file_content_missing` | 檔案（1.6.6）：檔案的紀錄還在，但內容不在磁碟上（有人手動改過資料目錄）；伺服器會記下這件事 | 請管理員檢查 `data/batches/` |
 | 502 | `upstream_unreachable` | 連不上任何副本，或每個副本的推論引擎都沒有在執行 | 通常是 agent 或推論引擎重新啟動了，會自己恢復。檢查部署 |
+| 502 | `tunnel_on_other_server` | 1.8.1，多台伺服器共用一個資料庫（企業版）：副本要經由 agent 的通道連線，agent 連在另一台伺服器上，而請求沒辦法轉送過去（那台伺服器沒有 `FORGEYARD_INTERNAL_URL`、用這個位址連不到，或拒絕了請求）。訊息會寫出是哪台伺服器 | 請管理員在每台伺服器設定 `FORGEYARD_INTERNAL_URL`（[設定方式](how-to.md#replicas-reached-through-the-agents-tunnel)） |
 | 502 | `upstream_error` | 請求送出之後，或回應傳送到一半時，和副本的連線斷了。不會送到另一個副本，以免跑兩次 | 安全的話再重試 |
 | 502 | `replica_refused_key` | 副本拒絕了閘道的內部金鑰 | 停止再啟動部署 |
 | 502 | `provider_auth_failed` | 供應商拒絕了 Forgeyard 給它的金鑰。絕不會以 401 轉給你，免得你懷疑自己的金鑰 | 由管理員修正供應商的金鑰 |
@@ -907,6 +909,7 @@ curl -X PUT https://<server>:7860/api/batches/settings -b cookies.txt -H 'Conten
 | 502 | `provider_redirect` | 供應商回應了重新導向，而重新導向一律不跟隨 | 由管理員檢查供應商的 base URL |
 | 502 | `provider_unreachable` | 連不上供應商 | 稍後重試 |
 | 502 | `provider_error` | 供應商回應 5xx，或送往它的請求失敗 | 稍後重試 |
+| 503 | `replica_moved` | 1.8.1，多台伺服器共用一個資料庫：轉送請求的期間，agent 移到了另一台伺服器 | 重試 |
 | 503 | `no_ready_replica` | 模型存在，但沒有就緒的副本：下載中、啟動中、已停止，或它的機器離線。訊息會列出每個副本的狀態 | 等待，或啟動部署 |
 | 503 | `model_waking` | 1.5.0：模型的部署原本在休眠（*閒置時休眠*），請求喚醒了它，但它沒有在部署的 `wake_wait`（預設 5 分鐘）內就緒，或已經有太多請求（256 個）在等它。`Retry-After`：它上次啟動的時間減掉已經過去的時間 | 照給的時間後重試；給用戶端更長的逾時，或給路由一個雲端分層（[閒置時休眠](#sleep-when-idle)） |
 | 503 | `cannot_wake` | 1.5.0：模型原本在休眠，現在無法喚醒；訊息會說明原因：*Cannot be placed: …*（沒有機器還有空間）、*it is pinned to …, which is offline*，或推論引擎失敗（*replica 0 on …: backoff …*）。立刻回應，不會等完等待時間 | 釋出記憶體、讓機器恢復上線，或查看部署的事件；部署保持喚醒，能啟動時就會啟動 |
@@ -1326,6 +1329,92 @@ vLLM 啟動時會加上 `--enable-lora --max-loras <adapter 數> --max-lora-rank
 
 只有 agent 能下載 adapter（1.7.2 以上）的機器才會接下有 adapter 的部署；否則它的 `reason` 會說明。
 
+## 透過 API 微調模型
+
+（1.8.1）訓練資料集與 LoRA/QLoRA 訓練工作，欄位名稱沿用 OpenAI 微調 API。每個工作都指定由哪個[訓練配方](#trainer-recipes)執行，並在 agent 支援訓練的機器上執行（見下方）。沒有 `/v1/fine_tuning` 端點：這些是主控台的請求，使用主控台的工作階段，寫入時加上 `X-Forgeyard: 1` 標頭。時間是 Unix 秒數。
+
+**誰可以用。** 管理員和 operator 可以訓練，跟部署一樣（[團隊](concepts.md#teams)）。資料集或訓練工作屬於一個團隊（`team`，團隊名稱：由管理員和該團隊的 operator、manager 建立），沒指定團隊就屬於建立的人（管理員和 operator）。管理員看得到全部；團隊的 operator 和 manager 看得到團隊的；個人看得到自己的。其他人會得到 404，就像它不存在一樣。
+
+| 請求 | 用途 |
+|---|---|
+| `POST /api/training/datasets` | 上傳資料集：本文就是 JSONL 檔；`?name=`（預設是檔名）、`?team=`，標頭 `X-Filename`。回 201 與資料集 |
+| `GET /api/training/datasets` | `{"datasets": [...]}`，新的在前 |
+| `GET /api/training/datasets/{id}` | `{"dataset": {...}}` |
+| `GET /api/training/datasets/{id}/rows` | `{"object": "list", "data": [{"messages": [...]}, ...], "has_more"}`：存下的前幾筆資料（alpaca 已轉成 chat）；`limit`（1-20，預設 5）。主控台的預覽用這個 |
+| `DELETE /api/training/datasets/{id}` | 刪除資料集與檔案。還有未結束的訓練工作在用時會被拒絕 |
+| `POST /api/training/jobs` | 建立訓練工作（見下方）。回 201 與工作 |
+| `GET /api/training/jobs` | `{"object": "list", "data": [...], "has_more"}`，新的在前；`limit`（1-100，預設 20）與 `after`（工作 id） |
+| `GET /api/training/jobs/{id}` | 這個工作 |
+| `POST /api/training/jobs/{id}/cancel` | 取消尚未結束的工作；回傳工作 |
+| `POST /api/training/jobs/{id}/retry` | 讓 `failed` 的工作回到佇列，仍是同一個工作：checkpoint 還保留時從 checkpoint 接續，否則從第 0 步開始（見下方）。權限和取消相同；回傳工作 |
+| `POST /api/training/jobs/{id}/restart` | 從第 0 步重新開始，可在任何機器執行：適用 `failed` 的工作，或正在等待存有 checkpoint 那台機器的 `queued` 工作。權限和取消相同；回傳工作 |
+| `GET /api/training/jobs/{id}/events` | `{"object": "list", "data": [...], "has_more"}`，新的在前；`limit`（1-100，預設 20）與 `after`（事件 id）。只有 `message` 和 `metrics` 事件 |
+| `GET /api/training/jobs/{id}/system` | 工作的系統取樣（見下方）：`{"object": "list", "data": [...], "total", "thinned"}`，舊的在前，最多 2,000 筆；較長的工作會平均挑選（保留第一筆和最後一筆），`total` 是存下的取樣總數 |
+| `GET /api/training/trainers` | `{"object": "list", "data": [...]}`：訓練工作可以指定的[訓練配方](#trainer-recipes)，內建的 `trl-lora` 在最前面。登入的人都可以 |
+| `GET /api/training/settings` | 訓練時段，以及失敗工作的 checkpoint 保留天數：`{"run_window", "open", "opens_at", "failed_checkpoint_days"}`（見下方）。登入的人都可以 |
+| `PUT /api/training/settings` | `{"run_window": {"start": "HH:MM", "end": "HH:MM", "tz": "<時區>"}}` 或 `{"run_window": null}`，以及／或 `{"failed_checkpoint_days": <0-90>}`；只改有送出的欄位；回應和 `GET` 相同。只有管理員可以 |
+
+**資料集。** 每行一個 JSON 物件，整個檔案用同一種格式；空白行會略過。*Chat*，OpenAI 的格式：`{"messages": [{"role": "system", "content": "..."}, {"role": "user", ...}, {"role": "assistant", ...}]}`。system 訊息只能放在第一則；之後 user 和 assistant 輪流，從 user 開始，至少要有一則 assistant。只保留 `role` 和 `content`。*Alpaca*：`{"instruction", "input", "output", "system"}`，`input` 和 `system` 可省略；上傳時會轉成 chat（system 訊息、user 的一輪：instruction，下一行接 input，然後 output 是 assistant 的一輪）。一個檔案至少 10 筆範例，最大 200 MiB。存成 chat JSONL 放在資料目錄（`datasets/`，只有伺服器的帳號讀得到）。
+
+資料集：`{id, object: "training.dataset", name, filename, format（上傳的格式：chat 或 alpaca）, rows, bytes, sha256（存下的 chat 檔）, report: {roles: {system, user, assistant}, longest_row_chars}, team, created_by, created_at}`。
+
+```bash
+curl -s --cacert forgeyard-ca.pem -b fy.cookies -H "X-Forgeyard: 1" -H "X-Filename: sql.jsonl" \
+  --data-binary @sql.jsonl "$SERVER/api/training/datasets?name=sql-answers&team=ml"
+```
+
+**訓練工作。** 請求欄位：`model`（基礎模型：目錄模型的名稱或 id，必須是來自 Hugging Face 的 safetensors 對話模型）、`training_file` 與可省略的 `validation_file`（資料集 id）、`suffix`（1-64 個英文字母、數字、`.`、`_`、`-`）、`seed`（0 到 2147483647；省略時隨機）、`metadata`（最多 16 組文字）、`team`、`trainer`（[訓練配方](#trainer-recipes)；預設 `trl-lora`）、`preemptible`（預設 `true`；只有管理員可以設成 `false`，見下文），以及 `method`：
+
+```json
+{"type": "supervised", "supervised": {"adapter": "qlora", "hyperparameters": {"n_epochs": 3, "lora_rank": 16}}}
+```
+
+`adapter` 是 `lora`（16 位元基礎模型，預設）或 `qlora`（4 位元基礎模型）。每個超參數可以是 `"auto"`（預設：工作開始時由訓練程式決定）或一個值：`n_epochs` 1-50、`batch_size` 1-256、`learning_rate_multiplier` 大於 0、最多 10、`lora_rank` 為 1、8、16、32、64、128、256、320、512 其中之一（vLLM 支援的 rank）、`lora_alpha` 1-1024、`lora_dropout` 0-0.5。
+
+工作就是 OpenAI 的 `fine_tuning.job`：`{id（"ftjob-..."）, object, created_at, finished_at, model, fine_tuned_model, status, training_file, validation_file, hyperparameters, method, result_files, trained_tokens, error, seed, suffix, metadata, estimated_finish}`，另外加上 `team`、`created_by`、`started_at`、`trainer`、`preemptible` 和 `estimate`（工作放置時的記憶體估算：`{device, amount, parts, variant}`，每個部分是 `{label, bytes, detail, key, vars}`：`key` 是這個部分的名稱，`vars` 是 `detail` 裡的數字；第一次執行前是 `null`）。`status`：`queued`、`running`、`succeeded`、`failed` 或 `cancelled`；只有在擴充套件把新工作留待核准時（企業版）才會出現 `pending_approval`。事件：`{object: "fine_tuning.job.event", id（"ftevent-<n>"）, created_at, level（info、warn、error）, type（message、metrics）, message, data}`。`message` 事件的 `data` 帶有 `code`（`created`、`pending_approval`、`started`、`requeued`、`stopping`、`window_stopping`、`waiting`、`window_waiting`、`no_trainer`、`finished`、`failed`、`recipe_gone`、`base_gone`、`cancelled`）以及訊息中的各個值，讓用戶端可以用自己的語言呈現。
+
+**系統取樣**（1.8.1）。工作執行時，伺服器從 agent 原本就會送的 heartbeat 記錄機器的數值，每個工作每 15 秒最多一筆（不需要更新 agent）：存成 `system` 類型的事件，事件清單不會回傳它們。`GET /api/training/jobs/{id}/system` 的每一項是 `{at, device, ...}`，`at` 是 Unix 秒數（到毫秒）。GPU 工作：`device` 為 `gpu`，`gpus`（工作占用的卡：`[{key, index, used, total, utilization}]`，單位是 byte 和百分比，agent 沒回報的是 null），以及 `replica_memory`（工作自己的行程在這些卡上占用的 byte 數），或 `replica_memory: null` 加上說明原因的 `replica_memory_code`（`not_reported`：agent 比 1.7.2 舊；`no_reading`，或和部署頁面相同的 agent 代碼）。CPU 工作：`device` 為 `cpu` 和 `cpu_utilization`（整台機器的百分比；agent 不會回報單一行程的 RAM）。
+
+**工作在哪裡、怎麼執行。** 伺服器每 5 秒依建立先後放置排隊中的工作：放在 agent 支援訓練的在線機器上（1.8.1 起；較舊的 agent 永遠不會收到工作），團隊有機器時只用團隊的機器，並優先用這個工作上一次執行的機器。在那台機器上，訓練配方第一個符合硬體、能訓練該方法且放得下的變體會執行這個工作：GPU 變體獨占一整張有足夠空間放下訓練估算值（工作的 `estimate`）的卡，CPU 變體把估算值記在機器的 RAM。沒有機器放得下時，工作維持 `queued`，並有一則事件說明原因。agent 用和部署相同的方式下載基礎模型，向伺服器取得資料集（`GET /agent/v1/training/<replica>/train.jsonl`，用機器憑證，並以 SHA-256 檢查），把工作的檔案放在模型快取裡（`training/<job>/`），直到工作結束。工作開始後，`hyperparameters` 會顯示實際使用的數值。事件：`Started on <machine> (...)`，接著是 `metrics` 事件（`data`：`step`、`total_steps`、`train_loss`、`valid_loss`、`epoch`、`learning_rate`、`grad_norm`），每 10 秒最多一則，另加每次 evaluation 和最後一步。exit 0：`succeeded`，附 `trained_tokens`；exit 75（訓練程式存好 checkpoint 後停止）：回到 `queued`，之後在同一台機器上從 `checkpoint_step` 接續；其他結束碼：`failed`，`error.code` 為 `training_failed`，`error.message` 裡有原因和訓練程式 log 的最後 20 行。取消執行中的工作會停止訓練程式（等配方的 `stop_grace` 讓它存檔）。工作的 GPU 時間（CPU 工作則是 RAM 時間）會以 `training job <id>` 計入用量。
+
+**Adapter。** 訓練程式 exit 0 後，agent 把 adapter 傳到伺服器（`POST /agent/v1/training/<replica>/adapter/<file>`），伺服器存放在 `data_dir/adapters/`，並把它加進模型目錄，掛在工作的基礎模型底下：task 為 `adapter`、`kind` 為 `trained`，名稱是 `<base>-<suffix 或 ft>-<job id 的 6 個字元>`（例如 `smollm2-135m-sums-ab12cd`）。到這一步工作才算 `succeeded`；只要項目還在目錄中，`fine_tuned_model` 就是這個名稱，最後一則事件也會寫出來。部署方式和其他 adapter 相同：基礎模型的 vLLM 部署加上 `adapters: [{"model": "<name>"}]`，就會在 `/v1` 以它的服務名稱提供。機器用機器憑證從伺服器下載它（`GET /agent/v1/training/adapter/<model id>/<file>`），不需要連到 Hugging Face；只有 agent 能訓練（1.8.1 以後）的機器可以放這種部署。訓練出來的 adapter 不能預先下載（`trained_adapter`）；從目錄移除時會一併刪除檔案。備份還沒有包含 `data_dir/adapters/`。
+
+**服務優先。** 執行中的工作預設可被搶占，除非管理員建立時設了 `preemptible: false`。部署的副本在任何機器都放不下時（新部署、增加副本、部署從睡眠喚醒或重新放置），伺服器會把可搶占工作占用的空間算進來：在這些工作停下後它會選的那台機器上，停掉最少、且最新開始的工作（損失的進度最少），直到副本放得下。副本當下就放到那台機器；它的 `placed` 事件會列出被停掉的工作，估算預覽中每個放置的副本也會列出（`stops_training`，只限你看得到的機器）。每個被停的工作會有一則 `warn` 事件（`Stopping: deployment <name> needs <machine>; ...`），訓練程式有配方的 `stop_grace` 可以存 checkpoint，agent 等訓練程式結束後才啟動服務副本。接著工作回到 `queued`（`Back in the queue: a deployment needed its machine; it resumes from step <n>`），並在那台機器有空間時從 checkpoint 接續（見下方「有 checkpoint 的工作在哪裡執行」）。`preemptible: false` 的工作不會被這樣停掉；需要它空間的部署和其他放不下的部署一樣，等待或被拒絕。
+
+**訓練時段。** 管理員可以限制整台伺服器只在一天中的某些時段訓練，例如晚上：`PUT /api/training/settings` 送出 `{"run_window": {"start": "20:00", "end": "08:00", "tz": "Asia/Taipei"}}`（沒給 `tz` 就是 `UTC`；結束時間早於開始時間時會跨過午夜；送 `null` 取消時段）。沒有設定時段時，工作隨時都能執行。`GET` 會回 `run_window`、現在是否 `open`，以及時段關閉時的 `opens_at`（Unix 秒）。時段外不會啟動任何工作：排隊中的工作會有一則事件 `Waiting for the training window: it opens at <HH:MM> (<tz>).`。時段結束時，每個執行中、可被搶占的工作會有一則 `warn` 事件（`Stopping: the training window closed at <HH:MM> (<tz>); ...`），訓練程式有 `stop_grace` 可以存 checkpoint，接著工作回到 `queued`（`Back in the queue: the training window closed; it resumes from step <n>`），等時段再次開始時從那個 checkpoint 接續。`preemptible: false` 的工作會一直跑到結束。
+
+**有 checkpoint 的工作在哪裡執行**（1.8.1）。checkpoint 只存在工作上一次執行的那台機器上。有 `checkpoint_step` 的排隊工作只會在那台機器執行：機器在線時，工作等它有空間；機器離線時，工作等它回來。事件會說明（`data.code` 為 `checkpoint_waiting`，附 `machine`、`step`、`online`，離線時還有 `until`）：`Waiting for <machine>, which holds its checkpoint at step <n>: ...`。如果機器已被移除或撤銷，或從工作停下起算離線超過 `failed_checkpoint_days`（見下方），checkpoint 就視為遺失：工作改在任何機器從第 0 步開始，並有一則 `warn` 事件（`data.code` 為 `checkpoint_lost`，`reason` 為 `machine_removed` 或 `expired`）。工作不會在沒有該 checkpoint 的機器上宣稱從某一步接續。擁有者也可以直接從頭開始（`POST …/restart`）。
+
+**重試失敗的工作。** 工作失敗後，機器會保留它的 checkpoint `failed_checkpoint_days` 天（預設 7 天，管理員可用 `PUT /api/training/settings` 送 `{"failed_checkpoint_days": 14}` 修改，0 到 90 的整數；0 代表工作一失敗就刪除，和 1.8.1 之前相同），之後機器會刪掉它們。`POST /api/training/jobs/{id}/retry` 讓 `failed` 的工作回到佇列：仍是同一個 id，metrics、事件和 GPU 時數都保留，`error` 與 `finished_at` 清空，並加一則事件 `Retried by <user>; it resumes from step <n> on <machine>.`（`data.code` 為 `retried`，附 `resume_step`、`machine`），或 `...; no checkpoint left, it starts from step 0.`（`resume_step` 為 null，`reason` 為 `expired`、`machine_removed` 或 `none`）。之後它照上一段的規則等待那台機器。`POST …/restart` 會捨棄 checkpoint，在任何機器從第 0 步開始（`data.code` 為 `restarted`，附 `dropped_step`）。這類從頭開始（從頭開始、沒有 checkpoint 的重試、checkpoint 遺失）之後，工作在機器上的目錄會換一個新名稱 `<工作 id>R<n>`，所以就算訓練程式回到原本的機器，也不會讀到舊的 checkpoint；舊目錄不再保留，agent 會把它刪掉。重試只能手動，系統不會自動重試。工作會回傳 `checkpoint`（會從哪裡接續：`{"step", "machine", "online", "kept_until"}`，或 null），失敗的工作另外回傳 `retry_refused`（`{"code", "message"}` 或 null）。
+
+稽核紀錄會記下 `training.dataset_uploaded`、`training.dataset_deleted`、`training.job_created`、`training.job_cancelled`、`training.job_retried`（附 `resume_step`）、`training.job_restarted`（附 `was` 和 `dropped_step`）和 `training.settings_changed`（有變更的欄位前後的值）。
+
+| 狀態 | `code` | 時機 |
+|---|---|---|
+| 400 | `invalid_json`、`not_object` | 某一行不是 JSON，或不是 JSON 物件（`line`：行號，從 1 起算） |
+| 400 | `unknown_format`、`mixed_formats` | 某一行既不是 chat（`messages`）也不是 alpaca（`instruction`、`output`）；或格式和檔案的不同 |
+| 400 | `invalid_messages`、`bad_role`、`invalid_content` | `messages` 不是物件清單；role 不是 system、user、assistant；content 不是文字或是空的 |
+| 400 | `bad_role_order`、`no_assistant_turn` | system 訊息不在第一則，或 user 與 assistant 沒有從 user 開始輪流；沒有 assistant 訊息 |
+| 400 | `invalid_alpaca` | 缺少 `instruction` 或 `output`，或是空的；`input` 或 `system` 不是文字 |
+| 400 | `too_few_examples` | 範例少於 10 筆 |
+| 413 | `file_too_large` | 超過 200 MiB |
+| 403 | `forbidden`、`not_team_operator` | 不是管理員或 operator；不是指定團隊的 operator |
+| 403 | `not_admin` | 不是管理員卻送出 `preemptible: false`（`param`：`preemptible`） |
+| 404 | `team_not_found`、`dataset_not_found`、`job_not_found`、`model_not_found` | 沒有這個團隊（或你不在其中）、你看得到的資料集、工作或目錄模型 |
+| 404 | `trainer_not_found` | 沒有這個名稱的訓練配方 |
+| 409 | `dataset_in_use` | 刪除還有未結束工作在用的資料集（`jobs` 列出那些工作） |
+| 409 | `job_finished` | 取消已成功、已失敗或已取消的工作 |
+| 409 | `job_not_failed`、`cannot_restart` | 1.8.1：重試不是失敗狀態的工作；讓既不是失敗、也不是在等 checkpoint 所在機器的排隊工作從頭開始 |
+| 409 | `dataset_gone`、`base_gone`、`recipe_gone` | 1.8.1：重試或從頭開始的工作，資料集已刪除、基礎模型已不在目錄裡，或訓練配方已不存在 |
+| 422 | `model_not_trainable` | 基礎模型不是來自 Hugging Face 的 safetensors 對話模型 |
+| 422 | `bad_failed_checkpoint_days`、`no_settings` | 1.8.1：`failed_checkpoint_days` 不是 0 到 90 的整數；`PUT /api/training/settings` 沒有送任何欄位 |
+| 422 | `bad_run_window` | `run_window` 不是開始與結束不同、時區正確的 `{"start": "HH:MM", "end": "HH:MM", "tz"}`，也不是 null |
+| 422 | `unsupported_method`、`invalid_hyperparameter` | 方法不是 supervised 的 LoRA 或 QLoRA；超參數不認得或超出範圍（`param` 指出是哪一個） |
+| 422 | `method_not_supported` | 訓練配方的 `methods` 沒有列出這個 adapter（`lora` 或 `qlora`） |
+| 422 | `invalid_suffix`、`invalid_seed`、`invalid_metadata`、`invalid_after` | 欄位超出上面的限制；`after` 不是事件 id |
+
+失敗工作的 `error.code`：`training_failed`（訓練程式以其他結束碼結束，或 adapter 傳不上去）、`adapter_missing`（訓練成功但伺服器上沒有 adapter）、`adapter_invalid`（vLLM 不會為這個基礎模型提供的 adapter：不是 LoRA、DoRA、用其他模型訓練、權重不是 safetensors）、`not_found`（訓練配方或基礎模型已被移除）、`estimate_failed`（基礎模型缺少估算需要的大小資訊）。
+
 ## 透過 API 管理團隊
 
 團隊（1.6.1；[團隊](concepts.md#teams)）。團隊的 `name` 和使用者名稱的規則一樣（2 到 64 個字元：`a-z`、`0-9`、`.`、`_`、`-`）；`title` 是頁面上顯示的名稱。
@@ -1415,6 +1504,7 @@ GPU 時數（1.6.1，[GPU 時數](concepts.md#gpu-hours)）：
 | 409 | `nothing_to_download` | 沒有機器能下載；`skipped` 列出每台機器的 `state` 和 `reason` |
 | 409 | `download_finished` | 取消一個已經結束的下載 |
 | 422 | `local_model` | 本機模型是機器上的目錄：沒有東西要下載 |
+| 422 | `trained_adapter` | 訓練工作產生的 adapter：部署用到它時，機器才從伺服器下載 |
 | 422 | `recipe_not_compatible`、`bad_fetch_via` | 配方不能跑這個模型；`fetch_via` 不是這三個之一 |
 | 422 | `model_or_engine` | （1.5.2）沒有指定模型也沒有指定推論引擎，或沒有模型卻送了 `engine: false` |
 | 404 | `not_found` | 沒有這個模型、機器或下載 |
@@ -1698,7 +1788,7 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 | `backup-passphrase-unreadable` | 錯誤 | 1.7.0：這台伺服器的加密金鑰讀不出已存的備份密語（之後換過金鑰）：請重新設定 |
 | `backup-failed` | 錯誤 | 1.7.0：最近一次備份（排程、主控台或 `forgeyard backup`）失敗，會引述錯誤訊息。下一次成功後就會消失 |
 | `backup-stale` | 警告 | 1.7.0：排程備份已開啟、也設了密語，但兩天內沒有產生任何封存檔 |
-| `backup-no-database` | 警告 | 1.7.0：伺服器使用 PostgreSQL，封存檔裡有加密金鑰、CA 和批次檔案，但沒有資料庫：請用 `pg_dump` 備份（或用 `forgeyard backup --pg-dump-file` 放進封存檔） |
+| `backup-no-database` | 警告 | 1.7.0：伺服器使用 PostgreSQL，封存檔裡有加密金鑰、CA、批次檔案和資料集檔案，但沒有資料庫：請用 `pg_dump` 備份（或用 `forgeyard backup --pg-dump-file` 放進封存檔） |
 | `backup-same-disk` | 資訊 | 1.7.0：備份資料夾和資料在同一個檔案系統，硬碟壞掉會一起遺失。請設定 `BACKUP_DIR`，或把封存檔另外複製一份 |
 | `restored-review` | 警告 | 1.7.0：資料是從備份還原的：備份之後才撤銷或移除的 API 金鑰、帳號和機器憑證又能用了。檢查完後到 **備份** 頁面按 **標示為已檢查** |
 | `restored-copy` | 警告 | 1.7.0：以 `forgeyard restore --copy` 還原：在管理員到 **備份** 頁面解除前，不會送出任何通知、心跳偵測或企業版匯出 |
@@ -1716,7 +1806,7 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 | `python -m forgeyard users password-link NAME` | 為某個帳號印出一個只能用一次的設定密碼連結（24 小時），給忘記密碼的人用，擁有者也可以（[做法](how-to.md#if-the-owner-loses-the-password)）。用它設定密碼後，這個帳號的工作階段都會結束。連結使用 `PUBLIC_URL`，沒有設定時是 `https://localhost:<PORT>`（`TLS=off` 時是 `http://`）；如果你不是用這個位址連到 Forgeyard，請自行換掉位址。稽核紀錄會記下 `user.password_link_issued`，執行者是 `cli`。伺服器執行中也能用，不需要加密金鑰。以 2 結束：沒有這個帳號、帳號還在等待核准，或那裡沒有資料庫 |
 | `python -m forgeyard check-apps` | 列出升級到 1.5.3 會移除（或已移除）的東西（應用程式、API 金鑰的 `/x/` 存取權），不做任何變更（[升級之前](#before-you-upgrade)）。以 1 結束：有東西會被移除；以 0 結束：沒有，或資料庫已經升級。`--json`：機器可讀的輸出 |
 | `python -m forgeyard backup` | 1.7.0：立即產生一個備份封存檔（見[備份封存檔](#the-backup-archive)），放在 `BACKUP_DIR`（或 `--out DIR`），用 **備份** 頁面設定的備份密語加密；伺服器沒設密語時會詢問（`--passphrase-file PATH`：從檔案第一行讀取）。伺服器運作中也能執行（SQLite 用 `VACUUM INTO` 複製）。PostgreSQL：用 `--pg-dump-file FILE` 把你做好的 `pg_dump` 放進封存檔；沒給的話，封存檔裡除了資料庫什麼都有。以 2 結束：失敗，不會留下半成品 |
-| `python -m forgeyard restore FILE` | 1.7.0：把封存檔還原到空的資料資料夾（請先停止伺服器）。用密語（詢問，或 `--passphrase-file PATH`）、`--kit FILE`（緊急備援檔）或 `--identity FILE`（企業版的離線金鑰）打開。以下情況會拒絕且不寫入任何東西：較新版 Forgeyard 產生的封存檔、這個版本不認得的資料庫（沒裝企業版套件的企業版資料庫）、被改過或不完整的檔案，以及已經有資料的資料資料夾（`--force` 會先把它移到 `data/replaced-<time>/`）。`--copy`：來源伺服器還在運作，這台在管理員解除前不送任何通知、心跳偵測或匯出。`--data-dir DIR`：其他資料資料夾。下次啟動會結束所有工作階段，並請管理員檢查金鑰和機器。`--check`：在暫存資料夾打開並檢查，不還原（以 0 結束：可以還原；1：有警告，例如缺少批次檔案；2：不能還原） |
+| `python -m forgeyard restore FILE` | 1.7.0：把封存檔還原到空的資料資料夾（請先停止伺服器）。用密語（詢問，或 `--passphrase-file PATH`）、`--kit FILE`（緊急備援檔）或 `--identity FILE`（企業版的離線金鑰）打開。以下情況會拒絕且不寫入任何東西：較新版 Forgeyard 產生的封存檔、這個版本不認得的資料庫（沒裝企業版套件的企業版資料庫）、被改過或不完整的檔案，以及已經有資料的資料資料夾（`--force` 會先把它移到 `data/replaced-<time>/`）。`--copy`：來源伺服器還在運作，這台在管理員解除前不送任何通知、心跳偵測或匯出。`--data-dir DIR`：其他資料資料夾。下次啟動會結束所有工作階段，並請管理員檢查金鑰和機器。`--check`：在暫存資料夾打開並檢查，不還原（以 0 結束：可以還原；1：有警告，例如缺少批次檔案或資料集檔案；2：不能還原） |
 | `python -m forgeyard check-upgrade` | 1.7.0：在新版第一次啟動前，用**新版本**對伺服器的資料執行（唯讀）：啟動時會跑的資料庫遷移和各自的影響（`additive`、`rewrites`、`removes`）、需要更新的 agent、擴充套件、已移除的設定、最新的備份和剩餘空間。以 0 結束：不需要額外步驟；1：有事要先處理；2：無法執行（沒有資料庫，或資料庫比這個版本新，也就是降版）。`--json`：機器可讀的輸出 |
 | `python -m forgeyard tls forget-ca --yes` | 1.7.0：忘掉這個資料庫所屬的 CA，下次啟動時如果 `data/tls/` 是空的就產生新的（或採用裡面的那一個）。之後每個 agent 和瀏覽器都要重新信任它。稽核紀錄為 `tls.ca_forgotten` |
 | `python -m forgeyard --version` | 顯示版本 |
@@ -1747,7 +1837,7 @@ Webhook 通知管道的每個請求都帶有 `X-Forgeyard-Timestamp`（Unix 秒�
 
 每個封存檔都有自己隨機的 32 位元組資料金鑰。第 *i* 塊的 nonce 是 `nonce_prefix`、*i*（4 位元組，big-endian），最後一塊再接 1（其他塊接 0），附加資料是內容之前所有位元組的 SHA-256：標頭或區塊被改過、區塊順序被調換、檔案被截斷，都會被拒絕。`passphrase` 收件者保存用密語金鑰加密的資料金鑰（AES-256-GCM，附加資料 `forgeyard-backup-key`）；密語金鑰是密語以收件者的 `kdf` 做 Argon2id 的結果，參數和[金鑰備份檔](#the-key-backup-file)相同。伺服器保存的是這把金鑰（用加密金鑰封存在 `server_settings` 的 `backup_key`），不是密語本身，所以排程可以自動執行。緊急備援檔就是這把金鑰，存成一個小的 JSON 文字檔。企業版會加上自己的收件者（離線公鑰）。
 
-tar 裡有 `forgeyard.db`（通過 `PRAGMA quick_check` 的 `VACUUM INTO` 複本）或 `pg.dump`（PostgreSQL，有提供時）、`secret.key`、`files/tls/ca.key` 和 `files/tls/ca.crt`、`files/batches/…`（資料庫複本裡記錄的批次檔案）、擴充套件的 `files/…`，最後是 `manifest.json`：版本、版別和擴充套件、資料庫的 revision、加密金鑰的識別碼和 CA 指紋（以及資料庫記錄的值）、每個成員的 SHA-256 和大小、統計數字、缺少的批次檔案，以及有設定的設定名稱（不含值）。不包含：`.env`、`secrets.json`、遷移前的複本和其他封存檔。
+tar 裡有 `forgeyard.db`（通過 `PRAGMA quick_check` 的 `VACUUM INTO` 複本）或 `pg.dump`（PostgreSQL，有提供時）、`secret.key`、`files/tls/ca.key` 和 `files/tls/ca.crt`、`files/batches/…`（資料庫複本裡記錄的批次檔案）、`files/datasets/…`（1.8.1：沒有刪除的訓練資料集檔案）、`files/adapters/<job id>/…`（1.8.1：目錄裡每個訓練出的 adapter 的兩個檔案）、擴充套件的 `files/…`，最後是 `manifest.json`：版本、版別和擴充套件、資料庫的 revision、加密金鑰的識別碼和 CA 指紋（以及資料庫記錄的值）、每個成員的 SHA-256 和大小、統計數字、缺少的批次檔案、資料集檔案和 adapter 檔案（`missing_batch_files`、`missing_dataset_files`、`missing_adapter_files`），以及有設定的設定名稱（不含值）。不包含：`.env`、`secrets.json`、遷移前的複本和其他封存檔。
 
 ### agent
 
@@ -1863,6 +1953,29 @@ Variant 的欄位：`name`、`when`（`vendor`：`nvidia`、`amd` 或 `cpu`；`a
 
 影片配方（1.3）有一個 `video` 區塊：`request: vllm-omni`（vLLM-Omni 的非同步工作）和 `frames_step`（4：推論引擎做 k x 4 + 1 格）。它只提供 `video` 任務，以 `openai-videos` 提供，它的 `{keep_seconds}` 佔位符是部署的 `keep_minutes` 再加一小時。
 
+### 訓練配方
+
+（1.8.1）訓練配方（`kind: trainer`）說明[訓練工作](#fine-tuning-through-the-api)怎麼執行。它不是推論引擎：部署不能指定它，引擎清單也不會顯示它。內建的是 `trl-lora`（Forgeyard 的訓練映像檔，TRL 與 PEFT）；自訂的訓練配方和自訂引擎配方一樣透過 `/api/recipes` 新增、修改和刪除，YAML 裡寫 `kind: trainer`。配方的類別不能改（`422 kind_changed`）；還有未結束的訓練工作指定它時不能刪除（`409 recipe_in_use`，`jobs` 列出那些工作）。
+
+| 欄位 | 內容 |
+|---|---|
+| `name`、`title`、`description` | 和引擎配方相同 |
+| `methods` | 它能訓練的 adapter：`lora`、`qlora` |
+| `defaults` | `"auto"` 代表的值：`n_epochs`（3）、`batch_size`（16）、`learning_rate`（2e-4，再乘上工作的 `learning_rate_multiplier`）、`lora_rank`（16）、`lora_alpha`（0：rank 的兩倍）、`lora_dropout`（0.05） |
+| `micro_batch`、`max_length`、`save_minutes` | 裝置上每一步的範例數（其餘用梯度累積）、每筆範例的 token 數、兩次 checkpoint 之間的分鐘數 |
+| `stop_grace` | 要求訓練程式停止後，等多少秒才強制結束，讓它來得及存 checkpoint（120） |
+| `estimate` | `overhead` 和 `cpu_overhead`，加進記憶體估算 |
+| `args`、`env` | 程式的參數與環境變數；`args` 可以使用 `{model_path}`、`{job_in}` 和 `{job_out}` |
+| `variants` | 和引擎配方相同（`when`、`runtime`、`image` 或 `command`、`entrypoint`、`env`），另外有 `forgeyard_image`（`train`、`train-cuda`、`train-rocm`：伺服器版本的 Forgeyard 訓練映像檔）與 `unsupported`（這個變體不能訓練的方法） |
+
+程式讀取 `{job_in}/job.json`（方法、決定好的超參數、`base_repo`、`micro_batch`、`max_length`、`seed`、`save_minutes`）和 `train.jsonl`（以及 `valid.jsonl`），寫入 `{job_out}`：`checkpoints/`、`metrics.jsonl`（每個記錄的 step 一行：`step`、`total_steps`、`epoch`、`loss`、`learning_rate`、`grad_norm`、`eval_loss`、`at`）、`adapter/`（`adapter_config.json`、`adapter_model.safetensors`）和 `result.json`。exit 0：adapter 已寫好；75：收到 SIGTERM 而停止，若已開始訓練則留下 checkpoint；其他：失敗。
+
+| `trl-lora` 變體 | 執行環境 | 映像檔 |
+|---|---|---|
+| `cuda` | NVIDIA，compute capability 7.0 以上，驅動程式 580 以上 | `docker.io/tonyhuang1101/forgeyard-train:<伺服器版本>-cuda`（torch +cu130） |
+| `rocm` | AMD（只支援 LoRA） | `…/forgeyard-train:<伺服器版本>-rocm`（torch +rocm7.2） |
+| `cpu` | x86_64 與 aarch64 的容器（只支援 LoRA；速度慢，適合小模型與測試） | `…/forgeyard-train:<伺服器版本>` |
+
 ### 內建配方的新版本
 
 1.5.2（#95）。`POST /api/engine-updates/check`（管理員）會立刻向每個內建配方自己的映像檔儲存庫查詢（`GET /v2/<repo>/tags/list`，並跟著 `Link: rel="next"` 往下讀：GHCR 每頁回 1,000 個標籤；對候選標籤用 `HEAD` 取得 digest，Docker Hub 不把它算成一次拉取），以及 GitHub 的發布版本（匿名：每個位址每小時 60 次；一次檢查大約用 5 次）。它走伺服器的模型來源規則（https 和公開位址；`MODEL_ALLOW_PRIVATE_HOSTS`），每個請求最多 20 秒、整體最多 90 秒，每個儲存庫最多讀 30 頁標籤。就算某個 registry 失敗，它也會回 200 和結果（那個推論引擎標成 `could_not_check`）；另一個檢查正在進行時回 409 `check_running`。`vision` 配方不檢查。
@@ -1969,7 +2082,7 @@ Variant 的欄位：`name`、`when`（`vendor`：`nvidia`、`amd` 或 `cpu`；`a
 
 ## 容器映像檔
 
-每個版本都會在 Docker Hub 發布兩個映像檔，由 CI 從該版本的 tag 建置（還有視覺伺服器的 `docker.io/tonyhuang1101/forgeyard-vision`，`X.Y.Z` 與 `X.Y.Z-cuda`，由 `vision` 配方以 digest 固定）：
+每個版本都會在 Docker Hub 發布兩個映像檔，由 CI 從該版本的 tag 建置（還有視覺伺服器的 `docker.io/tonyhuang1101/forgeyard-vision`，`X.Y.Z` 與 `X.Y.Z-cuda`，由 `vision` 配方以 digest 固定；以及 1.8.1 起訓練程式的 `docker.io/tonyhuang1101/forgeyard-train`，`X.Y.Z`、`X.Y.Z-cuda` 與 `X.Y.Z-rocm`，由 `trl-lora` [訓練配方](#trainer-recipes)指定）：
 
 | 映像檔 | 內容 | 平台 |
 |---|---|---|

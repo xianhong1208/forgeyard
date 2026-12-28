@@ -10,18 +10,20 @@
 3. refuses a database whose Alembic revisions this code does not know (a newer version's, or the enterprise edition's
    without its package): the message names the version and the extensions it was made with. An older database is
    fine: the next start migrates it (and copies it first);
-4. refuses a data folder that already holds a database, a key, a CA or batch files, unless --force, which moves them
-   into data/replaced-<time>/ first;
-5. puts every piece in place (database, secret.key, tls/, batches/, an extension's files; modes 0600, folders 0700),
-   writes data/restored.json for the next start (forgeyard/backup/state.py: every session ends, an audit event, Setup
+4. refuses a data folder that already holds a database, a key, a CA, batch, dataset or adapter files, unless --force, which
+   moves them into data/replaced-<time>/ first;
+5. puts every piece in place (database, secret.key, tls/, batches/, datasets/, adapters/, an extension's files; modes 0600,
+   folders 0700), writes data/restored.json for the next start (forgeyard/backup/state.py: every session ends, an audit event, Setup
    health asks to review API keys and machine credentials) and, with --copy, keeps notifications and exports off until
    an admin clears it;
-6. says which settings the archive's server had set that this environment lacks, and how many batch files the
-   database names that the archive does not hold.
+6. says which settings the archive's server had set that this environment lacks, and how many batch and dataset
+   files the database names that the archive does not hold. An archive made before 1.8.1 (#575) holds no dataset
+   files and restores as before.
 
 `forgeyard restore --check FILE` does 1–3 into a temporary folder, then checks the database (`PRAGMA quick_check`),
 that the secret key in the archive is the one the database names, that the CA's key and certificate belong together
-and are the CA the database names, which migrations a start would run, and how many batch files are missing. It
+and are the CA the database names, which migrations a start would run, and how many batch and dataset files are
+missing. It
 starts nothing and writes nothing to the data folder. Exit 0: restorable; 1: restorable with something to know; 2: not.
 
 PostgreSQL: an archive with `pg.dump` writes it to data/restored-pg.dump and prints the `pg_restore` command; the
@@ -242,6 +244,14 @@ def check_opened(o: Opened) -> Report:
         if missing:
             r.warnings.append(f"{len(missing)} batch file(s) the database names are not in the archive; asking for "
                               "their content would fail.")
+        missing = [p for p in facts["datasets"] if o.member(make.FILES + p) is None]
+        if missing:
+            r.warnings.append(f"{len(missing)} training dataset file(s) the database names are not in the archive; "
+                              "training jobs that use them cannot start.")
+        missing = [p for p in facts["adapters"] if o.member(make.FILES + p) is None]
+        if missing:   # #590; an archive made before it holds none
+            r.warnings.append(f"{len(missing)} trained adapter file(s) the catalog names are not in the archive; "
+                              "deployments that serve those adapters cannot load them.")
     elif o.member(make.PG_MEMBER) is not None:
         r.lines.append("The archive holds a PostgreSQL dump (pg.dump); load it with pg_restore.")
     else:
@@ -317,7 +327,7 @@ def _in_the_way(targets: dict, data_dir: Path, db_file: Optional[Path]) -> list[
     if db_file is not None:
         found |= {p for p in (db_file, *(db_file.with_name(db_file.name + s) for s in ("-wal", "-shm", "-journal")))
                   if p.exists()}
-    for name in ("tls", "batches", "restored.json"):
+    for name in ("tls", "batches", "datasets", "adapters", "restored.json"):
         if (data_dir / name).exists():
             found.add(data_dir / name)
     tops = set()
@@ -375,9 +385,10 @@ def restore(path: Path, *, data_dir: Optional[Path] = None, passphrase: Optional
             target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             os.replace(opened.folder / name, target)
             os.chmod(target, 0o644 if target.name == "ca.crt" else 0o600)
-        for folder in {t.parent for t in targets.values()}:
-            if folder != data_dir and data_dir in folder.parents:
-                os.chmod(folder, 0o700)
+        # every folder between the data folder and a file (mkdir's mode reaches only the last one it makes: adapters/
+        # in adapters/<job id>/ was left 0755, #590)
+        for folder in {f for t in targets.values() for f in (t.parent, *t.parent.parents) if data_dir in f.parents}:
+            os.chmod(folder, 0o700)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     m = opened.manifest

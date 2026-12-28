@@ -340,6 +340,58 @@ Forgeyard 提供已經存在的 LoRA adapter（不負責訓練）。2026-12-23 �
 - **Agent。** 副本的模型區塊列出 `adapters`（只限 Hugging Face，各有名稱）。agent 用模型的權杖把每個 adapter 下載到模型快取，不經過 relay，再以唯讀方式掛在 `/models/adapters/<i>`（行程則拿到主機路徑），並填入 `${ADAPTER_PATH_i}`。1.7.2 的 agent 會在 hello 裡說明（`runtime_info.adapters`，功能 `adapters`）；agent 沒有這個功能的機器不會接下有 adapter 的部署，部署頁面會寫出原因。
 - **之後：** 不重新啟動就載入與卸載 adapter（vLLM 的執行期 LoRA 端點）、其他推論引擎上的 adapter、從 URL 或本機資料夾來的 adapter，以及訓練。
 
+### 微調（1.8.1，#41）
+
+在單一機器上用 LoRA/QLoRA 微調 vLLM 提供的文字對話模型，從資料集一路到目錄裡的 adapter。2026-12-24 與 Tony 決定（issue #41）：使用我們自己的訓練映像檔（TRL + PEFT + bitsandbytes），由 `trainer` 類的 recipe 選用；新增三張資料表，GPU 時數加上 `training_job_id`；訓練可以被服務搶占，另外有全伺服器的訓練時段（社群版）；adapter 訓練完上傳到伺服器，透過 relay 提供；主控台 API `/api/training/*` 沿用 OpenAI 的欄位名稱，不提供 `/v1` 端點；上傳時檢查 chat JSONL 與 alpaca 資料集；支援 NVIDIA 與 AMD。社群版在一台機器上就有完整流程；企業版加上團隊的訓練 GPU 時數配額與機器池、核准、排程工作，以及訓練稽核事件的匯出。研究與比較過的選項記在 issue 上。
+
+**第一部分（這個版本）：資料集、訓練工作與接口。**
+
+- **資料集**（`forgeyard/training/datasets.py`）。主控台把檔案當成請求本文上傳；伺服器在資料進來時逐行檢查（JSON 物件；chat：第一則可以是 system 訊息，之後 user 和 assistant 從 user 開始輪流，至少一則 assistant；alpaca：文字的 `instruction` 與 `output`），把 alpaca 轉成 chat，把 chat 寫到 `data_dir/datasets/.<id>.part`（0600，資料夾 0700），整個本文都通過後改名為 `<id>.jsonl`。第一個問題會回傳它的代碼和行號；至少 10 筆、最大 200 MiB。資料集不綁定基礎模型：token 數在工作開始時才計算（訓練程式有 tokenizer）。
+- **訓練工作**（`forgeyard/training/jobs.py`）。沿用 OpenAI 的用語：`status` 為 `queued | running | succeeded | failed | cancelled`（不需要 validating：資料集上傳時已檢查過）、`method.type` 為 `supervised`，搭配 `adapter` `lora | qlora`、`hyperparameters` 有 `n_epochs`、`batch_size`、`learning_rate_multiplier` 和 LoRA 的參數，各自是一個值或 `"auto"`（recipe 的預設，工作開始時決定）、`seed`、`suffix`、`metadata`、`error {code, message, param}`，事件為 `{level, type message|metrics, message, data}`。基礎模型必須是來自 Hugging Face 的 safetensors 對話模型：訓練出的 adapter 會寫入它的儲存庫名稱，1.7.2 的 adapter 檢查要求這一點。
+- **擁有者。** 跟部署一樣（`forgeyard/training/access.py`）：資料集或工作屬於一個團隊（由管理員和團隊的 operator、manager 建立）或建立的人；看得到的是管理員、團隊的 operator 和 manager，或那個人。其他人會得到 404。
+- **資料形狀**（migration 0036）。`datasets`、`training_jobs`（排程用的欄位 `workload_id`、`node_id`、`estimate`、`checkpoint_step`、`adapter_model_id`、`preemptible` 留給下一部分）、`training_events`（每個工作各自的 `seq`）。不對團隊、使用者或目錄模型設外鍵：資料列會比它們存在得久，跟 GPU 時數的資料列一樣；`base_model` 保留基礎模型當時的名稱。部署的 `gpu_usage_daily.training_job_id` 為 0；訓練工作的資料列會是 `deployment_id` 0 加上工作 id，所以企業版 GPU 時數配額讀取的 `gpu_hours.month_total(team_id=…)` 不必新增讀取程式就會算進訓練。這個欄位不可為 NULL，並且是唯一 slot 索引的一部分：可為 NULL 的欄位會讓每筆部署資料列各自成為一個 slot（唯一索引中 NULL 永遠不相等），而 `add_to_row` 靠這個索引拒絕另一台伺服器的第二次插入。
+- **擴充套件 hook。** 建立時呼叫 `training_admit(db, caller, job)`：拒絕就回傳它的狀態和代碼（配額），`"hold"` 會把工作存成 `pending_approval`（核准；由企業版套件推進）。`startable` 裡呼叫 `training_hold(db, job, now)`：被擋住的工作維持排隊（排程、各團隊時段），並把 hook 給的原因記成工作事件「Held: ...」（#582）；執行中、可被搶占的工作若被 hook 擋住，會像訓練時段結束時一樣停下並回到佇列（`window.hold_running`；不可搶占的工作會跑完）。訓練排程器也會用 `Training` 情境（`forgeyard/training/dispatch.py`：`kind` 為 "training"、工作本身、`team_id`、`device`、`gpus` 為 1 或 0、`amount` 為估算值、一個副本、沒有部署）和 `Ask(adding=1)` 詢問 `placement_check`、`placement_filter` 與 `gpu_filter`（#582），所以團隊的機器池、保留的卡和 GPU 配額會原封不動套用到它的訓練工作；被拒絕的工作維持排隊，事件寫出檢查給的說明，執行中的工作不會再被詢問。沒有擴充套件時，每個工作都是排隊中且可以開始。訓練稽核紀錄（`training.*`）不需要 hook 就會進入稽核匯出。
+- **接口。** `jobs.startable(db, now)` 回傳沒有被 hook 擋住、排隊中的工作，舊的在前。下一部分的訓練排程器每一輪都會呼叫它，把工作當成 task workload 放到沒有被服務副本保留的卡上，設為 `running`，並停止在執行中被取消的工作的 workload。
+
+**第二部分：訓練程式（#576）。**
+
+- **映像檔**（`images/train`）：python 3.13 slim（以 digest 固定），加上從 PyTorch 索引安裝的 torch 2.14.1（+cpu、+cu130、+rocm7.2），以及 transformers、PEFT、TRL、accelerate、datasets 和 bitsandbytes，全部以雜湊值固定（`compile.sh`）；裡面不放模型，執行時不需要網路，以非特權使用者執行。授權：torch 為 BSD-3-Clause，Hugging Face 的套件為 Apache-2.0，bitsandbytes 為 MIT。每個變體由 `publish-images.yml` 建置；CI 的 `train-image` 工作會在固定版本的 venv 與 CPU 映像檔裡執行 `selftest.py`（在一個很小的隨機 Qwen2 上真的在 CPU 訓練：一次 LoRA 訓練、送 SIGTERM 後以 exit 75 留下 checkpoint、再接續訓練）。研究中提到疊在固定版本的 vLLM 映像檔上以節省空間，這次沒有採用：那會把訓練用的 torch 綁在 vLLM 的版本上，而 AMD 與 CPU 版也沒有這樣的基底。
+- **約定**（`images/train/forgeyard_train.py`）：`--job <in>/job.json --model <base> --data <in> --out <out>`。輸入（唯讀）：`job.json`（方法、已決定的超參數、`base_repo`、micro-batch、最大長度、seed、`save_minutes`）與 `train.jsonl`（`valid.jsonl`）。輸出（可寫，多次嘗試之間保留）：`checkpoints/`、`metrics.jsonl`（每個記錄的 step 一行：step、total_steps、epoch、loss、learning_rate、grad_norm、eval_loss、at）、`adapter/`（adapter_config.json、adapter_model.safetensors）以及 `result.json`（steps、train_loss、trained_tokens）。exit 0：adapter 已寫好；75：收到 SIGTERM 而停止，若已開始訓練則留下 checkpoint；其他：失敗。adapter 設定會改寫成 1.7.2 檢查的樣子：`base_model_name_or_path` 為基礎模型的 repo、沒有 `modules_to_save`、target modules 用短名稱。自訂的訓練 recipe 可以執行任何遵守這個約定的程式。
+- **recipe 類別 `trainer`**（`forgeyard/training/recipes.py`）：與引擎 recipe 分開，部署相關的程式永遠看不到它。欄位：`methods`、`defaults`（"auto" 代表的值：3 個 epoch、batch 16、學習率 2e-4 乘上倍數、rank 16、alpha 為 rank 的兩倍、dropout 0.05）、`micro_batch`、`max_length`、`save_minutes`、`stop_grace`、`estimate` 的額外用量、含 `{model_path}`、`{job_in}`、`{job_out}` 的 `args`（給 agent 時轉成 `${MODEL_PATH}`、`${TRAIN_IN}`、`${TRAIN_OUT}`），以及各個變體（`forgeyard_image: train | train-cuda | train-rocm`，即伺服器版本的映像檔，或 `image`，或已安裝的 `command`），每個變體可以列出它不能跑的方法（`unsupported`）。自訂的訓練 recipe 和自訂的引擎 recipe 存在一起（YAML 裡寫 `kind: trainer`），並且不會出現在任何引擎清單中。
+- **估算**（`forgeyard/training/estimate.py`）：基礎模型權重（照儲存的格式；QLoRA 的線性層為 NF4；CPU 上為 float32）+ LoRA 參數加上梯度與 AdamW 狀態（每個 16 bytes，8-bit AdamW 為 10）+ 激活值（GPU 上使用 gradient checkpointing）+ float32 的 logits 與其梯度 + recipe 的額外用量。尚未校正：#583 會在實驗室 GPU 上量測峰值。
+
+**第三部分：訓練工作開始執行（#577）。**
+
+- **排程器**（`forgeyard/training/dispatch.py`，只在 leader 上每 5 秒跑一輪，`LEADER_WORK` 的 "training"）：先追蹤執行中的工作，再在 placement 鎖之下依建立先後放置 `jobs.startable(db)`。機器條件：在線、agent 有 `training` 功能（以 `runtime_info.training` 宣告）、團隊有機器時只用團隊的機器，並優先用上一次執行的機器。在一台機器上，訓練配方第一個符合硬體、能訓練該方法且放得下（`placement.fit`，CPU 變體另外檢查 RAM）的變體會被執行。GPU 工作獨占一整張卡（`share: exclusive`，`vram` 為估算值）；CPU 工作把估算值記在 RAM（`Replica.vram`），而不是 `resources.memory`：process runtime 會把後者變成位址空間上限，而訓練程式的執行緒保留的位址空間遠超過實際用量。
+- **Workload**：runtime 為 `training`、kind 為 task、`restart: never`、不重試，只有一個建立時就已放置的副本，模型區塊是基礎模型。`placement.place_pending` 會略過這種副本；副本失去機器時，工作回到佇列。其餘資料存在第一部分就有的欄位（`workload_id`、`node_id`、含變體名稱的 `estimate`、`checkpoint_step`、`trained_tokens`）；第一次開始時 `hyperparameters` 改成決定好的數值。
+- **Agent**（`agent/workloads/training.py`）：desired 副本在 spec 旁邊帶著 `training`（工作、job.json、含 SHA-256 與伺服器路徑的資料集檔案、`stop_grace`）。agent 建立 `<model cache>/training/<job>/in`（job.json，以及用機器憑證從 `/agent/v1/training/<replica>/<file>` 下載的檔案）和 `out`（0711 底下的 0777：訓練程式以另一個帳號執行），掛載到 /job/in（唯讀）和 /job/out，最多每 5 秒回報新的 metrics 行，結束時回報 checkpoint 的 step 和 `result.json`。`desired.training_jobs` 列出機器要保留的工作目錄（最後在這台機器上執行、尚未結束的工作）；其餘的會被刪除。
+- **結束**：exit 0 為成功；exit 75 回到 `queued`（下一次優先使用有 checkpoint 的機器）；其他結束碼為失敗，附上 agent 的原因與最後 20 行 log。取消會刪除 workload；agent 以配方的 `stop_grace` 停止訓練程式。metrics 事件：每個工作最多每 10 秒一則，加上每一行有 evaluation loss 的，以及最後一行（agent 在之後的每次狀態回報都會重送這一行，所以被節流掉的最後一行不會遺失）。
+- **GPU 時數**：訓練副本和部署的副本一樣計量，記在 deployment_id 為 0、`training_job_id` 為工作 id 的列（0036 的 slot）；用量頁面按工作分組。
+
+**第四部分：adapter（#578）。**
+
+- **上傳**（`training/agentapi.py`）：訓練程式 exit 0 後，agent 先把 `out/adapter` 裡的 `adapter_config.json` 與 `adapter_model.safetensors` POST 到 `/agent/v1/training/<replica>/adapter/<file>`（機器憑證、Content-Length；每個檔案最多試三次），核對伺服器回傳的大小與 SHA-256，之後才回報副本結束；上傳失敗時副本以該原因失敗。伺服器只接受該機器上、尚未結束、屬於執行中工作的訓練副本，且磁碟要有空間（保留 1 GiB）；每個檔案先寫入 `.part`，再放進 `data_dir/adapters/<job id>/`（檔案 0600、資料夾 0700）。
+- **放進目錄**（`training/adapters.py`）：排程器把 exit 0 的副本變成目錄項目：模型 kind 為 `trained`（與 `hf`、`url`、`local` 並列）、task 為 `adapter`、`base_model_id` 是工作的基礎模型、`meta.files` 列出兩個檔案的大小與 SHA-256、`meta.training_job` 與 `meta.training_job_id`、source 為 `trained://<job>`。檢查沿用 1.7.2（`models/adapters.py` 的 summary 與 base_problem：vLLM 能載入的 LoRA、以基礎模型的 repository 訓練），再加上一個含 tensor 的 safetensors 標頭。名稱為 `<base>-<suffix 或 ft>-<job id 的 6 個字元>`，截到 64 個字元並保持唯一。`training_jobs.adapter_model_id`（0036）指向它；API 的 `fine_tuned_model` 在它還在目錄中時是它的名稱。檢查不過時工作失敗（`adapter_missing`、`adapter_invalid`）；沒有成功的工作，上傳的檔案在排程器該輪 commit 後刪除。
+- **服務**：基礎模型的部署可以像其他 adapter 一樣加入它（路由、vLLM 的 `--lora-modules`、估算中的 slot）。它的模型區塊是 `{kind: trained, name, path: /agent/v1/training/adapter/<model id>, files}`；agent 從伺服器把每個檔案下載到 `<model cache>/trained/<檔案 SHA-256 的 24 個十六進位字元>`（0755 底下的 0644）並核對，同樣內容只下載一次。伺服器只把檔案給有副本（要執行、尚未結束）且模型區塊列出該 adapter 的機器。1.8.1 之前的 agent 會拒絕不是來自 Hugging Face 的 adapter，所以排程器只把含訓練 adapter 的部署放到有 `training` 功能的機器。訓練出來的 adapter 不提供預先下載（`trained_adapter`）；從目錄移除時一併刪除資料夾。備份還沒有包含它（#575 起備份包含 `datasets/`）。
+
+**第五部分：服務優先（#579）。**
+
+- **哪些工作**（`training/preempt.py` 的 `releasable`）：已放置、尚未結束、workload 仍要執行的訓練副本，且工作為 `running` 並 `preemptible`（0036 的欄位，預設 true；只有管理員能設成 `false`）。
+- **何時**：`scheduler.place_replica`（部署副本的每次放置：建立、擴充、喚醒、重新放置）與 `scheduler.preview` 只在 `choose` 找不到位置時呼叫 `preempt.room`。它把這些副本放進 placement 的 `release`（不算它們的保留量，並把它們現在用的記憶體加回來）重新評估，取 `choose` 會選的那台機器，再依開始時間由新到舊加入該機器上可釋放的副本，直到 `evaluate_node` 放得下：停的工作最少、損失的進度最少。不會動到其他機器上的工作。
+- **停止**：`preempt.stop` 用和手動 Stop 相同的方式停止每個 workload（`state.stop`）：副本從機器的 desired state 消失，而同一份 desired state 也帶著服務副本，所以一次 poke 兩件事都會做。agent 一定先做完所有停止再啟動任何副本（`Supervisor.reconcile_once`），所以服務副本會等訓練程式收到 SIGTERM、在 `stop_grace` 內存好並結束後才啟動；不需要另外加閘門。`desired.training_jobs` 仍列出這個工作，所以它的目錄和 checkpoint 會保留。agent 回報被移除的訓練副本時（`state: stopped`）也帶上 `training`，伺服器因此知道訓練程式停下前存的 checkpoint 在哪一步。
+- **回到佇列**（`training/dispatch.py` 的 `follow`）：workload 不再要執行的工作，在副本結束時（final，或完整狀態回報裡沒有它而變成 `stopped`）就結束這次執行；exit 0 且 `exited` 仍算成功，其他情況帶著 `checkpoint_step` 回到 `queued`。服務副本一放置就占住那張卡，所以下一輪不會把工作放回去；之後仍優先回到同一台機器。
+- **同一種裝置**（#592，Tony 2026-12-27 決定）：跑過的工作會沿用上一次的裝置種類（`job.estimate.device`）。`dispatch.place` 會跳過另一種裝置的 variant，所以在 GPU 上被停掉的工作只會等 GPU，不會改到 CPU variant 接續（float32，慢 1 到 2 個數量級，而且整段時間都占著 RAM）；等待原因會說明這一點。
+- **預覽**：會停掉工作的副本帶有 `stops_training`（工作的公開 id）；呼叫者看不到的機器，`plan_for` 會拿掉這個欄位。
+- **訓練程式的保留量**（`workloads/state.py` 的 apply_status）：沒有健康檢查的副本一執行就算 ready，機器再次回報記憶體後，它的保留量就不再另外計算。訓練程式的記憶體要到第一步才會長到位，所以訓練副本要等狀態回報帶有 metrics 才算 ready。在那之前，CPU 工作的估算值一直記在 RAM 上（第二個工作或部署拿不走），停掉它時也不會加回任何空間。
+
+**第六部分：訓練時段（#580）。**
+
+- **設定**：`training.run_window`，和 `batch.run_window` 一樣是一筆 `server_settings`（不需要 migration），檢查與判斷用同一組函式，現在放在 `forgeyard/runwindow.py`（批次也改從這裡匯入）。沒有這筆設定、或存的值不是合法的時段，就當作隨時都能訓練，所以從沒設定過的伺服器行為不變。和批次的時段一樣屬於社群版（#41 決策 3 與 8）；各團隊的時段與各工作的排程仍透過 `training_hold` 處理。
+- **API**：`GET /api/training/settings` 登入的人都能看（`run_window`、`open`、`opens_at`），`PUT` 只有管理員能改（和批次設定相同的權限），稽核紀錄為 `training.settings_changed`。
+- **每一輪**（`training/dispatch.py` 的 `tick`，現在可以傳入 `now`）：每輪在 placement lock 底下讀一次時段。時段關閉時，`training/window.py` 的 `close` 用 `state.stop` 停掉 `preempt.releasable` 回傳的每個副本（執行中且可被搶占的工作），做法和部署搶占相同，並給每個工作一則 `data.stopped_for` 為 `window` 的 `warn` 事件；停掉的 workload 不再是可釋放的，所以每個工作只會被停一次。`follow` 照 #579 的方式讓它回到佇列，並讀這則事件說明原因。這段期間不放置任何工作；每個可啟動的工作會有一則 `Waiting for the training window: it opens at …`（只在它不是該工作最新一則事件時才寫入）。時段開始後照常放置，並從 `checkpoint_step` 接續。不可搶占的工作不在可釋放清單裡，會跑到結束。
+
+**第七部分：主控台（#581）。** 選單中「用量」旁邊的「微調」頁面（`web/src/pages/FineTuning.tsx`），給管理員和操作員（`is_operator`）；每個人看到的就是 API 回給他的內容。分頁「訓練工作」與「資料集」（上傳時請求本文就是檔案，和 API 收的一樣；預覽來自 `GET …/datasets/{id}/rows`，存下的前幾筆，最多 20 筆）；建立工作的表單在送出前依 API 的範圍檢查每個欄位，伺服器拒絕時把訊息放在 `param` 指出的欄位旁邊；以及單一工作的頁面。頁面打開時讀一次所有事件（每頁 100 筆），之後工作未結束時每 5 秒讀最新一頁；loss 曲線由 `metrics` 事件畫成（接續後重複回報的步數保留最新的值），沿用用量圖表的元件，x 軸畫到 `total_steps`。工作會回傳放置時用的記憶體 `estimate`。「部署 adapter」用 `?model=<基礎模型>&adapter=<adapter>` 打開部署表單（1.7.2 的流程）；「用這些設定再建立」以這個工作填好表單。
+
 ## Gateway 與 API key
 
 每個部署都在 **`https://<server>:7860/v1`** 對外，OpenAI 相容，和 console 同一個 port：`GET /v1/models`、

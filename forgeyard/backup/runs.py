@@ -120,7 +120,9 @@ def _run(kind: str, by: str, settings) -> dict:
             log.error("Backup (%s) failed: %s", kind, e)
             return as_dict(row)
         detail: dict = {"seconds": round(made.seconds, 3), "database": bool(made.manifest["db"]["member"]),
-                        "missing_batch_files": len(made.manifest["missing_batch_files"])}
+                        "missing_batch_files": len(made.manifest["missing_batch_files"]),
+                        "missing_dataset_files": len(made.manifest["missing_dataset_files"]),
+                        "missing_adapter_files": len(made.manifest["missing_adapter_files"])}
         try:
             detail["removed"] = make.prune(int(schedule(db)["keep"]), settings)
         except OSError as e:

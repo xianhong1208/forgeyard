@@ -5,7 +5,6 @@ with health checks; never shown anywhere (FY-RK-*)."""
 import asyncio
 import json
 import logging
-import os
 from pathlib import Path
 
 import pytest
@@ -116,7 +115,7 @@ def test_fy_rk_003_env_only_never_argv():
     assert SECRET not in " ".join(argv) and "--env-file" in argv
 
 
-@pytest.mark.skipif(os.geteuid() != 0, reason="runs the process as the workload user, which needs a root agent")
+@pytest.mark.root  # runs the process as the workload user, which needs a root agent
 def test_fy_rk_004_a_real_process_gets_it_in_its_environment_only(tmp_path):
     """FY-RK-004: a real replica: its environment has the key (it prints it), its command line (what
     `ps` shows) does not, nor the agent's record on disk, nor its status reports."""

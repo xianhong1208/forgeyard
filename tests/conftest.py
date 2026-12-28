@@ -1,10 +1,11 @@
+import contextlib
 import json
 import os
 import re
 import time
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, select, text, update
 from sqlalchemy.exc import IllegalStateChangeError
 from sqlalchemy.orm import close_all_sessions
 from fastapi.testclient import TestClient
@@ -27,6 +28,7 @@ from forgeyard.gateway.usage import recorder
 from forgeyard.machines import agentkey, default_network, imagecopy, relay, upload
 from forgeyard.models import reach, signatures, trials
 from forgeyard.models.hub import hub
+from forgeyard.training import system as training_system
 from forgeyard.security import crypto, front, oidc, sso, tls
 from forgeyard.security.ratelimit import limiter
 from forgeyard.workloads import pins
@@ -34,7 +36,10 @@ from forgeyard.workloads.autoscale import autoscaler
 from forgeyard.workloads.sleep import idle
 from forgeyard.gateway import waking
 from tests import dbtemplate, leaks, ports
-from tests.shard_report import pytest_collection_modifyitems, pytest_runtest_logreport, pytest_sessionfinish  # noqa: F401
+from tests.shard_report import pytest_runtest_logreport, pytest_sessionfinish  # noqa: F401
+
+# Tasks instead of skips (#584): markers, task selection, a skip at run time fails.
+pytest_plugins = ["tests.tasks"]
 
 OWNER = ("owner", "harbour-lantern-71")
 SETUP_TOKEN = "test-setup-token-0123456789"
@@ -159,7 +164,7 @@ def isolated(tmp_path, monkeypatch):
     # 1.6.4 (#191): the server's alert evaluator waits a tick before its first run; tests run it with evaluate().
     monkeypatch.setattr(notify_events, "TICK_SECONDS", 3600.0)
     monkeypatch.setattr(notify_heartbeat, "EVERY_SECONDS", 3600.0)   # 1.6.4 PR 3: tests call heartbeat.ping()
-    for state in (limiter, balancer, key_limiter, recorder, ledger, hub, crypto, tls.live, front, reach, relay, upload, imagecopy, idle, waking, autoscaler, pins, signatures, trials.runner, sso.used, oidc.cache, extension_registry, requestlog, batchfiles, notify_outbox, notify_events, notify_heartbeat, webbuild, backup_state, default_network, agentkey, server_lock):  # in-memory state of one server
+    for state in (limiter, balancer, key_limiter, recorder, ledger, hub, crypto, tls.live, front, reach, relay, upload, imagecopy, idle, waking, autoscaler, pins, signatures, trials.runner, sso.used, oidc.cache, extension_registry, requestlog, batchfiles, notify_outbox, notify_events, notify_heartbeat, webbuild, backup_state, default_network, agentkey, server_lock, training_system):  # in-memory state of one server
         state.reset()
     # The console's limiter counts in fixed one-minute windows of its clock. On the real clock a test's requests
     # cross into the next minute now and then, and a count that should reach the limit starts again (FY-HUB-007 on
@@ -172,7 +177,7 @@ def isolated(tmp_path, monkeypatch):
     _close_sessions()  # tests open sessions with next(get_db()); PostgreSQL would keep their locks
     reset_engine()
     get_settings.cache_clear()
-    for state in (limiter, balancer, key_limiter, recorder, ledger, hub, crypto, tls.live, front, reach, relay, upload, imagecopy, idle, waking, autoscaler, pins, signatures, trials.runner, sso.used, oidc.cache, extension_registry, requestlog, batchfiles, notify_outbox, notify_events, notify_heartbeat, webbuild, backup_state, default_network, agentkey, server_lock):
+    for state in (limiter, balancer, key_limiter, recorder, ledger, hub, crypto, tls.live, front, reach, relay, upload, imagecopy, idle, waking, autoscaler, pins, signatures, trials.runner, sso.used, oidc.cache, extension_registry, requestlog, batchfiles, notify_outbox, notify_events, notify_heartbeat, webbuild, backup_state, default_network, agentkey, server_lock, training_system):
         state.reset()
 
 
@@ -202,6 +207,35 @@ def make_client(**kwargs) -> TestClient:
     client = TestClient(create_app(), **kwargs)
     client.headers["X-Forgeyard"] = "1"
     return client
+
+
+@contextlib.contextmanager
+def server_stopped(app_client: TestClient):
+    """#643: the server of `app_client` (the `client`/`owner` fixture) stops for an offline step, a downgrade and the
+    migrations back up, and starts again after it, as an admin does it (docs/guide/how-to.md, "Go back to the previous
+    version"). Its background loops read tables in their own transactions; on PostgreSQL a migration's DDL beside them
+    deadlocks (the autoscaler read deployments, then waited on workloads while the upgrade held it). Requests inside the
+    block still reach the app, without its start or background loops: the older version on the older database. The
+    start after the block runs the upgrade too; the machines online before are online again, as their agents reconnect."""
+    from forgeyard.db import Node, new_session, utcnow
+
+    def online() -> list[int]:
+        db = new_session()
+        try:
+            return list(db.scalars(select(Node.id).where(Node.status == "online")))
+        finally:
+            db.close()
+
+    was_online = online()
+    app_client.__exit__(None, None, None)
+    yield
+    app_client.__enter__()
+    db = new_session()
+    try:
+        db.execute(update(Node).where(Node.id.in_(was_online)).values(status="online", last_heartbeat_at=utcnow()))
+        db.commit()
+    finally:
+        db.close()
 
 
 @pytest.fixture()

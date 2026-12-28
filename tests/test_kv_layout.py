@@ -5,8 +5,9 @@ Fixtures in tests/fixtures/models/kv/: config.json of google/gemma-3-{4b,12b,27b
 files, not gated), google/gemma-4-{E2B,E4B,12B,26B-A4B,31B}-it, mistralai/Mistral-7B-v0.1,
 mistralai/Ministral-8B-Instruct-2410, deepseek-ai/DeepSeek-V2-Lite-Chat, deepseek-ai/DeepSeek-V3,
 moonshotai/Kimi-K2-Instruct, Qwen/Qwen3-Next-80B-A3B-Instruct, ibm-granite/granite-4.0-h-{small,tiny},
-openai/gpt-oss-20b, tiiuae/Falcon-H1-7B-Instruct; GGUF headers (each file's own `source`), read by range requests,
-with only the architecture's metadata kept, and the tensor list for three of them.
+openai/gpt-oss-20b, tiiuae/Falcon-H1-7B-Instruct, Qwen/Qwen3.5-27B, Qwen/Qwen3.5-35B-A3B; GGUF headers (each file's
+own `source`; GLM-4.5-Air and Ling mini 2.0 since #635), read by range requests, with only the architecture's metadata
+kept, and the tensor list for six of them.
 """
 
 import json
@@ -325,3 +326,106 @@ def test_fy_kvl_012_the_engine_gets_what_the_estimate_counted():
     q = inspect.config_summary(json.loads((FIX / "qwen3-4b.config.json").read_text()))
     assert args({"config": q, "weights": W}, context=8192, concurrency=4)[0] == 2048
     assert args({"config": q, "weights": W}, context=512, concurrency=2)[0] == 1024
+
+
+# ------------------------------------------------------------------ Qwen3.5 (1.8.1, #634)
+# Qwen3.5 is a gated-delta-net hybrid like Qwen3-Next: layer i keeps a KV cache only when (i + 1) % 4 == 0
+# (transformers' Qwen3_5TextConfig derives layer_types from full_attention_interval 4; llama.cpp's
+# src/models/qwen35.cpp marks the rest recurrent), the others a fixed state per sequence:
+#   vLLM (gated_delta_net_state_shape): conv (key_dim x key_heads x 2 + value_dim x value_heads) x (kernel - 1),
+#     ssm value_heads x value_dim x key_dim;
+#   llama.cpp (n_embd_r, n_embd_s): (conv_kernel - 1) x (inner_size + 2 x group_count x state_size) and
+#     state_size x inner_size, the same numbers from the GGUF's ssm.* keys.
+Q35_DENSE_STATE = {"conv": (128 * 16 * 2 + 128 * 48) * 3, "ssm": 48 * 128 * 128}      # 27B: 48 value heads
+Q35_MOE_STATE = {"conv": (128 * 16 * 2 + 128 * 32) * 3, "ssm": 32 * 128 * 128}        # 35B-A3B: 32 value heads
+
+
+def test_fy_kvl_013_qwen35_layers_from_config():
+    """FY-KVL-013: Qwen3.5 27B (dense) and 35B-A3B (MoE), whose text_config gives layer_types: KV on every fourth
+    layer only (16 of 64, 10 of 40), a gated-delta-net state on the others; a config without layer_types gets the
+    same layers from full_attention_interval, as transformers derives them. vLLM's estimate counts the attention
+    layers for the context and the recurrent ones as a fixed state."""
+    dense = summary("qwen3.5-27b")["kv_layout"]
+    assert dense["kinds"] == "RRRF" * 16 and dense["full"] == {"heads": 4, "values": 2 * 256}
+    assert dense["state"] == Q35_DENSE_STATE
+    moe = summary("qwen3.5-35b-a3b")["kv_layout"]
+    assert moe["kinds"] == "RRRF" * 10 and moe["full"] == {"heads": 2, "values": 2 * 256}
+    assert moe["state"] == Q35_MOE_STATE
+    for name in ("qwen3.5-27b", "qwen3.5-35b-a3b"):
+        text = {k: v for k, v in cfg(name)["text_config"].items() if k != "layer_types"}
+        assert kvlayout.from_config(text) == summary(name)["kv_layout"], name
+    p = kv({"config": summary("qwen3.5-27b"), "weights": W}, "vllm", context=32768, concurrency=4)
+    assert p["KV cache"] == 16 * 4 * 512 * 32768 * 4 * 2
+    per_seq = (Q35_DENSE_STATE["conv"] + Q35_DENSE_STATE["ssm"]) * 2
+    assert p["Recurrent state"] == 48 * per_seq * VLLM_STATE_COPIES * 4
+
+
+def test_fy_kvl_014_qwen35_layers_from_gguf():
+    """FY-KVL-014: a qwen35 GGUF with an MTP block (Qwen3.8 27B: block_count 65, nextn_predict_layers 1) keeps KV on
+    16 trunk layers, a state on 48, and nothing for the MTP layer in the main context (llama.cpp's
+    get_memory_layers_trunk); the same when the file lists its recurrent layers (the converter writes the MTP layer
+    as not recurrent); a qwen35moe file without MTP (Qwen3.5 35B-A3B) keeps KV on 10 of 40."""
+    dense = layout_of("qwen3.8-27b-q4_0")
+    assert dense["kinds"] == "RRRF" * 16 + "-"
+    assert dense["full"] == {"heads": 4, "values": 256 + 256}
+    assert dense["state"] == {"conv": 3 * (6144 + 2 * 16 * 128), "ssm": 128 * 6144} == Q35_DENSE_STATE
+    h = header("qwen3.8-27b-q4_0")
+    listed = {**h.metadata, "qwen35.attention.recurrent_layers": [(i + 1) % 4 != 0 for i in range(64)] + [False]}
+    assert kvlayout.from_gguf(listed, "qwen35", 65, h.array_lengths)["kinds"] == "RRRF" * 16 + "-"
+    moe = layout_of("qwen3.5-35b-a3b-q4_k_m")
+    assert moe["kinds"] == "RRRF" * 10 and moe["full"] == {"heads": 2, "values": 512}
+    assert moe["state"] == {"conv": 3 * (4096 + 2 * 16 * 128), "ssm": 128 * 4096} == Q35_MOE_STATE
+
+
+def test_fy_kvl_015_qwen35_llama_cpp_estimate_of_the_reported_case():
+    """FY-KVL-015: the reported deployment (#634: Qwen3.8 27B Q4_0, llama.cpp, context 80,000 x 2 requests, f16):
+    KV for 16 layers, 9.77 GiB, not the 65 layers' 39.67 GiB, plus a 32-bit state of 48 layers per sequence."""
+    g = header("qwen3.8-27b-q4_0").summary()
+    p = kv({"gguf": g}, "llama-cpp", context=80000, concurrency=2)
+    assert p["KV cache"] == 16 * 4 * (256 + 256) * 160000 * 2
+    assert round(p["KV cache"] / GIB, 2) == 9.77 and round(65 * 4 * 512 * 160000 * 2 / GIB, 2) == 39.67
+    assert p["Recurrent state"] == 48 * (30720 + 786432) * 4 * 2
+
+
+# ------------------------------------------------------------------ MTP blocks in GGUF files (1.8.1, #635)
+# A GGUF's MTP blocks come after the trunk and are counted in block_count (`nextn_predict_layers` of them). llama.cpp
+# b12359 keeps no KV cache for them in the main context (create_memory: a KV cache of `il < n_layer()`,
+# n_layer() = block_count - nextn) and does not load their tensors unless MTP speculation is asked for (TENSOR_SKIP:
+# llama_model_base::nextn_flags; glm4, bailingmoe2 and exaone skip them always). The llama-cpp recipe never asks.
+def mtp_bytes(name: str, block: int) -> int:
+    return sum(t.nbytes for t in header(name).tensors if t.name.startswith(f"blk.{block}."))
+
+
+def test_fy_kvl_016_mtp_blocks_keep_no_kv_cache():
+    """FY-KVL-016: GLM-4.5-Air (glm4moe, 47 blocks, 1 MTP) keeps KV on its 46 trunk layers only; a file whose
+    nextn_predict_layers is 0 (Ling mini 2.0) stays plain; a hybrid llama.cpp lets pick its own layers (Granite 4)
+    is left as it was."""
+    air = header("glm-4.5-air-q2_k")
+    lay = layout_of("glm-4.5-air-q2_k")
+    assert lay["kinds"] == "F" * 46 + "-" and lay["full"] == {"heads": 8, "values": 128 + 128}
+    assert air.summary()["nextn_layers"] == 1
+    ling = header("ling-mini-2.0-q4_k_m").summary()
+    assert "kv_layout" not in ling and "nextn_layers" not in ling
+    g = header("granite-4.0-h-tiny-q4_k_m")
+    with_mtp = {**g.metadata, "granitehybrid.nextn_predict_layers": 1}
+    assert kvlayout.from_gguf(with_mtp, "granitehybrid", 40, g.array_lengths) == layout_of("granite-4.0-h-tiny-q4_k_m")
+
+
+def test_fy_kvl_017_mtp_blocks_hold_no_weights_or_kv_in_the_estimate():
+    """FY-KVL-017: the llama.cpp estimate of GLM-4.5-Air Q2_K (32,768 x 2, f16) leaves out the MTP block's weights
+    (1.37 GiB) and its KV cache, on a GPU and on the CPU; with one layer offloaded the GPU holds only the MTP block,
+    so nothing; Qwen3.8 27B's MTP block (#634) is left out of its weights as well."""
+    g = header("glm-4.5-air-q2_k").summary()
+    blk = mtp_bytes("glm-4.5-air-q2_k", 46)
+    assert round(blk / GIB, 2) == 1.37
+    gpu = kv({"gguf": g}, "llama-cpp", context=32768, concurrency=2)
+    assert gpu["KV cache"] == 46 * 8 * 256 * 65536 * 2
+    assert gpu["Weights"] == sum(g["layer_bytes"][:46]) + g["output_bytes"]
+    cpu = kv({"gguf": g}, "llama-cpp", context=32768, concurrency=2, gpus=0)
+    assert cpu["Weights"] == g["tensor_bytes"] - blk and cpu["KV cache"] == gpu["KV cache"]
+    one = kv({"gguf": g}, "llama-cpp", context=32768, concurrency=2, gpu_layers=1)
+    assert one["Weights"] == 0 and one["KV cache"] == 0
+    q = header("qwen3.8-27b-q4_0").summary()
+    assert kv({"gguf": q}, "llama-cpp", context=8192, concurrency=1)["Weights"] == \
+        q["tensor_bytes"] - q["layer_bytes"][64] - sum(t.nbytes for t in header("qwen3.8-27b-q4_0").tensors
+                                                         if t.name == "token_embd.weight")

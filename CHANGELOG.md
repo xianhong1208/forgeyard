@@ -4,6 +4,257 @@ All notable changes are recorded here, in the [Keep a Changelog](https://keepach
 format. Versions follow [Semantic Versioning](https://semver.org/); each milestone is one minor
 version until 1.0.
 
+## [1.8.1rc1] — 2026-12-28
+
+First release candidate of 1.8.1: single-machine LoRA and QLoRA fine-tuning (#41), from a dataset upload to a
+deployed adapter, with training curves, compare, a training window, retry from a checkpoint, and serving that comes
+first. Also memory estimates for Qwen3.5 hybrids and GGUF MTP blocks (#634, #635), and for the enterprise edition
+agent requests and tunnels through any server (#571, #572). The final 1.8.1 follows real fine-tuning runs on NVIDIA
+and AMD on this candidate (#583).
+
+**Upgrade notes.** Migration 0036 is additive: it adds the tables `datasets`, `training_jobs` and `training_events`
+and the column `gpu_usage_daily.training_job_id` (0 on every existing row), and adds that column to the table's
+unique slot index; no existing row changes. Back up the data first, as for every migration. **The agent changes:**
+update the agents to 1.8.1rc1 on the machines that should train or serve a trained adapter. Only a 1.8.1 agent
+declares training (`runtime_info.training`), and the server sends training jobs, and deployments that serve a trained
+adapter, only to machines that declare it; an older agent keeps its deployments and is never sent either. The
+1.8.1rc1 agent also has two fixes of its own: a replica replaced while it was still starting no longer runs beside
+its replacement (#598), and a cancelled training download names the training job (#609). The first training job on a
+machine pulls the trainer image `forgeyard-train:1.8.1rc1` (`-cuda` on NVIDIA, `-rocm` on AMD). **Models already in
+the catalog keep their old estimate:** a Qwen3.5 model (#634) or a GGUF file with MTP blocks (#635) added before this
+release is still estimated too high, because the layout is read when a model is added. Remove it from the catalog and
+add it again (a deployed model cannot be removed: delete its deployments first, or add it again under another name).
+**New server setting `training.failed_checkpoint_days`** (7 when not set; 0 to 90; admins set it on the Fine-tuning
+page or with `PUT /api/training/settings`): a failed job's machine keeps the job's checkpoints that many days, so the
+job can be retried from them; until then they stay in the machine's model cache. 0 deletes them when the job fails,
+as before. On a PostgreSQL database whose time zone is not UTC, API times now end in `+00:00` (#554). An extension
+must be its build for 1.8.1rc1.
+
+### Added
+
+- Fine-tuning, the trainer (#41, #576): Forgeyard's own trainer image (`images/train`, published as
+  `docker.io/tonyhuang1101/forgeyard-train`: X.Y.Z for the CPU, X.Y.Z-cuda for NVIDIA, X.Y.Z-rocm for AMD) runs one
+  LoRA or QLoRA job with TRL's SFTTrainer and PEFT (bitsandbytes for QLoRA). Its program reads the job and the
+  dataset, writes one line of metrics per step, saves a checkpoint at least every 15 minutes, exits 75 with a
+  checkpoint when it is stopped and resumes from it at the next start, and writes an adapter that 1.7.2's adapter
+  checks accept (the base's repository, no `modules_to_save`, the linear layers only). Trainer recipes are a new
+  recipe kind (`kind: trainer`); the built-in `trl-lora` runs the image (QLoRA on NVIDIA; LoRA on NVIDIA, AMD and
+  CPUs). Admins can add custom trainer recipes through the recipes API; they are never offered as engines. A job takes
+  `trainer` (default `trl-lora`); `GET /api/training/trainers` lists them; new error codes `trainer_not_found` (404)
+  and `method_not_supported` (422). The memory a job needs is estimated from the base's config and the job's numbers
+  (not yet calibrated on hardware). Licences: torch BSD-3-Clause; transformers, PEFT, TRL, accelerate, datasets
+  Apache-2.0; bitsandbytes MIT. Releases build and push the three trainer images; the Docker Hub token must be allowed
+  to push to `forgeyard-train` too. Jobs do not run on machines yet: that comes with the dispatcher (#577).
+- Fine-tuning, jobs run (#41, #577): the training dispatcher places each queued job, oldest first, on an online
+  machine whose agent trains (1.8.1 agents: **agents need an update** to take training jobs; an older agent is never
+  sent one), on the job's team's machines when the team has some, trying the machine of its last attempt first. The
+  first variant of the job's trainer recipe that matches a card (or the CPU), trains the job's method and fits runs it:
+  a GPU variant takes one whole card with the training estimate free, a CPU variant holds the estimate in the RAM.
+  The agent downloads the base model like a deployment's, fetches the dataset from the server with its machine
+  credential (checked against its SHA-256), and gives the trainer `${TRAIN_IN}` and `${TRAIN_OUT}`. The trainer's
+  metrics become job events (`type: metrics`, with `step`, `train_loss`, `valid_loss`, at most one every 10 seconds
+  per job plus each evaluation and the last step); `trained_tokens` and `checkpoint_step` are kept. Exit 0: the job
+  succeeded; exit 75: back in the queue, resuming from its checkpoint on that machine; anything else: failed, with the
+  end of the trainer's log in `error.message`. Cancelling a running job stops its trainer (after the recipe's
+  `stop_grace`, 120 s for `trl-lora`, to save). A machine removes a finished job's directory. GPU time (or, on a CPU,
+  RAM time) is counted per job in the usage rows (`training job <id>` when grouped by deployment).
+- Fine-tuning, the adapter (#41, #578): when the trainer exits 0, the agent sends the adapter
+  (`adapter_config.json`, `adapter_model.safetensors`) to the server, which keeps it under `data_dir/adapters/` and
+  makes it a catalog entry: task `adapter`, model kind `trained`, for the job's base, named
+  `<base>-<suffix or ft>-<6 characters of the job id>`. The job's `fine_tuned_model` names it. A job succeeds only
+  then; it fails with `adapter_missing` when the adapter never reached the server and `adapter_invalid` when vLLM
+  would not serve it for the base (the checks of 1.7.2's adapters, plus a safetensors header). A deployment of the
+  base serves the adapter like one from Hugging Face; its machine fetches the files from the server with its machine
+  credential, so the machine needs no access to Hugging Face for it, and only a 1.8.1 agent (the feature `training`)
+  is a place for such a deployment (**agents need an update**). Trained adapters cannot be downloaded ahead
+  (`trained_adapter`, 422); removing one from the catalog removes its files. Backups do not include
+  `data_dir/adapters/` yet.
+- Fine-tuning, serving comes first (#41, #579): training jobs are preemptible by default (`preemptible`, which only an
+  admin may set to `false`: `not_admin`, 403). A deployment's replica that fits on no machine takes the room of
+  preemptible running jobs: on the machine it would choose once they stop, the fewest of them that make it fit,
+  newest first. The replica is placed at once (its `placed` event names the jobs; the estimate's preview lists them
+  in `stops_training`), the jobs' trainers get the recipe's `stop_grace` to save a checkpoint, the agent starts the
+  replica after the trainer has exited, and the jobs go back to the queue and resume from their checkpoint when there
+  is room. Needs 1.8.1 agents, like every training job. A training replica's reservation now counts until its trainer
+  logs its first step (before, it stopped counting a moment after the trainer started, before a CPU trainer had
+  loaded the model, so a second CPU job could be placed into the same RAM).
+- Fine-tuning in the console (#41, #581): a **Fine-tuning** page in the menu, next to Usage, for admins and operators,
+  with the tabs Jobs and Datasets. Datasets: upload a chat or alpaca JSONL file (the server's refusal shows its line),
+  preview the first examples as stored, start a job from one, delete it. A new job is a form: dataset and an optional
+  validation dataset, a safetensors chat base model, LoRA or QLoRA and the epochs under Basics; the trainer recipe, the
+  other five hyperparameters, suffix, seed, team, and for admins "never stop this job for a deployment" under Advanced
+  settings. Every number starts at the recipe's value and has a one-line hint on what raising or lowering it does. A
+  job's page: what happens next, the status in plain words, cancel, training curves above the facts (one chart per
+  metric the trainer reports: loss, learning rate, gradient norm; smoothing, step or epoch on the x axis, legend items
+  that hide and show a line, drag to zoom, hover values), the event log (step lines on request), the hyperparameters
+  it ran with and their hints, its memory estimate, **Deploy the adapter** (the deploy form with the base model and
+  the adapter ticked), and **Create again** (the form filled from the job). A banner says when the training window is
+  closed; admins set the window on the page. In English and Traditional Chinese, server events and estimate parts
+  included. API additions for the console: `GET /api/training/datasets/{id}/rows?limit=` (1-20, default 5: the first
+  rows as stored, chat); the job's `estimate` (`{device, amount, parts, variant}` once placed, else `null`), each part
+  with a `key` and its numbers (`vars`); each training event's `data.code` and the values in its message.
+- Fine-tuning, compare jobs (#599): tick 2 to 8 jobs in the Jobs list and press **Compare**. The compare page
+  (`/fine-tuning/compare?jobs=<id>,<id>,...`, so the link can be shared) overlays training loss, validation loss,
+  learning rate and gradient norm, one colour per job, in the job page's charts (smoothing, zoom, step or epoch); the
+  first job ticked is the baseline and is drawn bolder; one legend names every job and hides or shows it in every
+  chart. A table puts model, data, method, hyperparameters, duration and final losses side by side, marks the rows
+  that differ and highlights values that differ from the baseline; **Only differences** hides the rest. A job the
+  viewer cannot load is named in a notice. Console only: it reads the existing job and events endpoints.
+- Fine-tuning, GPU memory, utilisation, throughput and time left (#603): while a job runs, the server records one
+  sample of its machine every 15 seconds at most, from the heartbeats agents already send (**no agent update
+  needed**): the cards the job holds (memory used and total, utilisation) and the job's own GPU memory (1.7.2 agents
+  and later; an older agent's samples say `not_reported` and still carry the cards); a CPU job, the machine's CPU
+  utilisation. They are stored as training events of type `system` (no migration) and read from the new
+  `GET /api/training/jobs/{id}/system` (the job's visibility; at most 2,000 samples, evenly thinned); the events list
+  still answers only `message` and `metrics`. The job page draws them in a System group under the training curves, by
+  minutes since the job started, and its status line shows tokens per second and the time left while the job runs,
+  worked out in the console from the last five metrics lines (nothing new stored).
+- Fine-tuning, token accuracy and perplexity (#604): the trainer also writes TRL's `mean_token_accuracy`,
+  `eval_mean_token_accuracy` and `num_tokens` to each metrics line; the server keeps them in the `metrics` events as
+  `token_accuracy`, `valid_token_accuracy` and `tokens`. The job page charts token accuracy (training and validation,
+  as a percentage) and perplexity (exp of the loss, worked out in the console, never stored); the compare page charts
+  each job's training token accuracy and perplexity. Lines from an older agent or trainer carry none of the new
+  values and show no accuracy chart. Needs the new trainer image; the agent passes the values through unchanged.
+- Fine-tuning, the job page reads top to bottom (#602): first what the job is, in four groups (model; data; method;
+  time and who created it, with how long the job took or has run so far), then the curves with their explanation
+  above them, then the hyperparameters and the memory estimate, then the events.
+- Fine-tuning (#597): with a validation dataset the training loss is stored again. A report that ended with an
+  evaluation line used to restart the 10-second throttle, so almost no training line was kept; now every evaluation
+  line is stored and the newest training line of a report is stored once 10 s have passed.
+- Fine-tuning, the training window (#41, #580): an admin may let training jobs run only in some hours of the day,
+  for the whole server: `PUT /api/training/settings` with `run_window` (`{"start": "HH:MM", "end": "HH:MM", "tz":
+  "<time zone>"}`, or null for any time); `GET` for everyone signed in, with `open` and `opens_at`. Outside the window
+  no job starts and a queued job's event says when it opens; when it closes, running preemptible jobs save a
+  checkpoint, go back to the queue and resume when it opens again; a job with `preemptible: false` runs to its end.
+  Stored as the server setting `training.run_window`: no migration, and without it nothing changes. The audit log
+  records `training.settings_changed`. Batches' run window now uses the same code (`forgeyard/runwindow.py`).
+- Fine-tuning (#592): a job keeps the device kind of its first attempt. A job stopped on a GPU waits for a GPU and
+  never resumes on the trainer's CPU variant, which is 1-2 orders of magnitude slower; its waiting reason says so.
+
+- Fine-tuning, first part (#41): training datasets and LoRA/QLoRA training jobs through the console API
+  (`/api/training/datasets`, `/api/training/jobs`, with OpenAI's fine-tuning field names). A dataset is uploaded as
+  chat JSONL (OpenAI's `messages`) or alpaca, which is converted to chat; each line is checked as it arrives and the
+  first problem answers its code and line; at least 10 examples, at most 200 MiB; stored under the data directory.
+  Datasets and jobs belong to a team or to the person who made them, with the visibility of a deploy: admins, the
+  team's operators and managers, or that person. Jobs are checked, stored, listed and cancelled, with their events;
+  running them on a machine comes with the trainer image and the agent's training feature in a later part of 1.8.1.
+  The extension interface has two new hooks, `training_admit` (refuse a new job, or hold it as `pending_approval`) and
+  `training_hold` (keep a queued job from starting); without an extension nothing is refused or held. The audit log
+  records `training.dataset_uploaded`, `training.dataset_deleted`, `training.job_created` and
+  `training.job_cancelled`. Migration 0036 (additive) adds the tables `datasets`, `training_jobs` and
+  `training_events`, and `gpu_usage_daily.training_job_id` (0 on every existing row; part of the unique slot index),
+  so GPU hours of training jobs will count toward their team. Existing GPU-hour rows and totals do not change. Not
+  backed up yet: the dataset files under `datasets/` (only the database rows are).
+
+- Several servers on one database (enterprise edition): a `/v1` request for a replica reached through its agent's
+  tunnel now answers through any server (#547). The extension interface has a new hook, `forward_tunnel`: when the
+  machine's agent stream is not connected to this server, the gateway's tunnel transport asks it, and the enterprise
+  package forwards the request to the server that holds the stream (each server's `FORGEYARD_INTERNAL_URL`). New
+  error codes for this case: 502 `tunnel_on_other_server` (the request could not be forwarded; the message says
+  what to set) and 503 `replica_moved`. The guard removes `X-Forgeyard-Forwarded*` headers from every client request
+  outside the forwarding route. Without the enterprise package, or on one server, nothing changes: the same
+  502 `upstream_unreachable` as before (FY-FWD-001 passes on the code before this change too). The how-to "Several
+  servers behind a load balancer" describes `FORGEYARD_INTERNAL_URL` instead of the limit.
+- Fine-tuning, placement hooks (#582): the training dispatcher asks the extension interface's `placement_check`,
+  `placement_filter` and `gpu_filter` about a queued job, with a training context (`ctx.kind` "training", the job,
+  its team, the device of the variant tried, one whole card or none, the estimate), so the enterprise edition's team
+  quotas, card reservations and dedicated machines apply to training jobs as to deployments. A refused job stays
+  queued with the check's text; a job a `training_hold` hook holds now says the hook's reason as an event
+  ("Held: ..."). Without an extension, nothing changes (FY-TRN-069).
+- Fine-tuning, a held running job stops (#582): each round the training dispatcher also asks `training_hold` about
+  the running preemptible jobs; one a hook holds (the enterprise edition's team training windows) is stopped as at the
+  training window's end (the trainer saves a checkpoint, the job goes back to the queue with "Back in the queue: held:
+  ...") and resumes once no hook holds it. A job an admin made not preemptible runs to its end. Without an extension,
+  nothing changes.
+- Fine-tuning, retry a failed job (#623): `POST /api/training/jobs/{id}/retry` puts a failed job back in the queue,
+  the same job (its metrics, events and GPU hours kept), resuming from its last checkpoint on the machine that holds
+  it, or from step 0 when no checkpoint is left, said in its `retried` event. A failed job's machine now keeps its
+  checkpoints for 7 days (admins change it in the training settings: `failed_checkpoint_days`, 0 to 90; 0 deletes them
+  when the job fails, as before). `POST …/restart` ("Start over") drops the checkpoint and runs from step 0 on any
+  machine; after such a fresh start the job's directory on the machine gets a new name (`<job id>R<n>`), so the
+  trainer never resumes from an old checkpoint left there. Both: the owner or an admin, as cancel; audited as `training.job_retried` and `training.job_restarted`;
+  refused (409 `dataset_gone`, `base_gone`, `recipe_gone`) when what the job needs is gone. Jobs answer `checkpoint`
+  and `retry_refused`. The console's failed job has Retry and Start over with a line saying where it resumes; admins
+  set the days below the training window. Retries are by hand only. Server change only: no agent update, no
+  migration.
+
+### Changed
+
+- Tests run as tasks and none is skipped (#584): markers (`sqlite`, `postgres`, `torch`, `root`) replace the 31
+  `skipif`s, each CI task runs only its own tests, a test that skips while running fails, and the required `backend`
+  check proves that every test ran in exactly the tasks its marker names. New CI jobs run the torch tests (moved from
+  `vision-image`) and the root tests (before, CI skipped the 6 tests that switch users).
+
+- The READMEs are short again (551 lines to 177 in English): what Forgeyard is, seven key features, installation, the
+  quick start and the documentation. The full feature list moved to `docs/features.md` (and `docs/features.zh-TW.md`),
+  what ran on each kind of machine to `docs/verified-hardware.md`, and the "What's new" sections are in this file.
+### Fixed
+
+- A training job stopped on one machine (a deployment, the training window, an exit 75) and placed on another said
+  "resuming from step N", started from step 0 there, and its checkpoints on the first machine were deleted (#624). A
+  job with a checkpoint now runs only on the machine that holds it and waits for it, saying why; when that machine is
+  removed or stays offline longer than the days a checkpoint is kept, the job starts from step 0 on any machine and
+  its `checkpoint_lost` event says so. "Start over on any machine" does that at once. Server change only.
+- Several servers on one database (enterprise edition): the live log tail, cache removal and prune, and engine image
+  list and removal now work on a server that does not hold the machine's agent stream (#571); before, they answered
+  409 `agent_on_other_server`. The extension interface has a new hook, `agent_request`, asked for these actions
+  (`AGENT_REQUESTS`) when another server holds the stream; the enterprise package sends the message to that server.
+  Image upload and image copy still answer 409 there. Without the enterprise package, or on one server, nothing
+  changes (FY-HA-046 unchanged).
+- The memory estimate counted every layer of a Qwen3.5 model as full attention, so its KV cache came out about 4
+  times too high and placement kept free cards for it (#634). Qwen3.5, dense and MoE (GGUF architectures `qwen35`
+  and `qwen35moe`, config.json `qwen3_5_text` and `qwen3_5_moe_text`), is a gated-delta-net hybrid like Qwen3-Next:
+  every fourth layer keeps a KV cache, the other three a fixed *Recurrent state* per sequence. A GGUF's MTP layer
+  (`nextn_predict_layers`, Qwen3.5 and Qwen3-Next) keeps no cache either, as in llama.cpp. Example: Qwen3.8 27B
+  Q4_0 on llama.cpp at a context of 80,000 x 2, KV cache 39.67 to 9.77 GiB plus 0.29 GiB of recurrent state.
+  Other models are estimated as before. No migration: the layout is read when a model is added, so a Qwen3.5
+  model added before this keeps its old estimate until it is added again. Server change only.
+- The GGUF estimate counted the MTP blocks at the end of a file (`nextn_predict_layers`, counted in `block_count`)
+  in its weights and its KV cache (#635). llama.cpp does not load their tensors unless MTP speculation is asked for,
+  which the llama-cpp recipe never does, and keeps no KV cache for them in the main context of a non-hybrid model.
+  Example: GLM-4.5-Air Q2_K at 32,768 x 2, weights 42.01 to 40.64 GiB and KV cache 11.75 to 11.50 GiB. Files
+  without MTP blocks are estimated as before; hybrid models other than Qwen3-Next and Qwen3.5 keep their KV layers as
+  before. As with #634, a model added before this keeps its old estimate until it is added again. Server change only.
+- A request for a replica reached through its agent's tunnel, sent while the agent's stream closes (the agent moves
+  to another server, or goes away), waited 10 s for a tunnel that never came and then answered 502 (#572). The wait
+  now ends as soon as the stream closes. With the enterprise package and several servers, the `forward_tunnel` hook is
+  then asked, so the request can go to the server that holds the stream now; without it, the same 502
+  `upstream_unreachable` as before, at once.
+- An agent at a release candidate (X.Y.ZrcN) now counts as older than a server at X.Y.Z: the machine page offers
+  the update and Setup shows "<machine> runs an older agent". Before, the rc suffix was dropped and the two
+  compared equal (#618). Server change only.
+- A training job whose base-model download is cancelled (preempted or cancelled) now says "the training job was
+  stopped" or "removed", not "the deployment" (#609). Agent change; 1.8.1 agents.
+- An agent given a desired list that takes a replica away while that replica's start is still running (its process
+  already up) and wants another in its place started the other one at once, beside the old one (#598). Its rule is
+  stops before starts; the replica being started was skipped as busy and not counted as a stop. It now is: the new
+  replicas start once the old one has been stopped and removed, and its status says it stopped.
+- Tests: the stand-in proxy of FY-FRONT-001 read a TLS record with no data (the server's session tickets) with a
+  blocking read, so a client slow to send its request got "Connection reset by peer" after 5 s (#595).
+- Backups now hold the trained adapters (#590). Fine-tuning (#578) keeps each adapter's two files in
+  `data/adapters/<job id>/`, and an archive held their catalog entries but not the files: a restored server listed the
+  adapter and a deployment of it failed with `adapter_missing`. An archive now holds both files of every trained
+  adapter in the catalog (`files/adapters/<job id>/…`); a file gone from disk when the backup runs is named in the
+  manifest's `missing_adapter_files` and counted in the run, and `restore --check` warns. A data folder that already
+  has `adapters/` is refused without `--force`. A restore also makes every folder it creates 0700, not only the
+  innermost one (`adapters/` was left 0755).
+- Backups now hold the training dataset files (#575). An archive held the database rows of the datasets but not
+  their files under `data/datasets/`, so after a restore the rows pointed at missing files and jobs using them could
+  not start. The archive now carries the file of every dataset that is not deleted, as it does for batch files;
+  restore puts them back (files 0600, the folder 0700) and refuses a data folder that already has `datasets/` unless
+  `--force`. A file gone from disk while the backup runs is listed in the manifest (`missing_dataset_files`), and
+  `restore --check` warns with the count. Archives made before this restore as before.
+- On a PostgreSQL database whose default time zone is not UTC, the API gave times in that zone (`+08:00` on a
+  database in Asia/Taipei, in 26 fields such as `created_at`, `updated_at` and `expires_at`), and days worked out in
+  SQL were the database's local days (#554). The server now sets its sessions to UTC on every connection, as Django
+  does, so answers carry `+00:00` whatever the database's zone. A database in UTC, and SQLite: no change.
+- A server that stops gives its PostgreSQL database lock back before it exits. It used to rely on closing the
+  connection, and the database ends that session a moment later: a server started in that moment (a restart) was
+  refused as "another server is running" (6 of 900 tries on a busy database).
+- Tests on PostgreSQL run with a role that is not a superuser: a fresh copy of the test database no longer uses
+  `DROP DATABASE … WITH (FORCE)`, which a non-superuser may not use while autovacuum works in that database. The
+  server-lock tests count only the locks on their own database, so several test runs can share one PostgreSQL.
+
 ## [1.8.0] — 2026-12-28
 
 1.8.0 is 1.8.0rc1 with its version changed: the same code, verified on real machines before this release (see
@@ -28,6 +279,11 @@ started before the upgrade fails once ("took too long"); start it again. An exte
 
 ### Fixed
 
+- Times read from a PostgreSQL database that does not run in UTC are now UTC (#551). Setup health's "The last backup
+  failed" printed the database's local time followed by "UTC"; times in API answers (backup runs, trials, scaling,
+  image pins) carried the database's offset (`+08:00`) instead of `+00:00`; dates meant as UTC days could be the
+  local date. `forgeyard.db.as_utc` (also
+  used by extensions) now converts an aware value to UTC. SQLite and PostgreSQL in UTC: no change.
 - Several servers on one database (enterprise, #546): every server now shows what all servers know. A deployment's
   automatic replicas (load, wanted, drain, last decision) showed only on the leader and read as idle elsewhere; the
   leader now reports them and the other servers show its numbers. A machine whose agent is connected to another
