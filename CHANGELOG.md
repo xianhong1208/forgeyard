@@ -163,6 +163,11 @@ version until 1.0.
   Q4_0 on llama.cpp at a context of 80,000 x 2, KV cache 39.67 to 9.77 GiB plus 0.29 GiB of recurrent state.
   Other models are estimated as before. No migration: the layout is read when a model is added, so a Qwen3.5
   model added before this keeps its old estimate until it is added again. Server change only.
+- A request for a replica reached through its agent's tunnel, sent while the agent's stream closes (the agent moves
+  to another server, or goes away), waited 10 s for a tunnel that never came and then answered 502 (#572). The wait
+  now ends as soon as the stream closes. With the enterprise package and several servers, the `forward_tunnel` hook is
+  then asked, so the request can go to the server that holds the stream now; without it, the same 502
+  `upstream_unreachable` as before, at once.
 - An agent at a release candidate (X.Y.ZrcN) now counts as older than a server at X.Y.Z: the machine page offers
   the update and Setup shows "<machine> runs an older agent". Before, the rc suffix was dropped and the two
   compared equal (#618). Server change only.
