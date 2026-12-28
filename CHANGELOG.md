@@ -4,6 +4,17 @@ All notable changes are recorded here, in the [Keep a Changelog](https://keepach
 format. Versions follow [Semantic Versioning](https://semver.org/); each milestone is one minor
 version until 1.0.
 
+## [Unreleased]
+
+### Fixed
+
+- **CUDA fine-tuning jobs no longer fail at step 0 with "Failed to find C compiler"** (#654). TRL's chunked log-prob
+  kernel runs on Triton on CUDA, and Triton compiles a small C stub on its first GPU use; the `-cuda` and `-rocm`
+  trainer images now carry `gcc` and `libc6-dev` (the CPU image has no Triton and is unchanged). The trainer's
+  `selftest.py` now compiles Triton's GPU driver stubs first, so it fails on a CPU when the compiler is missing, and
+  CI's `train-image` job builds the CUDA image and runs the self-test in it. Agents need no update; the server pulls
+  the new trainer image with the release.
+
 ## [1.8.1rc1] — 2026-12-28
 
 First release candidate of 1.8.1: single-machine LoRA and QLoRA fine-tuning (#41), from a dataset upload to a

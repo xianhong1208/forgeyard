@@ -661,7 +661,9 @@ and the options weighed are on the issue.
   (`compile.sh`); no model inside, no network at run time, an unprivileged user. Licences: torch BSD-3-Clause, the
   Hugging Face libraries Apache-2.0, bitsandbytes MIT. Built per variant by `publish-images.yml`; CI's `train-image`
   job runs `selftest.py` (a real CPU run on a tiny random Qwen2: a LoRA run, SIGTERM then exit 75 with a checkpoint,
-  the resume) in the pinned venv and in the CPU image. Layering on the pinned vLLM image (the research's size idea)
+  the resume) in the pinned venv, in the CPU image and in the CUDA image. The CUDA and ROCm images also carry `gcc`
+  and `libc6-dev`: TRL's chunked log-prob kernel runs on Triton there, and Triton compiles a C stub on its first GPU
+  use (#654); the self-test compiles that stub first, so a CPU run catches an image without a compiler. Layering on the pinned vLLM image (the research's size idea)
   was not taken: it would tie the trainer's torch to vLLM's, and the AMD and CPU builds have no such base.
 - **The contract** (`images/train/forgeyard_train.py`): `--job <in>/job.json --model <base> --data <in> --out <out>`.
   In (read-only): `job.json` (method, resolved hyperparameters, `base_repo`, micro-batch, max length, seed,

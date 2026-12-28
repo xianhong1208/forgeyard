@@ -52,8 +52,10 @@ cd web && npm audit --omit=dev
   reference；FY-TFM-004 在固定的映像檔到 1.5.4 之前預期會被舊映像檔拒絕）。沒改到它的 release 就保留原本的固定：單是升級伺服器，視覺模型執行的映像檔永遠不會變。
 - **Forgeyard 的訓練映像檔**（`images/train`，1.8.1，`trl-lora` 訓練配方）不以 digest 固定：配方以 `forgeyard_image`
   指定伺服器自己版本的 `forgeyard-train`，所以伺服器一定執行同一版的訓練程式。它的 Python 相依套件以雜湊值固定：改
-  `images/train/requirements.in`，執行 `images/train/compile.sh`；CI 的 `train-image` 工作會在固定版本的 venv 與 CPU 映像檔裡執行
-  `selftest.py`（在 CPU 上真的訓練一次、以 exit 75 停止，再接續訓練）。
+  `images/train/requirements.in`，執行 `images/train/compile.sh`；CI 的 `train-image` 工作會在固定版本的 venv、CPU 映像檔與 CUDA 映像檔裡執行
+  `selftest.py`（在 CPU 上真的訓練一次、以 exit 75 停止，再接續訓練）。在 CUDA 映像檔裡，自我測試也會編譯 Triton 的 GPU 驅動程式
+  stub，這需要該映像檔內附的 C 編譯器（#654）。GPU 路徑本身只能在 GPU 上證明：正式版下 tag 前，先在真的顯示卡上用已發布的
+  `-cuda` 與 `-rocm` 映像檔執行 `/app/selftest.py`。
 
 ## 擴充功能
 

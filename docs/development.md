@@ -70,7 +70,10 @@ image to a machine without registry access. `scripts/pin_images.py` checks both 
   the recipe names `forgeyard-train` at the server's own version (`forgeyard_image`), so a server always runs the
   trainer of its release. Its Python dependencies are pinned with hashes: change `images/train/requirements.in`,
   run `images/train/compile.sh`, and CI's `train-image` job runs `selftest.py` (a real CPU training run, a stop with
-  exit 75 and a resume) in the pinned venv and in the CPU image.
+  exit 75 and a resume) in the pinned venv, in the CPU image and in the CUDA image. In the CUDA image the self-test
+  also compiles Triton's GPU driver stubs, which needs the C compiler that image carries (#654). The GPU path itself
+  is proven only on a GPU: run `/app/selftest.py` in the published `-cuda` and `-rocm` images on real cards before a
+  final tag.
 
 ## Extensions
 
