@@ -133,7 +133,7 @@ export default {
   "training.hub.skipHint": "遇到沒通過檢查的資料（空白訊息、連續兩則 assistant 等）時只略過那幾筆，不拒絕整個 split。不合格的資料超過 5% 時仍會拒絕匯入。略過了哪些會記在資料集裡。",
   "training.hub.tooManyInvalid": "{total} 筆中有 {skipped} 筆不合格，超過可略過的 5%。請檢查欄位設定，或改用其他 split。",
   "training.hub.importedSkipped": "已匯入 {name}：{rows} 筆範例，略過 {skipped} 筆不合格的資料。",
-  "training.ds.skipped": "匯入時略過 {count} 筆不合格的資料。",
+  "training.ds.skipped": "匯入時略過 {count} 筆不合格的資料。{reasons}",
   "training.ds.skippedNone": "匯入時沒有略過任何資料（每一筆都合格）。",
   "training.ds.skippedReason": "{reason}：{count} 筆",
   "training.ds.skippedSep": "；",

@@ -362,7 +362,7 @@ function Skipped({ s }: { s: SkippedReport }) {
   const reasons = Object.entries(s.codes).map(([code, n]) => t("training.ds.skippedReason", { reason: t.maybe(`training.skipCode.${code}`, code), count: t.num(n) })).join(t("training.ds.skippedSep"));
   return (
     <div className="ft-skipped">
-      <p className="small">{t("training.ds.skipped", { count: t.num(s.rows) })} {reasons}</p>
+      <p className="small">{t("training.ds.skipped", { count: t.num(s.rows), reasons })}</p>
       {s.first.length > 0 && (
         <details>
           <summary className="small">{t("training.ds.skippedWhere", { count: t.num(s.first.length) })}</summary>

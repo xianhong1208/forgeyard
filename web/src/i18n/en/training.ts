@@ -133,7 +133,7 @@ export default {
   "training.hub.skipHint": "Leave out rows that fail the checks (an empty message, two assistant turns in a row…) instead of refusing the whole split. The import is still refused when more than 5% of rows are invalid. The dataset lists what was skipped.",
   "training.hub.tooManyInvalid": "{skipped} of {total} rows are invalid, more than the 5% that may be skipped. Check the columns, or choose another split.",
   "training.hub.importedSkipped": "Imported {name}: {rows} examples, {skipped} invalid rows skipped.",
-  "training.ds.skipped": "Skipped at import: {count} invalid rows.",
+  "training.ds.skipped": "Skipped at import: {count} invalid rows. {reasons}",
   "training.ds.skippedNone": "Skipped at import: none (every row was valid).",
   "training.ds.skippedReason": "{reason}: {count}",
   "training.ds.skippedSep": "; ",
