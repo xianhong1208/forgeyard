@@ -441,3 +441,61 @@ def test_fy_trn_103_an_agent_of_today_keeps_a_failed_jobs_checkpoint_from_the_se
         await sup.close()
 
     asyncio.run(both())
+
+
+def test_fy_trn_104_a_fresh_start_on_the_same_machine_gets_a_new_directory(people, tmp_path):  # noqa: F811
+    """FY-TRN-104 (#623 review): the trainer resumes from the newest checkpoint in its directory. A job started over
+    and placed on its old machine in the next round, before that agent dropped the old directory, gets a directory of
+    a new name (`<id>R1`; the old name is no longer kept), so it really starts from step 0: the agent's own code,
+    given the server's desired state, removes the old directory and the trainer reports its own checkpoint, not the
+    old step 12. A retry without a checkpoint left and a lost checkpoint each give the next name; a retry that resumes
+    keeps it."""
+    import asyncio
+
+    from tests.test_training_dispatch import FakeRelay, _run, agent, training_replica
+
+    a, _ = training_node("a")
+    job = a_job(people)
+    tick()
+    assert desired(a)["replicas"][0]["training"]["job"] == job
+    fail_with_checkpoint(job)
+    assert people.opa.post(f"/api/training/jobs/{job}/restart").status_code == 200
+    tick()   # the only machine: placed on "a" again at once
+    assert the_replica(job).node_id == a
+    d = desired(a)
+    assert d["replicas"][0]["training"]["job"] == f"{job}R1" and d["training_jobs"] == [f"{job}R1"]
+
+    data = body(TEN)
+    relay = FakeRelay({f"/agent/v1/training/{'t1' * 8}/train.jsonl": data})
+    sup, models = agent(tmp_path, relay)
+    old = models.root / "training" / job / "out" / "checkpoints" / "checkpoint-12"
+    old.mkdir(parents=True)
+    (old / "trainer_state.json").write_text("{}")
+    rep = training_replica(tmp_path, data, epochs=2)
+    rep["training"]["job"] = d["replicas"][0]["training"]["job"]
+    out = asyncio.run(_run(sup, rep, keep=d["training_jobs"]))
+    assert out["exit_code"] == EXIT_PREEMPTED and out["training"]["checkpoint_step"] == 3   # its own, not step 12
+    assert not (models.root / "training" / job).exists()
+    assert (models.root / "training" / f"{job}R1" / "out" / "checkpoints" / "checkpoint-3").is_dir()
+
+    fail_with_checkpoint(job, step=20)   # fails on "a" again, with a checkpoint in the R1 directory
+    assert desired(a)["training_jobs"] == [f"{job}R1"]
+    assert people.opa.post(f"/api/training/jobs/{job}/retry").status_code == 200   # resumes: same directory
+    tick()
+    assert desired(a)["replicas"][0]["training"]["job"] == f"{job}R1"
+    fail_with_checkpoint(job, step=30)
+    set_job(job, finished_at=utcnow() - timedelta(days=8))
+    assert people.opa.post(f"/api/training/jobs/{job}/retry").status_code == 200   # no checkpoint left
+    tick()
+    assert desired(a)["replicas"][0]["training"]["job"] == f"{job}R2"
+
+    other = a_job(people)   # a lost checkpoint (its machine away past the days) is a fresh start too
+    b, _ = training_node("b")
+    tick()
+    holder = stop_with_checkpoint(other, step=4)
+    set_node(holder, status="offline")
+    age_events(other, "Back in the queue:", 8)
+    tick()
+    assert any((e.data or {}).get("code") == "checkpoint_lost" for e in message_events(other))
+    r = the_replica(other)
+    assert [x["training"]["job"] for x in desired(r.node_id)["replicas"] if x["id"] == r.uid] == [f"{other}R1"]

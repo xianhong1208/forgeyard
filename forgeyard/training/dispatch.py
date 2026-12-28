@@ -522,15 +522,15 @@ def desired_block(db: DbSession, r: Replica) -> Optional[dict]:
                 "base_repo": (base.meta or {}).get("repo"), "micro_batch": trainer.micro_batch,
                 "max_length": trainer.max_length, "seed": job.seed, "save_minutes": trainer.save_minutes,
                 "validation": job.valid_dataset_id is not None}
-    return {"job": job.public_id, "files": files, "job_json": job_json, "stop_grace": trainer.stop_grace}
+    return {"job": retry.folder(db, job), "files": files, "job_json": job_json, "stop_grace": trainer.stop_grace}
 
 
 def kept_jobs(db: DbSession, node_id: int, now: Optional[datetime] = None) -> list[str]:
-    """The jobs whose directories (and checkpoints) this machine keeps: those not finished that last ran there, and
-    (1.8.1, #623) those that failed there with a checkpoint less than `training.failed_checkpoint_days` ago, so they
-    can be retried from it."""
+    """The directories (and checkpoints) this machine keeps, by name (retry.folder): those of jobs not finished that
+    last ran there, and (1.8.1, #623) of jobs that failed there with a checkpoint less than
+    `training.failed_checkpoint_days` ago, so they can be retried from it."""
     cutoff = (now or utcnow()) - timedelta(days=retry.days(db))
-    return sorted(db.scalars(select(TrainingJob.public_id).where(
+    return sorted(retry.folder(db, j) for j in db.scalars(select(TrainingJob).where(
         TrainingJob.node_id == node_id,
         or_(TrainingJob.status.not_in(tj.FINISHED),
             and_(TrainingJob.status == tj.FAILED, TrainingJob.checkpoint_step.is_not(None),

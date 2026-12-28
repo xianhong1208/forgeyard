@@ -147,7 +147,8 @@ version until 1.0.
   it, or from step 0 when no checkpoint is left, said in its `retried` event. A failed job's machine now keeps its
   checkpoints for 7 days (admins change it in the training settings: `failed_checkpoint_days`, 0 to 90; 0 deletes them
   when the job fails, as before). `POST …/restart` ("Start over") drops the checkpoint and runs from step 0 on any
-  machine. Both: the owner or an admin, as cancel; audited as `training.job_retried` and `training.job_restarted`;
+  machine; after such a fresh start the job's directory on the machine gets a new name (`<job id>R<n>`), so the
+  trainer never resumes from an old checkpoint left there. Both: the owner or an admin, as cancel; audited as `training.job_retried` and `training.job_restarted`;
   refused (409 `dataset_gone`, `base_gone`, `recipe_gone`) when what the job needs is gone. Jobs answer `checkpoint`
   and `retry_refused`. The console's failed job has Retry and Start over with a line saying where it resumes; admins
   set the days below the training window. Retries are by hand only. Server change only: no agent update, no

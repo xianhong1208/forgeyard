@@ -2036,7 +2036,10 @@ deletes them as soon as a job fails, as before 1.8.1); after that the machine de
 kept, `error` and `finished_at` cleared, and an event `Retried by <user>; it resumes from step <n> on <machine>.`
 (`data.code` `retried`, `resume_step`, `machine`), or `...; no checkpoint left, it starts from step 0.` (`resume_step`
 null, `reason` `expired`, `machine_removed` or `none`). It then waits for that machine as above. `POST …/restart`
-drops the checkpoint and runs from step 0 on any machine (`data.code` `restarted`, `dropped_step`). Retries are by
+drops the checkpoint and runs from step 0 on any machine (`data.code` `restarted`, `dropped_step`). After such a
+fresh start (start over, a retry with no checkpoint left, a lost checkpoint) the job's directory on the machine gets a
+new name, `<job id>R<n>`, so a trainer that lands on the old machine never finds the old checkpoint; the old
+directory is no longer kept and the agent removes it. Retries are by
 hand; nothing is retried on its own. A job answers `checkpoint` (where it would resume from: `{"step", "machine",
 "online", "kept_until"}`, or null) and, when it is failed, `retry_refused` (`{"code", "message"}` or null).
 

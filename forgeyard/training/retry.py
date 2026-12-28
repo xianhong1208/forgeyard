@@ -25,7 +25,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Optional
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session as DbSession
 
 from forgeyard.db import CatalogModel, Dataset, Node, ServerSetting, TrainingEvent, TrainingJob, as_utc, utcnow
@@ -94,6 +94,23 @@ def holder(db: DbSession, job: TrainingJob, now: Optional[datetime] = None,
     if job.status == tj.FAILED and until is None:
         return None, EXPIRED, None
     return node, None, until
+
+
+# The events of a fresh start: the job runs from step 0 although an old checkpoint folder may still be on a machine.
+FRESH = ("Started over by %", "Retried by %; no checkpoint left%", "%; the job starts from step 0 on any machine.")
+
+
+def folder(db: DbSession, job: TrainingJob) -> str:
+    """The name of the job's directory on a machine (desired `training.job` and `training_jobs`): its public id, then
+    `<public id>R<n>` after its nth fresh start (start over, a retry without a checkpoint, a lost checkpoint). The
+    trainer resumes from the newest checkpoint in its directory, so a fresh start needs a new one: the old directory
+    is no longer listed and its agent removes it, even when the job lands on that machine again before then (#623).
+    Counted from events: no migration. An agent takes `ftjob-` and 1-40 letters and digits (agent JOB_RE): a public id
+    has 24, so the name never equals another job's."""
+    n = db.scalar(select(func.count()).select_from(TrainingEvent).where(
+        TrainingEvent.job_id == job.id, TrainingEvent.type == "message",
+        or_(*(TrainingEvent.message.like(p) for p in FRESH)))) or 0
+    return job.public_id if not n else f"{job.public_id}R{n}"
 
 
 def checkpoint_out(db: DbSession, job: TrainingJob, now: datetime, keep: int) -> Optional[dict]:
