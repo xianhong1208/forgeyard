@@ -15,7 +15,7 @@ from forgeyard.gateway.budgets import Blocked, Ledger, Limit, ledger
 from forgeyard.gateway.keys import KeyCaller
 from forgeyard.gateway.usage import recorder
 from forgeyard.migrate import alembic_config, upgrade
-from tests.conftest import add_user, sign_in
+from tests.conftest import add_user, server_stopped, sign_in
 from tests.gateway_helpers import FakeEngine, api_client, make_ready, new_key, set_state
 from tests.test_scheduler import MODELS, deploy, seed_catalog
 from tests.workload_helpers import make_node
@@ -354,17 +354,18 @@ def test_fy_team_013_the_migration_keeps_every_key_and_goes_down_and_up(team):
         personal_ids = set(db.scalars(select(ApiKey.id).where(ApiKey.team_id.is_(None))).all())
     finally:
         db.close()
-    cfg = alembic_config()
-    with get_engine().begin() as conn:
-        cfg.attributes["connection"] = conn
-        command.downgrade(cfg, "0021_single_sign_on")
-    tables, keys, deps, usage = shape()
-    assert not {"teams", "team_members"} & tables and not {"team_id", "created_by"} & keys
-    assert "team_id" not in deps and "team_id" not in usage
-    with get_engine().connect() as conn:
-        assert {r[0] for r in conn.execute(text("SELECT id FROM api_keys"))} == personal_ids
-        assert conn.execute(text("SELECT count(*) FROM deployments")).scalar() == 1
-        assert conn.execute(text("SELECT count(*) FROM gateway_routes")).scalar() == 1
-    upgrade()
+    with server_stopped(team.owner):
+        cfg = alembic_config()
+        with get_engine().begin() as conn:
+            cfg.attributes["connection"] = conn
+            command.downgrade(cfg, "0021_single_sign_on")
+        tables, keys, deps, usage = shape()
+        assert not {"teams", "team_members"} & tables and not {"team_id", "created_by"} & keys
+        assert "team_id" not in deps and "team_id" not in usage
+        with get_engine().connect() as conn:
+            assert {r[0] for r in conn.execute(text("SELECT id FROM api_keys"))} == personal_ids
+            assert conn.execute(text("SELECT count(*) FROM deployments")).scalar() == 1
+            assert conn.execute(text("SELECT count(*) FROM gateway_routes")).scalar() == 1
+        upgrade()
     assert shape() == before
     assert chat(api_client(team.owner, personal)).status_code == 200

@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from forgeyard.db import get_engine, new_session
 from forgeyard.gateway.usage import Recorder
 from forgeyard.migrate import alembic_config, upgrade
+from tests.conftest import server_stopped
 from tests.cloud_helpers import deployment_id, set_tiers
 from tests.gateway_helpers import FakeEngine, make_ready, set_state
 from tests.test_gateway import KEYS, chat, gw  # noqa: F401  (the fixture)
@@ -107,12 +108,13 @@ def test_fy_use_014_the_migration_keeps_stored_rows_and_the_new_slot_holds(clien
     out of 0030 with the same rows and values. Then a second deployment in a slot gets its own row, while a second row
     for the same deployment, or a second one without a deployment, is refused. Going back to 0029 merges a slot's rows
     into one (counts and latency buckets added, the newest row's deployment kept)."""
-    migrate(command.downgrade, "0029_gpu_choice")
-    with get_engine().begin() as conn:
-        insert(conn, 3, 1000, [1, 0, 2])
-        insert(conn, None, 0, [1], model="gone")
-    before = rows()
-    upgrade()
+    with server_stopped(client):
+        migrate(command.downgrade, "0029_gpu_choice")
+        with get_engine().begin() as conn:
+            insert(conn, 3, 1000, [1, 0, 2])
+            insert(conn, None, 0, [1], model="gone")
+        before = rows()
+        upgrade()
     with get_engine().connect() as conn:
         assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0036_training"
     assert rows() == before == [("chat", "local", 3, 1, 1000, 1), ("gone", "local", None, 1, 0, 1)]
@@ -124,12 +126,13 @@ def test_fy_use_014_the_migration_keeps_stored_rows_and_the_new_slot_holds(clien
             with get_engine().begin() as conn:
                 insert(conn, dep, 5, [1], model=model)
 
-    migrate(command.downgrade, "0029_gpu_choice")
-    assert rows() == [("chat", "local", 4, 3, 1010, 2), ("gone", "local", None, 1, 0, 1)]
-    db = new_session()
-    try:
-        assert db.execute(text("SELECT latency_buckets FROM usage_daily WHERE model = 'chat'")).scalar() in (
-            [1, 1, 2], "[1, 1, 2]")
-    finally:
-        db.close()
-    upgrade()
+    with server_stopped(client):
+        migrate(command.downgrade, "0029_gpu_choice")
+        assert rows() == [("chat", "local", 4, 3, 1010, 2), ("gone", "local", None, 1, 0, 1)]
+        db = new_session()
+        try:
+            assert db.execute(text("SELECT latency_buckets FROM usage_daily WHERE model = 'chat'")).scalar() in (
+                [1, 1, 2], "[1, 1, 2]")
+        finally:
+            db.close()
+        upgrade()

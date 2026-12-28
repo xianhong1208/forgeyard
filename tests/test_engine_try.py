@@ -19,7 +19,7 @@ from forgeyard.machines import engineimages, relay, upload
 from forgeyard.models import engineversions as ev, enginetry, fetch, recipes, render, signatures
 from forgeyard.models.recipes import RecipeError, parse_recipe
 from forgeyard.workloads import images, pinning, pins, registry as oci
-from tests.conftest import add_user, sign_in
+from tests.conftest import add_user, server_stopped, sign_in
 from tests.engineupdate_helpers import SD_REPO as SD, FakeUpstream, Image, as_of_2026_11_23, real_attestations, real_llama_blobs, sha
 
 LLAMA = "ggml-org/llama.cpp"
@@ -539,12 +539,13 @@ def test_fy_etry_013_the_migration_adds_image_pins_and_goes_back(owner):
         db.commit()
     finally:
         db.close()
-    cfg = alembic_config()
-    with get_engine().begin() as conn:
-        cfg.attributes["connection"] = conn
-        command.downgrade(cfg, "0015_downloads")
-    assert "image_pins" not in inspect(get_engine()).get_table_names()
-    upgrade()
+    with server_stopped(owner):
+        cfg = alembic_config()
+        with get_engine().begin() as conn:
+            cfg.attributes["connection"] = conn
+            command.downgrade(cfg, "0015_downloads")
+        assert "image_pins" not in inspect(get_engine()).get_table_names()
+        upgrade()
     assert "image_pins" in inspect(get_engine()).get_table_names() and pin_rows() == {}
 
 

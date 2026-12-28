@@ -20,7 +20,7 @@ from forgeyard.db import (ApiKey, AuditEvent, Base, BudgetAlert, Deployment, Gpu
 from forgeyard.gateway.usage import recorder
 from forgeyard.migrate import alembic_config, upgrade
 from forgeyard.workloads import placement
-from tests.conftest import add_user, sign_in
+from tests.conftest import add_user, server_stopped, sign_in
 from tests.gateway_helpers import api_client, new_key
 from tests.test_gpu_hours import chat, clock, hold, rows, run  # noqa: F401 (fixtures)
 from tests.test_scheduler import MODELS, deploy, fleet  # noqa: F401 (the fixture)
@@ -167,35 +167,35 @@ def _stored_sql() -> dict:
 
 
 @sqlite_only
-def test_fy_sid_005_the_migration_changes_only_how_ids_are_given(team, monkeypatch):  # noqa: F811
+def test_fy_sid_005_the_migration_changes_only_how_ids_are_given(team):  # noqa: F811
     """FY-SID-005: going down and up keeps every table's columns, foreign keys (with their ON DELETE), indexes and rows
     exactly; after it, foreign keys are still enforced (deleting the deployment deletes its gateway route), the
     tables listed are AUTOINCREMENT on SQLite and no other is, the table text differs only in where the primary key is
     written, and every key keeps answering."""
     personal = new_key(team.mia, "mine")["key"]
     recorder.flush()
-    # The app's usage writer (every 5 s) would add GPU and RAM time to gpu_usage_daily between the two snapshots when the
-    # migration takes longer than that (seen once in a full run on a loaded machine): the rows are compared as written.
-    monkeypatch.setattr(recorder, "flush", lambda *a, **k: None)
-    migrate("0024_stable_ids")   # the tables this migration is about (0025 adds request_log, a table of its own)
-    up_sql = _stored_sql()
-    assert {t for t, s in up_sql.items() if "AUTOINCREMENT" in (s or "")} == STABLE
-    before = _schema()
-    migrate("0023_gpu_usage")
-    down_sql = _stored_sql()
-    assert not any("AUTOINCREMENT" in (s or "") for s in down_sql.values())
-    assert _schema() == {t: v for t, v in before.items()}
+    # With the server stopped its usage writer (every 5 s) adds no GPU or RAM time to gpu_usage_daily between the two
+    # snapshots (it did once, in a full run on a loaded machine): the rows are compared as written.
+    with server_stopped(team.owner):
+        migrate("0024_stable_ids")   # the tables this migration is about (0025 adds request_log, a table of its own)
+        up_sql = _stored_sql()
+        assert {t for t, s in up_sql.items() if "AUTOINCREMENT" in (s or "")} == STABLE
+        before = _schema()
+        migrate("0023_gpu_usage")
+        down_sql = _stored_sql()
+        assert not any("AUTOINCREMENT" in (s or "") for s in down_sql.values())
+        assert _schema() == {t: v for t, v in before.items()}
 
-    def plain(sql: str, name: str) -> str:
-        return (sql.replace(f'CREATE TABLE "{name}"', f"CREATE TABLE {name}").replace(" PRIMARY KEY AUTOINCREMENT", "")
-                .replace("\n\tPRIMARY KEY (id), ", "").replace(", \n\tPRIMARY KEY (id)\n)", "\n)"))
+        def plain(sql: str, name: str) -> str:
+            return (sql.replace(f'CREATE TABLE "{name}"', f"CREATE TABLE {name}").replace(" PRIMARY KEY AUTOINCREMENT", "")
+                    .replace("\n\tPRIMARY KEY (id), ", "").replace(", \n\tPRIMARY KEY (id)\n)", "\n)"))
 
-    assert {t: plain(s, t) for t, s in up_sql.items() if s} == {t: plain(s, t) for t, s in down_sql.items() if s}
-    migrate("0024_stable_ids", command.upgrade)
-    assert _schema() == before and _stored_sql() == up_sql
-    migrate("0023_gpu_usage")
-    assert _stored_sql() == down_sql            # down twice: the same text both times
-    upgrade()
+        assert {t: plain(s, t) for t, s in up_sql.items() if s} == {t: plain(s, t) for t, s in down_sql.items() if s}
+        migrate("0024_stable_ids", command.upgrade)
+        assert _schema() == before and _stored_sql() == up_sql
+        migrate("0023_gpu_usage")
+        assert _stored_sql() == down_sql            # down twice: the same text both times
+        upgrade()
     with get_engine().connect() as conn:
         # The schema is still exactly what the models say (FY-APP-001's check): every index came back.
         assert compare_metadata(MigrationContext.configure(conn, opts={"compare_type": True}), Base.metadata) == []
@@ -294,19 +294,20 @@ def test_fy_sid_006_the_migration_starts_each_table_above_the_ids_its_history_ho
     """FY-SID-006: before 0024, deleted rows' ids live on only in history: one id per place that keeps one (H + n,
     above every row the test made). After the upgrade each table gives out ids above the highest of them: the next
     deployment made through the API, and the next id SQLite hands out in every other table, is above them."""
-    migrate("0023_gpu_usage")
-    db = new_session()
-    try:
-        cases = _history(db, user_id("owner"))
-        highest: dict[str, int] = {}
-        for n, (table, write) in enumerate(cases.values()):
-            write(H + n)
-            highest[table] = max(highest.get(table, 0), H + n)
-        db.commit()
-    finally:
-        db.close()
-    assert set(highest) == STABLE
-    upgrade()
+    with server_stopped(team.owner):
+        migrate("0023_gpu_usage")
+        db = new_session()
+        try:
+            cases = _history(db, user_id("owner"))
+            highest: dict[str, int] = {}
+            for n, (table, write) in enumerate(cases.values()):
+                write(H + n)
+                highest[table] = max(highest.get(table, 0), H + n)
+            db.commit()
+        finally:
+            db.close()
+        assert set(highest) == STABLE
+        upgrade()
     with get_engine().connect() as conn:
         seq = dict(conn.exec_driver_sql("SELECT name, seq FROM sqlite_sequence").fetchall())
     assert {t: seq.get(t, 0) >= highest[t] for t in STABLE} == {t: True for t in STABLE}
@@ -329,15 +330,16 @@ def test_fy_sid_006_the_migration_starts_each_table_above_the_ids_its_history_ho
     "gateway_routes: audit route_id", "gateway_routes: snoozed route"])
 def test_fy_sid_007_each_place_that_keeps_an_id_counts(team, name):  # noqa: F811
     """FY-SID-007: each place alone: an id kept only there (H) is not given out again after the upgrade."""
-    migrate("0023_gpu_usage")
-    db = new_session()
-    try:
-        table, write = _history(db, user_id("owner"))[name]
-        write(H)
-        db.commit()
-    finally:
-        db.close()
-    upgrade()
+    with server_stopped(team.owner):
+        migrate("0023_gpu_usage")
+        db = new_session()
+        try:
+            table, write = _history(db, user_id("owner"))[name]
+            write(H)
+            db.commit()
+        finally:
+            db.close()
+        upgrade()
     with get_engine().connect() as conn:
         seq = conn.exec_driver_sql("SELECT seq FROM sqlite_sequence WHERE name = ?", (table,)).scalar()
     assert seq is not None and seq >= H
@@ -363,15 +365,16 @@ def test_fy_sid_008_new_installs_make_the_tables_with_autoincrement():
 def test_fy_sid_009_a_reference_broken_before_the_upgrade_does_not_stop_it(team):  # noqa: F811
     """FY-SID-009: a database with a reference that was already broken (written once without foreign keys: a member
     of a team that is gone) still upgrades, and the row stays as it was."""
-    migrate("0023_gpu_usage")
-    with get_engine().connect() as conn:
-        raw = conn.connection.dbapi_connection
-        raw.commit()
-        raw.execute("PRAGMA foreign_keys=OFF")
-        raw.execute("INSERT INTO team_members (team_id, user_id, role, added_at) VALUES (777, 1, 'member', '2026-11-01')")
-        raw.commit()
-        raw.execute("PRAGMA foreign_keys=ON")
-    upgrade()
+    with server_stopped(team.owner):
+        migrate("0023_gpu_usage")
+        with get_engine().connect() as conn:
+            raw = conn.connection.dbapi_connection
+            raw.commit()
+            raw.execute("PRAGMA foreign_keys=OFF")
+            raw.execute("INSERT INTO team_members (team_id, user_id, role, added_at) VALUES (777, 1, 'member', '2026-11-01')")
+            raw.commit()
+            raw.execute("PRAGMA foreign_keys=ON")
+        upgrade()
     with get_engine().connect() as conn:
         assert conn.exec_driver_sql("SELECT count(*) FROM team_members WHERE team_id = 777").scalar() == 1
         assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar() == "0036_training"

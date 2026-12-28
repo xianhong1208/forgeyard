@@ -11,7 +11,7 @@ from sqlalchemy import select
 from forgeyard.config import get_settings
 from forgeyard.db import ApiKey, AuditEvent, new_session
 from tests.cloud_helpers import FakeCloud, add_provider, cloud_key, deployment_id, model_id, set_tiers
-from tests.conftest import add_user, sign_in
+from tests.conftest import add_user, server_stopped, sign_in
 from tests.gateway_helpers import FakeEngine, api_client, make_ready, new_key, set_state
 from tests.test_scheduler import MODELS, deploy, seed_catalog
 from tests.workload_helpers import make_node
@@ -191,11 +191,12 @@ def test_fy_ck_007_existing_keys_are_off_after_the_upgrade(owner):
     from forgeyard.migrate import alembic_config, upgrade
 
     new_key(owner, "old-key")
-    cfg = alembic_config()
-    with get_engine().begin() as conn:
-        cfg.attributes["connection"] = conn
-        command.downgrade(cfg, "0008_encrypt_secrets")
-    upgrade()
+    with server_stopped(owner):
+        cfg = alembic_config()
+        with get_engine().begin() as conn:
+            cfg.attributes["connection"] = conn
+            command.downgrade(cfg, "0008_encrypt_secrets")
+        upgrade()
     db = new_session()
     try:
         assert db.scalar(select(ApiKey.cloud).where(ApiKey.name == "old-key")) == "off"

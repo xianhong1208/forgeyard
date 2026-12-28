@@ -1,10 +1,11 @@
+import contextlib
 import json
 import os
 import re
 import time
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, select, text, update
 from sqlalchemy.exc import IllegalStateChangeError
 from sqlalchemy.orm import close_all_sessions
 from fastapi.testclient import TestClient
@@ -206,6 +207,35 @@ def make_client(**kwargs) -> TestClient:
     client = TestClient(create_app(), **kwargs)
     client.headers["X-Forgeyard"] = "1"
     return client
+
+
+@contextlib.contextmanager
+def server_stopped(app_client: TestClient):
+    """#643: the server of `app_client` (the `client`/`owner` fixture) stops for an offline step, a downgrade and the
+    migrations back up, and starts again after it, as an admin does it (docs/guide/how-to.md, "Go back to the previous
+    version"). Its background loops read tables in their own transactions; on PostgreSQL a migration's DDL beside them
+    deadlocks (the autoscaler read deployments, then waited on workloads while the upgrade held it). Requests inside the
+    block still reach the app, without its start or background loops: the older version on the older database. The
+    start after the block runs the upgrade too; the machines online before are online again, as their agents reconnect."""
+    from forgeyard.db import Node, new_session, utcnow
+
+    def online() -> list[int]:
+        db = new_session()
+        try:
+            return list(db.scalars(select(Node.id).where(Node.status == "online")))
+        finally:
+            db.close()
+
+    was_online = online()
+    app_client.__exit__(None, None, None)
+    yield
+    app_client.__enter__()
+    db = new_session()
+    try:
+        db.execute(update(Node).where(Node.id.in_(was_online)).values(status="online", last_heartbeat_at=utcnow()))
+        db.commit()
+    finally:
+        db.close()
 
 
 @pytest.fixture()

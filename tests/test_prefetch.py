@@ -21,7 +21,7 @@ from forgeyard.machines.messages import StatusIn
 from forgeyard.migrate import alembic_config, upgrade
 from forgeyard.models import prefetch, reach
 from forgeyard.models.catalog import model_block
-from tests.conftest import add_user, sign_in
+from tests.conftest import add_user, server_stopped, sign_in
 from tests.machines_helpers import connect, hello, joined
 from tests.model_helpers import GGUF_REV, add_catalog
 from tests.test_scheduler import deploy, reps, seed_catalog
@@ -102,14 +102,15 @@ def test_fy_pf_010_the_migration_adds_the_table_and_fetch_via_auto(owner):
                                                     f"WHERE table_name = '{table}'"))}
 
     j = joined(owner, "old-box")
-    cfg = alembic_config()
-    with get_engine().begin() as conn:
-        cfg.attributes["connection"] = conn
-        command.downgrade(cfg, "0014_video_jobs")
-    assert "fetch_via" not in columns("nodes") and columns("model_downloads") == set()
-    with get_engine().connect() as conn:
-        assert conn.execute(text("SELECT name FROM nodes WHERE id = :i"), {"i": j["node_id"]}).scalar() == "old-box"
-    upgrade()
+    with server_stopped(owner):
+        cfg = alembic_config()
+        with get_engine().begin() as conn:
+            cfg.attributes["connection"] = conn
+            command.downgrade(cfg, "0014_video_jobs")
+        assert "fetch_via" not in columns("nodes") and columns("model_downloads") == set()
+        with get_engine().connect() as conn:
+            assert conn.execute(text("SELECT name FROM nodes WHERE id = :i"), {"i": j["node_id"]}).scalar() == "old-box"
+        upgrade()
     with get_engine().connect() as conn:
         assert conn.execute(text("SELECT fetch_via FROM nodes WHERE id = :i"), {"i": j["node_id"]}).scalar() == "auto"
     assert {"uid", "model_id", "node_id", "file", "recipe", "state", "via", "source_node_id", "download", "reason",
