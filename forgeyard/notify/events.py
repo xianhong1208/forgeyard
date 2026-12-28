@@ -26,10 +26,13 @@ them); a firing *error* is sent again every 24 hours. Then, per channel:
 - Mute: an admin mutes one alert for 1, 8 or 24 hours. It stays in the console; nothing is sent about it then except
   a resolved message for a firing one the channels heard of (so a PagerDuty incident closes). Still firing when the
   mute ends, it is sent then if the channels never heard of it.
+- Acknowledge (1.8.2, #479): an admin marks a firing alert as handled; everyone watching the console sees who and
+  when. A firing error is then not sent again every 24 hours; everything else goes out as before. The mark is cleared
+  when the alert resolves or fires again.
 
-**Cost.** While no channel is turned on, a tick is one small query and nothing else: no condition is worked out, the
-gateway's counters stay off, Setup health is not run. With a channel, Setup health runs in the background every
-ADVISOR_SECONDS (a minute), the rest every 15 seconds.
+**Always worked out** (1.8.2, #479): alerts are worked out whether or not a channel is on, so the console shows them
+live on every server; with no channel nothing is queued. Setup health runs in the background every ADVISOR_SECONDS (a
+minute), the rest every 15 seconds, and the gateway's counters are on. The cost: the EVALUATE_COST note below.
 """
 
 from __future__ import annotations
@@ -75,11 +78,16 @@ GATEWAY_MIN = 50
 CLEAR_RATIO = {"provider.errors": 0.25, "gateway.error_rate": 0.2}   # 20 % fires, under 5 % resolves; 10 % / 2 %
 TEMPERATURE_CLEAR = 5                     # °C under the threshold before a hot GPU resolves
 MUTE_HOURS = (1, 8, 24)
-# Setup health runs in the background this often while a channel is on. Measured before choosing (PR 2 of #191): a
+# Setup health runs in the background this often (while a channel is on until 1.8.2; always since). Measured before choosing (PR 2 of #191): a
 # copy of the lab server's data (3 machines, 12 deployments) 54 ms median (42-141, 10 runs), a scratch database with
 # 50 machines 76 ms (73-112). Once a minute is the console's own poll while an admin has it open, and costs about
 # 0.1 % of one core; the research's 2 minutes was a guess to confirm.
 ADVISOR_SECONDS = 60.0
+# EVALUATE_COST: worked out with no channel on (1.8.2, #479), measured for the change, 2 runs of 10 ticks each after
+# one warm-up, SQLite on a shared host: a copy of the lab server's data (3 machines, 7 deployments) 25 ms a tick
+# (24-28), 107 ms (95-134) for the tick that also runs Setup health; a scratch database with 50 machines 14 ms (14-15)
+# and 104 ms (102-113). Before, the tick was one query (0.3-0.7 ms). About 180 ms a minute: 0.3 % of one core, on the
+# leader only when several servers share a database.
 # Channels that keep one item per alert: never grouped, never summed up in a quiet-hours digest.
 SINGLE = ("pagerduty", "webhook")
 ORDER = ("error", "warning", "info")
@@ -628,7 +636,7 @@ def _deliver(db: DbSession, alert: NotifyAlert, kind: kinds_mod.Kind, channels: 
                 book["sent"] = "fire"
                 alert.last_sent_at = now
         elif (sent == "fire" and alert.severity == "error" and kind.repeat and not muted and not held
-              and alert.last_sent_at is not None and (now - as_utc(alert.last_sent_at)).total_seconds() >= kind.repeat):
+              and alert.acked_at is None and alert.last_sent_at is not None and (now - as_utc(alert.last_sent_at)).total_seconds() >= kind.repeat):
             if _send(db, alert, "repeat", channels, now):
                 alert.last_sent_at = now
     elif alert.state == "resolved" and sent in ("fire", "flapping") and not held:
@@ -639,6 +647,11 @@ def _deliver(db: DbSession, alert: NotifyAlert, kind: kinds_mod.Kind, channels: 
     _set_book(alert, book)
 
 
+def _unack(alert: NotifyAlert) -> None:
+    """It resolved or fired again: an acknowledgement was about the time before."""
+    alert.acked_at, alert.acker = None, None
+
+
 def evaluate(now: Optional[datetime] = None) -> dict:
     """One evaluation (in a worker thread): conditions, alert states, the messages they need. What it did."""
     now = now or utcnow()
@@ -646,10 +659,8 @@ def evaluate(now: Optional[datetime] = None) -> dict:
     try:
         channels = list(db.scalars(select(NotifyChannel).where(NotifyChannel.enabled.is_(True))
                                    .order_by(NotifyChannel.id)).all())
-        counters.active = bool(channels)
+        counters.active = True
         status.channels = len(channels)
-        if not channels:
-            return {"channels": 0}
         on = kinds_mod.load(db)
         seen = observe(db, on, now)
         alerts = {a.key: a for a in db.scalars(select(NotifyAlert)).all()}
@@ -698,6 +709,7 @@ def evaluate(now: Optional[datetime] = None) -> dict:
                 book["clear_since"] = since.isoformat()
                 if (now - since).total_seconds() >= kind.clear_wait:
                     a.state, a.resolved_at = "resolved", now
+                    _unack(a)
                     book.pop("clear_since", None)
                     _change(a, book, now)
                     resolved += 1
@@ -711,6 +723,7 @@ def evaluate(now: Optional[datetime] = None) -> dict:
                 gone.add(a.key)
                 continue
             a.state, a.resolved_at = "resolved", now
+            _unack(a)
             book = _book(a)
             book["sent"] = "resolve"
             _set_book(a, book)
@@ -757,6 +770,14 @@ def mute(db: DbSession, alert: NotifyAlert, hours: int, now: datetime) -> Option
     return alert.muted_until
 
 
+def ack(alert: NotifyAlert, user: User, now: datetime) -> bool:
+    """An admin marks a firing alert as handled (1.8.2, #479). False when it was already: the first mark stays."""
+    if alert.acked_at is not None:
+        return False
+    alert.acked_at, alert.acker = now, user
+    return True
+
+
 def alert_out(a: NotifyAlert, now: datetime) -> dict:
     from forgeyard.notify.templates import public_facts
 
@@ -766,4 +787,7 @@ def alert_out(a: NotifyAlert, now: datetime) -> dict:
             "facts": public_facts(a.facts), "since_at": a.since_at, "fired_at": a.fired_at,
             "resolved_at": a.resolved_at, "last_sent_at": a.last_sent_at,
             "muted_until": a.muted_until if muted else None, "flapping": bool(book.get("flapping")),
-            "held": book.get("held"), "sent": book.get("sent")}
+            "held": book.get("held"), "sent": book.get("sent"),
+            # 1.8.2 (#479): who marked it as handled, and when (null: nobody; an account deleted since: by null).
+            "acked_at": a.acked_at, "acked_by": a.acker.username if a.acker is not None else None,
+            "changed_at": a.changed_at}

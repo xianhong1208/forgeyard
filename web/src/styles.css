@@ -2409,3 +2409,38 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .backups-schedule .field { min-width: 0; margin: 0; }
 .backups-schedule input[type="number"], .backups-schedule select { min-width: 0; max-width: 100%; }
 .backups-head > .notice { flex-basis: 100%; margin: 0; }
+
+/* ---------------------------------------------------------------- live alerts (1.8.2, #479): the bell in the top bar */
+.alert-bell { position: relative; display: flex; align-items: center; margin-left: auto; }
+.alert-bell + .health-badge, .alert-bell + .usermenu { margin-left: 0; }
+.alert-bell-button { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px; border-radius: var(--radius);
+  background: var(--steel-2); border: 1px solid var(--steel-3); color: #fff; font: inherit; cursor: pointer; }
+.alert-bell-button:hover { border-color: #3d4c59; }
+.alert-bell-button:focus-visible { outline: 2px solid var(--heat); outline-offset: 2px; }
+.alert-bell-error { background: var(--bad); border-color: var(--bad); }
+.alert-bell-warning { background: var(--heat); border-color: var(--heat); color: var(--steel); }
+.alert-bell-count { font-family: var(--mono); font-size: 12px; font-weight: 700; }
+.alert-panel { position: absolute; right: 0; top: calc(100% + 6px); width: min(420px, calc(100vw - 16px)); max-height: 70vh; overflow: auto;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: 0 12px 32px rgb(18 26 34 / 0.16); z-index: 20; }
+.alert-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px;
+  border-bottom: 1px solid var(--line); }
+.alert-live { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.alert-live.on { color: var(--ok, #2f7d4f); }
+.alert-live.on::before { content: "● "; }
+.alert-panel-note { margin: 0; padding: 10px 12px; font-size: 14px; }
+.alert-panel-note.error { color: var(--bad); }
+.alert-list { list-style: none; margin: 0; padding: 0; }
+.alert-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 10px 12px;
+  border-bottom: 1px solid var(--line); }
+.alert-item-main { min-width: 0; overflow-wrap: anywhere; }
+.alert-item-icon { margin-top: 2px; color: var(--muted); }
+.alert-item-error .alert-item-icon { color: var(--bad); }
+.alert-item-warning .alert-item-icon { color: var(--heat-ink); }
+.alert-acked { display: flex; align-items: center; gap: 4px; margin-top: 2px; color: var(--ok, #2f7d4f); }
+.alert-panel-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 8px 12px; }
+@media (max-width: 1170px) {
+  .alert-bell { order: 2; margin-left: auto; }
+  .alert-bell ~ .health-badge { margin-left: 0; }
+  .alert-panel { position: fixed; top: 60px; left: 8px; right: 8px; width: auto; }
+}

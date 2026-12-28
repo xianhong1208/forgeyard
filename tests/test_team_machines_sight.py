@@ -103,6 +103,7 @@ ROUTES = {
         ("POST", "/api/notify/channels"), ("PATCH", "/api/notify/channels/{channel_id}"),
         ("DELETE", "/api/notify/channels/{channel_id}"), ("POST", "/api/notify/channels/{channel_id}/test"),
         ("PATCH", "/api/notify/kinds/{kind}"), ("POST", "/api/notify/alerts/{alert_id}/mute"),
+        ("POST", "/api/notify/alerts/{alert_id}/ack"),
         ("PUT", "/api/notify/heartbeat"), ("DELETE", "/api/notify/heartbeat"), ("POST", "/api/backups/passphrase"),
         ("PUT", "/api/backups/schedule"), ("POST", "/api/backups/run"), ("POST", "/api/backups/restored/release"),
         ("POST", "/api/backups/restored/reviewed"), ("POST", "/api/machines/join-tokens"),
@@ -133,6 +134,10 @@ ROUTES = {
         ("POST", "/api/machines/{machine_id}/cache/remove-partial"), ("POST", "/api/recipes/{name}/trials"),
         ("POST", "/api/engine-trials/{trial_id}/cancel"))},
 }
+
+
+# GET routes that answer an endless stream (TestClient waits for an answer to end): checked elsewhere, on a real server.
+STREAMS = {"/api/notify/alerts/stream": "tests/test_live_alerts.py FY-LIVE-002 checks what an operator's stream holds"}
 
 
 # ------------------------------------------------------------------ the fixture
@@ -311,6 +316,8 @@ def test_fy_team_014_no_answer_names_a_machine_the_caller_does_not_see(marked):
     calls = 0
     for who, c in marked.people.items():
         for method, path in routes:
+            if method == "GET" and path in STREAMS:
+                continue
             if method == "GET":
                 for url in _expand(path, values):
                     for q in QUERIES.get(path, [""]):

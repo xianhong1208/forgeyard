@@ -244,7 +244,9 @@ describe("notifications", () => {
     });
     mount("/notifications?tab=events");
     const table = await screen.findByRole("table");
-    const rows = within(table).getAllByRole("row").slice(1);
+    // 1.8.2 (#479): the rows come from the live list, in the server's order: firing errors newest first.
+    const [r9, r7, r8] = within(table).getAllByRole("row").slice(1);
+    const rows = [r7, r8, r9];
     expect(within(rows[0]).getByRole("link", { name: "gpu-01" }).getAttribute("href")).toBe("/machines/3");
     expect(within(rows[0]).getByText("Machine offline")).toBeTruthy();
     expect(within(rows[0]).getByText("Firing · Error")).toBeTruthy();
@@ -252,21 +254,22 @@ describe("notifications", () => {
     expect(within(rows[1]).getByText("Waiting · Warning")).toBeTruthy();
     expect(within(rows[1]).getByRole("button", { name: "Unmute" })).toBeTruthy();
     expect(within(rows[2]).getByText("gpu-03 has no certificate for its replicas")).toBeTruthy();   // a finding: its title
-    expect(within(rows[0]).getAllByRole("button").map((b) => b.textContent)).toEqual(["1 h", "8 h", "1 day"]);   // whole days in days
+    expect(within(within(rows[0]).getByRole("group")).getAllByRole("button").map((b) => b.textContent)).toEqual(["1 h", "8 h", "1 day"]);   // whole days in days
     await act(async () => fireEvent.click(within(rows[0]).getByRole("button", { name: "8 h" })));
     const post = fetch.mock.calls.find(([u]) => u === "/api/notify/alerts/7/mute")!;
     expect(body(post[1])).toEqual({ hours: 8 });
     expect(await screen.findByText("Alerts about gpu-01 are muted for 8 h.")).toBeTruthy();
   });
 
-  it("FY-WEB-1121 with no channel on the Events tab says nothing is worked out", async () => {
+  it("FY-WEB-1121 with no channel on the Events tab lists the alerts and says they are not sent", async () => {
     server(OWNER, (url) => {
-      if (url === "/api/notify/alerts") return { status: 200, body: alertsReply([], { channels_on: 0, evaluated_at: null }) };
+      if (url === "/api/notify/alerts") return { status: 200, body: alertsReply([ALERT], { channels_on: 0 }) };
       if (url === "/api/notify/kinds") return { status: 200, body: { ...KINDS_REPLY, channels: [] } };
       return advisor(url);
     });
     mount("/notifications?tab=events");
-    expect(await screen.findByText("Nothing is worked out while no channel is on: add a channel first.")).toBeTruthy();
+    expect(await screen.findByText("No channel is on: alerts show here and in the bell at the top, and are not sent anywhere else.")).toBeTruthy();
+    expect(within(await screen.findByRole("table")).getByRole("link", { name: "gpu-01" })).toBeTruthy();
     expect(screen.getByText("No channels yet: kinds that are on are sent once a channel exists.")).toBeTruthy();
   });
 
@@ -388,7 +391,7 @@ describe("notifications", () => {
     expect(within(await row("GPU 溫度")).getByText(/持續發生時，每 12 小時再送一次。/)).toBeTruthy();
     expect(screen.queryByText(/168/)).toBeNull();
     const zhTable = await screen.findByRole("table");
-    expect(within(zhTable).getAllByRole("button").map((b) => b.textContent)).toEqual(["1 小時", "8 小時", "1 天"]);
+    expect(within(within(zhTable).getByRole("group")).getAllByRole("button").map((b) => b.textContent)).toEqual(["1 小時", "8 小時", "1 天"]);
     await act(async () => fireEvent.click(within(zhTable).getByRole("button", { name: "1 天" })));
     expect(await screen.findByText("「The licence has ended」的警示已靜音 1 天。")).toBeTruthy();
   });

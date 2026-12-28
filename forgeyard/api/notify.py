@@ -1,4 +1,5 @@
-"""Notification channels and what was sent (1.6.4, #191). Admins only.
+"""Notification channels and what was sent (1.6.4, #191). Admins only, except the alerts and their stream (1.8.2,
+#479): operators get the alerts about the machines they see and the deployments they manage.
 
 A channel's secrets (webhook URLs with their token, bot and access tokens, the SMTP password, a webhook's signing
 secret and header values, the PagerDuty routing key) are write-only: stored encrypted, never answered (only their last
@@ -17,8 +18,12 @@ under `dropped_secrets`, and a required one not sent again is refused with 422 s
     GET    /api/notify/kinds                  the event kinds: on or off, threshold, the channels that take each
     PATCH  /api/notify/kinds/{kind}           turn a kind on or off, change its threshold or its channels
     GET    /api/notify/alerts                 the alerts now (pending and firing; `state=all` adds those resolved in
-                                              the last 30 days)
+                                              the last 30 days); admins and operators (1.8.2)
+    GET    /api/notify/alerts/stream          the same, live: Server-Sent Events (forgeyard/notify/live.py); admins
+                                              and operators
     POST   /api/notify/alerts/{id}/mute       mute one alert for 1, 8 or 24 hours (0: unmute)
+    POST   /api/notify/alerts/{id}/ack        mark a firing alert as handled (1.8.2): who and when show to everyone
+                                              watching; 409 not_firing for one that is not firing
     GET    /api/notify/heartbeat              the heartbeat ping URL (its hint only) and this server's last results
     PUT    /api/notify/heartbeat              set it ({"url", "inside_network"}; no url: keep it, change the rest)
     DELETE /api/notify/heartbeat              remove it: no ping goes out any more
@@ -36,15 +41,16 @@ from typing import Any, Optional
 import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session as DbSession
+from sqlalchemy.orm import Session as DbSession, selectinload
 
 from forgeyard import audit, notify
-from forgeyard.api.deps import Caller, fail, require_admin
+from forgeyard.api.deps import Caller, current, fail, require_admin
 from forgeyard.db import NotifyAlert, NotifyChannel, NotifyDelivery, get_db, new_session, utcnow
-from forgeyard.notify import channels, events, heartbeat, kinds as kinds_mod, outbox
+from forgeyard.notify import channels, events, heartbeat, kinds as kinds_mod, live, outbox
 
 router = APIRouter(prefix="/api/notify", tags=["notifications"])
 
@@ -384,20 +390,26 @@ def change_kind(kind: str, body: KindPatch, caller: Caller = Depends(require_adm
 ALERT_STATES = ("open", "all")
 
 
+def _seen(db: DbSession, caller: Caller) -> live.AlertSight:
+    seen = live.viewer(db, caller.user)
+    if seen is None:
+        raise fail(403, "forbidden", "Only admins and operators see alerts.")
+    return seen
+
+
 @router.get("/alerts")
-def list_alerts(state: str = "open", _: Caller = Depends(require_admin), db: DbSession = Depends(get_db)):
+def list_alerts(state: str = "open", caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
     if state not in ALERT_STATES:
         raise fail(422, "bad_state", "state: open or all.")
+    seen = _seen(db, caller)
     now = utcnow()
-    q = select(NotifyAlert)
+    q = select(NotifyAlert).options(selectinload(NotifyAlert.acker))
     if state == "open":
         q = q.where(NotifyAlert.state.in_(("pending", "firing")))
-    rows = db.scalars(q.order_by(NotifyAlert.id.desc()).limit(500)).all()
-    order = {"firing": 0, "pending": 1, "resolved": 2}
-    rows = sorted(rows, key=lambda a: (order.get(a.state, 3), ("error", "warning", "info").index(a.severity)
-                                       if a.severity in ("error", "warning", "info") else 3, -a.id))
+    rows = live.ordered(list(db.scalars(q.order_by(NotifyAlert.id.desc()).limit(500)).all()))
     channels = db.scalar(select(func.count()).select_from(NotifyChannel).where(NotifyChannel.enabled.is_(True)))
-    return {"alerts": [events.alert_out(a, now) for a in rows], "evaluated_at": events.status.evaluated_at,
+    alerts = [seen.shown(a) for a in (events.alert_out(a, now) for a in rows) if seen.sees(a)]
+    return {"alerts": alerts, "evaluated_at": events.status.evaluated_at,
             "every_seconds": events.TICK_SECONDS, "advisor_ms": events.findings.ms,
             "advisor_every_seconds": events.ADVISOR_SECONDS, "channels_on": channels or 0,
             "mute_hours": list(events.MUTE_HOURS)}
@@ -420,6 +432,73 @@ def mute_alert(alert_id: int, body: MuteIn, caller: Caller = Depends(require_adm
                  hours=body.hours, until=until.isoformat() if until else None)
     db.commit()
     return {"alert": events.alert_out(a, now)}
+
+
+@router.post("/alerts/{alert_id}/ack")
+def ack_alert(alert_id: int, caller: Caller = Depends(require_admin), db: DbSession = Depends(get_db)):
+    """1.8.2 (#479): an admin marks a firing alert as handled. Marked already: the first mark stays (200, not audited
+    again)."""
+    a = db.get(NotifyAlert, alert_id)
+    if a is None:
+        raise fail(404, "not_found", "No such alert.")
+    if a.state != "firing":
+        raise fail(409, "not_firing", "Only a firing alert can be acknowledged.")
+    now = utcnow()
+    if events.ack(a, caller.user, now):
+        audit.record(db, "notify.alert_acked", actor=caller.user, target=a.key, ip=caller.ip, alert_id=a.id)
+        db.commit()
+    return {"alert": events.alert_out(a, now)}
+
+
+@router.get("/alerts/stream")
+async def stream_alerts(request: Request):
+    """1.8.2 (#479): the alerts live, as Server-Sent Events (forgeyard/notify/live.py). The session is checked here
+    and every 30 s while the stream is open; no database session is held in between."""
+    def who():
+        db = new_session()
+        try:
+            caller = current(request, db)
+            return caller.session.id, caller.user.id, _seen(db, caller)
+        finally:
+            db.close()
+
+    session_id, user_id, seen = await asyncio.to_thread(who)
+    return StreamingResponse(_stream(session_id, user_id, seen), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+async def _stream(session_id: str, user_id: int, seen: live.AlertSight):
+    listener = live.Listener(seen)
+    await live.hub.join(listener)
+    try:
+        yield f"retry: {live.RETRY_MS}\n\n"
+        yield live.frame("snapshot", {"v": live.VERSION, "alerts": await asyncio.to_thread(live.snapshot, seen)})
+        loop = asyncio.get_running_loop()
+        check_at = loop.time() + live.CHECK_SECONDS
+        while True:
+            try:
+                event, data = await asyncio.wait_for(listener.queue.get(),
+                                                     max(0.0, min(live.PING_SECONDS, check_at - loop.time())))
+            except TimeoutError:
+                event, data = None, None
+            if event is not None:
+                yield live.frame(event, data)
+                if event == "bye":
+                    return
+            if loop.time() >= check_at:
+                reason, now_seen = await asyncio.to_thread(live.recheck, session_id, user_id)
+                if reason:
+                    yield live.frame("bye", {"reason": reason})
+                    return
+                if now_seen != listener.seen:   # a team or role changed: the list starts again
+                    listener.seen = now_seen
+                    yield live.frame("snapshot", {"v": live.VERSION,
+                                                  "alerts": await asyncio.to_thread(live.snapshot, now_seen)})
+                check_at = loop.time() + live.CHECK_SECONDS
+            if event is None:
+                yield live.frame("ping", {})
+    finally:
+        live.hub.leave(listener)
 
 
 # ------------------------------------------------------------------ the heartbeat ping (1.6.4 PR 3)

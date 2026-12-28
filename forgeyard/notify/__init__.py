@@ -12,8 +12,8 @@
 - the gateway's request outcomes of the last 5 minutes, for the error-rate kinds, are counted beside the gateway
   (forgeyard/gateway/outcomes.py), so the gateway never imports this package.
 
-Nothing is sent while no channel exists, and nothing here runs on a request's path: the gateway never waits for a
-notification (it only counts outcomes, a dict update, while a channel is on).
+Nothing is sent while no channel exists (alerts are still worked out and shown in the console, 1.8.2), and nothing
+here runs on a request's path: the gateway never waits for a notification (it only counts outcomes, a dict update).
 
 **FORGEYARD_NOTIFY=off** (a copy of a server's data: a restored backup, a test or staging server, which keeps the
 real server's channels and heartbeat URL), and a copy restored with `forgeyard restore --copy` until an admin clears it

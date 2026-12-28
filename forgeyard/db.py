@@ -1139,6 +1139,13 @@ class NotifyAlert(Base):
     last_sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     flaps: Mapped[int] = mapped_column(Integer, default=0)
     muted_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # 1.8.2 (#479): when the row last changed (every write sets it), which the live stream reads on each server; and
+    # an admin's acknowledgement (cleared when the alert resolves or fires again).
+    changed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True, index=True,
+                                                           default=utcnow, onupdate=utcnow)
+    acked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    acked_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    acker: Mapped[Optional["User"]] = relationship(foreign_keys=[acked_by])
 
 
 class NotifyDelivery(Base):

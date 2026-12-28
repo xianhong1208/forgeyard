@@ -36,7 +36,7 @@ them where they fit, and every program calls them at `/v1` with an API key.
 - **Secure by default.** HTTPS from the server's own CA, encrypted secrets, two-factor sign-in, single sign-on
   (OpenID Connect) and machines that run only the images they allow.
 - **Operations built in.** Automatic replicas, failover, alerts to Discord, Slack, Microsoft Teams, e-mail and more,
-  and daily encrypted backups.
+  alerts live in the console with acknowledgements, and daily encrypted backups.
 
 Every feature, with the version that added it: [Features](docs/features.md). What changed in each release:
 [CHANGELOG.md](CHANGELOG.md).

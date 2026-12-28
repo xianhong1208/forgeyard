@@ -1670,8 +1670,10 @@ agent 遇到 401、403 和 404 會停止（並顯示伺服器的說明），遇�
 | `GET /api/notify/deliveries` | 送出紀錄，最新的在前：`channel_id`、`status`（`pending`、`failed`、`sent`、`dropped`）、`before`（上一頁的 `next_before`）、`limit`（最多 200）。另有各狀態的 `counts` 與 `kept_days`（30）；警示的訊息另有 `alert_kind` 與 `alert_scope` |
 | `GET /api/notify/kinds` | 1.6.4：事件種類：`on`、有門檻的種類另有 `threshold`、`threshold_range` 與 `unit`，以及 `severity`、`wait_seconds`、`repeat_hours`、`resolve`、`channels`（接收這種事件的通知管道 ID），以及 `label` 與 `description`（擴充功能的事件種類依語言提供的名稱與說明，`{"en": …, "zh-TW": …}`；內建種類或沒有提供時為 `null`） |
 | `PATCH /api/notify/kinds/{kind}` | 變更一種事件：`on`、`threshold`、`channels`（接收它的通知管道 ID，整份取代）。404 `not_found`；422 `bad_threshold`、`bad_channel` |
-| `GET /api/notify/alerts` | 目前的警示（`pending`、`firing`；`state=all` 會加上 30 天內已解除的）：`kind`、`scope`、`severity`、`state`、`facts`、`since_at`、`fired_at`、`resolved_at`、`muted_until`、`flapping`、`held`。另有 `evaluated_at`、`every_seconds`（15）、`advisor_ms`（上一次在背景執行設定健康檢查花的時間）與 `channels_on` |
+| `GET /api/notify/alerts` | 目前的警示（`pending`、`firing`；`state=all` 會加上 30 天內已解除的）：`kind`、`scope`、`severity`、`state`、`facts`、`since_at`、`fired_at`、`resolved_at`、`muted_until`、`flapping`、`held`，以及（1.8.2）`acked_at`、`acked_by`（使用者名稱；帳號之後被刪除時為 null）和 `changed_at`。另有 `evaluated_at`、`every_seconds`（15）、`advisor_ms`（上一次在背景執行設定健康檢查花的時間）與 `channels_on`。1.8.2：管理員拿到所有警示，操作員拿到自己看得到的機器、自己能管理的部署的警示（`facts` 裡其他機器的名稱會被拿掉）；其他人 403 `forbidden` |
+| `GET /api/notify/alerts/stream` | 1.8.2：同樣的警示，以 Server-Sent Events（`text/event-stream`）即時送出，對象與上一列相同。先送 `retry: 5000`，再送 `event: snapshot`，內容是 `{"v": 1, "alerts": [...]}`（目前的警示和 10 分鐘內已解除的），之後是 `event: alert`，內容是 `{"v": 1, "op": "upsert", "alert": {...}}` 或 `{"v": 1, "op": "gone", "id": n}`；15 秒沒有其他事件時送 `event: ping`；伺服器關閉串流前送 `event: bye` 和 `{"reason"}`：工作階段結束（`signed_out`、`idle`、`expired`、`account_disabled` 等；每 30 秒檢查一次，不算是活動）、`forbidden`（這個人不能再看警示）或 `server_stopping`。重新連線會拿到新的 snapshot。變動寫入後大約 2 秒內就會出現在串流上，共用同一個資料庫的任何一台伺服器都一樣 |
 | `POST /api/notify/alerts/{id}/mute` | 將一則警示靜音：`hours` 為 1、8 或 24（0 為取消靜音）。422 `bad_hours` |
+| `POST /api/notify/alerts/{id}/ack` | 1.8.2，管理員：確認一則警示中的警示（所有正在看的人都會看到是誰、什麼時候確認的；警示中的錯誤之後不會每 24 小時再送一次；解除時清除）。已經確認過：200，保留第一次的確認。404 `not_found`；409 `not_firing`。稽核紀錄為 `notify.alert_acked` |
 
 各類型的 `config` 與 `secret`：
 

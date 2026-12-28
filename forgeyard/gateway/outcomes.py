@@ -7,10 +7,9 @@ with a 5xx (an upstream error, a timeout, a connection error: the gateway answer
 request log: these work with the request log off, and cost nothing to read. A server restart empties them, which is
 fine for a 5-minute window.
 
-Counting happens only while notifications are on (`active`, set by the alert evaluator while at least one channel is
-turned on): a server without a channel does no work per request here. When on, a request costs one dict update
-under a lock: about 1 µs (0.18 µs while off, an empty function call being 0.15 µs; 7 runs of a million calls), next
-to a request's milliseconds.
+Counting starts with the alert evaluator's first run (`active`; since 1.8.2, #479, whether or not a channel is on,
+so the console shows these alerts too). A request costs one dict update under a lock: about 1 µs (0.18 µs while off,
+an empty function call being 0.15 µs; 7 runs of a million calls), next to a request's milliseconds.
 """
 
 from __future__ import annotations

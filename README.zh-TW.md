@@ -27,7 +27,7 @@
 - **本機優先，必要時才用雲端。** 只有本機副本忙碌或停擺時，而且只限允許的金鑰，請求才會在預算內溢出到 OpenAI、
   Anthropic、Gemini、Azure 或 OpenRouter。
 - **預設就安全。** 伺服器自己的 CA 提供 HTTPS、機密加密儲存、雙重驗證、單一登入（OpenID Connect），以及只執行允許的映像檔的機器。
-- **內建維運功能。** 自動副本數、容錯移轉、送到 Discord、Slack、Microsoft Teams、電子郵件等管道的警示，以及每天的加密備份。
+- **內建維運功能。** 自動副本數、容錯移轉、送到 Discord、Slack、Microsoft Teams、電子郵件等管道的警示、主控台上可確認的即時警示，以及每天的加密備份。
 
 每一項功能和加入它的版本：[功能](docs/features.zh-TW.md)。每個版本改了什麼：[CHANGELOG.md](CHANGELOG.md)（英文）。
 

@@ -11,6 +11,7 @@ import { api, ApiError, errorText } from "../lib/api";
 import { exact, when } from "../lib/format";
 import { guideHref } from "../lib/guide";
 import { useApi } from "../lib/useApi";
+import { useLiveAlerts } from "../lib/liveAlerts";
 import { shown, useInfo } from "../lib/info";
 import { notifyTabs as extTabs } from "../ext";
 
@@ -659,7 +660,9 @@ type KindsResponse = { kinds: EventKind[]; channels: { id: number; name: string;
 type Severity = "error" | "warning" | "info";
 export type Alert = { id: number; key: string; kind: string; scope: string; severity: Severity; state: "pending" | "firing" | "resolved";
   facts: Record<string, unknown>; since_at: string; fired_at: string | null; resolved_at: string | null; last_sent_at: string | null;
-  muted_until: string | null; flapping: boolean; held: string | null; sent: string | null };
+  muted_until: string | null; flapping: boolean; held: string | null; sent: string | null;
+  // 1.8.2 (#479): an admin's acknowledgement (acked_by null: the account was deleted since); when the row last changed.
+  acked_at: string | null; acked_by: string | null; changed_at: string | null };
 type AlertsResponse = { alerts: Alert[]; evaluated_at: string | null; every_seconds: number; advisor_ms: number | null;
   advisor_every_seconds: number; channels_on: number; mute_hours: number[] };
 
@@ -713,6 +716,8 @@ export function alertSubject(t: Translator, a: Pick<Alert, "kind" | "facts">): s
 function Events() {
   const t = useT();
   const alerts = useApi<AlertsResponse>("/notify/alerts");
+  // 1.8.2 (#479): the rows live from the shell's stream; this answer still gives when they were checked and the mutes.
+  const live = useLiveAlerts();
   const kinds = useApi<KindsResponse>("/notify/kinds");
   const [msg, setMsg] = useState<Msg>(null);
   const labelOf = (kind: string) => kinds.data?.kinds.find((k) => k.kind === kind)?.label;
@@ -727,7 +732,16 @@ function Events() {
       setMsg({ tone: "error", text: errorText(e) });
     }
   };
+  const ack = async (a: Alert) => {
+    setMsg(null);
+    try {
+      await live?.ack(a);
+    } catch (e) {
+      setMsg({ tone: "error", text: errorText(e) });
+    }
+  };
   const data = alerts.data;
+  const rows = (live?.alerts ?? data?.alerts ?? []).filter((a) => a.state !== "resolved");
   return (
     <>
       {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
@@ -738,19 +752,19 @@ function Events() {
         </div>
         {alerts.error && <Notice tone="error">{alerts.error}</Notice>}
         {data && data.channels_on === 0 && <p className="muted">{t("notify.alerts.noChannel")}</p>}
-        {data && data.channels_on > 0 && (
+        {data && (
           <p className="muted small">{data.evaluated_at
             ? t("notify.alerts.checked", { when: when(data.evaluated_at), seconds: String(data.every_seconds) })
             : t("notify.alerts.notYet", { seconds: String(data.every_seconds) })}</p>
         )}
-        {data && data.channels_on > 0 && data.alerts.length === 0 && <p className="muted">{t("notify.alerts.none")}</p>}
-        {data && data.alerts.length > 0 && (
+        {data && rows.length === 0 && <p className="muted">{t("notify.alerts.none")}</p>}
+        {data && rows.length > 0 && (
           <div className="table-wrap">
             <table className="table notify-alerts-table">
               <thead><tr><th>{t("notify.alerts.what")}</th><th>{t("notify.alerts.state")}</th><th>{t("notify.alerts.since")}</th>
-                <th>{t("notify.alerts.mute")}</th></tr></thead>
+                <th>{t("notify.alerts.ack")}</th><th>{t("notify.alerts.mute")}</th></tr></thead>
               <tbody>
-                {data.alerts.map((a) => (
+                {rows.map((a) => (
                   <tr key={a.id}>
                     <td data-label={t("notify.alerts.what")}>
                       <div className="strong">{typeof a.facts.path === "string" && a.facts.path.startsWith("/")
@@ -766,6 +780,15 @@ function Events() {
                       </div>
                     </td>
                     <td data-label={t("notify.alerts.since")} className="small" title={exact(a.since_at)}>{when(a.since_at)}</td>
+                    <td data-label={t("notify.alerts.ack")} className="small">
+                      {a.acked_at ? (
+                        <span title={exact(a.acked_at)}>{a.acked_by ? t("notify.live.ackedBy", { who: a.acked_by, when: when(a.acked_at) })
+                          : t("notify.live.acked", { when: when(a.acked_at) })}</span>
+                      ) : a.state === "firing" ? (
+                        <button type="button" className="btn btn-quiet btn-small" onClick={() => void ack(a)}
+                          aria-label={t("notify.live.ackAria", { what: alertSubject(t, a) })}>{t("notify.live.ack")}</button>
+                      ) : <span className="muted">—</span>}
+                    </td>
                     <td data-label={t("notify.alerts.mute")} className="small">
                       {a.muted_until ? (
                         <div className="notify-state">
