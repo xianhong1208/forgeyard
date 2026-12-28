@@ -426,6 +426,13 @@ def _gguf(meta: dict, recipe: Recipe, params: dict, gpus: int, ctx: int, device:
     if layout is not None and len(layout.get("kinds") or "") != layers:
         layout = None
     seqs = max(1, int(params.get("concurrency") or 1))
+    # 1.8.1 (#635): llama.cpp does not load the MTP blocks at the end (nextn_predict_layers) unless MTP speculation is
+    # asked for, which the recipe never does: they hold no weights.
+    layer_bytes = list(g.get("layer_bytes") or [])
+    mtp = int(g.get("nextn_layers") or 0)
+    skipped = sum(layer_bytes[layers - mtp:]) if mtp else 0
+    layer_bytes[layers - mtp:] = [0] * mtp
+    not_loaded = f", the MTP layer{'s' if mtp > 1 else ''} not loaded" if mtp else ""
 
     def kv_of(start: int, end: int) -> tuple[int, int, str]:
         """KV and recurrent-state bytes of layers start..end-1 (llama.cpp offloads the last ones: their KV cache is
@@ -447,8 +454,8 @@ def _gguf(meta: dict, recipe: Recipe, params: dict, gpus: int, ctx: int, device:
     if device == "cpu":
         kv, state, detail = kv_of(0, layers)
         est.parts = [
-            Part("Weights", int(g["tensor_bytes"]), f"{len(g.get('layer_bytes') or [])} blocks + embeddings, "
-                                                     "memory-mapped from the cache"),
+            Part("Weights", int(g["tensor_bytes"]) - skipped, f"{len(g.get('layer_bytes') or [])} blocks + embeddings, "
+                                                               "memory-mapped from the cache" + not_loaded),
             Part("KV cache", kv, detail),
             *state_part(state, 0, layers),
             Part("Logits buffer", logits, f"{g.get('vocab')} tokens x {LLAMA_UBATCH} x 4 B"),
@@ -460,14 +467,13 @@ def _gguf(meta: dict, recipe: Recipe, params: dict, gpus: int, ctx: int, device:
         return est
     offload = min(int(params.get("gpu_layers", 999)), layers)
     output_on_gpu = int(params.get("gpu_layers", 999)) > layers
-    layer_bytes = list(g.get("layer_bytes") or [])
     on_gpu = sum(layer_bytes[layers - offload:]) if offload else 0
     if output_on_gpu:
         on_gpu += int(g.get("output_bytes") or 0)
     kv, state, detail = kv_of(layers - offload, layers)
     est.parts = [
         Part("Weights", on_gpu // gpus, f"{offload} of {layers} layers on the GPU"
-                                        + (" and the output layer" if output_on_gpu else "")),
+                                        + (" and the output layer" if output_on_gpu else "") + not_loaded),
         Part("KV cache", kv // gpus, detail),
         *[Part(p.label, p.bytes // gpus, p.detail) for p in state_part(state, layers - offload, layers)],
         Part("Logits buffer", logits, f"{g.get('vocab')} tokens x {LLAMA_UBATCH} x 4 B"),
