@@ -26,6 +26,7 @@ from forgeyard.gateway.usage import UNITS, recorder
 from forgeyard.migrate import alembic_config, upgrade
 from forgeyard.models import gguf, modalities, recipes, recommended as rec, sources
 from forgeyard.models.estimate import estimate
+from tests.conftest import server_stopped
 from tests.cloud_helpers import FakeCloud, add_provider, cloud_key, deployment_id, model_id, set_tiers
 from tests.gateway_helpers import FakeEngine, api_client, make_ready, new_key
 from forgeyard.db import Accelerator, CatalogModel, Deployment, new_session
@@ -735,29 +736,30 @@ def test_fy_mm_023_the_migration_adds_the_units_with_zero(owner):
                                                     "WHERE table_name = 'usage_daily'"))}
 
     owner.post("/api/keys", json={"name": "k"})
-    cfg = alembic_config()
-    with get_engine().begin() as conn:
-        cfg.attributes["connection"] = conn
-        command.downgrade(cfg, "0011_budgets")
-    assert not set(UNITS) & columns()
-    with get_engine().begin() as conn:
-        conn.execute(text("INSERT INTO usage_daily (day, source, key_id, user_id, username, model, target, requests, "
-                          "errors, limited, prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, spilled, "
-                          "cost_micros, unpriced, cost_reported, cost_estimated, latency_ms_sum, latency_buckets) "
-                          "VALUES ('2026-11-01', 'api', 1, 1, 'owner', 'old', 'local', 3, 0, 0, 10, 5, 0, 0, 0, 0, 0, "
-                          "0, 0, 30, '[]')"))
-    upgrade()
-    assert set(UNITS) <= columns()
-    with get_engine().connect() as conn:
-        row = conn.execute(text(f"SELECT requests, {', '.join(UNITS)} FROM usage_daily WHERE model = 'old'")).one()
-    assert tuple(row) == (3,) + (0,) * len(UNITS)
-    with get_engine().begin() as conn:
-        cfg.attributes["connection"] = conn
-        command.downgrade(cfg, "0011_budgets")
-    with get_engine().connect() as conn:
-        assert conn.execute(text("SELECT requests FROM usage_daily WHERE model = 'old'")).scalar() == 3
-        assert conn.execute(text("SELECT count(*) FROM api_keys")).scalar() == 1
-    upgrade()
+    with server_stopped(owner):
+        cfg = alembic_config()
+        with get_engine().begin() as conn:
+            cfg.attributes["connection"] = conn
+            command.downgrade(cfg, "0011_budgets")
+        assert not set(UNITS) & columns()
+        with get_engine().begin() as conn:
+            conn.execute(text("INSERT INTO usage_daily (day, source, key_id, user_id, username, model, target, requests, "
+                              "errors, limited, prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, spilled, "
+                              "cost_micros, unpriced, cost_reported, cost_estimated, latency_ms_sum, latency_buckets) "
+                              "VALUES ('2026-11-01', 'api', 1, 1, 'owner', 'old', 'local', 3, 0, 0, 10, 5, 0, 0, 0, 0, 0, "
+                              "0, 0, 30, '[]')"))
+        upgrade()
+        assert set(UNITS) <= columns()
+        with get_engine().connect() as conn:
+            row = conn.execute(text(f"SELECT requests, {', '.join(UNITS)} FROM usage_daily WHERE model = 'old'")).one()
+        assert tuple(row) == (3,) + (0,) * len(UNITS)
+        with get_engine().begin() as conn:
+            cfg.attributes["connection"] = conn
+            command.downgrade(cfg, "0011_budgets")
+        with get_engine().connect() as conn:
+            assert conn.execute(text("SELECT requests FROM usage_daily WHERE model = 'old'")).scalar() == 3
+            assert conn.execute(text("SELECT count(*) FROM api_keys")).scalar() == 1
+        upgrade()
     assert set(UNITS) <= columns()
 
 

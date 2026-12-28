@@ -17,7 +17,7 @@ from sqlalchemy import select
 from forgeyard.config import get_settings
 from forgeyard.db import AuditEvent, Batch, BatchFile, as_utc, new_session, utcnow
 from forgeyard.gateway import batchfiles, multipart, requestlog
-from tests.conftest import add_user, sign_in
+from tests.conftest import add_user, server_stopped, sign_in
 from tests.gateway_helpers import api_client, new_key
 
 PW = "quiet-meadow-4821"
@@ -439,17 +439,18 @@ def test_fy_bfile_013_the_migration_adds_two_tables_and_a_column_and_goes_down(o
     tables, cols, idx, where, auto, logged = shape()
     assert {"batch_files", "batches"} <= tables and "batch_id" in cols and "ix_request_log_batch" in idx
     assert "batch_id IS NOT NULL" in where and auto and logged == 1
-    cfg = alembic_config()
-    with get_engine().begin() as conn:
-        cfg.attributes["connection"] = conn
-        command.downgrade(cfg, "0026_notifications")
-    t2, c2, i2, w2, a2, l2 = shape()
-    # backup_runs (0031, 1.7.0) and node_teams (0032, 1.7.1) come with later migrations.
-    assert t2 == tables - {"batch_files", "batches", "backup_runs", "node_teams", "datasets",
-                                                "training_jobs", "training_events"} and c2 == cols - {"batch_id"}
-    assert "ix_request_log_batch" not in i2
-    assert w2 is None and a2 and l2 == 1
-    upgrade()
+    with server_stopped(owner):
+        cfg = alembic_config()
+        with get_engine().begin() as conn:
+            cfg.attributes["connection"] = conn
+            command.downgrade(cfg, "0026_notifications")
+        t2, c2, i2, w2, a2, l2 = shape()
+        # backup_runs (0031, 1.7.0) and node_teams (0032, 1.7.1) come with later migrations.
+        assert t2 == tables - {"batch_files", "batches", "backup_runs", "node_teams", "datasets",
+                                                    "training_jobs", "training_events"} and c2 == cols - {"batch_id"}
+        assert "ix_request_log_batch" not in i2
+        assert w2 is None and a2 and l2 == 1
+        upgrade()
     assert shape()[:2] == (tables, cols) and rows() == []
 
 

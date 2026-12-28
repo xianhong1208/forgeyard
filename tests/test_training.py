@@ -23,7 +23,7 @@ from forgeyard.db import (AuditEvent, Dataset, GpuUsageDaily, TrainingJob, add_t
                           utcnow)
 from forgeyard.training import datasets as ds, jobs as tj
 from forgeyard.workloads import gpu_hours
-from tests.conftest import add_user, sign_in
+from tests.conftest import add_user, server_stopped, sign_in
 from tests.model_helpers import add_catalog
 from tests.test_scheduler import seed_catalog
 
@@ -505,17 +505,18 @@ def test_fy_trn_017_the_migration_keeps_gpu_hours_and_counts_training_rows_for_t
 
     month = utcnow().date().isoformat()[:7]
     day = f"{month}-01"
-    _migrate(command.downgrade, "0035_unpin_removed_machines")
-    with get_engine().begin() as conn:
-        for dep, team, ms in ((3, 1, 3_600_000), (4, 1, 1_800_000), (5, 0, 900_000)):
-            conn.execute(text("INSERT INTO gpu_usage_daily (day, deployment_id, team_id, node_id, vendor, gpu_model, "
-                              "gpu_ms, ram_mib_ms, busy_ms) VALUES (:d, :dep, :t, 1, 'nvidia', 'A100', :ms, 0, 7)"),
-                         {"d": day, "dep": dep, "t": team, "ms": ms})
-    before = _gpu_rows()
-    totals = (5_400_000, 3_600_000, 6_300_000)   # team 1, deployment 3, everything: the rows' sums
-    from forgeyard.migrate import upgrade
+    with server_stopped(client):
+        _migrate(command.downgrade, "0035_unpin_removed_machines")
+        with get_engine().begin() as conn:
+            for dep, team, ms in ((3, 1, 3_600_000), (4, 1, 1_800_000), (5, 0, 900_000)):
+                conn.execute(text("INSERT INTO gpu_usage_daily (day, deployment_id, team_id, node_id, vendor, gpu_model, "
+                                  "gpu_ms, ram_mib_ms, busy_ms) VALUES (:d, :dep, :t, 1, 'nvidia', 'A100', :ms, 0, 7)"),
+                             {"d": day, "dep": dep, "t": team, "ms": ms})
+        before = _gpu_rows()
+        totals = (5_400_000, 3_600_000, 6_300_000)   # team 1, deployment 3, everything: the rows' sums
+        from forgeyard.migrate import upgrade
 
-    upgrade()
+        upgrade()
     assert _gpu_rows() == before
     with get_engine().connect() as conn:
         assert conn.execute(text("SELECT DISTINCT training_job_id FROM gpu_usage_daily")).scalars().all() == [0]
@@ -543,10 +544,11 @@ def test_fy_trn_017_the_migration_keeps_gpu_hours_and_counts_training_rows_for_t
         assert inserted is False and gpu_hours.month_total(db, deployment_id=3)["gpu_ms"] == 3_601_000
     finally:
         db.close()
-    _migrate(command.downgrade, "0035_unpin_removed_machines")
-    after = _gpu_rows()
-    assert [r[1] for r in after] == [3, 4, 5] and after[0][5] == 3_601_000
-    upgrade()
+    with server_stopped(client):
+        _migrate(command.downgrade, "0035_unpin_removed_machines")
+        after = _gpu_rows()
+        assert [r[1] for r in after] == [3, 4, 5] and after[0][5] == 3_601_000
+        upgrade()
     with get_engine().connect() as conn:
         assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0036_training"
 

@@ -5,6 +5,7 @@ from alembic.migration import MigrationContext
 
 from forgeyard import __version__
 from forgeyard.db import Base, get_engine
+from tests.conftest import server_stopped
 
 
 def test_fy_app_001_migrations_match_the_models(client):
@@ -20,11 +21,12 @@ def test_fy_app_002_migrations_go_down_and_up(client):
 
     from forgeyard.migrate import alembic_config, upgrade
 
-    cfg = alembic_config()
-    with get_engine().begin() as conn:
-        cfg.attributes["connection"] = conn
-        command.downgrade(cfg, "base")
-    upgrade()
+    with server_stopped(client):
+        cfg = alembic_config()
+        with get_engine().begin() as conn:
+            cfg.attributes["connection"] = conn
+            command.downgrade(cfg, "base")
+        upgrade()
     assert client.get("/api/auth/state").status_code == 200
 
 

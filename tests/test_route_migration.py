@@ -8,6 +8,7 @@ from sqlalchemy import text
 from forgeyard.config import get_settings
 from forgeyard.db import get_engine
 from forgeyard.migrate import alembic_config, upgrade
+from tests.conftest import server_stopped
 from tests.cloud_helpers import FakeCloud, add_provider, cloud_key, deployment_id, model_id, set_tiers
 from tests.gateway_helpers import FakeEngine, api_client, make_ready, new_key
 from tests.test_scheduler import MODELS, deploy, seed_catalog
@@ -33,13 +34,14 @@ def test_fy_rm_001_old_routes_become_one_local_tier(owner):
     try:
         deploy(owner, "chat", "qwen3-1.7b-gguf", "llama-cpp", params={"gpus": 0, "threads": 2}, wait=True)
         deploy(owner, "asr", "faster-whisper-small", "faster-whisper", wait=True)
-        down_to_1_1()
-        with get_engine().connect() as conn:
-            old = conn.execute(text("SELECT served_name, upstream_model, deployment_id, workload_id FROM gateway_routes "
-                                    "ORDER BY served_name")).all()
-        assert [(r[0], r[1]) for r in old] == [("asr", "Systran/faster-whisper-small"), ("chat", "chat")]
-        assert all(r[2] and r[3] for r in old)
-        upgrade()
+        with server_stopped(owner):
+            down_to_1_1()
+            with get_engine().connect() as conn:
+                old = conn.execute(text("SELECT served_name, upstream_model, deployment_id, workload_id FROM "
+                                        "gateway_routes ORDER BY served_name")).all()
+            assert [(r[0], r[1]) for r in old] == [("asr", "Systran/faster-whisper-small"), ("chat", "chat")]
+            assert all(r[2] and r[3] for r in old)
+            upgrade()
         with get_engine().connect() as conn:
             rows = conn.execute(text("SELECT g.served_name, t.tier, t.kind, t.upstream_model, t.weight, t.enabled, "
                                      "t.deployment_id = g.deployment_id FROM route_targets t JOIN gateway_routes g "
@@ -77,12 +79,14 @@ def test_fy_rm_002_the_downgrade_keeps_deployment_routes(owner, monkeypatch):
         from forgeyard.gateway.usage import recorder
 
         recorder.flush()
-        down_to_1_1()
-        with get_engine().connect() as conn:
-            assert conn.execute(text("SELECT served_name, upstream_model FROM gateway_routes")).all() == [("chat", "chat")]
-            tables = set(conn.dialect.get_table_names(conn))
-            assert not {"providers", "provider_models", "route_targets"} & tables
-            assert conn.execute(text("SELECT model, requests FROM usage_daily")).all() == [("gpt", 1)]
-        upgrade()
+        with server_stopped(owner):
+            down_to_1_1()
+            with get_engine().connect() as conn:
+                assert conn.execute(text("SELECT served_name, upstream_model FROM gateway_routes")).all() == [
+                    ("chat", "chat")]
+                tables = set(conn.dialect.get_table_names(conn))
+                assert not {"providers", "provider_models", "route_targets"} & tables
+                assert conn.execute(text("SELECT model, requests FROM usage_daily")).all() == [("gpt", 1)]
+            upgrade()
     finally:
         cloud.close()

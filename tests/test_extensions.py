@@ -24,7 +24,7 @@ from forgeyard.gateway import requestlog
 from forgeyard.gateway.usage import recorder
 from forgeyard.machines.hub import hub
 from forgeyard.workloads import placement
-from tests.conftest import SETUP_TOKEN, OWNER, make_client
+from tests.conftest import OWNER, SETUP_TOKEN, make_client, server_stopped
 from tests.fixtures import ext_sample
 from tests.gateway_helpers import api_client, new_key
 from tests.test_autoscale import Run, auto, no_background_scaler  # noqa: F401  (the fixture)
@@ -161,16 +161,17 @@ def test_fy_ext_004_its_migrations_are_a_branch_of_their_own(sample):
 
     from forgeyard.migrate import alembic_config, upgrade
 
-    with make_client():
+    with make_client() as c:
         assert heads() == {"ext_sample_0001"}
         assert inspect(get_engine()).has_table("ext_sample_notes") and inspect(get_engine()).has_table(COMMUNITY_TABLE)
-        cfg = alembic_config()
-        with get_engine().begin() as conn:
-            cfg.attributes["connection"] = conn
-            command.downgrade(cfg, "base")
-        assert not inspect(get_engine()).has_table("ext_sample_notes")
-        assert not inspect(get_engine()).has_table(COMMUNITY_TABLE)
-        upgrade()
+        with server_stopped(c):
+            cfg = alembic_config()
+            with get_engine().begin() as conn:
+                cfg.attributes["connection"] = conn
+                command.downgrade(cfg, "base")
+            assert not inspect(get_engine()).has_table("ext_sample_notes")
+            assert not inspect(get_engine()).has_table(COMMUNITY_TABLE)
+            upgrade()
         assert heads() == {"ext_sample_0001"}
         assert inspect(get_engine()).has_table("ext_sample_notes") and inspect(get_engine()).has_table(COMMUNITY_TABLE)
 

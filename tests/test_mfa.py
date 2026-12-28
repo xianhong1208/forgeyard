@@ -15,7 +15,7 @@ from forgeyard import advisor
 from forgeyard.config import get_settings
 from forgeyard.db import (AuditEvent, LoginChallenge, MfaFactor, RecoveryCode, Session, User, new_session, utcnow)
 from forgeyard.security import mfa, totp
-from tests.conftest import OWNER, add_user, sign_in
+from tests.conftest import OWNER, add_user, server_stopped, sign_in
 from tests.parallel import burst
 
 T0 = 1_900_000_020.0  # the start of a 30 s step
@@ -563,15 +563,16 @@ def test_fy_mfa_021_migration_0020_goes_down_and_up_and_keeps_sessions(owner, cl
     from sqlalchemy.orm import close_all_sessions
 
     close_all_sessions()
-    cfg = alembic_config()
-    with get_engine().begin() as conn:
-        cfg.attributes["connection"] = conn
-        command.downgrade(cfg, "0019_remove_apps")
-        names = inspect(conn).get_table_names()
-        assert not {"mfa_factors", "recovery_codes", "login_challenges"} & set(names)
-        assert "mfa_at" not in {c["name"] for c in inspect(conn).get_columns("sessions")}
-        assert conn.exec_driver_sql("SELECT count(*) FROM sessions WHERE revoked_at IS NULL").scalar() == 1
-    upgrade()
+    with server_stopped(owner):
+        cfg = alembic_config()
+        with get_engine().begin() as conn:
+            cfg.attributes["connection"] = conn
+            command.downgrade(cfg, "0019_remove_apps")
+            names = inspect(conn).get_table_names()
+            assert not {"mfa_factors", "recovery_codes", "login_challenges"} & set(names)
+            assert "mfa_at" not in {c["name"] for c in inspect(conn).get_columns("sessions")}
+            assert conn.exec_driver_sql("SELECT count(*) FROM sessions WHERE revoked_at IS NULL").scalar() == 1
+        upgrade()
     with get_engine().connect() as conn:
         assert {"mfa_factors", "recovery_codes", "login_challenges"} <= set(inspect(conn).get_table_names())
         assert "mfa_at" in {c["name"] for c in inspect(conn).get_columns("sessions")}

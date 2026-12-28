@@ -16,6 +16,7 @@ from forgeyard.db import Accelerator, Deployment, Node, new_session
 from forgeyard.machines import store
 from forgeyard.machines.messages import InventoryIn
 from forgeyard.workloads import placement
+from tests.conftest import server_stopped
 from tests.test_deploy_edit import card, rows, set_replica, sweep
 from tests.test_scheduler import MODELS, deploy, seed_catalog
 from tests.workload_helpers import fixture, make_node
@@ -300,15 +301,16 @@ def test_fy_gpuc_012_the_migration_gives_existing_deployments_automatic(box):
             cfg.attributes["connection"] = conn
             how(cfg, target)
 
-    migrate(command.downgrade, "0028_reach_via")
-    with get_engine().connect() as conn:
-        assert "gpu_keys" not in {col["name"] for col in inspect(conn).get_columns("deployments")}
-    migrate(command.upgrade, "0029_gpu_choice")
-    with get_engine().connect() as conn:
-        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0029_gpu_choice"
-        assert "gpu_keys" in {col["name"] for col in inspect(conn).get_columns("deployments")}
-    assert stored_keys("old") == []
-    migrate(command.upgrade, "head")             # the API reads the later columns too (users.pool_operator, 0032)
+    with server_stopped(c):
+        migrate(command.downgrade, "0028_reach_via")
+        with get_engine().connect() as conn:
+            assert "gpu_keys" not in {col["name"] for col in inspect(conn).get_columns("deployments")}
+        migrate(command.upgrade, "0029_gpu_choice")
+        with get_engine().connect() as conn:
+            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0029_gpu_choice"
+            assert "gpu_keys" in {col["name"] for col in inspect(conn).get_columns("deployments")}
+        assert stored_keys("old") == []
+        migrate(command.upgrade, "head")             # the API reads the later columns too (users.pool_operator, 0032)
     assert get(c, d["id"])["gpu_keys"] == []
     stop(c, d)
     assert c.post(f"/api/deployments/{d['id']}/start").status_code == 200
