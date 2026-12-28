@@ -16,19 +16,19 @@ and AMD on this candidate (#583).
 and the column `gpu_usage_daily.training_job_id` (0 on every existing row), and adds that column to the table's
 unique slot index; no existing row changes. Back up the data first, as for every migration. **The agent changes:**
 update the agents to 1.8.1rc1 on the machines that should train or serve a trained adapter. Only a 1.8.1 agent
-declares training (`runtime_info.training`), and the server sends training jobs, and deployments that serve a
-trained adapter, only to machines that declare it; an older agent keeps its deployments and is never sent either.
-The 1.8.1rc1 agent also has two fixes of its own: a replica replaced while it was still starting no longer runs
-beside its replacement (#598), and a cancelled training download names the training job (#609). The first training
-job on a machine pulls the trainer image `forgeyard-train:1.8.1rc1` (`-cuda` on NVIDIA, `-rocm` on AMD). **Models
-already in the catalog keep their old estimate:** a Qwen3.5 model (#634) or a GGUF file with MTP blocks (#635) added
-before this release is still estimated too high, because the layout is read when a model is added. Remove it from
-the catalog and add it again (a deployed model cannot be removed: delete its deployments first, or add it again
-under another name). **New server setting `training.failed_checkpoint_days`** (7 when not set; 0 to 90; admins set
-it in the training settings): a failed job's machine keeps the job's checkpoints that many days, so the job can be
-retried from them; until then they stay in the machine's model cache. 0 deletes them when the job fails, as
-before. On a PostgreSQL database whose time zone is not UTC, API times now end in `+00:00` (#554). An
-extension must be its build for 1.8.1rc1.
+declares training (`runtime_info.training`), and the server sends training jobs, and deployments that serve a trained
+adapter, only to machines that declare it; an older agent keeps its deployments and is never sent either. The
+1.8.1rc1 agent also has two fixes of its own: a replica replaced while it was still starting no longer runs beside
+its replacement (#598), and a cancelled training download names the training job (#609). The first training job on a
+machine pulls the trainer image `forgeyard-train:1.8.1rc1` (`-cuda` on NVIDIA, `-rocm` on AMD). **Models already in
+the catalog keep their old estimate:** a Qwen3.5 model (#634) or a GGUF file with MTP blocks (#635) added before this
+release is still estimated too high, because the layout is read when a model is added. Remove it from the catalog and
+add it again (a deployed model cannot be removed: delete its deployments first, or add it again under another name).
+**New server setting `training.failed_checkpoint_days`** (7 when not set; 0 to 90; admins set it on the Fine-tuning
+page or with `PUT /api/training/settings`): a failed job's machine keeps the job's checkpoints that many days, so the
+job can be retried from them; until then they stay in the machine's model cache. 0 deletes them when the job fails,
+as before. On a PostgreSQL database whose time zone is not UTC, API times now end in `+00:00` (#554). An extension
+must be its build for 1.8.1rc1.
 
 ### Added
 
