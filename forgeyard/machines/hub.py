@@ -13,7 +13,8 @@ Several servers on one database (1.8.0, #196): a machine's agent is connected to
 another must still reach it. `Hub.poke` therefore also runs the extensions' `agent_poke` hooks (forgeyard/extensions.py),
 which tell the other servers; a server that hears of a change pokes its own connection with `poke_here`. A request
 to an agent (`get(...).request`) still reaches only an agent connected to this server: a console action that needs
-one answers 409 OTHER_SERVER on another server (`held_elsewhere`); what the pages say about the machine counts an
+one answers 409 OTHER_SERVER on another server (`held_elsewhere`), unless an extension forwards it there (1.8.1, #571:
+`reach` gives a `Remote`, asked through the `agent_request` hooks); what the pages say about the machine counts an
 agent connected to any server (`connected_anywhere`, #546). Without a hook nothing changes. `elsewhere()` says when an agent's other connections (tunnel, upload, image and file sends) reached a server
 that does not hold its stream: they are answered 409 ELSEWHERE, so the agent reconnects its stream (the load
 balancer sends it to one server again).
@@ -72,9 +73,10 @@ class Connection:
         """The desired state of this machine changed. Thread-safe."""
         self._call(self.dirty.set)
 
-    def request(self, message: dict) -> concurrent.futures.Future:
+    def request(self, message: dict, timeout: Optional[float] = None) -> concurrent.futures.Future:
         """Send a message that the agent answers with the same request_id. Thread-safe; the
-        caller waits on the future (with a timeout) and calls forget() when done."""
+        caller waits on the future (with a timeout) and calls forget() when done. `timeout` is for `Remote` (the
+        caller's own wait); a connection here does not use it."""
         rid = f"r{next(_request_ids)}"
         fut: concurrent.futures.Future = concurrent.futures.Future()
         with self._lock:
@@ -118,6 +120,36 @@ class Connection:
             _set()
         elif not self.loop.is_closed():
             self.loop.call_soon_threadsafe(_set)
+
+
+class Remote:
+    """1.8.1 (#571): an agent whose stream another server holds, asked through the extensions' `agent_request` hooks
+    (forgeyard/extensions.py): what `Hub.reach` gives a console action instead of a Connection. `features` are the
+    ones the agent declared (the machine's row). Only the message-and-answer actions use it
+    (extensions.AGENT_REQUESTS); an upload or an image copy needs the stream here."""
+
+    def __init__(self, node) -> None:
+        self.node_id, self.name, self.features = node.id, node.name, set(node.features or [])
+
+    def request(self, message: dict, timeout: Optional[float] = None) -> concurrent.futures.Future:
+        """The agent's answer as a future, like Connection.request: the hooks run in a worker thread. No hook
+        answering is a ConnectionError (the console's "went away")."""
+        from forgeyard import extensions
+
+        def ask() -> dict:
+            answer = extensions.registry.agent_requested(self.node_id, message, timeout or REMOTE_TIMEOUT)
+            if answer is None:
+                raise ConnectionError(Hub.other_server_text(self.name))
+            return answer
+
+        return _remote_pool.submit(ask)
+
+    def forget(self, fut: concurrent.futures.Future) -> None:
+        pass
+
+
+REMOTE_TIMEOUT = 60.0   # a Remote request whose caller names no wait of its own
+_remote_pool = concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix="forgeyard-agent-request")
 
 
 class Hub:
@@ -205,6 +237,19 @@ class Hub:
         from forgeyard import serverlock
 
         return serverlock.lock.shared is True and node.status == "online" and not self.connected(node.id)
+
+    def reach(self, node):
+        """1.8.1 (#571): what a console action asks the agent through: its Connection here; a Remote when another
+        server holds the stream (`held_elsewhere`) and an extension forwards agent requests (`agent_request`); None
+        otherwise (offline, or held elsewhere with no such extension: the action answers 409 OTHER_SERVER)."""
+        from forgeyard import extensions
+
+        conn = self.get(node.id)
+        if conn is not None:
+            return conn
+        if extensions.registry.agent_request_hooks and self.held_elsewhere(node):
+            return Remote(node)
+        return None
 
     def connected_anywhere(self, node) -> bool:
         """1.8.0 (#546): the agent is connected to this server, or (several servers on one database) to another one

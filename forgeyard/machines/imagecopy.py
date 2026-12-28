@@ -84,8 +84,10 @@ def sending(node_id: int) -> bool:
     return any(s.source_id == node_id for s in _sends.values())
 
 
-def _source_conn(node: Node):
-    conn = hub.get(node.id)
+def _source_conn(node: Node, remote: bool = False):
+    """The source agent's connection. `remote` (1.8.1, #571; a listing only): a Remote when another server holds its
+    stream. A copy's save needs the stream here (its body comes back to the server that asked)."""
+    conn = hub.reach(node) if remote else hub.get(node.id)
     if conn is None and hub.held_elsewhere(node):   # 1.8.0 (#196)
         raise CopyFailed(409, OTHER_SERVER, hub.other_server_text(node.name))
     if conn is None:
@@ -104,8 +106,8 @@ async def list_images(node: Node) -> list[dict]:
 async def list_answer(node: Node) -> dict:
     """The agent's whole answer to image_list: its images, and (1.4.2, "image_remove") the image it runs from and the
     space around them. Raises CopyFailed."""
-    conn = _source_conn(node)
-    fut = conn.request({"v": PROTOCOL_VERSION, "type": "image_list"})
+    conn = _source_conn(node, remote=True)
+    fut = conn.request({"v": PROTOCOL_VERSION, "type": "image_list"}, LIST_TIMEOUT)
     try:
         answer = await asyncio.wait_for(asyncio.wrap_future(fut), LIST_TIMEOUT)
     except asyncio.TimeoutError:

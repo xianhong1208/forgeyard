@@ -155,6 +155,12 @@ version until 1.0.
   what ran on each kind of machine to `docs/verified-hardware.md`, and the "What's new" sections are in this file.
 ### Fixed
 
+- Several servers on one database (enterprise edition): the live log tail, cache removal and prune, and engine image
+  list and removal now work on a server that does not hold the machine's agent stream (#571); before, they answered
+  409 `agent_on_other_server`. The extension interface has a new hook, `agent_request`, asked for these actions
+  (`AGENT_REQUESTS`) when another server holds the stream; the enterprise package sends the message to that server.
+  Image upload and image copy still answer 409 there. Without the enterprise package, or on one server, nothing
+  changes (FY-HA-046 unchanged).
 - The memory estimate counted every layer of a Qwen3.5 model as full attention, so its KV cache came out about 4
   times too high and placement kept free cards for it (#634). Qwen3.5, dense and MoE (GGUF architectures `qwen35`
   and `qwen35moe`, config.json `qwen3_5_text` and `qwen3_5_moe_text`), is a gated-delta-net hybrid like Qwen3-Next:
