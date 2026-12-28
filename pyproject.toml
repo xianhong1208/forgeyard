@@ -39,7 +39,10 @@ postgres = ["psycopg[binary]>=3.2"]
 # Single sign-on through an OpenID Connect provider (1.6.0, #39): Authlib (BSD-3) for the authorization-code exchange
 # with PKCE, and joserfc (BSD-3, Authlib's own JOSE library, installed with it) to check the ID token's signature.
 # Imported only when an identity provider is used; without them the console says single sign-on is unavailable.
-server = ["sigstore>=4.6,<5", "authlib>=1.9.10,<1.10", "joserfc>=1.6.8"]
+# Training datasets imported from the Hugging Face Hub (1.8.2, #611): pyarrow (Apache-2.0, the Apache Arrow project)
+# reads a split stored as Parquet, a row group at a time. Imported only when such a split is imported; without it a
+# Parquet split is refused (unsupported_files).
+server = ["sigstore>=4.6,<5", "authlib>=1.9.10,<1.10", "joserfc>=1.6.8", "pyarrow>=22"]
 # Agent on NVIDIA machines: NVML bindings (read-only; no CUDA context, no GPU memory).
 # AMD machines use the amdsmi library that ships with ROCm.
 nvidia = ["nvidia-ml-py>=12.535"]

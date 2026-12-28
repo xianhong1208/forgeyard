@@ -1945,8 +1945,9 @@ records it, so send the preview's `commit` to import exactly what was previewed.
   library reads them (`train`; `test` or `eval`; `validation`, `valid`, `dev` or `val`; no split word anywhere: every
   data file is `train`). A config other than the default one names its splits `<config>/<split>`. Default: `train`.
 - *Files*: JSON Lines (`.jsonl`, `.ndjson`) and JSON (`.json`: an array of objects, or one object per line), each also
-  gzipped (`.gz`). A split stored as Parquet, CSV or Arrow is refused (`unsupported_files`): convert it to JSONL and
-  upload it.
+  gzipped (`.gz`), and Parquet (`.parquet`, the format of most curated Hub datasets; read with pyarrow, from the
+  server's extras, a row group at a time over range requests that never reach past the size the Hub lists). A split
+  stored as CSV or Arrow is refused (`unsupported_files`): convert it to JSONL and upload it.
 - *Mapping*: `{"format": "messages", "column": "messages", "role_key": "role", "content_key": "content"}` for a column
   holding a list of turns (ShareGPT: `"column": "conversations", "role_key": "from", "content_key": "value"`; the
   roles `human` and `gpt` are read as `user` and `assistant`), or `{"format": "prompt_response", "prompt":
@@ -2058,7 +2059,8 @@ The audit log records `training.dataset_uploaded`, `training.dataset_imported` (
 | 400 | `too_few_examples` | Fewer than 10 examples |
 | 413 | `file_too_large` | Over 200 MiB (an import: the split's listed size, or the bytes downloaded) |
 | 400 | `invalid_repo`, `invalid_revision`, `unknown_split` | (Hub import) Not `owner/name`; not a branch, tag or commit; no such split (the message names the splits) |
-| 400 | `unsupported_files`, `no_data_files` | (Hub import) The split's files are Parquet, CSV or another format; the dataset has no data files |
+| 400 | `unsupported_files`, `no_data_files` | (Hub import) The split's files are CSV, Arrow or another format; the dataset has no data files |
+| 400 | `invalid_parquet` | (Hub import) A Parquet file cannot be read (not Parquet, or larger than the Hub lists it) |
 | 400 | `invalid_mapping`, `missing_column` | (Hub import) The mapping is not one of the two formats or lacks a column; a row has no such column |
 | 403 | `hub_gated` | (Hub import) Gated or private, and the server's Hugging Face token may not read it |
 | 404 | `hub_not_found` | (Hub import) No such dataset or revision |

@@ -11,8 +11,9 @@ checked), with the server's Hugging Face token (Models -> Sources) for gated and
 `configs` name for it (`data_files`, glob patterns); without `configs`, the file names say the split as the `datasets`
 library reads them (`train`, `test`/`eval`, `validation`/`valid`/`dev`/`val` as a word of the path); with no split word
 anywhere every data file is `train`. A config other than the default one is named `<config>/<split>`. The files must be
-JSON Lines or JSON (an array of objects, or one object per line), optionally gzipped; a split stored as Parquet (most
-converted datasets) is refused with `unsupported_files`: reading Parquet needs a library the server does not have.
+JSON Lines or JSON (an array of objects, or one object per line), optionally gzipped, or Parquet (most curated
+datasets; read with pyarrow from the server's extras, a row group at a time, over range requests: the file is never
+held whole); CSV, Arrow and archives are refused with `unsupported_files`.
 
 **Column mapping** (as LLaMA-Factory's `columns` and Axolotl's `field_messages`):
 
@@ -32,6 +33,7 @@ from __future__ import annotations
 
 import codecs
 import fnmatch
+import io
 import json
 import re
 import zlib
@@ -49,10 +51,12 @@ SPLIT_MAX = 200
 COLUMN_MAX = 128
 PREVIEW_ROWS = 5
 CHUNK = 256 * 1024
+PARQUET_BLOCK = 8 * 1024**2      # bytes a range request reads at least
+PARQUET_BATCH = 256              # rows pyarrow hands over at a time
 INFO_LIMIT = 32 * 1024**2
 FORMATS = ("messages", "prompt_response")
-DATA_EXTS = (".jsonl", ".json", ".ndjson", ".jsonl.gz", ".json.gz", ".ndjson.gz")
-OTHER_DATA_EXTS = (".parquet", ".csv", ".tsv", ".arrow", ".zip", ".tar", ".tar.gz", ".jsonl.zst", ".json.zst")
+DATA_EXTS = (".jsonl", ".json", ".ndjson", ".jsonl.gz", ".json.gz", ".ndjson.gz", ".parquet")
+OTHER_DATA_EXTS = (".csv", ".tsv", ".arrow", ".zip", ".tar", ".tar.gz", ".jsonl.zst", ".json.zst")
 ROLE_NAMES = {"user": "user", "human": "user", "assistant": "assistant", "gpt": "assistant", "system": "system"}
 # The split words of the `datasets` library's file-name patterns (datasets/data_files.py).
 SPLIT_WORDS = {"train": ("train", "training"), "test": ("test", "testing", "eval", "evaluation"),
@@ -194,10 +198,10 @@ def split_of(snap: Snapshot, split: Optional[str]) -> tuple[str, list[dict]]:
     """The split asked for (default: train, else the first), and its files; 400 when there is no such split."""
     if not snap.splits:
         if snap.other:
-            raise _err(400, "unsupported_files", "This dataset's files are not JSON Lines or JSON (it has "
-                                                 f"{', '.join(snap.other[:3])}). Parquet and CSV files cannot be "
+            raise _err(400, "unsupported_files", "This dataset's files are not JSON Lines, JSON or Parquet (it has "
+                                                 f"{', '.join(snap.other[:3])}). CSV and Arrow files cannot be "
                                                  "imported yet: download them, convert them to JSONL and upload that.")
-        raise _err(400, "no_data_files", "This dataset has no JSON Lines or JSON data files.")
+        raise _err(400, "no_data_files", "This dataset has no JSON Lines, JSON or Parquet data files.")
     name = (split or "").strip() or ("train" if "train" in snap.splits else next(iter(snap.splits)))
     if name not in snap.splits:
         raise _err(400, "unknown_split", f"There is no split {name!r}; the splits are {', '.join(snap.splits)}.")
@@ -307,12 +311,85 @@ def _objects(pieces: Iterator[str]) -> Iterator[object]:
         yield value
 
 
+class _RangeFile(io.RawIOBase):
+    """A Parquet file on the Hub as a seekable file for pyarrow: reads are range requests of at least PARQUET_BLOCK
+    bytes (the last block kept). Its size is the one the Hub lists, which split_of checked against the limit, and no
+    request reaches past it: a file larger than listed is read only as far as listed (and then is not valid Parquet).
+    Bytes read again are not counted: the limit is on the data, not on how pyarrow seeks through it."""
+
+    def __init__(self, url: str, size: int, policy: fetch.Policy, token: Optional[str]):
+        super().__init__()
+        self.url, self.size, self.policy, self.token = url, size, policy, token
+        self.pos, self.block_at, self.block = 0, 0, b""
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self.pos
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        self.pos = max(0, offset + (0, self.pos, self.size)[whence])
+        return self.pos
+
+    def readinto(self, buf) -> int:
+        want = min(len(buf), self.size - self.pos)
+        done = 0
+        while done < want:
+            if not self.block_at <= self.pos < self.block_at + len(self.block):
+                end = min(self.size, self.pos + max(PARQUET_BLOCK, want - done)) - 1
+                try:
+                    data = fetch.get_range(self.url, self.policy, self.pos, end, headers=_auth(self.token))
+                except fetch.FetchError as e:
+                    raise HubReadError(e) from None
+                if not data:
+                    break
+                self.block_at, self.block = self.pos, data
+            start = self.pos - self.block_at
+            piece = self.block[start:start + want - done]
+            buf[done:done + len(piece)] = piece
+            done += len(piece)
+            self.pos += len(piece)
+        return done
+
+
+class HubReadError(Exception):
+    """A range request failed inside pyarrow (raised again, as itself, by the reader)."""
+
+    def __init__(self, error: fetch.FetchError):
+        super().__init__(str(error))
+        self.error = error
+
+
+def _parquet_rows(url: str, size: int, policy: fetch.Policy, token: Optional[str], repo: str) -> Iterator[object]:
+    try:
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+    except ImportError:
+        raise _err(400, "unsupported_files", "This server cannot read Parquet files: install its server extras "
+                                             "(pyarrow).") from None
+    try:
+        with pa.PythonFile(_RangeFile(url, size, policy, token), mode="r") as f:
+            for batch in pq.ParquetFile(f).iter_batches(batch_size=PARQUET_BATCH):
+                yield from batch.to_pylist()
+    except HubReadError as e:
+        raise _hub_error(e.error, repo) from None
+    except (pa.ArrowException, OSError, ValueError):
+        raise _err(400, "invalid_parquet", "A Parquet data file cannot be read.") from None
+
+
 def rows(snap: Snapshot, files: list[dict], *, endpoint: str, policy: fetch.Policy,
          token: Optional[str]) -> Iterator[object]:
     """Every row of the files, in order, downloaded at the snapshot's commit; at most an upload's bytes in all."""
     budget = _Budget(ds.MAX_BYTES)
     for f in files:
         url = f"{endpoint.rstrip('/')}/datasets/{snap.repo}/resolve/{snap.commit}/{quote(f['path'])}"
+        if f["path"].lower().endswith(".parquet"):
+            yield from _parquet_rows(url, f["size"], policy, token, snap.repo)
+            continue
         try:
             resp = fetch.open_url(url, policy, headers=_auth(token))
         except fetch.FetchError as e:

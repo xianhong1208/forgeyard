@@ -78,7 +78,7 @@ export default {
   "training.ds.how.upload": "Upload a file",
   "training.ds.how.hub": "Import from Hugging Face",
   "training.hub.title": "Import a dataset from Hugging Face",
-  "training.hub.lead": "The server downloads one split of a public dataset (or a gated one the server's Hugging Face token may read), turns each row into chat messages and checks it like an upload. JSON Lines and JSON files only, up to 200 MiB.",
+  "training.hub.lead": "The server downloads one split of a public dataset (or a gated one the server's Hugging Face token may read), turns each row into chat messages and checks it like an upload. JSON Lines, JSON and Parquet files, up to 200 MiB.",
   "training.hub.repo": "Dataset",
   "training.hub.repoHint": "The name on its Hugging Face page, owner/name. You can also paste the page's address.",
   "training.hub.revision": "Version (optional)",

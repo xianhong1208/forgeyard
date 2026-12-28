@@ -1536,8 +1536,8 @@ See [LoRA adapters through the API](reference.md#lora-adapters-through-the-api).
    or prompt and response columns such as alpaca's `instruction`/`output`) and the first rows as the model will see
    them. Change a column and the preview follows; **Import** stays off while a previewed row cannot be read. The
    server downloads the split at that commit, checks every row like an upload and keeps the repo, commit, split,
-   column mapping and licence with the dataset (shown in the list). JSON Lines and JSON files only, up to 200 MiB;
-   a dataset stored as Parquet is refused with a message (convert it to JSONL and upload it). Gated datasets need
+   column mapping and licence with the dataset (shown in the list). JSON Lines, JSON and Parquet files, up to 200 MiB;
+   a dataset stored as CSV is refused with a message (convert it to JSONL and upload it). Gated datasets need
    the server's Hugging Face token (**Models → Sources**). Check that the licence allows your use.
 2. **Train on it** opens the new-job form with the dataset. **Basics**: the **Base model** (a safetensors chat model
    from Hugging Face in the catalog), an optional **Validation dataset** (a validation loss after each epoch),

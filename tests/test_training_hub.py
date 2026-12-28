@@ -65,6 +65,8 @@ class FakeHub:
         self.repos: dict[str, dict] = {}
         self.requests: list[dict] = []
         self.sizes: dict[str, int] = {}   # path -> size to list instead of the real one
+        self.gone: set[str] = set()   # listed, but answered 404 (a file removed between the listing and the read)
+        self.ranges: list[Optional[str]] = []   # the Range header of each file request that reached the CDN
         hub = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -109,10 +111,17 @@ class FakeHub:
                     return self._send(401, b"gated")
                 commit = repo["commits"].get(parts[i + 1])
                 data = commit.files.get("/".join(parts[i + 2:])) if commit else None
-                if data is None:
+                if data is None or "/".join(parts[i + 2:]) in hub.gone:
                     return self._send(404)
                 if not cdn:
                     return self._send(302, b"", {"Location": "/cdn" + self.path})
+                rng = self.headers.get("Range")
+                hub.ranges.append(rng)
+                if rng:
+                    a, _, b = rng.removeprefix("bytes=").partition("-")
+                    start, end = int(a), min(int(b) if b else len(data) - 1, len(data) - 1)
+                    part = data[start:end + 1]
+                    return self._send(206, part, {"Content-Range": f"bytes {start}-{start + len(part) - 1}/{len(data)}"})
                 self._send(200, data)
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -312,15 +321,15 @@ def test_fy_trnhub_006_splits_come_from_the_card_or_the_file_names(people, hf): 
 
 # ------------------------------------------------------------------ refusals
 @pytest.mark.parametrize("repo,status,code", [
-    ("acme/parquet", 400, "unsupported_files"),
+    ("acme/csv", 400, "unsupported_files"),
     ("acme/gated", 403, "hub_gated"),
     ("acme/missing", 404, "hub_not_found"),
     ("not a repo", 400, "invalid_repo"),
 ])
 def test_fy_trnhub_007_datasets_that_cannot_be_read_are_refused_with_a_code(people, hf, repo, status, code):  # noqa: F811
-    """FY-TRNHUB-007: a dataset stored as Parquet only (most converted Hub datasets), a gated one without a token, one
-    that does not exist and a malformed id are refused, by the preview and the import alike, and nothing is stored."""
-    hf.add("acme/parquet", Commit(COMMIT_A, {"data/train-00000.parquet": b"PAR1"}))
+    """FY-TRNHUB-007: a dataset stored as CSV only, a gated one without a token, one that does not exist and a
+    malformed id are refused, by the preview and the import alike, and nothing is stored."""
+    hf.add("acme/csv", Commit(COMMIT_A, {"data/train.csv": b"prompt,response\nhi,hello\n"}))
     hf.add("acme/gated", Commit(COMMIT_A, {"train.jsonl": jsonl(chat(i) for i in range(10))}), gated=True)
     for r in (preview(people.opa, repo), hub_import(people.opa, repo, MESSAGES)):
         assert (r.status_code, r.json()["detail"]["code"]) == (status, code), r.text
@@ -404,6 +413,82 @@ def test_fy_trnhub_010_the_migration_adds_empty_source_columns_and_keeps_dataset
         assert conn.execute(text("SELECT name FROM datasets")).scalar() == "old"
     assert not [c for c in cols if c.startswith("source_")]
     _migrate(command.upgrade, "0037_dataset_source")
+
+
+# ------------------------------------------------------------------ Parquet (Tony, 2026-12-28 on #611: pyarrow)
+def parquet(rows: list[dict], row_group: int = 4) -> bytes:
+    import io
+
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    buf = io.BytesIO()
+    pq.write_table(pa.Table.from_pylist(rows), buf, row_group_size=row_group)
+    return buf.getvalue()
+
+
+def test_fy_trnhub_011_a_parquet_split_imports_like_jsonl(people, hf):  # noqa: F811
+    """FY-TRNHUB-011: a split stored as two Parquet files (chat messages as a list of structs, several row groups each,
+    as the Hub's converted datasets are) previews its first rows, imports every row of both files in order with its
+    source, and is read with range requests at the commit that stay within each file's listed size."""
+    a = parquet([dict(chat(i), category="qa") for i in range(7)])
+    b = parquet([dict(chat(i), category="qa") for i in range(7, 12)])
+    hf.add("acme/pq", Commit(COMMIT_A, {"data/train-00000-of-00002.parquet": a, "data/train-00001-of-00002.parquet": b},
+                             CHAT_CARD))
+    p = preview(people.opa, "acme/pq").json()
+    assert p["mapping"] == MESSAGES and p["columns"] == ["messages", "id", "category"]
+    assert p["rows"] == [{"messages": chat(i)["messages"]} for i in range(5)]
+    hf.ranges.clear()
+    r = hub_import(people.opa, "acme/pq", MESSAGES)
+    assert r.status_code == 201, r.text
+    assert (r.json()["rows"], r.json()["source"]["commit"]) == (12, COMMIT_A)
+    assert [x["messages"][0]["content"] for x in stored_lines(r.json()["id"])] == [f"question {i}" for i in range(12)]
+    assert hf.ranges == [f"bytes=0-{len(a) - 1}", f"bytes=0-{len(b) - 1}"]   # each file within its listed size
+    assert all(f"/resolve/{COMMIT_A}/data/train-0000" in path for path in hf.downloads())
+
+
+def test_fy_trnhub_012_parquet_with_prompt_response_columns_and_broken_files(people, hf):  # noqa: F811
+    """FY-TRNHUB-012: Parquet prompt/response columns (an empty input left out) import as chat; a file that is not
+    Parquet, and one listed smaller than it is (read only as far as listed, never past it), are 400 invalid_parquet;
+    a listed file the Hub then answers 404 for is 404 hub_not_found; nothing is stored."""
+    hf.add("acme/pqa", Commit(COMMIT_A, {"train.parquet": parquet([alpaca(i) for i in range(10)])}))
+    r = hub_import(people.opa, "acme/pqa", DOLLY)
+    assert r.status_code == 201, r.text
+    assert stored_lines(r.json()["id"])[1]["messages"] == [{"role": "user", "content": "Add 1 and 1"},
+                                                           {"role": "assistant", "content": "2"}]
+    real = parquet([chat(i) for i in range(10)])
+    hf.add("acme/junk", Commit(COMMIT_A, {"train.parquet": b"PAR1 not really parquet PAR1"}))
+    hf.add("acme/short", Commit(COMMIT_A, {"data/train.parquet": real}))
+    hf.sizes["data/train.parquet"] = len(real) - 100
+    hf.ranges.clear()
+    for repo in ("acme/junk", "acme/short"):
+        for r in (preview(people.opa, repo), hub_import(people.opa, repo, MESSAGES)):
+            assert (r.status_code, r.json()["detail"]["code"]) == (400, "invalid_parquet"), (repo, r.text)
+    assert all(int(q.rsplit("-", 1)[1]) < len(real) - 100 for q in hf.ranges if q)
+    hf.add("acme/gone", Commit(COMMIT_A, {"train.parquet": real}))
+    hf.gone.add("train.parquet")
+    r = hub_import(people.opa, "acme/gone", MESSAGES)
+    assert (r.status_code, r.json()["detail"]["code"]) == (404, "hub_not_found")
+    assert count_datasets() == 1 and leftovers() == [f"{r_id}.jsonl" for r_id in [ds_id(people.opa)]]
+
+
+def test_fy_trnhub_013_a_larger_parquet_file_is_read_in_a_few_range_requests(people, hf, monkeypatch):  # noqa: F811
+    """FY-TRNHUB-013: a 3,000-row Parquet file of six row groups imports whole, read in a few range requests (the
+    footer, then the row groups out of the block already read), never past its listed size."""
+    monkeypatch.setattr(hubdata, "PARQUET_BLOCK", 4096)
+    rows = [{"messages": [{"role": "user", "content": f"question {i} " * 8},
+                          {"role": "assistant", "content": f"answer {i} " * 8}]} for i in range(3000)]
+    data = parquet(rows, row_group=500)
+    hf.add("acme/big-pq", Commit(COMMIT_A, {"train.parquet": data}))
+    r = hub_import(people.opa, "acme/big-pq", MESSAGES)
+    assert r.status_code == 201, r.text
+    assert r.json()["rows"] == 3000 and stored_lines(r.json()["id"])[2999]["messages"] == rows[2999]["messages"]
+    assert 1 <= len(hf.ranges) <= 4, hf.ranges
+    assert all(int(q.rsplit("-", 1)[1]) <= len(data) - 1 for q in hf.ranges)
+
+
+def ds_id(c) -> str:
+    return c.get("/api/training/datasets").json()["datasets"][0]["id"]
 
 
 def count_datasets() -> int:

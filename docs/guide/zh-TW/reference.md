@@ -1361,7 +1361,7 @@ vLLM 啟動時會加上 `--enable-lora --max-loras <adapter 數> --max-lora-rank
 **從 Hugging Face Hub 匯入資料集**（1.8.2）。伺服器透過伺服器的 Hugging Face 端點（`HF_ENDPOINT`）讀取資料集 repository 的某一個 commit，和查看模型時一樣使用有防護的請求（只連公開位址，每次轉址都檢查）；受限或私人資料集會使用伺服器的 Hugging Face token（**模型 → 來源**）。`revision` 是分支、標籤或 commit（預設 `main`）；匯入會讀取當下對應的 commit 並記錄下來，所以送出預覽回傳的 `commit`，就能匯入和預覽完全相同的內容。`repo` 是 `owner/name`（也可以貼 `https://huggingface.co/datasets/owner/name`）。
 
 - *Split*：依資料集卡片的 `configs`（每個 split 的 `data_files`）；沒有的話依檔名判斷，規則和 `datasets` 函式庫相同（`train`；`test` 或 `eval`；`validation`、`valid`、`dev` 或 `val`；都沒有時所有資料檔都算 `train`）。預設以外的 config，split 名稱是 `<config>/<split>`。預設是 `train`。
-- *檔案*：JSON Lines（`.jsonl`、`.ndjson`）與 JSON（`.json`：物件陣列，或每行一個物件），也可以是 gzip 壓縮（`.gz`）。以 Parquet、CSV 或 Arrow 儲存的 split 會被拒絕（`unsupported_files`）：請轉成 JSONL 再上傳。
+- *檔案*：JSON Lines（`.jsonl`、`.ndjson`）與 JSON（`.json`：物件陣列，或每行一個物件），也可以是 gzip 壓縮（`.gz`）；以及 Parquet（`.parquet`，Hub 上多數整理過的資料集用這個格式；由伺服器 extras 裡的 pyarrow 讀取，一次一個 row group，用 range request 讀，不會超過 Hub 列出的大小）。以 CSV 或 Arrow 儲存的 split 會被拒絕（`unsupported_files`）：請轉成 JSONL 再上傳。
 - *欄位對應*：一欄放一串對話時用 `{"format": "messages", "column": "messages", "role_key": "role", "content_key": "content"}`（ShareGPT：`"column": "conversations", "role_key": "from", "content_key": "value"`；角色 `human` 與 `gpt` 會當成 `user` 與 `assistant`）；提示與回答分欄時用 `{"format": "prompt_response", "prompt": "instruction", "input": "input", "response": "output", "system": null}`（`input` 與 `system` 可省略）：user 的一輪是提示，input 有內容時換行接在後面。
 - *檢查與上限*：每一筆對應後都經過和上傳相同的檢查，錯誤碼也相同，`line` 與訊息指出是第幾筆（`Row 7: …`）。split 列出的大小與實際下載量都不能超過 200 MiB。
 - 匯入在請求中完成（大的 split 要幾分鐘），不會保存任何 token 內容。
@@ -1403,7 +1403,8 @@ curl -s --cacert forgeyard-ca.pem -b fy.cookies -H "X-Forgeyard: 1" -H "X-Filena
 | 400 | `too_few_examples` | 範例少於 10 筆 |
 | 413 | `file_too_large` | 超過 200 MiB（匯入時：split 列出的大小或實際下載量） |
 | 400 | `invalid_repo`、`invalid_revision`、`unknown_split` | （Hub 匯入）不是 `owner/name`；不是分支、標籤或 commit；沒有這個 split（訊息會列出有哪些 split） |
-| 400 | `unsupported_files`、`no_data_files` | （Hub 匯入）split 的檔案是 Parquet、CSV 或其他格式；資料集沒有資料檔 |
+| 400 | `unsupported_files`、`no_data_files` | （Hub 匯入）split 的檔案是 CSV、Arrow 或其他格式；資料集沒有資料檔 |
+| 400 | `invalid_parquet` | （Hub 匯入）Parquet 檔讀不了（不是 Parquet，或比 Hub 列出的大小還大） |
 | 400 | `invalid_mapping`、`missing_column` | （Hub 匯入）欄位對應不是兩種格式之一或缺少欄位；某一筆沒有這個欄位 |
 | 403 | `hub_gated` | （Hub 匯入）受限或私人資料集，伺服器的 Hugging Face token 無法讀取 |
 | 404 | `hub_not_found` | （Hub 匯入）沒有這個資料集或 revision |

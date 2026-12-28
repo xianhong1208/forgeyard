@@ -78,7 +78,7 @@ export default {
   "training.ds.how.upload": "上傳檔案",
   "training.ds.how.hub": "從 Hugging Face 匯入",
   "training.hub.title": "從 Hugging Face 匯入資料集",
-  "training.hub.lead": "伺服器會下載公開資料集（或伺服器的 Hugging Face token 能讀取的受限資料集）的其中一個 split，把每一筆轉成對話訊息，並且和上傳一樣逐筆檢查。只支援 JSON Lines 與 JSON 檔，最大 200 MiB。",
+  "training.hub.lead": "伺服器會下載公開資料集（或伺服器的 Hugging Face token 能讀取的受限資料集）的其中一個 split，把每一筆轉成對話訊息，並且和上傳一樣逐筆檢查。支援 JSON Lines、JSON 與 Parquet 檔，最大 200 MiB。",
   "training.hub.repo": "資料集",
   "training.hub.repoHint": "Hugging Face 頁面上的名稱，格式為 owner/name。也可以直接貼上頁面網址。",
   "training.hub.revision": "版本（選填）",
