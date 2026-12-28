@@ -30,7 +30,9 @@ function server(tls: { mode: string; https: boolean }, user: typeof ADMIN | null
             : url === "/api/machines/join-tokens" ? { tokens: [] }
               // The menu asks a non-admin's teams (1.6.1); answering {} made Layout read teams.length of nothing
               // whenever the answer came before the test ended (seen once in CI, 2026-11-29).
-              : url === "/api/teams" ? { teams: [], is_admin: false } : {};
+              : url === "/api/teams" ? { teams: [], is_admin: false }
+                // The bell asks for the alerts (1.8.2, #479).
+                : url === "/api/notify/alerts" ? { alerts: [] } : {};
     return new Response(JSON.stringify(body), { status: 200 });
   });
   vi.stubGlobal("fetch", fetch);
