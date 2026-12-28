@@ -76,6 +76,15 @@ version until 1.0.
   chart. A table puts model, data, method, hyperparameters, duration and final losses side by side, marks the rows
   that differ and highlights values that differ from the baseline; **Only differences** hides the rest. A job the
   viewer cannot load is named in a notice. Console only: it reads the existing job and events endpoints.
+- Fine-tuning, GPU memory, utilisation, throughput and time left (#603): while a job runs, the server records one
+  sample of its machine every 15 seconds at most, from the heartbeats agents already send (**no agent update
+  needed**): the cards the job holds (memory used and total, utilisation) and the job's own GPU memory (1.7.2 agents
+  and later; an older agent's samples say `not_reported` and still carry the cards); a CPU job, the machine's CPU
+  utilisation. They are stored as training events of type `system` (no migration) and read from the new
+  `GET /api/training/jobs/{id}/system` (the job's visibility; at most 2,000 samples, evenly thinned); the events list
+  still answers only `message` and `metrics`. The job page draws them in a System group under the training curves, by
+  minutes since the job started, and its status line shows tokens per second and the time left while the job runs,
+  worked out in the console from the last five metrics lines (nothing new stored).
 - Fine-tuning, token accuracy and perplexity (#604): the trainer also writes TRL's `mean_token_accuracy`,
   `eval_mean_token_accuracy` and `num_tokens` to each metrics line; the server keeps them in the `metrics` events as
   `token_accuracy`, `valid_token_accuracy` and `tokens`. The job page charts token accuracy (training and validation,
@@ -180,6 +189,13 @@ version until 1.0.
 - Tests on PostgreSQL run with a role that is not a superuser: a fresh copy of the test database no longer uses
   `DROP DATABASE … WITH (FORCE)`, which a non-superuser may not use while autovacuum works in that database. The
   server-lock tests count only the locks on their own database, so several test runs can share one PostgreSQL.
+
+## [1.8.0] — 2026-12-28
+
+1.8.0 is 1.8.0rc1 with its version changed: the same code, verified on real machines before this release (see
+`docs/verified-hardware.md`). What is new in 1.8.0 and how to upgrade from 1.7.x: the 1.8.0rc1 notes below. **The
+agent changes** from 1.7.x: update the agents to 1.8.0. An agent at 1.8.0rc1 runs
+the same code and keeps working; the server treats it as current (it compares 1.8.0rc1 and 1.8.0 as the same version).
 
 ## [1.8.0rc1] — 2026-12-25
 

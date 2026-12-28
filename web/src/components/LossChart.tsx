@@ -11,7 +11,7 @@ import { useId, useState, type KeyboardEvent, type PointerEvent } from "react";
 
 import { useT } from "../i18n/react";
 import { keepApart, labelIndexes, textUnits } from "../lib/charts";
-import { lossTicks, rangeTicks, smooth, type LossPoint } from "../lib/training";
+import { lossTicks, rangeTicks, smooth, type LossPoint, type SystemPoint } from "../lib/training";
 import { useWidth } from "./LineChart";
 
 const HEIGHT = 240;
@@ -20,15 +20,22 @@ const NARROW = 520;
 const PAD = { top: 14, right: 14, bottom: 30 };
 const DRAG_PX = 8;   // a drag shorter than this is a click, not a zoom
 
-type Axis = "step" | "epoch";
+// The x axis: a training step or epoch (the metrics lines, LossPoint), or the minutes since the job started (the
+// system samples, SystemPoint, #603).
+type Axis = "step" | "epoch" | "time";
+type Point = LossPoint | SystemPoint;
 // A line: the points it is drawn from (a job's), the value it takes from each, its colour slot, and the job's total
 // steps (the axis runs to the largest). On a job's page every line reads the same points; on the compare page (#599)
 // each line is one job's, and the baseline's is drawn bolder.
-type Series = {
-  id: string; name: string; slot: number; points: LossPoint[]; total: number | null;
-  pick: (p: LossPoint) => number | null | undefined; bold?: boolean;
+type Series<P extends Point = LossPoint> = {
+  id: string; name: string; slot: number; points: P[]; total: number | null;
+  pick: (p: P) => number | null | undefined; bold?: boolean;
 };
-type Panel = { id: string; title: string; yLabel: string; lines: Series[]; value: (v: number) => string; tick: (v: number) => string; wide?: boolean };
+type Panel<P extends Point = LossPoint> = {
+  id: string; title: string; yLabel: string; lines: Series<P>[]; value: (v: number) => string; tick: (v: number) => string; wide?: boolean;
+};
+const stepOf = (p: Point) => ("step" in p ? p.step : 0);
+const epochOf = (p: Point) => ("epoch" in p && typeof p.epoch === "number" ? p.epoch : null);
 
 /** One job on the compare page (#599): its name in the legend, its metrics as points, its total steps. */
 export type ChartRun = { id: string; name: string; points: LossPoint[]; totalSteps: number | null };
@@ -154,10 +161,10 @@ export function MetricCharts(props: { points: LossPoint[]; totalSteps: number | 
 }
 
 // A stop of the crosshair: an x where a shown line has a point.
-type Stop = { x: number; p: LossPoint };
+type Stop = { x: number; p: Point };
 
-function StepChart({ panel, axis, weight, shared }: {
-  panel: Panel; axis: Axis; weight: number;
+function StepChart<P extends Point>({ panel, axis, weight, shared }: {
+  panel: Panel<P>; axis: Axis; weight: number;
   // The compare page: which jobs are hidden is chosen in the legend above every panel.
   shared: { hidden: ReadonlySet<string> } | null;
 }) {
@@ -177,29 +184,34 @@ function StepChart({ panel, axis, weight, shared }: {
   const onePoints = panel.lines.every((s) => s.points === panel.lines[0]?.points);
 
   // x of a point on this axis; each line's points with a value, oldest first, smoothed over all of them (as W&B does).
-  const xOf = (p: LossPoint) => (axis === "step" ? p.step : (p.epoch ?? null));
+  const xOf = (p: P): number | null => (axis === "time" ? ("minutes" in p ? p.minutes : null) : axis === "step" ? stepOf(p) : epochOf(p));
   const has = new Map(panel.lines.map((s) => [s.id, s.points.filter((p) => xOf(p) !== null && typeof s.pick(p) === "number")]));
-  const pts = (s: Series) => has.get(s.id) ?? [];
+  const pts = (s: Series<P>) => has.get(s.id) ?? [];
   const smoothed = new Map(panel.lines.map((s) => [s.id, smooth(pts(s).map((p) => s.pick(p) as number), weight)]));
-  // The end of the axis: the largest of the lines' last step (or total steps once known), or of their last epoch.
+  // The end of the axis: the largest of the lines' last step (or total steps once known), of their last epoch, or of
+  // their last sample's minute.
   const ends = panel.lines.map((s) => {
     const last = pts(s)[pts(s).length - 1];
-    if (axis === "step") return Math.max(s.total ?? 0, last?.step ?? 0);
-    return Math.max(last?.epoch ?? 0, s.total && last?.step && last.epoch ? (last.epoch * s.total) / last.step : 0);
+    if (!last) return 0;
+    if (axis === "time") return xOf(last) ?? 0;
+    const step = stepOf(last);
+    const epoch = epochOf(last);
+    if (axis === "step") return Math.max(s.total ?? 0, step);
+    return Math.max(epoch ?? 0, s.total && step && epoch ? (epoch * s.total) / step : 0);
   });
   const end = axis === "step" ? Math.max(1, ...ends) : (Math.max(0, ...ends) || 1);
   const [lo, hi] = zoom ?? [0, end];
 
   const series = panel.lines.filter((s) => !hidden.has(s.id));
-  const inRange = (s: Series) => pts(s).map((p, i) => ({ p, i, x: xOf(p)! })).filter((d) => d.x >= lo && d.x <= hi);
+  const inRange = (s: Series<P>) => pts(s).map((p, i) => ({ p, i, x: xOf(p)! })).filter((d) => d.x >= lo && d.x <= hi);
   // The stops in range: the x values where a visible line has a value (a hidden line's steps are not stops).
-  const byX = new Map<number, LossPoint>();
+  const byX = new Map<number, Point>();
   for (const s of series) for (const d of inRange(s)) if (!byX.has(d.x)) byX.set(d.x, d.p);
   const shown: Stop[] = [...byX.entries()].sort((a, b) => a[0] - b[0]).map(([x, p]) => ({ x, p }));
   const n = shown.length;
   // The index (in the line's points) of a line's value at a stop: the point at that x; on the compare page the last
   // point at or before it, as long as the line has not ended before it.
-  const at = (s: Series, x: number, exact = onePoints): number | null => {
+  const at = (s: Series<P>, x: number, exact = onePoints): number | null => {
     const list = pts(s);
     let best: number | null = null;
     for (let i = 0; i < list.length; i++) {
@@ -210,8 +222,8 @@ function StepChart({ panel, axis, weight, shared }: {
     if (exact || best === null || best === list.length - 1) return null;
     return best;
   };
-  const raw = (s: Series, i: number | null) => (i === null ? null : (s.pick(pts(s)[i]) ?? null));
-  const val = (s: Series, i: number | null) => (i === null ? null : (smoothed.get(s.id)?.[i] ?? null));
+  const raw = (s: Series<P>, i: number | null) => (i === null ? null : (s.pick(pts(s)[i]) ?? null));
+  const val = (s: Series<P>, i: number | null) => (i === null ? null : (smoothed.get(s.id)?.[i] ?? null));
 
   const max = Math.max(0, ...series.flatMap((s) => inRange(s).flatMap((d) => [raw(s, d.i) ?? 0, val(s, d.i) ?? 0])));
   const ticks = lossTicks(max, narrow ? 3 : 4);
@@ -222,10 +234,10 @@ function StepChart({ panel, axis, weight, shared }: {
   const plotH = height - PAD.top - PAD.bottom;
   const x = (v: number) => left + ((v - lo) / Math.max(1e-9, hi - lo)) * plotW;
   const y = (v: number) => PAD.top + plotH - (top ? (v / top) * plotH : 0);
-  const xNum = (v: number) => (axis === "step" ? t.num(v) : t.num(v, { maximumFractionDigits: 2 }));
+  const xNum = (v: number) => (axis === "step" ? t.num(v) : t.num(v, { maximumFractionDigits: axis === "time" ? 1 : 2 }));
   // x labels at round numbers, none overlapping (10.5 px Martian Mono: about 7.4 px a character).
   const candidates = (zoom ? rangeTicks(lo, hi, narrow ? 3 : 6) : lossTicks(end, narrow ? 3 : 6))
-    .filter((v) => v >= lo && v <= hi && (axis === "epoch" || Number.isInteger(v)));
+    .filter((v) => v >= lo && v <= hi && (axis !== "step" || Number.isInteger(v)));
   const room = labelIndexes(candidates.length, Math.floor(plotW / 56)).map((i) => candidates[i]);
   const spans = room.map((v): [number, number] => {
     const w = textUnits(xNum(v)) * 7.4;
@@ -234,7 +246,7 @@ function StepChart({ panel, axis, weight, shared }: {
   const xLabels = keepApart(spans, 14).map((k) => room[k]);
 
   // validation loss comes only with evaluation steps: the line joins the steps that have it
-  const path = (s: Series, get: (i: number) => number | null) => inRange(s)
+  const path = (s: Series<P>, get: (i: number) => number | null) => inRange(s)
     .map((d) => [d.x, get(d.i)] as const).filter(([, v]) => v !== null)
     .map(([px, v], k) => `${k ? "L" : "M"}${x(px).toFixed(1)},${y(v!).toFixed(1)}`).join("");
 
@@ -285,7 +297,7 @@ function StepChart({ panel, axis, weight, shared }: {
     e.preventDefault();
     setActive(Math.max(0, Math.min(n - 1, next)));
   };
-  const toggle = (s: Series) => setHidden((h) => {
+  const toggle = (s: Series<P>) => setHidden((h) => {
     const next = new Set(h);
     if (next.has(s.id)) next.delete(s.id);
     else next.add(s.id);
@@ -293,23 +305,27 @@ function StepChart({ panel, axis, weight, shared }: {
   });
 
   const a = active !== null && active < n ? shown[active] : null;
-  const epochText = (p: LossPoint) => (typeof p.epoch === "number" ? ` · ${t("training.chart.epoch", { epoch: t.num(p.epoch, { maximumFractionDigits: 2 }) })}` : "");
+  const epochText = (p: Point) => {
+    const e = epochOf(p);
+    return e !== null ? ` · ${t("training.chart.epoch", { epoch: t.num(e, { maximumFractionDigits: 2 }) })}` : "";
+  };
   // The tooltip's title: the step (and its epoch) on a job's page; on the compare page the x of the stop alone, since
-  // each job reaches an epoch at its own step.
-  const stopTitle = (d: Stop) => onePoints ? t("training.chart.step", { step: t.num(d.p.step) }) + epochText(d.p)
+  // each job reaches an epoch at its own step; on the time axis the minutes since the job started.
+  const stopTitle = (d: Stop) => axis === "time" ? t("training.system.at", { minutes: xNum(d.x) })
+    : onePoints ? t("training.chart.step", { step: t.num(stepOf(d.p)) }) + epochText(d.p)
     : axis === "step" ? t("training.chart.step", { step: t.num(d.x) }) : t("training.chart.epochAt", { epoch: t.num(d.x, { maximumFractionDigits: 2 }) });
-  const both = (s: Series, i: number | null) => {
+  const both = (s: Series<P>, i: number | null) => {
     const v = val(s, i);
     const r0 = raw(s, i);
     if (v === null) return "—";
     return weight > 0 && r0 !== null ? `${fmt(v)} (${fmt(r0)})` : fmt(v);
   };
-  const readout = a ? t("training.chart.readout", {
-    step: onePoints ? t.num(a.p.step) + epochText(a.p) : stopTitle(a),
-    values: series.map((s) => `${s.name} ${both(s, at(s, a.x))}`).join(t("usage.chart.join")),
-  }) : "";
+  const values = a ? series.map((s) => `${s.name} ${both(s, at(s, a.x))}`).join(t("usage.chart.join")) : "";
+  const readout = !a ? "" : axis === "time" ? t("training.system.readout", { time: stopTitle(a), values })
+    : t("training.chart.readout", { step: onePoints ? t.num(stepOf(a.p)) + epochText(a.p) : stopTitle(a), values });
+  const headKey = axis === "time" ? "training.system.minutesHead" : axis === "epoch" && !onePoints ? "training.chart.epochHead" : "training.chart.stepHead";
   const tipLeft = a ? Math.min(Math.max(x(a.x), 100), width - 100) : 0;
-  const colour = (s: Series) => `var(--series-${s.slot + 1})`;
+  const colour = (s: Series<P>) => `var(--series-${s.slot + 1})`;
 
   return (
     <section className={`lc ft-chart mc-panel${panel.wide ? " mc-wide" : ""}`} aria-labelledby={`${id}-title`}>
@@ -319,7 +335,7 @@ function StepChart({ panel, axis, weight, shared }: {
       </div>
       <p className="ft-axis ft-axis-y" aria-hidden="true">{yLabel}</p>
       <div ref={box} className="lc-plot" tabIndex={0} role="group" aria-roledescription={t("usage.chart.roledescription")}
-        aria-label={t("training.chart.keys", { title })} aria-describedby={`${id}-read`}
+        aria-label={t(axis === "time" ? "training.system.keys" : "training.chart.keys", { title })} aria-describedby={`${id}-read`}
         onKeyDown={keys} onFocus={() => setActive((v) => v ?? (n ? n - 1 : null))} onBlur={() => setActive(null)}>
         <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true" focusable="false">
           {ticks.map((v, i) => (
@@ -364,7 +380,7 @@ function StepChart({ panel, axis, weight, shared }: {
         )}
         <p id={`${id}-read`} className="sr-only" aria-live="polite">{readout}</p>
       </div>
-      <p className="ft-axis ft-axis-x" aria-hidden="true">{t(axis === "step" ? "training.chart.xStep" : "training.chart.xEpoch")}</p>
+      <p className="ft-axis ft-axis-x" aria-hidden="true">{t(axis === "step" ? "training.chart.xStep" : axis === "time" ? "training.system.xTime" : "training.chart.xEpoch")}</p>
       {!shared && (
         <ul className="lc-legend mc-legend" aria-label={t("training.chart.legend", { title })}>
           {panel.lines.map((s) => {
@@ -389,11 +405,11 @@ function StepChart({ panel, axis, weight, shared }: {
         <div className="table-wrap">
           <table className="table lc-table">
             <caption className="sr-only">{title}</caption>
-            <thead><tr><th scope="col">{t(axis === "epoch" && !onePoints ? "training.chart.epochHead" : "training.chart.stepHead")}</th>{panel.lines.map((s) => <th key={s.id} scope="col">{s.name}</th>)}</tr></thead>
+            <thead><tr><th scope="col">{t(headKey)}</th>{panel.lines.map((s) => <th key={s.id} scope="col">{s.name}</th>)}</tr></thead>
             <tbody>
               {shown.map((d) => (
                 <tr key={d.x}>
-                  <th scope="row" data-label={t("training.chart.stepHead")}>{onePoints ? t.num(d.p.step) : xNum(d.x)}</th>
+                  <th scope="row" data-label={t(headKey)}>{onePoints && axis !== "time" ? t.num(stepOf(d.p)) : xNum(d.x)}</th>
                   {panel.lines.map((s) => {
                     const r0 = raw(s, at(s, d.x, true));
                     return <td key={s.id} data-label={s.name} className="num">{r0 === null ? "—" : fmt(r0)}</td>;
@@ -405,5 +421,48 @@ function StepChart({ panel, axis, weight, shared }: {
         </div>
       </details>
     </section>
+  );
+}
+
+const GIB = 1024 ** 3;
+
+// The job page's System group (#603): GPU memory (the job's own, its card's used and total, and the estimate it was
+// placed with) and GPU utilisation, or a CPU job's machine CPU utilisation, by minutes since the job started. The same
+// panels as the training curves (tooltip, zoom, legend, "Show the numbers"), without smoothing or an axis choice.
+export function SystemCharts({ points, estimate }: { points: SystemPoint[]; estimate: number | null }) {
+  const t = useT();
+  const gib = (v: number) => t.num(v, { maximumFractionDigits: v < 10 ? 1 : 0 });
+  const memFmt = (v: number) => `${t.num(v, { maximumFractionDigits: 1 })} GiB`;
+  const pct = (v: number) => t.num(v / 100, { style: "percent", maximumFractionDigits: 0 });
+  const any = (pick: (p: SystemPoint) => number | null) => points.some((p) => pick(p) !== null);
+  const line = (id: string, name: string, slot: number, pick: (p: SystemPoint) => number | null): Series<SystemPoint> =>
+    ({ id, name, slot, points, total: null, pick });
+  const panels: Panel<SystemPoint>[] = [];
+  if (any((p) => p.used) || any((p) => p.own)) {
+    const lines: Series<SystemPoint>[] = [];
+    if (any((p) => p.own)) lines.push(line("own", t("training.system.own"), 0, (p) => (p.own === null ? null : p.own / GIB)));
+    if (any((p) => p.used)) lines.push(line("used", t("training.system.cardUsed"), 1, (p) => (p.used === null ? null : p.used / GIB)));
+    if (any((p) => p.total)) lines.push(line("total", t("training.system.cardTotal"), 2, (p) => (p.total === null ? null : p.total / GIB)));
+    if (estimate) lines.push(line("estimate", t("training.system.estimate"), 3, () => estimate / GIB));
+    panels.push({ id: "mem", title: t("training.system.memTitle"), yLabel: t("training.system.yMem"), lines, value: memFmt, tick: gib, wide: true });
+  }
+  if (any((p) => p.util)) {
+    panels.push({ id: "util", title: t("training.system.utilTitle"), yLabel: t("training.system.yUtil"),
+      lines: [line("util", t("training.system.utilName"), 4, (p) => p.util)], value: pct, tick: pct });
+  }
+  if (any((p) => p.cpu)) {
+    panels.push({ id: "cpu", title: t("training.system.cpuTitle"), yLabel: t("training.system.yCpu"),
+      lines: [line("cpu", t("training.system.cpuName"), 4, (p) => p.cpu)], value: pct, tick: pct });
+  }
+  // Why the job's own memory has no line: the newest sample's code (an agent before 1.7.2 reports none).
+  const code = any((p) => p.own) ? null : ([...points].reverse().find((p) => p.ownCode)?.ownCode ?? null);
+  return (
+    <div className="mc">
+      <p className="muted small mc-howto">{t("training.system.howto")}</p>
+      {code && <p className="muted small ft-system-note">{code === "not_reported" ? t("training.system.ownNotReported") : t("training.system.ownNotMeasured", { code })}</p>}
+      <div className="mc-grid">
+        {panels.map((p) => <StepChart key={p.id} panel={p} axis="time" weight={0} shared={null} />)}
+      </div>
+    </div>
   );
 }

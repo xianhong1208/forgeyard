@@ -5,7 +5,8 @@ names of OpenAI's fine-tuning API. No /v1 endpoint: training is an operator's ac
   `GET` and `DELETE /api/training/datasets/{id}`, `GET /api/training/datasets/{id}/rows` (the first rows as stored,
   for the console's preview): forgeyard/training/datasets.py.
 - `POST /api/training/jobs`, `GET /api/training/jobs`, `GET /api/training/jobs/{id}`, `POST …/{id}/cancel`,
-  `GET …/{id}/events`: forgeyard/training/jobs.py.
+  `GET …/{id}/events`: forgeyard/training/jobs.py. `GET …/{id}/system`: the job's GPU memory and utilisation
+  samples (1.8.1, #603), never part of the events list: forgeyard/training/system.py.
 - `GET /api/training/settings` (anyone signed in) and `PUT` (admins): the training window (1.8.1, #580),
   `run_window`: `{"start": "HH:MM", "end": "HH:MM", "tz": "<time zone>"}` (tz UTC when left out), or null for any
   time; the answer adds `open` (now) and `opens_at` (Unix seconds, while it is closed). A change is in the audit log
@@ -29,7 +30,7 @@ from starlette.concurrency import run_in_threadpool
 from forgeyard import audit, extensions, teams as tm
 from forgeyard.api.deps import Caller, current, fail, require_admin
 from forgeyard.db import CatalogModel, Dataset, Team, TrainingEvent, TrainingJob, get_db, new_session, utcnow
-from forgeyard.training import access, datasets as ds, jobs as tj, window as tw
+from forgeyard.training import access, datasets as ds, jobs as tj, system, window as tw
 from forgeyard.training.recipes import METHOD_NAMES
 
 router = APIRouter(prefix="/api/training", tags=["training"])
@@ -352,7 +353,9 @@ def job_events(public_id: str, after: Optional[str] = Query(default=None, max_le
                caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
     """A job's events, newest first, as OpenAI's list: `after` an event's id (the ones before it), `has_more`."""
     j = _job(db, caller, public_id)
-    q = select(TrainingEvent).where(TrainingEvent.job_id == j.id).order_by(TrainingEvent.seq.desc())
+    # Only `message` and `metrics`: the system samples (#603) have their own endpoint, below.
+    q = select(TrainingEvent).where(TrainingEvent.job_id == j.id, TrainingEvent.type != system.TYPE) \
+        .order_by(TrainingEvent.seq.desc())
     if after:
         seq = after.removeprefix("ftevent-")
         if not seq.isdigit():
@@ -360,3 +363,10 @@ def job_events(public_id: str, after: Optional[str] = Query(default=None, max_le
         q = q.where(TrainingEvent.seq < int(seq))
     rows = db.scalars(q.limit(limit + 1)).all()
     return {"object": "list", "data": [tj.event_out(e) for e in rows[:limit]], "has_more": len(rows) > limit}
+
+
+@router.get("/jobs/{public_id}/system")
+def job_system(public_id: str, caller: Caller = Depends(current), db: DbSession = Depends(get_db)):
+    """A job's system samples (1.8.1, #603), oldest first, at most system.MAX_POINTS (evenly thinned): who sees the
+    job sees them; anyone else gets 404 as for the job."""
+    return system.samples(db, _job(db, caller, public_id))
