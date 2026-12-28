@@ -166,6 +166,17 @@ version until 1.0.
   what ran on each kind of machine to `docs/verified-hardware.md`, and the "What's new" sections are in this file.
 ### Fixed
 
+- Fine-tuning job pages after the 1.8.1rc1 UI pass (#646, #647, #648). A job waiting for a machine stored a new event
+  each time the machine's free memory changed by 0.1 GiB (two in 20 seconds; thousands over a day): it now stores one
+  per change of reason (which machine, why it does not fit). "Running for" and "Took" counted the time a failed job
+  sat before its retry: the time is now the sum of the spans the job ran (`run_seconds` in the job's answer), a queued
+  job shows "Trained so far" instead of "Running for", and the status hint of a queued job gives way to the panel or
+  notice that says why it waits. A failed job's hint pointed to a message "below" that is above. A succeeded job whose
+  adapter was deleted no longer says the adapter is on the Models page, and **Create again** leaves out a dataset or
+  base model deleted since, saying which. Layout: the X axis label no longer wraps at 390 px, the pace line never
+  starts with a stray dot, the training window banner has one icon, an adapter's model page writes "LoRA, rank 8",
+  the jobs table has a gap above the Training window panel, and the compare page's settings table fits two jobs on a
+  phone and says when it scrolls sideways. Server and console change; no agent update.
 - A training job stopped on one machine (a deployment, the training window, an exit 75) and placed on another said
   "resuming from step N", started from step 0 there, and its checkpoints on the first machine were deleted (#624). A
   job with a checkpoint now runs only on the machine that holds it and waits for it, saying why; when that machine is

@@ -1561,7 +1561,11 @@ See [LoRA adapters through the API](reference.md#lora-adapters-through-the-api).
    the adapter** opens the deploy form with the base model and the adapter ticked; deploy it on vLLM as in [Serve LoRA
    adapters](#serve-lora-adapters).
 
+The time on the job page (**Running for** while it runs, **Took** once it is finished, **Trained so far** while a
+retried job waits) counts only the spans the job ran, not the time it sat failed or queued.
+
 **Create again** opens the form filled from a job (the numbers it ran with), to change one thing and train again. A
+dataset or base model deleted since is left out, and a note above the form says which ones to choose again. A
 job waits in the queue while no machine has room; a deployment that needs the machine stops a running job, which
 resumes later from its checkpoint, unless an admin ticked **Never stop this job for a deployment**. Admins set the
 **Training window** at the bottom of the Jobs tab (any time, or from–until in a time zone, with quick picks): outside

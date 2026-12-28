@@ -33,6 +33,8 @@ export type TrainingJob = {
   // retried (its dataset, base model or trainer is gone). Older servers leave them out.
   checkpoint?: JobCheckpoint | null;
   retry_refused?: { code: string; message: string } | null;
+  // 1.8.1 (#647): how long the job ran, the sum of its spans of running; null before it first starts.
+  run_seconds?: number | null;
 };
 export type JobCheckpoint = { step: number; machine: string; online: boolean; kept_until: number | null };
 export type TrainingSettings = { run_window: { start: string; end: string; tz: string } | null; open: boolean; opens_at: number | null;
@@ -143,6 +145,25 @@ export function formFromJob(j: TrainingJob): JobForm {
     adapter: j.method?.supervised?.adapter ?? "lora", hp, suffix: j.suffix ?? "", seed: String(j.seed ?? ""),
     team: j.team?.name ?? "", preemptible: j.preemptible,
   };
+}
+
+/** LoRA / QLoRA as written in the papers (an adapter's PEFT type, LORA, too); anything else as the server sent it. */
+export function methodName(m: string): string {
+  return ({ lora: "LoRA", qlora: "QLoRA" } as Record<string, string>)[m.toLowerCase()] ?? m;
+}
+
+/** 1.8.1 (#647): "Create again" leaves out what was deleted since the job ran: a dataset no longer in the list, a base
+ * model no longer in the catalog. Returns the form without them and which fields were emptied, to say so. */
+export type GoneField = "training_file" | "validation_file" | "model";
+export function withoutGone(f: JobForm, datasets: { id: string }[], models: string[]): { form: JobForm; gone: GoneField[] } {
+  const ids = new Set(datasets.map((d) => d.id));
+  const gone: GoneField[] = [];
+  if (f.training_file && !ids.has(f.training_file)) gone.push("training_file");
+  if (f.validation_file && !ids.has(f.validation_file)) gone.push("validation_file");
+  if (f.model && !models.includes(f.model)) gone.push("model");
+  const form = { ...f };
+  for (const k of gone) form[k] = "";
+  return { form, gone };
 }
 
 // The field each problem belongs to (ids of the form's inputs), or none: the request may go.
