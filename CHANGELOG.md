@@ -155,6 +155,12 @@ version until 1.0.
   what ran on each kind of machine to `docs/verified-hardware.md`, and the "What's new" sections are in this file.
 ### Fixed
 
+- Several servers on one database (enterprise edition): the live log tail, cache removal and prune, and engine image
+  list and removal now work on a server that does not hold the machine's agent stream (#571); before, they answered
+  409 `agent_on_other_server`. The extension interface has a new hook, `agent_request`, asked for these actions
+  (`AGENT_REQUESTS`) when another server holds the stream; the enterprise package sends the message to that server.
+  Image upload and image copy still answer 409 there. Without the enterprise package, or on one server, nothing
+  changes (FY-HA-046 unchanged).
 - A request for a replica reached through its agent's tunnel, sent while the agent's stream closes (the agent moves
   to another server, or goes away), waited 10 s for a tunnel that never came and then answered 502 (#572). The wait
   now ends as soon as the stream closes. With the enterprise package and several servers, the `forward_tunnel` hook is

@@ -1489,8 +1489,10 @@ on one database") and behaves as before without them. Decided on #196: PostgreSQ
   connected here, or online while held elsewhere); `on_other_server` marks the second case.
 - **Counts that allow one more row** (a key's active batches) take a lock across servers (`lock`).
 - **Requests to an agent** need the server that holds its stream: the agent's own connections get 409
-  `agent_elsewhere` elsewhere (the load balancer keeps `/agent/v1` on one server by source address), console actions
-  get 409 `agent_on_other_server`.
+  `agent_elsewhere` elsewhere (the load balancer keeps `/agent/v1` on one server by source address). Console actions
+  that are one message and one answer (log tail, cache removal, engine image list and removal: `AGENT_REQUESTS`) go
+  to the holding server through the `agent_request` hook (1.8.1, #571); an upload or an image copy gets 409
+  `agent_on_other_server`.
 - **Replicas reached through an agent's tunnel** answer through any server (1.8.1, #547): on a server that does not
   hold the agent's stream, the gateway's tunnel transport asks the `forward_tunnel` hook, and the enterprise package
   sends the request to the holding server's `FORGEYARD_INTERNAL_URL` (same port, each hop signed with a key derived
