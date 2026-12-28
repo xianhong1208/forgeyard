@@ -82,6 +82,8 @@ ROUTES = {
     # 1.8.1 (#41) training datasets and jobs: no machine is named until jobs are placed (a later phase).
     ("POST", "/api/training/datasets"): "training datasets, no machine data",
     ("DELETE", "/api/training/datasets/{public_id}"): "training datasets, no machine data",
+    ("POST", "/api/training/datasets/hub/preview"): "a Hugging Face dataset's files and rows, no machine data",
+    ("POST", "/api/training/datasets/hub"): "training datasets, no machine data",
     ("POST", "/api/training/jobs"): "training jobs, not placed yet: no machine data",
     ("POST", "/api/training/jobs/{public_id}/cancel"): "training jobs, not placed yet: no machine data",
     # Removed in 1.5.3: 410 with a deployment's name.
