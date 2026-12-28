@@ -4,6 +4,15 @@ All notable changes are recorded here, in the [Keep a Changelog](https://keepach
 format. Versions follow [Semantic Versioning](https://semver.org/); each milestone is one minor
 version until 1.0.
 
+## [Unreleased]
+
+### Fixed
+
+- Tests: the training tests place jobs with their own `dispatch.tick(...)`, while the app's training loop also ran a
+  round every 5 s on the real clock. On a slow host that round placed a job first and the test's tick found nothing
+  (EE-TRN-007 failed once on PostgreSQL). The app's loop is now idle in every test that uses the `people` fixture,
+  here and in the enterprise package (#652).
+
 ## [1.8.1rc1] — 2026-12-28
 
 First release candidate of 1.8.1: single-machine LoRA and QLoRA fine-tuning (#41), from a dataset upload to a

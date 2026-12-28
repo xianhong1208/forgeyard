@@ -126,6 +126,25 @@ def held_ports_released():
     ports.release_all()
 
 
+@pytest.fixture(autouse=True)
+def idle_training_loop(request, monkeypatch):
+    """#652: the training tests (every test that uses `people`, here and in the enterprise package) place jobs with
+    their own `dispatch.tick(...)`. The app's own round every 5 s on the real clock would place a job first now and
+    then on a slow host, and the test's tick would find nothing left to do (EE-TRN-007, 2026-12-28). Its loop stays
+    idle in those tests; autouse, so it is in place before the app starts, whatever order a test names its fixtures."""
+    if "people" not in request.fixturenames:
+        return
+    from forgeyard.training import dispatch
+
+    async def idle_loop(interval: float = 0.0):
+        import asyncio
+
+        while True:
+            await asyncio.sleep(3600)
+
+    monkeypatch.setattr(dispatch, "run_forever", idle_loop)
+
+
 def fast_heartbeat(monkeypatch) -> None:
     """Agents in this test beat every second (the shortest real heartbeat is 2 s, a third of
     AGENT_OFFLINE_SECONDS), while machines still go offline after the usual 30 s."""
