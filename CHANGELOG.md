@@ -8,6 +8,21 @@ version until 1.0.
 
 ### Added
 
+- Alerts live in the console (#479): a bell in the top bar of every page shows the alerts as they happen, for admins
+  (every alert) and operators (the alerts about the machines they see and the deployments they manage; other teams'
+  machine names taken out). An admin acknowledges a firing alert from the bell or from **Notifications** → **Events**;
+  everyone watching sees who and when within about 2 seconds; an acknowledged error is not sent again every 24 hours,
+  and the mark is cleared when the alert resolves. Browser notifications while a console tab is open, only after the
+  person clicks **Show browser notifications** (no Web Push). New `GET /api/notify/alerts/stream` (Server-Sent Events:
+  a snapshot, then upserts and removals, pings every 15 s, `bye` when the session ends or the server stops) and
+  `POST /api/notify/alerts/{id}/ack` (audited `notify.alert_acked`); `GET /api/notify/alerts` answers operators too
+  (403 for other non-admins), with `acked_at`, `acked_by` and `changed_at`. One stream per browser (Web Locks); when
+  it drops, the console reads the list every 30 s. Each server reads the changed alerts every 2 s only while someone
+  watches its stream, so several servers on one PostgreSQL database work, also through PgBouncer. Behind nginx, Caddy
+  or Traefik: see the notifications guide. Extension hook `alert_sight` (who sees which alert). **Migration** 0037 adds
+  three nullable columns to `notify_alerts` (`changed_at`, indexed; `acked_at`; `acked_by`, a reference to `users`);
+  no row changes. Agents need no update.
+
 - Fine-tuning, the trainer (#41, #576): Forgeyard's own trainer image (`images/train`, published as
   `docker.io/tonyhuang1101/forgeyard-train`: X.Y.Z for the CPU, X.Y.Z-cuda for NVIDIA, X.Y.Z-rocm for AMD) runs one
   LoRA or QLoRA job with TRL's SFTTrainer and PEFT (bitsandbytes for QLoRA). Its program reads the job and the
@@ -144,6 +159,12 @@ version until 1.0.
   nothing changes.
 
 ### Changed
+
+- Alerts are worked out whether or not a notification channel is on (#479), so the console shows them; with no
+  channel nothing is sent. Before, a server without a channel checked nothing. This costs about 180 ms of one core a
+  minute (0.3 %; measured: 25 ms a tick on a 3-machine server, 105 ms for the tick that runs Setup health once a
+  minute), on the leader only when servers share a database, and the gateway's error-rate counters are always on
+  (about 1 µs a request).
 
 - Tests run as tasks and none is skipped (#584): markers (`sqlite`, `postgres`, `torch`, `root`) replace the 31
   `skipif`s, each CI task runs only its own tests, a test that skips while running fails, and the required `backend`

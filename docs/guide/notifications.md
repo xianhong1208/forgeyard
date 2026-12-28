@@ -17,7 +17,7 @@ channel, a Telegram chat, LINE, e-mail, a webhook of your own, ntfy or PagerDuty
   It works on a channel that is turned off too, so you can check it before turning it on.
 - **Sent** lists every message for 30 days: when, to which channel, whether it went, and the
   service's answer when it did not.
-- Nothing is sent while no channel exists.
+- Nothing is sent while no channel exists. Alerts are still worked out and shown in the console (1.8.2).
 
 ### When a message does not go through
 
@@ -54,9 +54,10 @@ the kinds of event, each with its setting.
   when the agents come back.
 - A firing **error** is sent again every 24 hours while it lasts; warnings and notes are not.
 - Alerts are kept in the database: after a restart nothing is sent twice and nothing is lost.
-- Setup health runs in the background every minute while a channel is on, so its errors arrive
-  without anyone opening the console.
-- With no channel turned on, nothing is checked and the gateway counts nothing for alerts.
+- Setup health runs in the background every minute, so its errors arrive without anyone opening the
+  console.
+- 1.8.2: alerts are worked out whether or not a channel is on. With no channel they show only in the
+  console (the bell and **Events**); nothing is sent.
 
 ### Event kinds
 
@@ -97,6 +98,42 @@ you tick (several channels may take one kind; a new channel takes every kind tha
 - **Quiet hours**: each channel can have one daily window (for example 22:00 to 07:00, in the time zone of
   the browser that set it). Warnings and notes that come in it wait for its end and go as one summary
   of where each stands then; errors still go at once.
+
+### Alerts in the console, live
+
+1.8.2: the bell in the top bar of every page shows the alerts as they happen, without a reload. Its
+count is the firing alerts nobody acknowledged; click it for the open alerts.
+
+- **Who sees what**: admins see every alert. Operators see the alerts about the machines they see and
+  the deployments they manage (a team's, and the shared pool's), without the names of other teams'
+  machines. Other people see no alerts.
+- **Acknowledge**: an admin marks a firing alert as handled, from the bell or from **Events**. Everyone
+  watching sees who did it and when, within about 2 seconds. While an error is acknowledged it is not
+  sent again every 24 hours; everything else goes out as before. The mark is cleared when the alert
+  resolves, so an alert that fires again starts unacknowledged.
+- **Browser notifications**: **Show browser notifications** in the bell's panel asks the browser for
+  permission (never before you click). Then each alert that starts firing (errors and warnings) shows a
+  notification while a console tab is open. Nothing is sent through the browser vendors' push
+  services: with every tab closed, nothing shows.
+- **How it stays live**: the console keeps one connection per browser (the tab that opened first;
+  another tab takes over when it closes) to `GET /api/notify/alerts/stream`, a Server-Sent Events
+  stream. When it drops or goes quiet for 45 seconds, the console reads the list every 30 seconds and
+  tries the stream again. Programs can read the stream too ([Reference](reference.md#notifications-through-the-api)).
+- **Several servers on one database**: each server reads the alerts that changed every 2 seconds while
+  someone has the stream open on it, so a stream on any server shows alerts worked out on another.
+
+#### Behind a reverse proxy
+
+The stream is a long-lived HTTP answer. The server sends `X-Accel-Buffering: no` and
+`Cache-Control: no-cache`, and an event at least every 15 seconds, so most proxies pass it as it is.
+If the bell says **Updated every 30 s** instead of **Live**, check the proxy:
+
+- **nginx**: the `X-Accel-Buffering: no` header turns buffering off for this answer. Keep
+  `proxy_read_timeout` above 15 s (the default 60 s is fine), and with HTTP/1.1 to the server set
+  `proxy_http_version 1.1;` and `proxy_set_header Connection "";`.
+- **Caddy**: `reverse_proxy` passes the stream at once (it flushes `text/event-stream` answers).
+- **Traefik**: passes the stream; do not add a buffering middleware to the console's routes.
+- A proxy that compresses answers must leave `text/event-stream` alone, or it holds the events back.
 
 ## Discord
 

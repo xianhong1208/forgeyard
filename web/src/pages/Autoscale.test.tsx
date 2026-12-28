@@ -16,6 +16,8 @@ function server(route: (url: string, init?: RequestInit) => Reply | undefined) {
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
     const r = url === "/api/auth/state"
       ? { status: 200, body: { needs_setup: false, registration: "off", user: OWNER } }
+      // The bell asks for the alerts (1.8.2, #479); some routes below answer any other URL.
+      : url === "/api/notify/alerts" ? { status: 200, body: { alerts: [] } }
       : route(url, init) ?? { status: 404, body: {} };
     return new Response(JSON.stringify(r.body), { status: r.status });
   });

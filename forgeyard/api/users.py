@@ -6,13 +6,13 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session as DbSession
 
 from forgeyard import accounts, audit
 from forgeyard.api import links
 from forgeyard.api.deps import Caller, fail, normalise_username, public_base, require_admin, user_out
-from forgeyard.db import User, UserIdentity, get_db
+from forgeyard.db import NotifyAlert, User, UserIdentity, get_db
 from forgeyard.extensions import registry as extensions
 from forgeyard.security import mfa, mfa_policy, sessions
 
@@ -156,6 +156,9 @@ def delete_user(user_id: int, caller: Caller = Depends(require_admin), db: DbSes
         raise fail(409, "self_protected", "You cannot delete your own account.")
     _not_managed(db, user, "remove the account")
     name = user.username
+    # 1.8.2 (#479): their acknowledgements stay, by nobody (the column refers to the account).
+    db.execute(update(NotifyAlert).where(NotifyAlert.acked_by == user.id).values(acked_by=None)
+               .execution_options(synchronize_session=False))
     db.delete(user)
     audit.record(db, "user.deleted", actor=caller.user, target=name, ip=caller.ip)
     db.commit()

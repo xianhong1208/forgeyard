@@ -148,7 +148,7 @@ async def lifespan(_app: FastAPI):
     # 1.6.4 (#191): notifications that are due go out; the sent log keeps 30 days. Nothing is due without a channel.
     notify_sender = asyncio.create_task(notify_outbox.run_forever())
     notify_prune = asyncio.create_task(notify_outbox.prune_forever())
-    # 1.6.4 PR 2: alerts worked out every 15 s (one small query while no channel is on); waits count from 3 minutes
+    # 1.6.4 PR 2: alerts worked out every 15 s (with or without a channel since 1.8.2, #479); waits count from 3 minutes
     # after this start at the earliest, since every machine is offline until its agent reconnects.
     notify_events.server_started()
     notify_evaluator = asyncio.create_task(notify_events.run_forever())

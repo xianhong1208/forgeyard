@@ -29,6 +29,7 @@ and `register(reg)`, which calls the registration methods below. The server logs
 | `notify_defaults(dict)` (1.6.4) | the notification kinds (forgeyard/notify/kinds.py): {finding id: {"on", "severity", "repeat_hours", "resolve", "templates", "label", "description"}} makes each of the extension's Setup health findings a kind of its own | its findings follow `setup.error` / `setup.warning` |
 | `notify_route(fn(db, alert, channels) -> channels)` (1.6.4) | the alert evaluator, before a message is queued: the channels (NotifyChannel rows) this alert goes to | the channels that take its kind |
 | `notify_hold(fn(db, alert, now) -> None or reason)` (1.6.4) | the alert evaluator: an alert held (a maintenance window) sends nothing until no hook holds it; one still firing then is sent | never held |
+| `alert_sight(fn(db, user, sight) -> sight or None)` (1.8.2, #479) | GET /api/notify/alerts and its live stream (forgeyard/notify/live.py `viewer`), when the list is read and the stream starts, and every 30 s while it is open: what this person sees of the alerts. `sight` is the answer so far (None: nothing); the hook answers an object with `sees(alert) -> bool` and `shown(alert) -> alert` (alert: the dicts the API answers), or None: nothing (the list and the stream answer 403). Each hook gets the previous one's answer. A hook that raises is logged and its input is kept | admins every alert; operators those about the machines they see and the deployments they manage; others none |
 | `batch_admit(fn(db, caller, batch) -> None or (status, code, text))` (1.6.6) | POST /v1/batches, before the batch is stored: a refusal answers that status and code (team batch quotas) | admitted |
 | `batch_order(fn(candidates) -> candidates)` (1.6.6) | the batch dispatcher, each round: the order in which batches with lines waiting take spare slots (priority classes) | oldest first |
 | `batch_hold(fn(db, batch, deployment, now) -> None or reason)` (1.6.6) | the batch dispatcher, every few seconds: a batch held off a deployment (a window) starts no line there until no hook holds it | never held |
@@ -468,6 +469,7 @@ class Registry:
     notify_default_specs: dict = field(default_factory=dict)
     notify_routes: list[Callable] = field(default_factory=list)
     notify_holds: list[Callable] = field(default_factory=list)
+    alert_sights: list[Callable] = field(default_factory=list)            # 1.8.2 (#479)
     batch_admits: list[Callable] = field(default_factory=list)
     batch_orders: list[Callable] = field(default_factory=list)
     batch_holds: list[Callable] = field(default_factory=list)
@@ -565,6 +567,9 @@ class Registry:
 
     def notify_hold(self, fn: Callable) -> None:
         self.notify_holds.append(fn)
+
+    def alert_sight(self, fn: Callable) -> None:
+        self.alert_sights.append(fn)
 
     def batch_admit(self, fn: Callable) -> None:
         self.batch_admits.append(fn)
@@ -886,6 +891,15 @@ class Registry:
             if why:
                 return str(why)
         return None
+
+    def alerts_seen(self, db, user, sight):
+        """What this person sees of the alerts (1.8.2, #479): the community answer, as each hook changes it."""
+        for fn in self.alert_sights:
+            try:
+                sight = fn(db, user, sight)
+            except Exception:
+                log.exception("Extension alert sight %s failed; what the person sees stays as it was", _name(fn))
+        return sight
 
     def batch_refused(self, db, caller, batch) -> Optional[tuple[int, str, str]]:
         """(status, code, text) when a hook refuses a new batch (1.6.6), else None."""

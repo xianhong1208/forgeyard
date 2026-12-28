@@ -220,18 +220,26 @@ def test_fy_nte_002_templates_in_both_languages():
 
 
 # ------------------------------------------------------------------ nothing without a channel
-def test_fy_nte_003_nothing_is_worked_out_without_a_channel(owner):
-    """FY-NTE-003: with no channel (or only one turned off) an evaluation works nothing out: no alert row, no Setup
-    health run, and the gateway's counters do not count."""
+def test_fy_nte_003_alerts_are_worked_out_without_a_channel(owner, slack):
+    """FY-NTE-003 (1.8.2, #479: was "nothing is worked out without a channel"): with no channel (or only one turned
+    off) alerts are still worked out, so the console shows them live: an offline machine is pending, then fires;
+    Setup health runs; the gateway's counters count. Nothing is queued. A channel added later hears of the alert
+    that is still firing."""
     started(T0 - timedelta(hours=1))
-    node = make_node("gpu-01")
-    offline(node, T0 - timedelta(hours=1))
-    assert ev(T0) == {"channels": 0}
-    assert alerts() == {} and events.findings.at is None
-    counters.note("local", 500)
-    assert counters.window() == {}
     add_channel(owner, "slack", name="off", enabled=False, secret={"url": "https://hooks.slack.com/services/a/b/c"})
-    assert ev(T0) == {"channels": 0} and alerts() == {}
+    node = make_node("gpu-01")
+    offline(node, T0)
+    assert ev(T0 + timedelta(seconds=30))["channels"] == 0
+    assert alerts()["machine.offline@machine:%d" % node].state == "pending"
+    assert events.findings.at is not None
+    assert ev(T0 + timedelta(seconds=121)) == {"channels": 0, "fired": 1, "resolved": 0}
+    assert alerts()["machine.offline@machine:%d" % node].state == "firing"
+    assert deliveries() == []
+    counters.note("local", 500)
+    assert counters.window() == {"local": (1, 1)}
+    slack_channel(owner, slack)
+    ev(T0 + timedelta(seconds=150))
+    assert [d.event for d in deliveries()] == ["fire"]
 
 
 # ------------------------------------------------------------------ machine offline, grace, resolve, restart
@@ -1113,3 +1121,91 @@ def test_fy_nte_031_gpu_xid_errors_by_nvidias_guidance(owner, slack):
     assert text.startswith("NVIDIA's guidance for it: CONTACT_SUPPORT.")
     title, text = templates.lines(alerts()[f"gpu.xid@gpu:{node}:2"], "fire", "zh-TW", T0)
     assert (title, text) == ("xid 的 GPU #2 發生 Xid 99999", "NVIDIA 的目錄沒有 Xid 99999：請看這台機器的核心日誌。")
+
+
+# ------------------------------------------------------------------ acknowledge (1.8.2, #479)
+def test_fy_nte_032_an_admin_acknowledges_a_firing_alert(owner, slack, monkeypatch):
+    """FY-NTE-032: an admin acknowledges a firing alert: who and when are in the answer and in GET /alerts, audited
+    once (a second admin's acknowledgement changes nothing); operators and plain users are refused, a pending or
+    resolved alert answers 409 not_firing. While acknowledged the 24-hour repeat of an error stops; the mark is cleared
+    when the alert resolves, and its resolved message still goes out."""
+    from forgeyard.workloads import placement
+
+    started(T0 - timedelta(hours=1))
+    slack_channel(owner, slack)
+    node = make_node("busy")
+    monkeypatch.setattr(placement, "holding", lambda db, node_id: [
+        type("R", (), {"workload": type("W", (), {"name": "chat-small"})()})()])
+    offline(node, T0)
+    ev(T0 + timedelta(seconds=30))
+    key = f"machine.offline@machine:{node}"
+    aid = alerts()[key].id
+    assert owner.post(f"/api/notify/alerts/{aid}/ack").json()["detail"]["code"] == "not_firing"   # pending
+    assert owner.post("/api/notify/alerts/999999/ack").status_code == 404
+    ev(T0 + timedelta(minutes=3))
+    send(T0 + timedelta(minutes=4))
+    assert [d.event for d in deliveries()] == ["fire"]
+    add_user(owner, "ops", role="operator")
+    add_user(owner, "ann")
+    add_user(owner, "second", role="admin")
+    for name in ("ops", "ann"):
+        r = sign_in(owner, name, PW).post(f"/api/notify/alerts/{aid}/ack")
+        assert r.status_code == 403, (name, r.text)
+    r = owner.post(f"/api/notify/alerts/{aid}/ack")
+    assert r.status_code == 200, r.text
+    acked = r.json()["alert"]
+    assert acked["acked_by"] == "owner" and acked["acked_at"] is not None
+    r = sign_in(owner, "second", PW).post(f"/api/notify/alerts/{aid}/ack")
+    assert r.status_code == 200 and r.json()["alert"]["acked_by"] == "owner"
+    same = lambda x: datetime.fromisoformat(x).replace(tzinfo=timezone.utc)   # noqa: E731 (SQLite keeps no zone)
+    assert same(r.json()["alert"]["acked_at"]) == same(acked["acked_at"])
+    listed = {a["key"]: a for a in owner.get("/api/notify/alerts").json()["alerts"]}
+    assert listed[key]["acked_by"] == "owner"
+    assert audit_actions().count("notify.alert_acked") == 1
+    # No repeat while acknowledged (FY-NTE-007: one is sent 24 h after the last send otherwise).
+    ev(T0 + timedelta(hours=25))
+    assert [d.event for d in deliveries()] == ["fire"]
+    # It resolves: the mark is cleared, the resolved message goes out; resolved, it cannot be acknowledged.
+    online(node, T0 + timedelta(hours=26))
+    ev(T0 + timedelta(hours=26))
+    a = alerts()[key]
+    assert a.state == "resolved" and a.acked_at is None and a.acked_by is None
+    assert [d.event for d in deliveries()] == ["fire", "resolve"]
+    assert owner.post(f"/api/notify/alerts/{aid}/ack").json()["detail"]["code"] == "not_firing"
+    # Firing again: not acknowledged, and the repeat counts again.
+    offline(node, T0 + timedelta(hours=27))
+    ev(T0 + timedelta(hours=27, minutes=3))
+    assert alerts()[key].state == "firing" and alerts()[key].acked_at is None
+    ev(T0 + timedelta(hours=51, minutes=4))
+    assert [d.event for d in deliveries()] == ["fire", "resolve", "fire", "repeat"]
+
+
+def test_fy_nte_033_turning_a_kind_off_clears_its_acknowledgements(owner):
+    """FY-NTE-033: a firing alert of a kind that is turned off resolves silently, and its acknowledgement goes with
+    it."""
+    started(T0 - timedelta(hours=1))
+    node = make_node("gpu-01")
+    offline(node, T0)
+    ev(T0 + timedelta(minutes=3))
+    key = f"machine.offline@machine:{node}"
+    assert owner.post(f"/api/notify/alerts/{alerts()[key].id}/ack").status_code == 200
+    assert owner.patch("/api/notify/kinds/machine.offline", json={"on": False}).status_code == 200
+    ev(T0 + timedelta(minutes=4))
+    a = alerts()[key]
+    assert a.state == "resolved" and a.acked_at is None and a.acked_by is None
+
+
+def test_fy_nte_034_deleting_an_account_keeps_its_acknowledgements(owner):
+    """FY-NTE-034: an account that acknowledged alerts can be deleted; the alerts stay acknowledged, by nobody."""
+    started(T0 - timedelta(hours=1))
+    node = make_node("gpu-01")
+    offline(node, T0)
+    ev(T0 + timedelta(minutes=3))
+    key = f"machine.offline@machine:{node}"
+    add_user(owner, "second", role="admin")
+    uid = next(u["id"] for u in owner.get("/api/users").json()["users"] if u["username"] == "second")
+    assert sign_in(owner, "second", PW).post(f"/api/notify/alerts/{alerts()[key].id}/ack").status_code == 200
+    r = owner.delete(f"/api/users/{uid}")
+    assert r.status_code == 200, r.text
+    listed = {a["key"]: a for a in owner.get("/api/notify/alerts").json()["alerts"]}
+    assert listed[key]["acked_at"] is not None and listed[key]["acked_by"] is None

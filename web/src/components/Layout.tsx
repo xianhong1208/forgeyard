@@ -10,7 +10,9 @@ import { shown, useInfo } from "../lib/info";
 import { useUpdated } from "../lib/update";
 import type { TeamsResponse } from "../lib/types";
 import { useApi } from "../lib/useApi";
+import { LiveAlertsProvider } from "../lib/liveAlerts";
 import { AdvisorProvider, HealthBadge } from "./Advisor";
+import { AlertBell } from "./AlertBell";
 import { Mark } from "./Mark";
 import { useDismiss } from "./Menu";
 import { EnrolmentRequiredPage, MfaBanner, setupOverdue } from "./MfaRequired";
@@ -66,8 +68,11 @@ export function Layout() {
     ...extNav.filter((n) => shown(info, n, admin)).map((n) => ({ to: n.to, label: n.label(t) })),
   ];
 
+  // 1.8.2 (#479): the alerts live, for admins and operators (each sees what the server shows them).
+  const seesAlerts = !overdue && (admin || !!user?.is_operator);
   return (
     <AdvisorProvider enabled={admin}>
+    <LiveAlertsProvider enabled={seesAlerts}>
     <div className="shell">
       <header className="topbar">
         <div className="topbar-inner">
@@ -124,6 +129,7 @@ export function Layout() {
             </button>
             <LangSwitch className="only-narrow nav-langs" onPick={() => setNav(false)} />
           </nav>
+          {seesAlerts && <AlertBell onOpen={() => setNav(false)} />}
           {!overdue && <HealthBadge onClick={() => setNav(false)} />}
           <div className="usermenu" ref={menuRef}>
             <button type="button" className="usermenu-button" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
@@ -203,6 +209,7 @@ export function Layout() {
         {overdue ? <EnrolmentRequiredPage /> : <><MfaBanner /><Outlet /></>}
       </main>
     </div>
+    </LiveAlertsProvider>
     </AdvisorProvider>
   );
 }

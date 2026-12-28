@@ -38,9 +38,23 @@ from typing import Optional
 from forgeyard import __version__
 
 
-def _serve() -> int:
+def _server_class():
     import uvicorn
 
+    class _Server(uvicorn.Server):
+        """uvicorn waits for every open answer before it stops: the live alert streams (1.8.2, #479) say bye and end
+        as soon as a stop is asked for."""
+
+        def handle_exit(self, sig, frame) -> None:
+            from forgeyard.notify import live
+
+            live.hub.stopping()
+            super().handle_exit(sig, frame)
+
+    return _Server
+
+
+def _serve() -> int:
     from forgeyard.app import create_app
     from forgeyard.security import tls
 
@@ -93,7 +107,7 @@ def _serve() -> int:
         anchor = tls.trust_anchor_pem()
         log.info("HTTPS with %s.%s", "Forgeyard's own CA" if material.mode == "forgeyard-ca" else material.cert_file,
                  f" CA fingerprint {tls.fingerprint(anchor)}" if anchor else "")
-    uvicorn.Server(config).run()
+    _server_class()(config).run()
     return 2 if lock.lost else 0   # #542: stopped because another server took the database
 
 

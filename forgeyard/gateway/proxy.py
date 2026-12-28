@@ -479,7 +479,7 @@ def record(caller: KeyCaller, model: str, deployment_id: Optional[int], status: 
     metrics.request(endpoint=endpoint, model=model, known=known, status=status, source=caller.source, target=target,
                     seconds=now - started, first_byte=None if first_byte is None else first_byte - started,
                     prompt_tokens=prompt, completion_tokens=completion, spilled=spill_reason)
-    notify_counters.note(target, status)  # 1.6.4 (#191): the error-rate alerts; nothing while no channel is on
+    notify_counters.note(target, status)  # 1.6.4 (#191): the error-rate alerts
     recorder.record(source=caller.source, key_id=caller.key_id, user_id=caller.user_id, username=caller.username,
                     model=model, deployment_id=deployment_id, status=status,
                     latency_ms=(now - started) * 1000, prompt_tokens=prompt,
