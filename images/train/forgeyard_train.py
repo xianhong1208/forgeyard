@@ -24,7 +24,8 @@ resolved by the server), "micro_batch", "max_length", "seed", "save_minutes", "v
 
 Sample answers (1.8.2, #605): the trainer answers the same few prompts with the base model (the adapter disabled:
 the same weights, so a QLoRA job's base is the 4-bit base) before the first step and again at `points` evenly spaced
-steps (25/50/75/100 % for 4), saving a checkpoint at each of them. Prompts: `samples.prompts` (written by the person)
+steps (25/50/75/100 % for 4), saving a checkpoint at each of them; those checkpoints stay (the others rotate, the
+newest two kept). Prompts: `samples.prompts` (written by the person)
 or the first `count` rows of valid.jsonl, else of train.jsonl (marked as seen in training). Greedy decoding, the job's
 seed, at most `max_tokens` new tokens, eval mode with the KV cache, then back to training with its random state as
 it was (a job trains the same with and without them). No round while stopping on
@@ -44,6 +45,7 @@ import argparse
 import json
 import math
 import os
+import shutil
 import signal
 import sys
 import time
@@ -227,6 +229,19 @@ def last_checkpoint(folder: Path) -> Path | None:
     return max(found)[1] if found else None
 
 
+def prune_checkpoints(folder: Path, keep_steps, keep: int = 2) -> list[int]:
+    """1.8.2 (#605): after a save, remove all but the newest `keep` checkpoints, never one at a sample point (each
+    stays, to be deployed from the job page's table later); returns the steps removed. Without sample points this is
+    what save_total_limit=2 did."""
+    others = sorted(int(p.name.removeprefix("checkpoint-")) for p in folder.glob("checkpoint-*")
+                    if p.is_dir() and p.name.removeprefix("checkpoint-").isdigit()
+                    and int(p.name.removeprefix("checkpoint-")) not in set(keep_steps))
+    gone = others[:-keep] if keep > 0 else others
+    for step in gone:
+        shutil.rmtree(folder / f"checkpoint-{step}")
+    return gone
+
+
 def precision(torch) -> dict:
     """bf16 on a GPU that has it (NVIDIA compute capability 8.0 and newer, AMD's ROCm builds), fp16 on older NVIDIA
     cards, float32 on a CPU."""
@@ -389,22 +404,24 @@ def main(argv: list[str] | None = None) -> int:
 
         def on_save(self, a, state, control, **kw):  # noqa: ARG002
             self.saved_at = time.monotonic()
+            prune_checkpoints(out / "checkpoints", samples.points if samples else [])
 
     config = SFTConfig(
         output_dir=str(out / "checkpoints"), num_train_epochs=int(hp["n_epochs"]),
         per_device_train_batch_size=micro, gradient_accumulation_steps=accum,
         learning_rate=float(hp["learning_rate"]), lr_scheduler_type="cosine", warmup_steps=round(0.03 * total_steps),
-        logging_steps=1, save_strategy="no", save_total_limit=2, report_to=[], seed=seed,
+        logging_steps=1, save_strategy="no", report_to=[], seed=seed,
         bf16=prec["bf16"], fp16=prec["fp16"], use_cpu=not torch.cuda.is_available(),
         gradient_checkpointing=torch.cuda.is_available(), max_length=max_length,
         packing=False, dataloader_num_workers=0, dataset_num_proc=1,
         eval_strategy="epoch" if valid_rows else "no", per_device_eval_batch_size=micro,
         optim="paged_adamw_8bit" if qlora else "adamw_torch")
     report = Report()
+    samples = Samples() if prompts else None
     trainer = SFTTrainer(model=model, args=config, train_dataset=Dataset.from_list(train_rows),
                          eval_dataset=Dataset.from_list(valid_rows) if valid_rows else None,
                          processing_class=tokenizer, peft_config=peft_config,
-                         callbacks=[report, Samples()] if prompts else [report])
+                         callbacks=[report, samples] if samples else [report])
     resume = last_checkpoint(out / "checkpoints")
     if resume is not None:
         print(f"forgeyard-train: resuming from {resume.name}.", flush=True)

@@ -673,8 +673,9 @@ and the options weighed are on the issue.
   `modules_to_save` none, target modules by short name. A custom trainer recipe may run any program that keeps this
   contract. 1.8.2 (#605): job.json's `samples` (`{count, max_tokens, points, prompts}` or null) asks for sample
   answers in `samples.jsonl` (a prompts line, then one line per round: the base with the adapter disabled before the
-  first step, then `points` evenly spaced steps, each also saved as a checkpoint; greedy, the job's seed, texts cut
-  at 4,000 characters, a line at most 96 KiB). Optional: a trainer that writes none is still valid.
+  first step, then `points` evenly spaced steps, each also saved as a checkpoint and kept (other checkpoints rotate, the
+  newest two kept); greedy, the job's seed, texts cut at 4,000 characters, a line at most 96 KiB). Optional: a trainer
+  that writes none is still valid.
 - **Recipe kind `trainer`** (`forgeyard/training/recipes.py`): separate from the engine recipes, so nothing that
   deploys ever sees one. Fields: `methods`, `defaults` (what "auto" means: 3 epochs, batch 16, lr 2e-4 times the
   multiplier, rank 16, alpha twice the rank, dropout 0.05), `micro_batch`, `max_length`, `save_minutes`,

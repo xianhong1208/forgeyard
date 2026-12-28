@@ -12,9 +12,10 @@ Checks (what the server and the agent rely on):
    and exits 0 with the adapter;
 4. sample answers (1.8.2, #605): with `samples` in job.json, samples.jsonl has the prompts (the first training rows,
    marked as such) and one round for the base and for each sample point (25/50/75/100 %), each with an answer per
-   prompt, and a checkpoint was saved at the last points; the same job run again with the same seed writes the same
-   answers (greedy); with dropout on, the job trains exactly as without sample answers (same losses: back in train
-   mode, its random state untouched); with a validation file the prompts come from it, with its reference answers;
+   prompt, and the checkpoint of every point stays while the others rotate (the newest two kept); the same job run
+   again with the same seed writes the same answers (greedy); with dropout on, the job trains exactly as without sample
+   answers (same losses: back in train mode, its random state untouched); with a validation file the prompts come from
+   it, with its reference answers;
 5. stopped with SIGTERM during the base round, it writes no round for the step it stops on; started again it does not
    redo the base round, answers at the step it resumed from, and ends with each round exactly once.
 
@@ -44,9 +45,11 @@ def rows(n: int) -> str:
     return "".join(json.dumps(row) + "\n" for _ in range(n))
 
 
-def job(epochs: int, samples: dict | None = None, batch: int = 4, dropout: float = 0.0) -> dict:
+def job(epochs: int, samples: dict | None = None, batch: int = 4, dropout: float = 0.0,
+        save_minutes: float = 15) -> dict:
     out = {"samples": samples, **job_fields(epochs, batch)}
     out["hyperparameters"]["lora_dropout"] = dropout
+    out["save_minutes"] = save_minutes
     return out
 
 
@@ -89,11 +92,11 @@ def main() -> int:
 
         def run(name: str, n_rows: int, epochs: int, stop_after: float | None = None, samples: dict | None = None,
                 valid: int = 0, batch: int = 4, stop_on_prompts: bool = False,
-                dropout: float = 0.0) -> tuple[int, Path, str]:
+                dropout: float = 0.0, save_minutes: float = 15) -> tuple[int, Path, str]:
             inn, out = root / name / "in", root / name / "out"
             inn.mkdir(parents=True, exist_ok=True)
             (inn / "train.jsonl").write_text(rows(n_rows))
-            spec = job(epochs, samples, batch, dropout)
+            spec = job(epochs, samples, batch, dropout, save_minutes)
             if valid:
                 (inn / "valid.jsonl").write_text(valid_rows(valid))
                 spec["validation"] = True
@@ -159,7 +162,8 @@ def main() -> int:
         # 4. sample answers (#605)
         cfg = {"count": 3, "max_tokens": 48, "points": 4}
         seconds = []
-        code, out, text = run("samples", 24, 2, samples=cfg)
+        # save_minutes 0.0001: a checkpoint after (nearly) every step, so the rotation runs while training
+        code, out, text = run("samples", 24, 2, samples=cfg, save_minutes=0.0001)
         check(code == 0, f"a run with sample answers exits 0 (got {code}){'' if code == 0 else chr(10) + text[-3000:]}")
         head, rounds = read_samples(out)
         check(len(head.get("prompts", [])) == 3 and all(p["source"] == "train" for p in head["prompts"])
@@ -173,8 +177,12 @@ def main() -> int:
                                                   for a in r["answers"]) for r in rounds),
               "each round answers every prompt, with at most 48 new tokens")
         check(any(a["text"] for r in rounds for a in r["answers"]), "the answers have text")
-        names = sorted(p.name for p in (out / "checkpoints").glob("checkpoint-*"))
-        check(names == ["checkpoint-12", "checkpoint-9"], f"checkpoints were saved at the sample points (got {names})")
+        steps = sorted(int(p.name.removeprefix("checkpoint-")) for p in (out / "checkpoints").glob("checkpoint-*"))
+        others = [s for s in steps if s not in (3, 6, 9, 12)]
+        check({3, 6, 9, 12} <= set(steps) and 1 <= len(others) <= 2 and others == sorted(others)[-2:]
+              and max(others) >= 10,
+              f"every sample point keeps its checkpoint (3, 6, 9, 12); the others rotate, at most the newest two "
+              f"stay (got {steps})")
         seconds += [r["seconds"] for r in rounds]
         code, again, text = run("samples-again", 24, 2, samples=cfg)
         _, rounds2 = read_samples(again)

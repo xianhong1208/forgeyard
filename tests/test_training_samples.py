@@ -383,3 +383,30 @@ def test_fy_samp_017_the_trainer_knows_the_rounds_it_wrote(tmp_path):
     path.write_text(json.dumps(prompts_line()) + "\n" + json.dumps(round_line(0, "base")) + "\n"
                     + json.dumps(round_line(3)) + "\n" + '{"kind": "round", "st')
     assert t.rounds_done(path) == (True, {0, 3})
+
+
+def test_fy_samp_018_sample_point_checkpoints_stay_and_resume_takes_the_newest(tmp_path):
+    """FY-SAMP-018: after a save the trainer removes all but the newest two checkpoints, never one at a sample point
+    (#606 deploys from any of them); without sample points only the newest two stay (as save_total_limit=2 did); a
+    restart resumes from the newest checkpoint, sample point or not."""
+    from tests.test_training_trainer import runner
+
+    t = runner()
+
+    def make(*steps):
+        for s in steps:
+            (tmp_path / f"checkpoint-{s}").mkdir()
+            (tmp_path / f"checkpoint-{s}" / "trainer_state.json").write_text("{}")
+
+    def left():
+        return sorted(int(p.name.removeprefix("checkpoint-")) for p in tmp_path.glob("checkpoint-*"))
+
+    make(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
+    t.prune_checkpoints(tmp_path, [3, 6, 9, 12])
+    assert left() == [3, 6, 9, 10, 11]
+    assert t.last_checkpoint(tmp_path).name == "checkpoint-11"
+    make(12)
+    t.prune_checkpoints(tmp_path, [3, 6, 9, 12])
+    assert left() == [3, 6, 9, 10, 11, 12] and t.last_checkpoint(tmp_path).name == "checkpoint-12"
+    t.prune_checkpoints(tmp_path, [])
+    assert left() == [11, 12]
