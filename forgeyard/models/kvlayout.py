@@ -197,9 +197,15 @@ GGUF_SWA = {"gemma2": (2, 4096), "gemma3": (6, 0), "gemma3n": (5, 0), "cohere2":
 GGUF_HYBRID = ("qwen3next", "qwen35", "qwen35moe", "granitehybrid", "jamba", "falcon-h1", "nemotron_h", "mamba",
                "mamba2")
 # Gated-delta-net hybrids (src/models/qwen3next.cpp, qwen35.cpp, qwen35moe.cpp): three layers of four recurrent
-# unless the file lists them; the MTP block after the trunk (`nextn_predict_layers`, counted in block_count) has no
-# cache in the main context (llama_model::get_memory_layers_trunk: il < n_layer()).
+# unless the file lists them.
 GGUF_GDN = ("qwen3next", "qwen35", "qwen35moe")
+# llama.cpp's hybrid architectures (llm_arch_is_hybrid, src/llama-arch.cpp at b12359). The MTP blocks after the trunk
+# (`nextn_predict_layers`, counted in block_count) keep no cache in the main context of every other architecture
+# (llama_model::create_memory: a KV cache of `il < n_layer()`) and of the gated-delta-net hybrids (their trunk
+# filter); the other hybrids pick their own layers, so they are left as they are.
+LLAMA_HYBRID = ("jamba", "falcon-h1", "plamo2", "granitehybrid", "lfm2", "lfm2moe", "lfm3", "nemotron_h",
+                "nemotron_h_moe", "metis16", "qwen3next", "kimi-linear", "bailingmoe3", "kimi-k3", "kimi-k31",
+                "glm5-next", "qwen35", "qwen35moe", "clover_moe", "qwen4exp", "deepseek4", "deepseek41", "minimax-01")
 
 
 def _pattern(n_pattern: int, n: int) -> list[bool]:
@@ -275,10 +281,10 @@ def from_gguf(md: dict, arch: str, n: int, lengths: Optional[dict] = None) -> Op
         else:  # granitehybrid, jamba, nemotron_h: a layer is recurrent iff it has no KV heads
             recr = [k == 0 for k in per_layer_kv]
     shared = _int(get("attention.shared_kv_layers"))
-    # Layers from first_none on keep nothing of their own: Gemma 4's last layers reuse earlier layers' KV, and a
-    # gated-delta-net hybrid's MTP block keeps none in the main context.
+    # Layers from first_none on keep nothing of their own: Gemma 4's last layers reuse earlier layers' KV, and the
+    # MTP blocks keep none in the main context.
     first_none = n - shared if 0 < shared < n else n
-    nextn = _int(get("nextn_predict_layers")) if arch in GGUF_GDN else 0
+    nextn = _int(get("nextn_predict_layers")) if arch in GGUF_GDN or arch not in LLAMA_HYBRID else 0
     if 0 < nextn < n:
         first_none = n - nextn
     kinds = []
