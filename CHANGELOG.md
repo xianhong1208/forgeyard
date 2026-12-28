@@ -155,6 +155,11 @@ version until 1.0.
   what ran on each kind of machine to `docs/verified-hardware.md`, and the "What's new" sections are in this file.
 ### Fixed
 
+- A request for a replica reached through its agent's tunnel, sent while the agent's stream closes (the agent moves
+  to another server, or goes away), waited 10 s for a tunnel that never came and then answered 502 (#572). The wait
+  now ends as soon as the stream closes. With the enterprise package and several servers, the `forward_tunnel` hook is
+  then asked, so the request can go to the server that holds the stream now; without it, the same 502
+  `upstream_unreachable` as before, at once.
 - A training job whose base-model download is cancelled (preempted or cancelled) now says "the training job was
   stopped" or "removed", not "the deployment" (#609). Agent change; 1.8.1 agents.
 - An agent given a desired list that takes a replica away while that replica's start is still running (its process

@@ -13,7 +13,8 @@ go back over connections the agent opens:
   agent's own TUNNEL_IDLE_SECONDS); one whose answer was not read to the end is closed.
 - Several servers on one database (1.8.1, #547): when the machine's agent stream is connected to another server, the
   transport asks the extensions' `forward_tunnel` hooks (forgeyard/extensions.py), which hand the request to the server
-  that holds it; without a hook nothing changes.
+  that holds it; without a hook nothing changes. A stream that closes while the transport waits for a tunnel asked
+  for on it ends that wait at once (StreamClosed, #572), and the hooks are asked then.
 - `use_tunnel(replica, port)` says when the gateway uses it: the machine's agent declared the feature, and the
   machine's `reach_via` is "tunnel", or "auto" while the server does not dial the replica's address (refused,
   machines/replica_address.py) or cannot reach it (machines/reachability.py).
@@ -56,6 +57,11 @@ class TunnelError(Exception):
     pass
 
 
+class StreamClosed(TunnelError):
+    """1.8.1 (#572): the agent's stream closed while the server waited for the tunnel it asked for on it (the agent
+    moved to another server): the tunnel will never come."""
+
+
 class Tunnel:
     """One agent connection on TUNNEL_PATH: one exchange at a time."""
 
@@ -92,7 +98,7 @@ class Tunnel:
 class Tunnels:
     def __init__(self) -> None:
         self.idle: dict[int, list[Tunnel]] = {}
-        self.waiting: dict[str, tuple[int, asyncio.Future]] = {}
+        self.waiting: dict[str, tuple[int, asyncio.Future, object]] = {}   # tid -> (machine, its future, the stream)
 
     def reset(self) -> None:
         for pool in self.idle.values():
@@ -117,7 +123,7 @@ class Tunnels:
             raise TunnelError("the machine's agent has no tunnel (update it)")
         tid = secrets.token_urlsafe(18)
         fut = asyncio.get_running_loop().create_future()
-        self.waiting[tid] = (node_id, fut)
+        self.waiting[tid] = (node_id, fut, conn)
         conn._call(lambda: conn.outbox.put_nowait({"v": PROTOCOL_VERSION, "type": "tunnel_open", "tunnel": tid}))
         try:
             return await asyncio.wait_for(fut, OPEN_TIMEOUT), False
@@ -132,6 +138,13 @@ class Tunnels:
             return None
         return entry[1]
 
+    def stream_closed(self, conn) -> None:
+        """1.8.1 (#572): the agent stream `conn` closed: the tunnels asked for on it fail now (StreamClosed) instead of
+        waiting OPEN_TIMEOUT. Called from the stream's handler, on any loop."""
+        for _node, fut, asked_on in list(self.waiting.values()):
+            if asked_on is conn:
+                fut.get_loop().call_soon_threadsafe(_fail_open, fut)
+
     async def release(self, t: Tunnel) -> None:
         pool = self.idle.setdefault(t.node_id, [])
         if t.closed.is_set() or len(pool) >= POOL_PER_MACHINE:
@@ -139,6 +152,12 @@ class Tunnels:
             return
         t.idle_since = time.monotonic()
         pool.append(t)
+
+
+def _fail_open(fut: asyncio.Future) -> None:
+    if not fut.done():
+        fut.set_exception(StreamClosed("the agent's stream closed before it opened the tunnel (it moved to another "
+                                       "server or went away)"))
 
 
 tunnels = Tunnels()
@@ -267,6 +286,14 @@ class TunnelTransport(httpx.AsyncBaseTransport):
         while True:
             try:
                 t, pooled = await tunnels.acquire(node_id, pooled)
+            except StreamClosed as e:
+                # 1.8.1 (#572): the stream moved away while the tunnel was being opened: nothing was sent, so the
+                # server that holds it now may serve the request.
+                if self.forward and reg.forward_tunnel_hooks and hub.get(node_id) is None:
+                    answer = await reg.tunnel_forwarded(request, node_id, uid)
+                    if answer is not None:
+                        return answer
+                raise httpx.ConnectError(str(e), request=request) from None
             except TunnelError as e:
                 raise httpx.ConnectError(str(e), request=request) from None
             try:
