@@ -171,6 +171,11 @@ version until 1.0.
   job with a checkpoint now runs only on the machine that holds it and waits for it, saying why; when that machine is
   removed or stays offline longer than the days a checkpoint is kept, the job starts from step 0 on any machine and
   its `checkpoint_lost` event says so. "Start over on any machine" does that at once. Server change only.
+- A request for a replica reached through its agent's tunnel, sent while the agent's stream closes (the agent moves
+  to another server, or goes away), waited 10 s for a tunnel that never came and then answered 502 (#572). The wait
+  now ends as soon as the stream closes. With the enterprise package and several servers, the `forward_tunnel` hook is
+  then asked, so the request can go to the server that holds the stream now; without it, the same 502
+  `upstream_unreachable` as before, at once.
 - An agent at a release candidate (X.Y.ZrcN) now counts as older than a server at X.Y.Z: the machine page offers
   the update and Setup shows "<machine> runs an older agent". Before, the rc suffix was dropped and the two
   compared equal (#618). Server change only.

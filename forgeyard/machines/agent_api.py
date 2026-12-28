@@ -465,6 +465,9 @@ async def stream(ws: WebSocket):
         pass
     finally:
         conn.fail_pending()
+        from forgeyard.machines.tunnel import tunnels
+
+        tunnels.stream_closed(conn)   # 1.8.1 (#572): a tunnel asked for on it will never come
         if hub.detach(conn):
             # Shielded: when the handler is cancelled (the server shutting down, or a test client
             # cancelling right after the close) the machine must still be recorded offline, or it

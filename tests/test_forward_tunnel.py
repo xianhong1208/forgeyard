@@ -197,3 +197,151 @@ def test_fy_fwd_007_the_hop_headers_reach_only_the_forwarding_route():
         assert seen[-1]["x-other"] == "kept"
     c.post(extensions.FORWARD_PATH + "7/r-1/v1/chat/completions", headers=hop)
     assert seen[-1]["x-forgeyard-forwarded"] == "1" and seen[-1]["x-forgeyard-forwarded-signature"] == "forged"
+
+
+class LeavingAgent:
+    """An agent whose stream moves to another server when asked for a tunnel (1.8.1, #572): the load balancer sent
+    its tunnel to a server that answered `agent_elsewhere`, so it closes this stream to reconnect it elsewhere. It
+    never opens the tunnel here."""
+
+    def __init__(self, port: int, credential: str):
+        self.port, self.credential = port, credential
+        self.asked = threading.Event()
+        self.ready = threading.Event()
+        self.thread = threading.Thread(target=lambda: asyncio.run(self.main()), daemon=True)
+
+    async def main(self):
+        from websockets.asyncio.client import connect
+
+        from tests.machines_helpers import hello
+
+        async with connect(f"ws://127.0.0.1:{self.port}/agent/v1/stream",
+                           additional_headers={"Authorization": f"Bearer {self.credential}"}) as ws:
+            await ws.send(json.dumps(hello(features=[f for f in FEATURES if f != "tunnel"],
+                                           runtime_info={"tunnel": True})))
+            assert json.loads(await ws.recv())["type"] == "welcome"
+            self.ready.set()
+            while json.loads(await ws.recv()).get("type") != "tunnel_open":
+                pass
+            self.asked.set()
+            await ws.close(1000, "agent reconnects")
+
+    def __enter__(self):
+        self.thread.start()
+        assert self.ready.wait(10), "the agent did not connect"
+        return self
+
+    def __exit__(self, *exc):
+        self.thread.join(10)
+
+
+def test_fy_fwd_008_a_stream_that_closes_while_a_tunnel_opens_ends_the_wait(far):  # noqa: F811
+    """FY-FWD-008 (#572): the agent's stream closes while the server waits for the tunnel it asked for (the agent moves
+    to another server). Without a hook the client gets the community's answer, 502 `upstream_unreachable`, as soon as
+    the stream closed, not after tunnel.OPEN_TIMEOUT (10 s) for a tunnel that never comes."""
+    assert extensions.registry.forward_tunnel_hooks == []
+    with LeavingAgent(far.port, far.credential) as agent:
+        wait_until(lambda: hub.get(far.node_id) is not None, "the agent is connected", 10)
+        r = ask(far, timeout=30)
+        assert agent.asked.is_set()
+    assert r.status_code == 502, r.text
+    assert r.json()["error"]["code"] == "upstream_unreachable"
+    # timing: the 10 s wait is gone; half of it leaves room for a slow shared host
+    assert r.elapsed.total_seconds() < tunnel.OPEN_TIMEOUT / 2, r.elapsed
+
+
+def test_fy_fwd_009_after_the_stream_closed_the_hook_is_asked(far):  # noqa: F811
+    """FY-FWD-009 (#572): when the stream closed while a tunnel was being opened, the forward_tunnel hooks are asked
+    then (the stream is not connected here any more): once, with the machine and the replica, and the client gets the
+    hook's answer, with the request's body (nothing was sent through the closed stream)."""
+    asked = []
+
+    async def answer(request, node_id, uid):
+        asked.append((node_id, uid, hub.get(node_id) is None))
+        body = b"".join([part async for part in request.stream])
+        return httpx.Response(200, json={"id": "fwd", "object": "chat.completion", "model": "chat", "choices": [
+            {"index": 0, "message": {"role": "assistant", "content": json.loads(body)["messages"][0]["content"]},
+             "finish_reason": "stop"}]}, request=request)
+
+    extensions.registry.forward_tunnel(answer)
+    with LeavingAgent(far.port, far.credential):
+        wait_until(lambda: hub.get(far.node_id) is not None, "the agent is connected", 10)
+        r = ask(far, timeout=30)
+    assert r.status_code == 200, r.text
+    assert r.json()["choices"][0]["message"]["content"] == "hello"
+    assert asked == [(far.node_id, far.uid, True)]
+
+
+def test_fy_fwd_010_a_closed_stream_ends_only_its_own_tunnel_waits():
+    """FY-FWD-010 (#572): a closed stream ends the tunnel waits asked for on it, and no other: a tunnel wait of another
+    machine goes on, and a tunnel that already arrived on the closed stream is kept (no error on the loop)."""
+    from forgeyard.machines.hub import Connection
+
+    async def main():
+        loop = asyncio.get_running_loop()
+        errors = []
+        loop.set_exception_handler(lambda _loop, ctx: errors.append(ctx))
+        a, b = Connection(9101, loop, features=["tunnel"]), Connection(9102, loop, features=["tunnel"])
+        hub.attach(a)
+        hub.attach(b)
+        try:
+            wait_a = asyncio.create_task(tunnel.tunnels.acquire(9101, pooled=False))
+            wait_b = asyncio.create_task(tunnel.tunnels.acquire(9102, pooled=False))
+            await asyncio.sleep(0)   # both asked for their tunnels
+            arrived = loop.create_future()
+            arrived.set_result("a tunnel")
+            tunnel.tunnels.waiting["already-here"] = (9101, arrived, a)
+            tunnel.tunnels.stream_closed(a)
+            with pytest.raises(tunnel.StreamClosed):
+                await wait_a
+            await asyncio.sleep(0)   # every callback the close scheduled has run
+            assert not wait_b.done()
+            assert arrived.result() == "a tunnel" and errors == []
+            wait_b.cancel()
+        finally:
+            hub.detach(a)
+            hub.detach(b)
+            tunnel.tunnels.reset()
+
+    asyncio.run(main())
+
+
+def test_fy_fwd_011_after_a_closed_stream_the_hook_is_asked_only_where_it_may_be():
+    """FY-FWD-011 (#572): after the stream closed during a tunnel open, the hook is not asked by a transport made not
+    to forward (the receiving end of a forwarded request), nor when the agent's stream is connected here again (a new
+    stream to this server): both are a connect error, as before."""
+    from forgeyard.machines.hub import Connection
+
+    asked = []
+
+    async def record(request, node_id, uid):
+        asked.append(node_id)
+        return httpx.Response(200, request=request)
+
+    extensions.registry.forward_tunnel(record)
+
+    async def closing(forward: bool, again: bool):
+        loop = asyncio.get_running_loop()
+        old = Connection(9111, loop, features=["tunnel"])
+        hub.attach(old)
+        new = Connection(9111, loop, features=["tunnel"])
+        try:
+            async with httpx.AsyncClient(transport=tunnel.TunnelTransport(forward=forward)) as c:
+                sent = asyncio.create_task(c.post(f"http://{tunnel.host_for(9111, 'r-x')}/v1/x", content=b"{}"))
+                # timing: until the transport asked the agent for a tunnel (at once; 10 s for a slow shared host)
+                assert (await asyncio.wait_for(old.outbox.get(), 10))["type"] == "tunnel_open"
+                if again:
+                    hub.attach(new)
+                else:
+                    hub.detach(old)
+                tunnel.tunnels.stream_closed(old)
+                with pytest.raises(httpx.ConnectError, match="stream closed"):
+                    await sent
+        finally:
+            hub.detach(old)
+            hub.detach(new)
+            tunnel.tunnels.reset()
+
+    asyncio.run(closing(forward=False, again=False))
+    asyncio.run(closing(forward=True, again=True))
+    assert asked == []
