@@ -46,6 +46,7 @@ export default {
   "modelpage.fact.gated": " · 受限：需要 Hugging Face 權杖",
   "modelpage.fact.task": "用途",
   "modelpage.fact.base": "基礎模型",
+  "modelpage.fact.adapterKind": "{type}，rank 為 {rank}",
   "modelpage.fact.at": "，路徑 ",
   "modelpage.fact.takes": "輸入",
   "modelpage.fact.notRecorded": "沒有記錄",

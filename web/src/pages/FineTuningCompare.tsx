@@ -3,7 +3,7 @@
 // baseline bolder) and their settings side by side, rows that differ marked. Each job and its metric events come from
 // the training API the job page reads, so a job the viewer may not see is reported, never shown.
 import { IconArrowLeft, IconRefresh } from "@tabler/icons-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
 import { MetricCharts, type ChartRun } from "../components/LossChart";
@@ -82,6 +82,17 @@ function CompareView({ t, jobs, names }: { t: Translator; jobs: { id: string; jo
   const anyPoints = runs.some((r) => r.points.length > 0);
   const groups = compareGroups(t, jobs.map((x) => x.job), runs, names);
   const shownGroups = groups.map((g) => ({ ...g, rows: g.rows.filter((r) => !onlyDiff || differs(r.values)) })).filter((g) => g.rows.length > 0);
+  // #648: on a narrow screen the table scrolls inside its box; say so while it is wider than the box.
+  const box = useRef<HTMLDivElement>(null);
+  const [wider, setWider] = useState(false);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setWider(el.scrollWidth > el.clientWidth + 1));
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => ro.disconnect();
+  }, []);
   const diffCount = groups.reduce((n, g) => n + g.rows.filter((r) => differs(r.values)).length, 0);
   return (
     <>
@@ -95,7 +106,8 @@ function CompareView({ t, jobs, names }: { t: Translator; jobs: { id: string; jo
           <label className="check-line small"><input type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} /> {t("training.compare.onlyDiff")}</label>
         </div>
         <p className="muted small">{t("training.compare.diffCount", { count: t.num(diffCount) })}</p>
-        <div className="cmp-wrap" tabIndex={0}>
+        {wider && <p className="muted small cmp-scroll">{t("training.compare.scroll")}</p>}
+        <div className="cmp-wrap" tabIndex={0} ref={box}>
           <table className="cmp-table">
             <thead>
               <tr>

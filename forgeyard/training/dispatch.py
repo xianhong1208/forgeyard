@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from datetime import datetime, timedelta
 from dataclasses import dataclass
@@ -497,11 +498,23 @@ def tick(db: DbSession, now: Optional[datetime] = None) -> set[int]:
     return changed
 
 
+# The live figures in a reason (forgeyard/workloads/placement.py, _ram_problem): "463.1 GiB free", "3 free of 8",
+# "2.5 GiB available", "(1.2 GiB short)". They move every round while the reason stays the same (#646).
+_LIVE = re.compile(r"\d+(?:\.\d+)? (?:[KMGT]iB )?(?=free\b|available\b|short\))")
+
+
+def steady(text: str) -> str:
+    """A waiting reason without its live figures: which machine, and why the job does not fit there."""
+    return _LIVE.sub("", text)
+
+
 def _say(db: DbSession, job: TrainingJob, text: str, data: dict) -> None:
-    """An event saying why the job waits (with its code for the console), unless its last event says the same."""
+    """An event saying why the job waits (with its code for the console), unless its last event gives the same reason.
+    The free memory, cores and cards in the text are left out of that comparison (#646): one event per change of
+    reason, not one per change of a free-memory figure. The event keeps the figures as they were when it was stored."""
     last = db.scalar(select(TrainingEvent.message).where(TrainingEvent.job_id == job.id)
                      .order_by(TrainingEvent.seq.desc()).limit(1))
-    if last != text[:1000]:
+    if steady(last) != steady(text[:1000]):
         tj.add_event(db, job, text, data=data)
 
 
