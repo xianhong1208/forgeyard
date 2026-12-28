@@ -169,6 +169,11 @@ version until 1.0.
   Example: GLM-4.5-Air Q2_K at 32,768 x 2, weights 42.01 to 40.64 GiB and KV cache 11.75 to 11.50 GiB. Files
   without MTP blocks are estimated as before; hybrid models other than Qwen3-Next and Qwen3.5 keep their KV layers as
   before. As with #634, a model added before this keeps its old estimate until it is added again. Server change only.
+- A request for a replica reached through its agent's tunnel, sent while the agent's stream closes (the agent moves
+  to another server, or goes away), waited 10 s for a tunnel that never came and then answered 502 (#572). The wait
+  now ends as soon as the stream closes. With the enterprise package and several servers, the `forward_tunnel` hook is
+  then asked, so the request can go to the server that holds the stream now; without it, the same 502
+  `upstream_unreachable` as before, at once.
 - An agent at a release candidate (X.Y.ZrcN) now counts as older than a server at X.Y.Z: the machine page offers
   the update and Setup shows "<machine> runs an older agent". Before, the rc suffix was dropped and the two
   compared equal (#618). Server change only.
