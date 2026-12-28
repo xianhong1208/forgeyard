@@ -10,9 +10,9 @@
 3. refuses a database whose Alembic revisions this code does not know (a newer version's, or the enterprise edition's
    without its package): the message names the version and the extensions it was made with. An older database is
    fine: the next start migrates it (and copies it first);
-4. refuses a data folder that already holds a database, a key, a CA, batch or dataset files, unless --force, which
+4. refuses a data folder that already holds a database, a key, a CA, batch, dataset or adapter files, unless --force, which
    moves them into data/replaced-<time>/ first;
-5. puts every piece in place (database, secret.key, tls/, batches/, datasets/, an extension's files; modes 0600,
+5. puts every piece in place (database, secret.key, tls/, batches/, datasets/, adapters/, an extension's files; modes 0600,
    folders 0700), writes data/restored.json for the next start (forgeyard/backup/state.py: every session ends, an audit event, Setup
    health asks to review API keys and machine credentials) and, with --copy, keeps notifications and exports off until
    an admin clears it;
@@ -248,6 +248,10 @@ def check_opened(o: Opened) -> Report:
         if missing:
             r.warnings.append(f"{len(missing)} training dataset file(s) the database names are not in the archive; "
                               "training jobs that use them cannot start.")
+        missing = [p for p in facts["adapters"] if o.member(make.FILES + p) is None]
+        if missing:   # #590; an archive made before it holds none
+            r.warnings.append(f"{len(missing)} trained adapter file(s) the catalog names are not in the archive; "
+                              "deployments that serve those adapters cannot load them.")
     elif o.member(make.PG_MEMBER) is not None:
         r.lines.append("The archive holds a PostgreSQL dump (pg.dump); load it with pg_restore.")
     else:
@@ -323,7 +327,7 @@ def _in_the_way(targets: dict, data_dir: Path, db_file: Optional[Path]) -> list[
     if db_file is not None:
         found |= {p for p in (db_file, *(db_file.with_name(db_file.name + s) for s in ("-wal", "-shm", "-journal")))
                   if p.exists()}
-    for name in ("tls", "batches", "datasets", "restored.json"):
+    for name in ("tls", "batches", "datasets", "adapters", "restored.json"):
         if (data_dir / name).exists():
             found.add(data_dir / name)
     tops = set()
@@ -381,9 +385,10 @@ def restore(path: Path, *, data_dir: Optional[Path] = None, passphrase: Optional
             target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             os.replace(opened.folder / name, target)
             os.chmod(target, 0o644 if target.name == "ca.crt" else 0o600)
-        for folder in {t.parent for t in targets.values()}:
-            if folder != data_dir and data_dir in folder.parents:
-                os.chmod(folder, 0o700)
+        # every folder between the data folder and a file (mkdir's mode reaches only the last one it makes: adapters/
+        # in adapters/<job id>/ was left 0755, #590)
+        for folder in {f for t in targets.values() for f in (t.parent, *t.parent.parents) if data_dir in f.parents}:
+            os.chmod(folder, 0o700)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     m = opened.manifest

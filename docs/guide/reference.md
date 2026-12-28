@@ -2663,9 +2663,9 @@ own (an offline public key).
 
 The tar holds `forgeyard.db` (a `VACUUM INTO` copy that passed `PRAGMA quick_check`) or `pg.dump` (PostgreSQL, when
 given), `secret.key`, `files/tls/ca.key` and `files/tls/ca.crt`, `files/batches/…` (the batch files the database copy
-names), `files/datasets/…` (1.8.1: the training dataset files of the rows not deleted), an extension's `files/…`, and last `manifest.json`: the version, edition and extensions, the database's
+names), `files/datasets/…` (1.8.1: the training dataset files of the rows not deleted), `files/adapters/<job id>/…` (1.8.1: both files of each trained adapter in the catalog), an extension's `files/…`, and last `manifest.json`: the version, edition and extensions, the database's
 revisions, the secret key's id and the CA's fingerprint (and those the database records), each member's SHA-256 and
-size, counts, the batch and dataset files that were missing (`missing_batch_files`, `missing_dataset_files`), and the names (never the values) of the settings that were set. Not in
+size, counts, the batch, dataset and trained adapter files that were missing (`missing_batch_files`, `missing_dataset_files`, `missing_adapter_files`), and the names (never the values) of the settings that were set. Not in
 it: `.env`, `secrets.json`, the copies made before migrations, other archives.
 
 ### The agent

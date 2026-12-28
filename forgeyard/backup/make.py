@@ -12,6 +12,8 @@ The archive (format: forgeyard/backup/archive.py) is a tar with these members:
                             the two steps is listed in the manifest as missing)
     files/datasets/…        the training dataset files the database copy names (1.8.1, #575; its rows not deleted),
                             the same way: one gone from disk is listed in the manifest's `missing_dataset_files`
+    files/adapters/…        the files of each trained adapter in the catalog copy (1.8.1, #590: model kind "trained",
+                            `adapters/<job id>/<file>`), the same way again: `missing_adapter_files`
     files/<path>            what an extension adds (`backup_files`), relative to the data folder
     manifest.json           last: the server's version and edition, the extensions, the database's Alembic revisions,
                             the secret key's id, the CA's fingerprint, each member's SHA-256 and size, counts, and the
@@ -46,6 +48,8 @@ from typing import BinaryIO, Optional
 from forgeyard import __version__, extensions
 from forgeyard.backup import archive
 from forgeyard.config import Settings, dotenv_values, get_settings
+from forgeyard.machines.protocol import ADAPTER_FILES, TRAINED_KIND
+from forgeyard.training.adapters import FOLDER as ADAPTER_FOLDER
 
 log = logging.getLogger("forgeyard")
 
@@ -176,7 +180,7 @@ def sqlite_copy(db_file: Path, dest: Path) -> None:
 
 def _read_copy(path: Path) -> dict:
     """What the manifest says about the database copy: revisions, the key id and CA fingerprint it records, counts,
-    and the batch and dataset files its live rows name."""
+    and the batch, dataset and trained adapter files its live rows name."""
     conn = sqlite3.connect(path)
     try:
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -191,11 +195,27 @@ def _read_copy(path: Path) -> dict:
                                       ("deployments", "deployments"))}
         batch_paths = [r[0] for r in rows("batch_files", "SELECT path FROM batch_files WHERE deleted_at IS NULL")]
         dataset_paths = [r[0] for r in rows("datasets", "SELECT path FROM datasets WHERE deleted_at IS NULL")]
+        adapter_metas = [r[0] for r in rows("models", f"SELECT meta FROM models WHERE kind = '{TRAINED_KIND}'")]
     finally:
         conn.close()
     return {"revisions": revisions, "kid": _setting(stored.get("secret_key"), "kid"),
             "ca": _setting(stored.get("ca_fingerprint"), "fingerprint"), "counts": counts, "batches": batch_paths,
-            "datasets": dataset_paths}
+            "datasets": dataset_paths, "adapters": adapter_files(adapter_metas)}
+
+
+def adapter_files(metas: list) -> list[str]:
+    """The files of the trained adapters these catalog `meta` values name (#590), relative to the data folder: each
+    job's folder holds ADAPTER_FILES (training/adapters.py)."""
+    out = []
+    for raw in metas:
+        try:
+            meta = json.loads(raw) if isinstance(raw, str) else raw
+        except ValueError:
+            continue
+        job = (meta or {}).get("training_job_id") if isinstance(meta, dict) else None
+        if isinstance(job, int) and not isinstance(job, bool):
+            out += [f"{ADAPTER_FOLDER}/{job}/{name}" for name in ADAPTER_FILES]
+    return out
 
 
 def _setting(raw, key: str) -> Optional[str]:
@@ -211,7 +231,8 @@ def _read_live(settings: Settings) -> dict:
     from alembic.runtime.migration import MigrationContext
     from sqlalchemy import func, select
 
-    from forgeyard.db import ApiKey, BatchFile, Dataset, Deployment, Node, ServerSetting, User, get_engine, new_session
+    from forgeyard.db import (ApiKey, BatchFile, CatalogModel, Dataset, Deployment, Node, ServerSetting, User, get_engine,
+                              new_session)
 
     with get_engine().connect() as conn:
         revisions = sorted(MigrationContext.configure(conn).get_current_heads())
@@ -225,9 +246,10 @@ def _read_live(settings: Settings) -> dict:
                                       ("deployments", Deployment))}
         batch_paths = list(db.scalars(select(BatchFile.path).where(BatchFile.deleted_at.is_(None))))
         dataset_paths = list(db.scalars(select(Dataset.path).where(Dataset.deleted_at.is_(None))))
+        adapter_metas = list(db.scalars(select(CatalogModel.meta).where(CatalogModel.kind == TRAINED_KIND)))
         return {"revisions": revisions, "kid": _setting(row("secret_key"), "kid"),
                 "ca": _setting(row("ca_fingerprint"), "fingerprint"), "counts": counts, "batches": batch_paths,
-                "datasets": dataset_paths}
+                "datasets": dataset_paths, "adapters": adapter_files(adapter_metas)}
     finally:
         db.close()
 
@@ -301,7 +323,7 @@ def make(pk: archive.PassphraseKey, *, kind: str, settings: Optional[Settings] =
         for name in CA_FILES:
             if (tls_dir / name).is_file():
                 members.append((f"{FILES}tls/{name}", tls_dir / name))
-        missing: dict[str, list[str]] = {"batches": [], "datasets": []}
+        missing: dict[str, list[str]] = {"batches": [], "datasets": [], "adapters": []}
         for kind_of, rels in missing.items():
             for rel in facts[kind_of]:
                 path = s.data_dir / rel
@@ -336,7 +358,8 @@ def make(pk: archive.PassphraseKey, *, kind: str, settings: Optional[Settings] =
                     "secret_key_kid": crypto.key_id(key), "db_secret_key_kid": facts["kid"],
                     "ca_fingerprint": tls.fingerprint(ca_pem) if ca_pem else None, "db_ca_fingerprint": facts["ca"],
                     "counts": facts["counts"], "missing_batch_files": missing["batches"],
-                    "missing_dataset_files": missing["datasets"], "settings_set": settings_set(s),
+                    "missing_dataset_files": missing["datasets"], "missing_adapter_files": missing["adapters"],
+                    "settings_set": settings_set(s),
                     "files": []}
         fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "wb") as raw:
