@@ -12,6 +12,17 @@ version until 1.0.
   round every 5 s on the real clock. On a slow host that round placed a job first and the test's tick found nothing
   (EE-TRN-007 failed once on PostgreSQL). The app's loop is now idle in every test that uses the `people` fixture,
   here and in the enterprise package (#652).
+- Fine-tuning job pages after the 1.8.1rc1 UI pass (#646, #647, #648). A job waiting for a machine stored a new event
+  each time the machine's free memory changed by 0.1 GiB (two in 20 seconds; thousands over a day): it now stores one
+  per change of reason (which machine, why it does not fit). "Running for" and "Took" counted the time a failed job
+  sat before its retry: the time is now the sum of the spans the job ran (`run_seconds` in the job's answer), a queued
+  job shows "Trained so far" instead of "Running for", and the status hint of a queued job gives way to the panel or
+  notice that says why it waits. A failed job's hint pointed to a message "below" that is above. A succeeded job whose
+  adapter was deleted no longer says the adapter is on the Models page, and **Create again** leaves out a dataset or
+  base model deleted since, saying which. Layout: the X axis label no longer wraps at 390 px, the pace line never
+  starts with a stray dot, the training window banner has one icon, an adapter's model page writes "LoRA, rank 8",
+  the jobs table has a gap above the Training window panel, and the compare page's settings table fits two jobs on a
+  phone and says when it scrolls sideways. Server and console change; no agent update.
 
 ## [1.8.1rc1] — 2026-12-28
 

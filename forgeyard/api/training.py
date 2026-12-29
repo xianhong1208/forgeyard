@@ -8,7 +8,8 @@ names of OpenAI's fine-tuning API. No /v1 endpoint: training is an operator's ac
   `GET …/{id}/events`: forgeyard/training/jobs.py. `POST …/{id}/retry` and `POST …/{id}/restart` (1.8.1, #623):
   a failed job back to the queue, from its checkpoint or from step 0, audited as `training.job_retried` and
   `training.job_restarted`; a job answers `checkpoint` (where it would resume from) and `retry_refused`:
-  forgeyard/training/retry.py. `GET …/{id}/system`: the job's GPU memory and utilisation
+  forgeyard/training/retry.py. A job also answers `run_seconds` (1.8.1, #647): the time it ran, the sum of its spans
+  of running (null before it first starts). `GET …/{id}/system`: the job's GPU memory and utilisation
   samples (1.8.1, #603), never part of the events list: forgeyard/training/system.py.
 - `GET /api/training/settings` (anyone signed in) and `PUT` (admins): the training window (1.8.1, #580),
   `run_window`: `{"start": "HH:MM", "end": "HH:MM", "tz": "<time zone>"}` (tz UTC when left out), or null for any
@@ -257,7 +258,7 @@ def _retry_fields(db: DbSession, j: TrainingJob, keep: int) -> dict:
 
 def _job_answer(db: DbSession, j: TrainingJob) -> dict:
     return {**tj.job_out(j, tj.dataset_ids(db, [j]), _teams(db, [j.team_id]).get(j.team_id), tj.adapter_names(db, [j])),
-            **_retry_fields(db, j, retry.days(db))}
+            **_retry_fields(db, j, retry.days(db)), "run_seconds": tj.run_seconds(db, [j])[j.id]}
 
 
 def _refuse(e: tj.JobError):
@@ -354,8 +355,9 @@ def list_jobs(after: Optional[str] = Query(default=None, max_length=40),
     teams = _teams(db, [j.team_id for j in page])
     names = tj.adapter_names(db, page)
     keep = retry.days(db)
-    return {"object": "list", "data": [{**tj.job_out(j, files, teams.get(j.team_id), names), **_retry_fields(db, j, keep)}
-                                       for j in page],
+    ran = tj.run_seconds(db, page)
+    return {"object": "list", "data": [{**tj.job_out(j, files, teams.get(j.team_id), names), **_retry_fields(db, j, keep),
+                                        "run_seconds": ran[j.id]} for j in page],
             "has_more": len(rows) > limit}
 
 

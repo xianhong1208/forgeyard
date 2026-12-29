@@ -2041,7 +2041,11 @@ fresh start (start over, a retry with no checkpoint left, a lost checkpoint) the
 new name, `<job id>R<n>`, so a trainer that lands on the old machine never finds the old checkpoint; the old
 directory is no longer kept and the agent removes it. Retries are by
 hand; nothing is retried on its own. A job answers `checkpoint` (where it would resume from: `{"step", "machine",
-"online", "kept_until"}`, or null) and, when it is failed, `retry_refused` (`{"code", "message"}` or null).
+"online", "kept_until"}`, or null) and, when it is failed, `retry_refused` (`{"code", "message"}` or null). Every
+job answers `run_seconds`: how long it ran, the sum of its spans of running from each `started` event to the event
+that took it off its machine (null before it first starts), so the time a failed job sat before a retry is not
+counted. A job waiting for a machine stores one waiting event per reason; the free memory, cores or cards in the text
+are the figures of the moment the event was stored.
 
 The audit log records `training.dataset_uploaded`, `training.dataset_deleted`, `training.job_created`,
 `training.job_cancelled`, `training.job_retried` (with `resume_step`), `training.job_restarted` (with `was` and
