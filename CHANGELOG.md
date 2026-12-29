@@ -19,6 +19,13 @@ version until 1.0.
   and **Final training loss** once it is finished. A queued job that holds a checkpoint while the training window is
   closed showed only the checkpoint panel ("runs there as soon as it has room"); the window notice now shows first,
   with the panel below it. Server and console change; no agent update.
+- An agent that got a new desired list while one of its rounds was still at work on the older one (pruning the
+  engine caches or the training job directories) could start the new list's replicas in that round, beside the
+  replicas the new list takes away (#662). A trainer taken away for a serving replica was still saving its
+  checkpoint on the shared GPU when the serving replica started, and the status for the stopped trainer came only
+  after it. Each round now works from one desired list from start to end: a list that arrives during a round is the
+  next round's, which first stops what it takes away, and that round starts at once instead of after the agent's
+  next tick. Agent change; 1.8.1 agents.
 
 ## [1.8.1rc2] — 2026-12-29
 
