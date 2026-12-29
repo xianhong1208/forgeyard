@@ -6,6 +6,19 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.8.1rc3] — 2026-12-30
+
+Third release candidate of 1.8.1. It fixes a race in the agent (#662): a trainer stopped for a serving replica could
+still be saving its checkpoint on the shared GPU when the serving replica started. Also: the training time counts from
+the first step, and fixes to the fine-tuning job pages (#663, #664). Real fine-tuning runs on NVIDIA and AMD passed on
+1.8.1rc2 (#583); the final 1.8.1 follows the preemption rerun and the full regression on this candidate.
+
+**Upgrade notes.** No migration. **Update the agents to 1.8.1rc3** for the fix to #662; a 1.8.1rc2 agent keeps
+working with a 1.8.1rc3 server, without the fix. **New trainer image:** the first training job on each machine after
+the upgrade pulls `forgeyard-train:1.8.1rc3-cuda` (NVIDIA) or `forgeyard-train:1.8.1rc3-rocm` (AMD); pull it on the
+machine beforehand to skip that wait. `run_seconds` now counts from each attempt's first step, so the time of a job
+that waited for a download is shorter than in 1.8.1rc2 (#663). An extension must be its build for 1.8.1rc3.
+
 ### Fixed
 
 - Fine-tuning job pages after the 1.8.1rc2 UI pass (#663, #664). "Downloading the base model" was stored again about
