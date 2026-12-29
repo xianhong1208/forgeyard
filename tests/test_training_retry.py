@@ -30,6 +30,16 @@ def fail_with_checkpoint(job: str, step: int = 12, code: int = 1) -> int:
     return r.node_id
 
 
+def first_step(job: str, step: int = 1) -> None:
+    """The job's trainer logs its first step of this attempt (a metrics event; the 10 s throttle, kept per job id
+    across tests, is cleared first)."""
+    from forgeyard.training import dispatch
+
+    dispatch._last_metrics.clear()
+    r = the_replica(job)
+    report(r.node_id, r.uid, state="running", training={"metrics": [{"step": step, "total_steps": 30, "loss": 1.5}]})
+
+
 def stop_with_checkpoint(job: str, step: int = 12) -> int:
     """The job's trainer stops with exit 75 after a checkpoint at `step`; only that is followed (no placing). Its
     machine."""
@@ -551,21 +561,24 @@ def test_fy_trn_105_a_wait_stores_one_event_per_reason_not_per_free_memory_figur
 
 
 def test_fy_trn_106_a_job_answers_the_time_it_ran_not_the_time_it_sat(people):  # noqa: F811
-    """FY-TRN-106 (#647): `run_seconds` is the sum of the job's spans of running. Null before it first starts. A job
-    that ran 6 minutes, failed and sat a day before a retry answers 360 while it is queued again (not the day it sat);
-    once it runs again the new span counts too; in the list as on its own page."""
+    """FY-TRN-106 (#647, #663): `run_seconds` is the sum of the job's spans of training (from each attempt's first
+    step). Null before it first starts. A job that trained 6 minutes, failed and sat a day before a retry answers 360
+    while it is queued again (not the day it sat); once it trains again the new span counts too; in the list as on its
+    own page."""
     two, _ = training_node("two")
     job = a_job(people)
     assert people.opa.get(f"/api/training/jobs/{job}").json()["run_seconds"] is None
     tick()
+    first_step(job)
     fail_with_checkpoint(job)
     db = new_session()
     try:
         row = db.scalar(select(TrainingJob).where(TrainingJob.public_id == job))
-        evs = {(e.data or {}).get("code"): e for e in db.scalars(select(TrainingEvent).where(
-            TrainingEvent.job_id == row.id, TrainingEvent.type == "message")).all()}
+        evs = {(e.data or {}).get("code") or e.type: e for e in db.scalars(select(TrainingEvent).where(
+            TrainingEvent.job_id == row.id)).all()}
         end = utcnow() - timedelta(days=1)
-        evs["started"].at, evs["failed"].at = end - timedelta(minutes=6), end
+        evs["started"].at, evs["failed"].at = end - timedelta(minutes=8), end
+        evs["metrics"].at = end - timedelta(minutes=6)
         row.finished_at = end
         db.commit()
     finally:
@@ -576,9 +589,13 @@ def test_fy_trn_106_a_job_answers_the_time_it_ran_not_the_time_it_sat(people):  
     assert (got["status"], got["run_seconds"]) == ("queued", 360)
     tick()
     assert job_row(job).status == "running"
+    first_step(job, 13)
     db = new_session()
-    try:   # the second start, one minute ago
-        db.get(TrainingEvent, started(job).id).at = utcnow() - timedelta(minutes=1)
+    try:   # the second start, three minutes ago; its first step, one minute ago
+        db.get(TrainingEvent, started(job).id).at = utcnow() - timedelta(minutes=3)
+        last = db.scalar(select(TrainingEvent).where(TrainingEvent.job_id == job_row(job).id,
+                                                     TrainingEvent.type == "metrics").order_by(TrainingEvent.seq.desc()))
+        last.at = utcnow() - timedelta(minutes=1)
         db.commit()
     finally:
         db.close()

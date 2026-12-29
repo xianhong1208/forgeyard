@@ -300,11 +300,13 @@ class Supervisor(Lifecycle, Fetching, HealthChecks, KeyGuards, Admin, Training):
     async def run(self) -> None:
         await self.adopt()
         while True:
+            # Cleared before the round (#662): a desired list or a finished operation that arrives during the round
+            # starts the next one at once, instead of after a tick.
+            self._wake.clear()
             try:
                 await self.reconcile_once()
             except Exception:  # one bad round must never stop the supervision of the rest
                 log.exception("Reconcile round failed")
-            self._wake.clear()
             try:
                 await asyncio.wait_for(self._wake.wait(), self.tick)
             except asyncio.TimeoutError:
@@ -424,13 +426,17 @@ class Supervisor(Lifecycle, Fetching, HealthChecks, KeyGuards, Admin, Training):
             await asyncio.to_thread(rt.trim, rec, self.log_max_bytes)
 
         await self._sync_guards()
-        if self.desired is None:
+        # One desired list for the whole round (#662): the round awaits below (the prunes, a container's removal), and
+        # a list that arrives meanwhile must not have its new replicas started by this round, whose stops were
+        # decided on the older list (the trainer it takes away would still be running). It is the next round's.
+        desired = self.desired
+        if desired is None:
             self._start_due(now, restarts_only=True)  # keep adopted services alive; nothing new yet
             return
 
         leaving = False   # an unwanted replica with an operation in flight (its start): stopped once that returns
         for rec in list(self.records.values()):
-            want = self.desired.get(rec.id)
+            want = desired.get(rec.id)
             unwanted = want is None or want.get("generation") != rec.generation
             if rec.id in self.ops:
                 if unwanted:
@@ -475,7 +481,7 @@ class Supervisor(Lifecycle, Fetching, HealthChecks, KeyGuards, Admin, Training):
         if self.training_keep is not None:
             await asyncio.to_thread(self._prune_training)
 
-        for rid, want in self.desired.items():
+        for rid, want in desired.items():
             if rid in self.records:
                 continue
             rec = Record(id=rid, generation=int(want.get("generation") or 0), workload=str(want.get("workload")),

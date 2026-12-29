@@ -557,3 +557,50 @@ def test_fy_sup_020_a_replica_taken_away_while_it_starts_stops_before_the_next_s
     finally:
         release.set()
         reap_all(rt)
+
+
+def test_fy_sup_021_a_desired_list_that_arrives_during_a_round_waits_for_its_stops(tmp_path):
+    """FY-SUP-021 (#662): a new desired list arrives while a round of the running agent is still at work (here held
+    in its pruning step) on the older list, and takes the running replica away for another: the other starts only
+    once the first has exited, and without waiting for the agent's next tick; the status says the first stopped."""
+    sup, rt = make(tmp_path, tick=60)   # timing: a tick no test waits for: only the agent's wake-ups move it
+    entered, release = threading.Event(), threading.Event()
+    first_alive_at_next_start = []
+    real_start = rt.start
+
+    def start(rec, *args):
+        if rec.id == "r2":
+            first_alive_at_next_start.append(alive(sup.records["r1"].pid if "r1" in sup.records else None))
+        real_start(rec, *args)
+
+    def prune():
+        r1 = sup.records.get("r1")
+        if not entered.is_set() and r1 is not None and r1.state == "running" and "r1" not in sup.ops:
+            entered.set()
+            release.wait(30)   # timing: released by the scenario below; the bound only keeps a broken test from hanging
+
+    rt.start = start
+    sup.training_keep = set()   # the round's pruning step runs
+    sup._prune_training = prune
+
+    async def scenario():
+        sup.set_desired(desired(replica("r1", sleeper("a")), revision=1))
+        task = asyncio.create_task(sup.run())
+        try:
+            await asyncio.to_thread(wait_until, entered.is_set, "a round to reach its pruning step")
+            pid = sup.records["r1"].pid
+            sup.set_desired(desired(replica("r2", sleeper("b")), revision=2))
+            release.set()
+            await asyncio.to_thread(wait_until, lambda: "r2" in sup.records and sup.records["r2"].state == "running",
+                                    "the second replica to run", 10.0)  # timing: well under the 60 s tick
+            assert first_alive_at_next_start == [False] and not alive(pid) and "r1" not in sup.records
+            assert ("r1", "stopped") in [(r["id"], r["state"]) for r in sup.take_report()["replicas"]]
+        finally:
+            task.cancel()
+            await sup.close()
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        release.set()
+        reap_all(rt)

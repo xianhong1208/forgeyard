@@ -4,6 +4,42 @@ All notable changes are recorded here, in the [Keep a Changelog](https://keepach
 format. Versions follow [Semantic Versioning](https://semver.org/); each milestone is one minor
 version until 1.0.
 
+## [Unreleased]
+
+## [1.8.1rc3] — 2026-12-30
+
+Third release candidate of 1.8.1. It fixes a race in the agent (#662): a trainer stopped for a serving replica could
+still be saving its checkpoint on the shared GPU when the serving replica started. Also: the training time counts from
+the first step, and fixes to the fine-tuning job pages (#663, #664). Real fine-tuning runs on NVIDIA and AMD passed on
+1.8.1rc2 (#583); the final 1.8.1 follows the preemption rerun and the full regression on this candidate.
+
+**Upgrade notes.** No migration. **Update the agents to 1.8.1rc3** for the fix to #662; a 1.8.1rc2 agent keeps
+working with a 1.8.1rc3 server, without the fix. **New trainer image:** the first training job on each machine after
+the upgrade pulls `forgeyard-train:1.8.1rc3-cuda` (NVIDIA) or `forgeyard-train:1.8.1rc3-rocm` (AMD); pull it on the
+machine beforehand to skip that wait. `run_seconds` now counts from each attempt's first step, so the time of a job
+that waited for a download is shorter than in 1.8.1rc2 (#663). An extension must be its build for 1.8.1rc3.
+
+### Fixed
+
+- Fine-tuning job pages after the 1.8.1rc2 UI pass (#663, #664). "Downloading the base model" was stored again about
+  every 20 s while the model downloaded (22 times for one 1.4 GiB model), because the job's system samples came in
+  between: it is now one event per phase per attempt. The job's time counted the download as training ("Took 7 min
+  39 s" for under a minute of training): `run_seconds` now counts from each attempt's first step, and the page says
+  **Trained so far** while the job runs or waits and **Training time** once it is finished (the compare page's row
+  too). A job stopped after it had trained in this attempt said it resumes from its older checkpoint's step; it now
+  says it resumes from the checkpoint it saves as it stops. The loss key says **Latest training loss** while the job
+  runs or waits, from the current attempt only (after **Start over** it no longer shows the dropped attempt's loss),
+  and **Final training loss** once it is finished. A queued job that holds a checkpoint while the training window is
+  closed showed only the checkpoint panel ("runs there as soon as it has room"); the window notice now shows first,
+  with the panel below it. Server and console change; no agent update.
+- An agent that got a new desired list while one of its rounds was still at work on the older one (pruning the
+  engine caches or the training job directories) could start the new list's replicas in that round, beside the
+  replicas the new list takes away (#662). A trainer taken away for a serving replica was still saving its
+  checkpoint on the shared GPU when the serving replica started, and the status for the stopped trainer came only
+  after it. Each round now works from one desired list from start to end: a list that arrives during a round is the
+  next round's, which first stops what it takes away, and that round starts at once instead of after the agent's
+  next tick. Agent change; 1.8.1 agents.
+
 ## [1.8.1rc2] — 2026-12-29
 
 Second release candidate of 1.8.1. On 1.8.1rc1 every fine-tuning job on an NVIDIA GPU failed at step 0 with "Failed

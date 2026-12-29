@@ -459,3 +459,21 @@ def test_fy_trn_116_a_stop_says_what_a_job_without_a_checkpoint_resumes_from(peo
     assert stop.message == ("Stopping: deployment chat-2 needs gpu-2; the job goes back to the queue and resumes from "
                             "the checkpoint it saves as it stops.")
     assert (stop.data["resume_step"], stop.data["resume_from"]) == (None, "stop")
+
+
+def test_fy_trn_120_a_stop_after_a_step_names_the_checkpoint_saved_then_not_the_older_one(people):  # noqa: F811
+    """FY-TRN-120 (#663): a job that has trained in this attempt and has an older checkpoint (step 4) saves another as
+    it stops, at a step not known yet; its "Stopping:" event says it resumes from the checkpoint it saves as it stops,
+    not from step 4 (the trainer then saved later). One that has not trained yet in this attempt still names step 4
+    (FY-TRN-052)."""
+    node, _ = gpu_node("gpu")
+    job = a_job(people)
+    tick()
+    r = the_replica(job)
+    report(node, r.uid, state="running", started_at=time.time(),
+           training={"metrics": [{"step": 6, "total_steps": 9, "loss": 2.0}], "checkpoint_step": 4})
+    deploy(people.owner, "chat", **CHAT)
+    stop = events(job)[-1]
+    assert stop.message == ("Stopping: deployment chat needs gpu; the job goes back to the queue and resumes from the "
+                            "checkpoint it saves as it stops.")
+    assert (stop.data["resume_step"], stop.data["resume_from"]) == (None, "stop")
