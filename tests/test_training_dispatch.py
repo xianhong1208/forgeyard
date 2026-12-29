@@ -1117,3 +1117,108 @@ def test_fy_trn_115_a_trainer_stopped_by_the_server_reports_the_step_it_stopped_
     gone = next(e for e in entries if e["id"] == rep["id"])
     assert gone["state"] == "stopped"
     assert [m["step"] for m in gone["training"]["metrics"]] == [4] and gone["training"]["checkpoint_step"] == 4
+
+
+def _add_between(public_id: str, message: str, **kw) -> None:
+    """An event of another kind stored for the job, as a system sample or a "Stopping: ..." message is."""
+    from forgeyard.training import jobs as tj
+
+    db = new_session()
+    try:
+        tj.add_event(db, db.scalar(select(TrainingJob).where(TrainingJob.public_id == public_id)), message, **kw)
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_fy_trn_118_a_download_is_one_event_per_attempt_whatever_comes_between(people):  # noqa: F811
+    """FY-TRN-118 (#663): the job's system samples (every 15-20 s) and its other messages come between two progress
+    reports of the same download; the job still says once per attempt that it downloads the base model. A second
+    attempt (the trainer stopped and the job placed again) says it again, once; the first attempt, stopped before a
+    step, adds no training time."""
+    node, _ = training_node("trainer")
+    job = a_job(people)
+    tick()
+
+    def downloading(uid: str, done: int) -> None:
+        report(node, uid, state="pending", reason="downloading the model",
+               download={"phase": "model", "done": done, "total": 2 * 1024**3})
+        tick()
+
+    uid = the_replica(job).uid
+    for done in (0, 1024, 2048):
+        downloading(uid, done)
+        _add_between(job, "sample", type="system", data={"device": "cpu", "cpu_utilization": 3.0})
+    _add_between(job, "Stopping: the training window closed …", level="warn", data={"code": "stopping"})
+    downloading(uid, 4096)
+    report(node, uid, state="failed", exit_code=EXIT_PREEMPTED, final=True, reason="exited with code 75",
+           training={"metrics": [], "checkpoint_step": None})
+    tick()   # back in the queue, then placed again
+    assert job_row(job).status == "running"
+    uid = the_replica(job).uid
+    for done in (0, 1024):
+        downloading(uid, done)
+        _add_between(job, "sample", type="system", data={"device": "cpu", "cpu_utilization": 3.0})
+    codes = [(e.data or {}).get("code") for e in events(job, "message")]
+    said = [c for c in codes if c in ("started", "preparing")]
+    assert said == ["started", "preparing", "started", "preparing"], codes
+    # the first attempt never reached a step: it adds nothing to the training time, the second one's first step starts it
+    report(node, uid, state="running", training={"metrics": [metrics(1)]})
+    tick()
+    from datetime import timedelta
+
+    db = new_session()
+    try:   # the first attempt: 6 minutes ago, back in the queue 5 minutes ago
+        row = db.scalar(select(TrainingJob).where(TrainingJob.public_id == job))
+        first = db.scalars(select(TrainingEvent).where(TrainingEvent.job_id == row.id, TrainingEvent.type == "message")
+                           .order_by(TrainingEvent.seq)).all()
+        next(e for e in first if (e.data or {}).get("code") == "started").at = utcnow() - timedelta(minutes=6)
+        next(e for e in first if (e.data or {}).get("code") == "requeued").at = utcnow() - timedelta(minutes=5)
+        db.commit()
+    finally:
+        db.close()
+    ran = people.opa.get(f"/api/training/jobs/{job}").json()["run_seconds"]
+    # timing: the request runs within seconds of the step; 10 s covers a slow runner
+    assert 0 <= ran <= 10
+
+
+def test_fy_trn_119_training_time_starts_at_the_first_step(people):  # noqa: F811
+    """FY-TRN-119 (#663): `run_seconds` counts from an attempt's first step, not from its start: the minutes spent
+    downloading the base model are not training. Started but no step yet: 0. An attempt that started 10 minutes before
+    its first step and failed 90 s after it answers 90, on its page and in the list."""
+    from datetime import timedelta
+
+    node, _ = training_node("trainer")
+    job = a_job(people)
+    tick()
+    uid = the_replica(job).uid
+    report(node, uid, state="pending", reason="downloading the model",
+           download={"phase": "model", "done": 1, "total": 1024**3})
+    tick()
+
+    def at(code_or_type: str, when) -> None:
+        db = new_session()
+        try:
+            row = db.scalar(select(TrainingJob).where(TrainingJob.public_id == job))
+            evs = db.scalars(select(TrainingEvent).where(TrainingEvent.job_id == row.id)
+                             .order_by(TrainingEvent.seq)).all()
+            ev = next(e for e in evs if e.type == code_or_type or (e.data or {}).get("code") == code_or_type)
+            ev.at = when
+            db.commit()
+        finally:
+            db.close()
+
+    begin = utcnow() - timedelta(minutes=20)
+    at("started", begin)
+    assert people.opa.get(f"/api/training/jobs/{job}").json()["run_seconds"] == 0
+    report(node, uid, state="running", training={"metrics": [metrics(1)]})
+    tick()
+    report(node, uid, state="failed", exit_code=1, final=True, reason="exited with code 1",
+           training={"metrics": [], "checkpoint_step": None})
+    tick()
+    assert job_row(job).status == "failed"
+    at("metrics", begin + timedelta(minutes=10))
+    at("failed", begin + timedelta(minutes=10, seconds=90))
+    assert people.opa.get(f"/api/training/jobs/{job}").json()["run_seconds"] == 90
+    listed = next(x for x in people.opa.get("/api/training/jobs").json()["data"] if x["id"] == job)
+    assert listed["run_seconds"] == 90

@@ -11,6 +11,17 @@ is this version (#656); the other fixes need no agent update.
 
 ### Fixed
 
+- Fine-tuning job pages after the 1.8.1rc2 UI pass (#663, #664). "Downloading the base model" was stored again about
+  every 20 s while the model downloaded (22 times for one 1.4 GiB model), because the job's system samples came in
+  between: it is now one event per phase per attempt. The job's time counted the download as training ("Took 7 min
+  39 s" for under a minute of training): `run_seconds` now counts from each attempt's first step, and the page says
+  **Trained so far** while the job runs or waits and **Training time** once it is finished (the compare page's row
+  too). A job stopped after it had trained in this attempt said it resumes from its older checkpoint's step; it now
+  says it resumes from the checkpoint it saves as it stops. The loss key says **Latest training loss** while the job
+  runs or waits, from the current attempt only (after **Start over** it no longer shows the dropped attempt's loss),
+  and **Final training loss** once it is finished. A queued job that holds a checkpoint while the training window is
+  closed showed only the checkpoint panel ("runs there as soon as it has room"); the window notice now shows first,
+  with the panel below it. Server and console change; no agent update.
 - Tests: the training tests place jobs with their own `dispatch.tick(...)`, while the app's training loop also ran a
   round every 5 s on the real clock. On a slow host that round placed a job first and the test's tick found nothing
   (EE-TRN-007 failed once on PostgreSQL). The app's loop is now idle in every test that uses the `people` fixture,

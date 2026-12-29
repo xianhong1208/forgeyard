@@ -225,6 +225,25 @@ export function finalLosses(points: LossPoint[]): { train: number | null; valid:
   return { train: last((p) => p.train), valid: last((p) => p.valid) };
 }
 
+// The newest training and validation loss of the job's current attempt (#663: the job page's key number). An attempt
+// begins with its "started" event; a start over ("restarted") or a retry with no checkpoint drops what came before,
+// so a job started over shows no loss until its new attempt logs one, never the dropped attempt's.
+export function attemptLosses(events: JobEvent[]): { train: number | null; valid: number | null } {
+  const sorted = [...events].sort((a, b) => seqOf(a) - seqOf(b));
+  let train: number | null = null;
+  let valid: number | null = null;
+  for (const e of sorted) {
+    const d = e.data ?? {};
+    if (e.type === "message" && (d.code === "started" || d.code === "restarted" || (d.code === "retried" && typeof d.resume_step !== "number"))) {
+      train = valid = null;
+    } else if (e.type === "metrics") {
+      train = num(d.train_loss) ?? train;
+      valid = num(d.valid_loss) ?? valid;
+    }
+  }
+  return { train, valid };
+}
+
 // ---------------------------------------------------------------- comparing jobs (#599)
 // Tony, 2026-12-27: 2 to 8 jobs, ticked in the list; the first ticked is the baseline. The selection is the URL's
 // `jobs` (ids in order, comma-separated), so a comparison can be shared.

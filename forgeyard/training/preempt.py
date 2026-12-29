@@ -65,14 +65,15 @@ def room(db: DbSession, ctx, pick: Callable, *, exclude: Optional[int] = None, e
 
 
 def resume(job: TrainingJob, r: Replica) -> tuple[str, dict]:
-    """What a job stopped now resumes from, in a "Stopping: ..." event (#656): words and event data. From its newest
-    checkpoint's step; else, once training began (the replica's first metrics line, workloads/state.py), from the
-    checkpoint the trainer saves on SIGTERM (the trainer contract, images/train/forgeyard_train.py); else (still
-    loading) nothing is saved and it starts again from step 0."""
-    if job.checkpoint_step:
-        return f"resumes from step {job.checkpoint_step}", {"resume_step": job.checkpoint_step}
+    """What a job stopped now resumes from, in a "Stopping: ..." event (#656): words and event data. Once this attempt's
+    training began (the replica's first metrics line, workloads/state.py), from the checkpoint the trainer saves on
+    SIGTERM (the trainer contract, images/train/forgeyard_train.py), even when it has an older one: its step is not
+    known yet (#663: "resumes from step 931", then it saved 993). Else (still loading), from its newest checkpoint's
+    step; else nothing is saved and it starts again from step 0."""
     if r.ready_at is not None:
         return "resumes from the checkpoint it saves as it stops", {"resume_step": None, "resume_from": "stop"}
+    if job.checkpoint_step:
+        return f"resumes from step {job.checkpoint_step}", {"resume_step": job.checkpoint_step}
     return "starts again from step 0", {"resume_step": None, "resume_from": "start"}
 
 

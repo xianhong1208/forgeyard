@@ -26,7 +26,7 @@ replicas moved), the job goes back to the queue.
 checkpoint's step, the result). `progress` stores one metrics event per job every METRICS_EVERY seconds at most (and
 every line with an evaluation loss, and the last line of a trainer that ended or was stopped), so a fast trainer does
 not fill the table; a line the agent sends again is not stored twice (#656). Before the first step, the replica's
-download (the base model, the trainer image) becomes one event a phase (`_preparing`, #656). When the replica ends, the round
+download (the base model, the trainer image) becomes one event a phase per attempt (`_preparing`, #656, #663). When the replica ends, the round
 decides: exit 0 succeeded; exit 75 (EXIT_PREEMPTED: the trainer saved and stopped on SIGTERM) back to `queued` with
 `checkpoint_step`; anything else failed, with the agent's reason and the end of the log. A cancelled job's workload is
 removed (the agent stops the trainer, waiting `stop_grace`). Each finished or stopped attempt's workload is removed.
@@ -386,15 +386,21 @@ PREPARING = {"model": "Downloading the base model", "image": "Pulling the traine
 
 
 def _preparing(db: DbSession, job: TrainingJob, r: Replica) -> None:
-    """An event when the replica starts fetching the base model or pulling the trainer image: once a phase (an image's
-    size becomes known part way through its pull), with the size when it is known then."""
+    """An event when the replica starts fetching the base model or pulling the trainer image: once a phase per attempt
+    (an image's size becomes known part way through its pull), with the size when it is known then. The attempt's own
+    message events are compared, newest first back to its "started": the job's metrics and system samples come in
+    between, so the newest event of any type is no guide (#663: 22 events for one download)."""
     phase = (r.download or {}).get("phase")
     if phase not in PREPARING or r.node_id is None:
         return
-    last = db.scalar(select(TrainingEvent.data).where(TrainingEvent.job_id == job.id)
-                     .order_by(TrainingEvent.seq.desc()).limit(1)) or {}
-    if last.get("code") == "preparing" and last.get("phase") == phase:
-        return
+    rows = db.scalars(select(TrainingEvent.data).where(TrainingEvent.job_id == job.id, TrainingEvent.type == "message")
+                      .order_by(TrainingEvent.seq.desc()))
+    for data in rows:
+        data = data or {}
+        if data.get("code") == "preparing" and data.get("phase") == phase:
+            return
+        if data.get("code") == tj.RUN_OPENS:
+            break
     node = db.get(Node, r.node_id)
     total = int(r.download.get("total") or 0)
     size = f" ({total / 1024**3:.1f} GiB)" if total else ""
