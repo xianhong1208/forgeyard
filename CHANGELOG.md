@@ -4,10 +4,23 @@ All notable changes are recorded here, in the [Keep a Changelog](https://keepach
 format. Versions follow [Semantic Versioning](https://semver.org/); each milestone is one minor
 version until 1.0.
 
-## [Unreleased]
+## [1.8.1rc2] — 2026-12-29
 
-**Upgrade notes.** No migration. The step a stopped training job stopped on is stored only when the machine's agent
-is this version (#656); the other fixes need no agent update.
+Second release candidate of 1.8.1. On 1.8.1rc1 every fine-tuning job on an NVIDIA GPU failed at step 0 with "Failed
+to find C compiler" (#654); the CUDA and ROCm trainer images now carry a C compiler. Also: a model added before 1.7.2
+can be fine-tuned (#655), the step a stopped job stopped on keeps its metrics (#656), and fixes to the fine-tuning job
+pages (#646, #647, #648). The final 1.8.1 follows real fine-tuning runs on NVIDIA and AMD on this candidate (#583).
+
+**Upgrade notes.** No migration. **Update the agents to 1.8.1rc2** on the machines that train: the metrics of the
+step a stopped job stopped on are stored only when the machine's agent is this version (#656). A 1.8.1rc1 agent keeps
+training without it; a 1.8.0 agent still declares no training, as in 1.8.1rc1's notes. **New trainer image:** the
+trainer image's tag follows the server's version, so the first training job on each machine after the upgrade pulls
+`forgeyard-train:1.8.1rc2-cuda` (NVIDIA, about 3.4 GB to download) or `forgeyard-train:1.8.1rc2-rocm` (AMD); the job's
+events say so while it waits (#656). Pull it on the machine beforehand to skip that wait. The `1.8.1rc1` trainer
+images cannot train on NVIDIA. **No need to re-add older models to train them:** a chat model added to the catalog
+before 1.7.2 can now be fine-tuned as it is (#655). A base model that lacks a size the estimate needs is refused when
+the job is made, with 422 `model_lacks_<field>`, instead of failing at its first placement. A training job's answer
+has the new field `run_seconds` (#647). An extension must be its build for 1.8.1rc2.
 
 ### Fixed
 
