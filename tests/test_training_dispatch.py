@@ -488,6 +488,17 @@ os.makedirs(os.path.join(out, "checkpoints", "checkpoint-3"), exist_ok=True)
 open(os.path.join(out, "checkpoints", "checkpoint-3", "trainer_state.json"), "w").write("{}")
 if mode == 2:
     sys.exit(75)
+if mode == 3:   # trains until SIGTERM, then logs the step it stopped on, saves it and exits 75 (#656)
+    def stop(*_):
+        with open(os.path.join(out, "metrics.jsonl"), "a") as fh:
+            fh.write(json.dumps({"step": 4, "total_steps": 9, "loss": 1.5}) + "\n")
+        os.makedirs(os.path.join(out, "checkpoints", "checkpoint-4"), exist_ok=True)
+        open(os.path.join(out, "checkpoints", "checkpoint-4", "trainer_state.json"), "w").write("{}")
+        os._exit(75)
+    signal.signal(signal.SIGTERM, stop)
+    open(os.path.join(out, "training"), "w").write("")
+    while True:
+        time.sleep(0.05)
 os.makedirs(os.path.join(out, "adapter"), exist_ok=True)
 if job.get("write_adapter"):
     json.dump({"peft_type": "LORA", "r": 8, "base_model_name_or_path": job["base_repo"]},
@@ -725,7 +736,8 @@ def test_fy_trn_041_where_a_job_cannot_run_it_waits_or_fails(people):  # noqa: F
     db = new_session()
     try:
         m = db.scalar(select(CatalogModel).where(CatalogModel.name == "qwen3-4b"))
-        m.meta = {**m.meta, "config": {}}
+        meta = m.meta
+        m.meta = {**m.meta, "config": {}}   # after the job was made (#655: refused when the job is made)
         db.commit()
         for n in db.scalars(select(Node)).all():
             next(a for a in n.accelerators if a.vendor == "cpu").vram_free = 10**12
@@ -735,6 +747,12 @@ def test_fy_trn_041_where_a_job_cannot_run_it_waits_or_fails(people):  # noqa: F
     tick()
     j = job_row(small)
     assert j.status == "failed" and j.error["code"] == "estimate_failed"
+    db = new_session()
+    try:
+        db.scalar(select(CatalogModel).where(CatalogModel.name == "qwen3-4b")).meta = meta
+        db.commit()
+    finally:
+        db.close()
     gone = a_job(people)
     db = new_session()
     try:
@@ -960,3 +978,142 @@ def test_fy_trn_085_token_accuracy_and_tokens_are_stored_with_each_metrics_line(
     assert (got[4]["token_accuracy"], got[4]["valid_token_accuracy"], got[4]["tokens"]) == (0.61, 0.55, 4096)
     assert (got[9]["token_accuracy"], got[9]["tokens"]) == (None, None)
     assert (got[12]["token_accuracy"], got[12]["valid_token_accuracy"], got[12]["tokens"]) == (None, None, None)
+
+
+# ------------------------------------------------------------------ #655, #656
+def test_fy_trn_112_the_stop_step_is_stored_and_the_last_step_once(people, monkeypatch):  # noqa: F811
+    """FY-TRN-112 (#656): a trainer stopped and removed (the window's end, a deployment) reports the line of the step it
+    stopped on with the removed replica (state stopped); that line is stored, though within 10 s of the one before.
+    An ended trainer's last line, which the agent repeats in each later status, is stored once, as is an evaluation
+    line repeated that way; a resumed attempt's own lines (the same step numbers again, other values) are stored."""
+    clock = [1000.0]
+    monkeypatch.setattr(dispatch.time, "monotonic", lambda: clock[0])
+    node, _ = training_node("trainer")
+    job = a_job(people)
+    tick()
+    uid = the_replica(job).uid
+    report(node, uid, state="running", training={"metrics": [metrics(11, 39)], "checkpoint_step": 10})
+    clock[0] += 3
+    report(node, uid, state="stopped", training={"metrics": [metrics(12, 39)], "checkpoint_step": 12})
+    assert [e.data["step"] for e in events(job, "metrics")] == [11, 12]
+    assert job_row(job).checkpoint_step == 12
+    db = new_session()
+    try:   # back in the queue; the next attempt resumes from step 12 and runs to its end
+        dispatch.follow(db, db.scalar(select(TrainingJob).where(TrainingJob.public_id == job)))
+        db.commit()
+    finally:
+        db.close()
+    tick()
+    again = the_replica(job).uid
+    clock[0] += 20
+    report(node, again, state="running", training={"metrics": [metrics(12, 39, loss=1.5), metrics(13, 39)]})
+    clock[0] += 20
+    end = {"step": 39, "total_steps": 39, "epoch": 3.0, "eval_loss": 1.2, "at": 2.0}
+    report(node, again, state="running", training={"metrics": [metrics(39, 39), end]})
+    clock[0] += 1
+    report(node, again, state="exited", exit_code=0, final=True,
+           training={"metrics": [end], "checkpoint_step": 39, "result": {"steps": 39}})
+    report(node, again, state="exited", exit_code=0, final=True,
+           training={"metrics": [end], "checkpoint_step": 39, "result": {"steps": 39}})
+    got = [(e.data["step"], e.data["train_loss"], e.data["valid_loss"]) for e in events(job, "metrics")]
+    assert got == [(11, pytest.approx(1.89), None), (12, pytest.approx(1.88), None), (13, pytest.approx(1.87), None),
+                   (39, pytest.approx(1.61), None), (39, None, 1.2)]
+    report_two = {"metrics": [metrics(39, 39)], "checkpoint_step": 39}   # a training line repeated: also once
+    other = a_job(people)
+    tick()
+    o = the_replica(other).uid
+    report(node, o, state="running", training=report_two)
+    report(node, o, state="exited", exit_code=0, final=True, training=report_two)
+    assert [e.data["step"] for e in events(other, "metrics")] == [39]
+
+
+def test_fy_trn_113_a_job_on_an_entry_added_before_172_runs(people):  # noqa: F811
+    """FY-TRN-113 (#655): a job on a chat model whose catalog entry was made before 1.7.2 (no intermediate_size) is
+    accepted and placed with its estimate, not failed with estimate_failed; a base whose metadata lost a size after
+    the job was made still fails at placement, its error naming the field."""
+    from forgeyard.db import CatalogModel
+    from tests.test_training_trainer import QWEN06_BEFORE_172
+
+    db = new_session()
+    try:
+        db.scalar(select(CatalogModel).where(CatalogModel.name == "qwen3-4b")).meta = QWEN06_BEFORE_172
+        db.commit()
+    finally:
+        db.close()
+    training_node("trainer")
+    job = a_job(people)
+    tick()
+    j = job_row(job)
+    assert j.status == "running" and j.error is None
+    assert next(p for p in j.estimate["parts"] if p["key"] == "lora")["vars"]["params"] == 12_523_840
+    later = a_job(people)
+    db = new_session()
+    try:
+        m = db.scalar(select(CatalogModel).where(CatalogModel.name == "qwen3-4b"))
+        m.meta = {**QWEN06_BEFORE_172, "config": {k: v for k, v in QWEN06_BEFORE_172["config"].items() if k != "vocab"}}
+        db.commit()
+    finally:
+        db.close()
+    tick()
+    j = job_row(later)
+    assert j.status == "failed" and j.error["code"] == "estimate_failed"
+    assert j.error["message"] == "the model's config.json has no vocab_size, which the training estimate needs"
+
+
+def test_fy_trn_114_the_first_start_wait_is_a_job_event(people):  # noqa: F811
+    """FY-TRN-114 (#656): while its replica fetches the base model and pulls the trainer image before the first step,
+    the job's events say so (machine, size when known), one event a phase however often the progress moves; the image's
+    size, known only part way through the pull, makes no second event."""
+    node, _ = training_node("trainer")
+    job = a_job(people)
+    tick()
+    uid = the_replica(job).uid
+    size = 4 * 1024**3
+    for done in (0, 1024**3, 3 * 1024**3):
+        report(node, uid, state="pending", reason="downloading the model",
+               download={"phase": "model", "done": done, "total": size})
+        tick()
+    report(node, uid, state="pending", reason="pulling the image", download={"phase": "image", "done": 5, "total": 0})
+    tick()
+    report(node, uid, state="pending", reason="pulling the image",
+           download={"phase": "image", "done": 10, "total": 3 * 1024**3})
+    tick()
+    report(node, uid, state="running", training={"metrics": [metrics(1)]})
+    tick()
+    said = [e for e in events(job) if e.type == "message" and (e.data or {}).get("code") == "preparing"]
+    assert [e.message for e in said] == ["Downloading the base model on trainer (4.0 GiB) before the first step.",
+                                         "Pulling the trainer image on trainer before the first step."]
+    assert said[0].data == {"code": "preparing", "phase": "model", "machine": "trainer", "bytes": size}
+    assert said[1].data["bytes"] is None
+
+
+def test_fy_trn_115_a_trainer_stopped_by_the_server_reports_the_step_it_stopped_on(tmp_path):
+    """FY-TRN-115 (#656): a trainer whose replica the server stops (the training window's end, a deployment) logs the
+    step it stops on and saves it while stopping; the removed replica's status carries that line with the checkpoint's
+    step, so the server can store it."""
+    data = body(TEN)
+    relay = FakeRelay({f"{TRAINING_PATH}/{'t1' * 8}/train.jsonl": data})
+    sup, models = agent(tmp_path, relay)
+    rep = training_replica(tmp_path, data, epochs=3)
+    out = models.root / "training" / "ftjob-abc123" / "out"
+
+    async def go() -> list[dict]:
+        sup.set_desired({"revision": 1, "replicas": [rep], "training_jobs": ["ftjob-abc123"]})
+        task = asyncio.create_task(sup.run())
+        try:
+            await asyncio.to_thread(wait_until, lambda: (out / "training").exists()
+                                    and (sup.train_last.get(rep["id"]) or {}).get("step") == 3,
+                                    "the trainer to log step 3", 30.0)  # timing: a CI host
+            sup.take_report()   # the lines so far went to the server
+            sup.set_desired({"revision": 2, "replicas": [], "training_jobs": ["ftjob-abc123"]})
+            await asyncio.to_thread(wait_until, lambda: rep["id"] not in sup.records, "the replica to go",
+                                    30.0)  # timing: a CI host
+            return sup.take_report()["replicas"]
+        finally:
+            task.cancel()
+            await sup.close()
+
+    entries = asyncio.run(go())
+    gone = next(e for e in entries if e["id"] == rep["id"])
+    assert gone["state"] == "stopped"
+    assert [m["step"] for m in gone["training"]["metrics"]] == [4] and gone["training"]["checkpoint_step"] == 4

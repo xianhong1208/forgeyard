@@ -6,6 +6,9 @@ version until 1.0.
 
 ## [Unreleased]
 
+**Upgrade notes.** No migration. The step a stopped training job stopped on is stored only when the machine's agent
+is this version (#656); the other fixes need no agent update.
+
 ### Fixed
 
 - Tests: the training tests place jobs with their own `dispatch.tick(...)`, while the app's training loop also ran a
@@ -23,6 +26,18 @@ version until 1.0.
   starts with a stray dot, the training window banner has one icon, an adapter's model page writes "LoRA, rank 8",
   the jobs table has a gap above the Training window panel, and the compare page's settings table fits two jobs on a
   phone and says when it scrolls sideways. Server and console change; no agent update.
+- Fine-tuning (#655): a chat model added to the catalog before 1.7.2 can be fine-tuned. Its entry has no
+  `intermediate_size`, and the training estimate now works it out from the parameter count, as the adapter slots do;
+  before, such a job was accepted and failed 5 seconds later with `estimate_failed`. A base that lacks a size the
+  estimate cannot do without is refused when the job is made: 422 `model_lacks_num_hidden_layers`,
+  `model_lacks_hidden_size`, `model_lacks_vocab_size` or `model_lacks_parameter_count`, and an `estimate_failed`
+  message names the one missing field.
+- Fine-tuning (#656): the metrics of the step a stopped job stopped on (where its checkpoint is) are stored, and an
+  ended trainer's last step is stored once, not twice. A `Stopping: ...` event for a job without a checkpoint no longer
+  says it resumes from its newest checkpoint: it starts again from step 0 while the trainer was still loading, or
+  resumes from the checkpoint the trainer saves as it stops. A failed job's page shows the last line of the trainer's
+  log first, above the whole message. A job's events say when its machine downloads the base model and pulls the
+  trainer image before the first step, with the size.
 
 ## [1.8.1rc1] — 2026-12-28
 

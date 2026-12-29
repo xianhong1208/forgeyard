@@ -157,9 +157,75 @@ def test_fy_trn_024_the_training_estimate():
     assert next(p.bytes for p in cpu.parts if p.label == "Base weights") == 8_030_261_248 * 4
     with pytest.raises(EstimateError):
         test_estimate.training({"config": {"layers": 2}, "weights": {}}, t, "lora", hp, device="gpu")
-    no_width = {**LLAMA_8B, "config": {k: v for k, v in LLAMA_8B["config"].items() if k != "intermediate_size"}}
-    with pytest.raises(EstimateError):
-        test_estimate.training(no_width, t, "lora", hp, device="gpu")
+
+
+# qwen3-0.6b as a catalog entry added before 1.7.2 stores it (the lab server's entry of 2026-11-19, #655): config.json's
+# sizes without intermediate_size, and a parameter count that includes the stored lm_head (751.6 M; 596 M without).
+QWEN06_BEFORE_172 = {
+    "repo": "Qwen/Qwen3-0.6B",
+    "config": {"architectures": ["Qwen3ForCausalLM"], "dtype": "bfloat16", "head_dim": 128, "heads": 16,
+               "hidden_size": 1024, "kv_heads": 8, "layers": 28, "max_context": 40960, "model_type": "qwen3",
+               "quantization": None, "vocab": 151936},
+    "weights": {"bytes": 1503264768, "linear_params": 440401920, "other_params": 311230464,
+                "params": {"BF16": 751632384}}}
+
+
+def test_fy_trn_110_an_entry_added_before_172_gets_the_adapters_mlp_width():
+    """FY-TRN-110 (#655): an entry without intermediate_size gets the MLP width the adapter slots use
+    (forgeyard/models/adapters.py: the parameter count less the embeddings and attention, over three matrices a layer):
+    (751,632,384 - 151,936 x 1,024 - 28 x (2 x 1,024 x 2,048 + 2 x 1,024 x 1,024)) // (3 x 1,024 x 28) = 4,881. A
+    rank-16 LoRA then has 16 x 28 x (3,072 + 4,096 + 3,072 + 2 x 5,905 + 5,905) = 12,523,840 parameters; the same
+    model with config.json's 3,072 has 16 x 28 x 22,528 = 10,092,544. The estimate is made on a GPU and a CPU."""
+    t = trainers.builtin_trainers()["trl-lora"]
+    hp = trainers.resolve(t, {})
+    assert hp["lora_rank"] == 16
+    old = test_estimate.training(QWEN06_BEFORE_172, t, "lora", hp, device="gpu")
+    lora = next(p for p in old.as_dict()["parts"] if p["key"] == "lora")
+    assert lora["vars"]["params"] == 12_523_840
+    fresh = {**QWEN06_BEFORE_172, "config": {**QWEN06_BEFORE_172["config"], "intermediate_size": 3072}}
+    new = test_estimate.training(fresh, t, "lora", hp, device="gpu")
+    assert next(p for p in new.as_dict()["parts"] if p["key"] == "lora")["vars"]["params"] == 10_092_544
+    assert test_estimate.training(QWEN06_BEFORE_172, t, "lora", hp, device="cpu").amount > 0
+
+
+@pytest.mark.parametrize("drop, code", [
+    ("layers", "model_lacks_num_hidden_layers"),
+    ("hidden_size", "model_lacks_hidden_size"),
+    ("vocab", "model_lacks_vocab_size"),
+    ("weights", "model_lacks_parameter_count"),
+])
+def test_fy_trn_111_a_base_without_what_the_estimate_needs_is_refused_at_creation(people, drop, code):  # noqa: F811
+    """FY-TRN-111 (#655): a job on a base whose stored metadata lacks a size the estimate cannot do without is refused
+    when it is made (422, an error code naming the missing field, param model), not accepted and failed 5 s later; no
+    job is stored. The same base with the size there is accepted (201), shaped like an entry made before 1.7.2."""
+    from sqlalchemy import func, select
+
+    from forgeyard.db import CatalogModel, TrainingJob
+
+    d = upload(people.opa, body(TEN)).json()["id"]
+    db = new_session()
+    try:
+        m = db.scalar(select(CatalogModel).where(CatalogModel.name == "qwen3-4b"))
+        meta = json.loads(json.dumps(QWEN06_BEFORE_172))
+        if drop == "weights":
+            meta["weights"] = {}
+        else:
+            del meta["config"][drop]
+        m.meta = meta
+        db.commit()
+    finally:
+        db.close()
+    r = new_job(people.opa, d)
+    assert r.status_code == 422, r.text
+    assert (r.json()["detail"]["code"], r.json()["detail"]["param"]) == (code, "model")
+    db = new_session()
+    try:
+        assert db.scalar(select(func.count()).select_from(TrainingJob)) == 0
+        db.scalar(select(CatalogModel).where(CatalogModel.name == "qwen3-4b")).meta = QWEN06_BEFORE_172
+        db.commit()
+    finally:
+        db.close()
+    assert new_job(people.opa, d).status_code == 201
 
 
 def test_fy_trn_025_a_job_names_its_trainer(people):  # noqa: F811

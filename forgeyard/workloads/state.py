@@ -248,7 +248,9 @@ def apply_status(db: DbSession, node: Node, msg: StatusIn) -> bool:
         if r.workload.runtime == "training" and st.training is not None:
             from forgeyard.training import dispatch
 
-            dispatch.progress(db, r, st.training, final=st.final)   # 1.8.1 (#577): metrics, checkpoint, result
+            # 1.8.1 (#577): metrics, checkpoint, result; a trainer stopped and removed (#656) ended as surely as one
+            # that exited, and its last line (the step it stopped on) is stored too
+            dispatch.progress(db, r, st.training, final=st.final or state in ENDED_STATES)
         if became_ready and r.workload.runtime == "model":
             from forgeyard.workloads import starts
 
