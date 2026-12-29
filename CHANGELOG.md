@@ -26,6 +26,12 @@ is this version (#656); the other fixes need no agent update.
   starts with a stray dot, the training window banner has one icon, an adapter's model page writes "LoRA, rank 8",
   the jobs table has a gap above the Training window panel, and the compare page's settings table fits two jobs on a
   phone and says when it scrolls sideways. Server and console change; no agent update.
+- **CUDA fine-tuning jobs no longer fail at step 0 with "Failed to find C compiler"** (#654). TRL's chunked log-prob
+  kernel runs on Triton on CUDA, and Triton compiles a small C stub on its first GPU use; the `-cuda` and `-rocm`
+  trainer images now carry `gcc` and `libc6-dev` (the CPU image has no Triton and is unchanged). The trainer's
+  `selftest.py` now compiles Triton's GPU driver stubs first, so it fails on a CPU when the compiler is missing, and
+  CI's `train-image` job builds the CUDA image and runs the self-test in it. Agents need no update; the server pulls
+  the new trainer image with the release.
 - Fine-tuning (#655): a chat model added to the catalog before 1.7.2 can be fine-tuned. Its entry has no
   `intermediate_size`, and the training estimate now works it out from the parameter count, as the adapter slots do;
   before, such a job was accepted and failed 5 seconds later with `estimate_failed`. A base that lacks a size the
