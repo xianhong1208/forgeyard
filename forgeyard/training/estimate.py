@@ -23,7 +23,9 @@ lab GPUs, and each job's events will show the difference).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Optional
 
+from forgeyard.models.adapters import intermediate_size
 from forgeyard.models.estimate import EstimateError, Part
 from forgeyard.training.recipes import TrainerRecipe
 
@@ -46,11 +48,35 @@ class TrainingEstimate:
                           for p, (k, v) in zip(self.parts, keys)]}
 
 
-def lora_params(cfg: dict, rank: int) -> int:
+# What the estimate cannot do without, as the catalog stores it (forgeyard/models/inspect.py) -> the config.json field
+# it comes from. The MLP's width is not among them: an entry added before 1.7.2 has no intermediate_size, and the
+# estimate derives it from the parameter count as the adapter slots do (forgeyard/models/adapters.py, #655).
+NEEDED = (("layers", "num_hidden_layers"), ("hidden_size", "hidden_size"), ("vocab", "vocab_size"))
+
+
+def missing(meta: dict) -> Optional[str]:
+    """The field the training estimate needs and the base model's stored metadata lacks (config.json's name, or
+    "parameter_count" for the safetensors headers' sizes), or None when an estimate can be made."""
+    cfg = meta.get("config") or {}
+    for key, name in NEEDED:
+        if not int(cfg.get(key) or 0):
+            return name
+    if sum(((meta.get("weights") or {}).get("params") or {}).values()) <= 0:
+        return "parameter_count"
+    return None
+
+
+def missing_text(name: str) -> str:
+    if name == "parameter_count":
+        return "the model's safetensors headers gave no parameter count, which the training estimate needs"
+    return f"the model's config.json has no {name}, which the training estimate needs"
+
+
+def lora_params(cfg: dict, rank: int, weights: Optional[dict] = None) -> int:
     """Trainable parameters of a LoRA of this rank on every linear layer of the decoder."""
     hidden = int(cfg.get("hidden_size") or 0)
     heads, kv_heads, head_dim = int(cfg.get("heads") or 0), int(cfg.get("kv_heads") or 0), int(cfg.get("head_dim") or 0)
-    inter = int(cfg.get("intermediate_size") or 0)
+    inter = intermediate_size(cfg, weights or {})
     q_out = heads * head_dim or hidden
     kv_out = kv_heads * head_dim or hidden
     per_layer = (hidden + q_out) + 2 * (hidden + kv_out) + (q_out + hidden) + 2 * (hidden + inter) + (inter + hidden)
@@ -60,13 +86,11 @@ def lora_params(cfg: dict, rank: int) -> int:
 def training(meta: dict, recipe: TrainerRecipe, method: str, resolved: dict, *, device: str) -> TrainingEstimate:
     cfg = meta.get("config") or {}
     weights = meta.get("weights") or {}
-    layers, hidden, vocab = int(cfg.get("layers") or 0), int(cfg.get("hidden_size") or 0), int(cfg.get("vocab") or 0)
-    if not layers or not hidden or not vocab or not cfg.get("intermediate_size"):
-        raise EstimateError("the model's config.json lacks the layer, width or vocabulary sizes the training estimate "
-                            "needs")
+    lacks = missing(meta)
+    if lacks:
+        raise EstimateError(missing_text(lacks))
+    layers, hidden, vocab = int(cfg["layers"]), int(cfg["hidden_size"]), int(cfg["vocab"])
     total = sum((weights.get("params") or {}).values())
-    if total <= 0:
-        raise EstimateError("the model's weights have no known size")
     micro = min(recipe.micro_batch, int(resolved["batch_size"]))
     seq = recipe.max_length
     parts: list[Part] = []
@@ -85,7 +109,7 @@ def training(meta: dict, recipe: TrainerRecipe, method: str, resolved: dict, *, 
     else:
         stored = int(weights.get("bytes") or 0) or total * 2
         add("weights_stored", "Base weights", stored, f"{total / 1e9:.2f} B parameters as stored", params=total)
-    phi = lora_params(cfg, int(resolved["lora_rank"]))
+    phi = lora_params(cfg, int(resolved["lora_rank"]), weights)
     per = 10 if method == "qlora" and device == "gpu" else 16
     add("lora", "LoRA parameters and optimizer", phi * per,
         f"{phi / 1e6:.1f} M trainable parameters x {per} B (weights, gradients, AdamW)", params=phi, per=per)

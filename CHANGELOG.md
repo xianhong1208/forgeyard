@@ -4,6 +4,60 @@ All notable changes are recorded here, in the [Keep a Changelog](https://keepach
 format. Versions follow [Semantic Versioning](https://semver.org/); each milestone is one minor
 version until 1.0.
 
+## [1.8.1rc2] — 2026-12-29
+
+Second release candidate of 1.8.1. On 1.8.1rc1 every fine-tuning job on an NVIDIA GPU failed at step 0 with "Failed
+to find C compiler" (#654); the CUDA and ROCm trainer images now carry a C compiler. Also: a model added before 1.7.2
+can be fine-tuned (#655), the step a stopped job stopped on keeps its metrics (#656), and fixes to the fine-tuning job
+pages (#646, #647, #648). The final 1.8.1 follows real fine-tuning runs on NVIDIA and AMD on this candidate (#583).
+
+**Upgrade notes.** No migration. **Update the agents to 1.8.1rc2** on the machines that train: the metrics of the
+step a stopped job stopped on are stored only when the machine's agent is this version (#656). A 1.8.1rc1 agent keeps
+training without it; a 1.8.0 agent still declares no training, as in 1.8.1rc1's notes. **New trainer image:** the
+trainer image's tag follows the server's version, so the first training job on each machine after the upgrade pulls
+`forgeyard-train:1.8.1rc2-cuda` (NVIDIA, about 3.4 GB to download) or `forgeyard-train:1.8.1rc2-rocm` (AMD); the job's
+events say so while it waits (#656). Pull it on the machine beforehand to skip that wait. The `1.8.1rc1` trainer
+images cannot train on NVIDIA. **No need to re-add older models to train them:** a chat model added to the catalog
+before 1.7.2 can now be fine-tuned as it is (#655). A base model that lacks a size the estimate needs is refused when
+the job is made, with 422 `model_lacks_<field>`, instead of failing at its first placement. A training job's answer
+has the new field `run_seconds` (#647). An extension must be its build for 1.8.1rc2.
+
+### Fixed
+
+- Tests: the training tests place jobs with their own `dispatch.tick(...)`, while the app's training loop also ran a
+  round every 5 s on the real clock. On a slow host that round placed a job first and the test's tick found nothing
+  (EE-TRN-007 failed once on PostgreSQL). The app's loop is now idle in every test that uses the `people` fixture,
+  here and in the enterprise package (#652).
+- Fine-tuning job pages after the 1.8.1rc1 UI pass (#646, #647, #648). A job waiting for a machine stored a new event
+  each time the machine's free memory changed by 0.1 GiB (two in 20 seconds; thousands over a day): it now stores one
+  per change of reason (which machine, why it does not fit). "Running for" and "Took" counted the time a failed job
+  sat before its retry: the time is now the sum of the spans the job ran (`run_seconds` in the job's answer), a queued
+  job shows "Trained so far" instead of "Running for", and the status hint of a queued job gives way to the panel or
+  notice that says why it waits. A failed job's hint pointed to a message "below" that is above. A succeeded job whose
+  adapter was deleted no longer says the adapter is on the Models page, and **Create again** leaves out a dataset or
+  base model deleted since, saying which. Layout: the X axis label no longer wraps at 390 px, the pace line never
+  starts with a stray dot, the training window banner has one icon, an adapter's model page writes "LoRA, rank 8",
+  the jobs table has a gap above the Training window panel, and the compare page's settings table fits two jobs on a
+  phone and says when it scrolls sideways. Server and console change; no agent update.
+- **CUDA fine-tuning jobs no longer fail at step 0 with "Failed to find C compiler"** (#654). TRL's chunked log-prob
+  kernel runs on Triton on CUDA, and Triton compiles a small C stub on its first GPU use; the `-cuda` and `-rocm`
+  trainer images now carry `gcc` and `libc6-dev` (the CPU image has no Triton and is unchanged). The trainer's
+  `selftest.py` now compiles Triton's GPU driver stubs first, so it fails on a CPU when the compiler is missing, and
+  CI's `train-image` job builds the CUDA image and runs the self-test in it. Agents need no update; the server pulls
+  the new trainer image with the release.
+- Fine-tuning (#655): a chat model added to the catalog before 1.7.2 can be fine-tuned. Its entry has no
+  `intermediate_size`, and the training estimate now works it out from the parameter count, as the adapter slots do;
+  before, such a job was accepted and failed 5 seconds later with `estimate_failed`. A base that lacks a size the
+  estimate cannot do without is refused when the job is made: 422 `model_lacks_num_hidden_layers`,
+  `model_lacks_hidden_size`, `model_lacks_vocab_size` or `model_lacks_parameter_count`, and an `estimate_failed`
+  message names the one missing field.
+- Fine-tuning (#656): the metrics of the step a stopped job stopped on (where its checkpoint is) are stored, and an
+  ended trainer's last step is stored once, not twice. A `Stopping: ...` event for a job without a checkpoint no longer
+  says it resumes from its newest checkpoint: it starts again from step 0 while the trainer was still loading, or
+  resumes from the checkpoint the trainer saves as it stops. A failed job's page shows the last line of the trainer's
+  log first, above the whole message. A job's events say when its machine downloads the base model and pulls the
+  trainer image before the first step, with the size.
+
 ## [1.8.1rc1] — 2026-12-28
 
 First release candidate of 1.8.1: single-machine LoRA and QLoRA fine-tuning (#41), from a dataset upload to a

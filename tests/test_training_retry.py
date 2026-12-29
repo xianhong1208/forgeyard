@@ -499,3 +499,90 @@ def test_fy_trn_104_a_fresh_start_on_the_same_machine_gets_a_new_directory(peopl
     assert any((e.data or {}).get("code") == "checkpoint_lost" for e in message_events(other))
     r = the_replica(other)
     assert [x["training"]["job"] for x in desired(r.node_id)["replicas"] if x["id"] == r.uid] == [f"{other}R1"]
+
+
+def set_free_ram(node_id: int, free: int) -> None:
+    """The machine's agent reports `free` bytes of RAM free, plus the headroom Forgeyard keeps back."""
+    from forgeyard.workloads import placement
+
+    db = new_session()
+    try:
+        node = db.get(Node, node_id)
+        next(a for a in node.accelerators if a.vendor == "cpu").vram_free = free + placement.headroom()
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_fy_trn_105_a_wait_stores_one_event_per_reason_not_per_free_memory_figure(people):  # noqa: F811
+    """FY-TRN-105 (#646): a job waiting for the machine that holds its checkpoint, whose RAM cannot hold the job,
+    stores one event saying so (with the figures of that moment); the free RAM changing round after round, still too
+    little, adds none. A new reason (the machine no longer trains) adds one event. A job with no checkpoint waiting
+    for RAM anywhere behaves the same: one "Waiting for a machine" event while only the free figure moves."""
+    a, _ = training_node("a")
+    job = a_job(people)
+    tick()
+    stop_with_checkpoint(job)
+    set_free_ram(a, 2 * 1024**3)
+    tick()
+    waits = [e for e in message_events(job) if (e.data or {}).get("code") == "checkpoint_waiting"]
+    assert len(waits) == 1
+    assert waits[0].message.startswith("Waiting for a, which holds its checkpoint at step 12: a (cpu): needs ")
+    assert waits[0].message.endswith("GiB of RAM, 2.0 GiB free")
+    for free in (2.1, 2.2, 3.0, 2.0):
+        set_free_ram(a, int(free * 1024**3))
+        tick()
+    waits = [e for e in message_events(job) if (e.data or {}).get("code") == "checkpoint_waiting"]
+    assert len(waits) == 1 and job_row(job).status == "queued"
+    set_node(a, features=["workloads", "models", "replica_keys"])
+    tick()
+    tick()
+    waits = [e for e in message_events(job) if (e.data or {}).get("code") == "checkpoint_waiting"]
+    assert [e.message for e in waits[1:]] == ["Waiting for a, which holds its checkpoint at step 12."]
+
+    b, _ = training_node("b")
+    set_free_ram(b, 1024**3)
+    fresh = a_job(people)
+    for free in (1.0, 1.5, 1.2):
+        set_free_ram(b, int(free * 1024**3))
+        tick()
+    waiting = [e for e in message_events(fresh) if e.message.startswith("Waiting for a machine")]
+    assert len(waiting) == 1 and waiting[0].message.endswith("GiB of RAM, 1.0 GiB free")
+
+
+def test_fy_trn_106_a_job_answers_the_time_it_ran_not_the_time_it_sat(people):  # noqa: F811
+    """FY-TRN-106 (#647): `run_seconds` is the sum of the job's spans of running. Null before it first starts. A job
+    that ran 6 minutes, failed and sat a day before a retry answers 360 while it is queued again (not the day it sat);
+    once it runs again the new span counts too; in the list as on its own page."""
+    two, _ = training_node("two")
+    job = a_job(people)
+    assert people.opa.get(f"/api/training/jobs/{job}").json()["run_seconds"] is None
+    tick()
+    fail_with_checkpoint(job)
+    db = new_session()
+    try:
+        row = db.scalar(select(TrainingJob).where(TrainingJob.public_id == job))
+        evs = {(e.data or {}).get("code"): e for e in db.scalars(select(TrainingEvent).where(
+            TrainingEvent.job_id == row.id, TrainingEvent.type == "message")).all()}
+        end = utcnow() - timedelta(days=1)
+        evs["started"].at, evs["failed"].at = end - timedelta(minutes=6), end
+        row.finished_at = end
+        db.commit()
+    finally:
+        db.close()
+    assert people.opa.get(f"/api/training/jobs/{job}").json()["run_seconds"] == 360
+    assert people.opa.post(f"/api/training/jobs/{job}/retry").status_code == 200
+    got = people.opa.get(f"/api/training/jobs/{job}").json()
+    assert (got["status"], got["run_seconds"]) == ("queued", 360)
+    tick()
+    assert job_row(job).status == "running"
+    db = new_session()
+    try:   # the second start, one minute ago
+        db.get(TrainingEvent, started(job).id).at = utcnow() - timedelta(minutes=1)
+        db.commit()
+    finally:
+        db.close()
+    got = people.opa.get(f"/api/training/jobs/{job}").json()
+    listed = next(x for x in people.opa.get("/api/training/jobs").json()["data"] if x["id"] == job)
+    # timing: the request runs a fraction of a second after the second start's minute; 10 s covers a slow runner
+    assert 360 + 60 <= got["run_seconds"] <= 360 + 70 and 360 + 60 <= listed["run_seconds"] <= 360 + 70

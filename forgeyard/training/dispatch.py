@@ -24,7 +24,9 @@ replicas moved), the job goes back to the queue.
 
 **Following it.** The agent's status carries the trainer's progress (`training`: metrics lines, the newest
 checkpoint's step, the result). `progress` stores one metrics event per job every METRICS_EVERY seconds at most (and
-every line with an evaluation loss), so a fast trainer does not fill the table. When the replica ends, the round
+every line with an evaluation loss, and the last line of a trainer that ended or was stopped), so a fast trainer does
+not fill the table; a line the agent sends again is not stored twice (#656). Before the first step, the replica's
+download (the base model, the trainer image) becomes one event a phase (`_preparing`, #656). When the replica ends, the round
 decides: exit 0 succeeded; exit 75 (EXIT_PREEMPTED: the trainer saved and stopped on SIGTERM) back to `queued` with
 `checkpoint_step`; anything else failed, with the agent's reason and the end of the log. A cancelled job's workload is
 removed (the agent stops the trainer, waiting `stop_grace`). Each finished or stopped attempt's workload is removed.
@@ -46,6 +48,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from datetime import datetime, timedelta
 from dataclasses import dataclass
@@ -347,6 +350,7 @@ def follow(db: DbSession, job: TrainingJob) -> Optional[int]:
     # 1.8.1 (#579): a job stopped to make room for a deployment (training/preempt.py) is over once its replica is.
     preempted = w.desired_state != "running"
     if not r.final and not (preempted and r.state in ENDED_STATES):
+        _preparing(db, job, r)
         return None
     if r.exit_code == 0 and r.state == "exited":
         node = _drop_workload(db, job)
@@ -375,6 +379,29 @@ def follow(db: DbSession, job: TrainingJob) -> Optional[int]:
     return node
 
 
+# What the agent fetches before the trainer starts (the replica's `download`, machines/messages.py): its phase -> the
+# event's words. A trainer's first start can spend minutes here (#656: 7 minutes for a 3.8 GiB model and a 3.1 GiB
+# image), which only the workload's replica showed.
+PREPARING = {"model": "Downloading the base model", "image": "Pulling the trainer image"}
+
+
+def _preparing(db: DbSession, job: TrainingJob, r: Replica) -> None:
+    """An event when the replica starts fetching the base model or pulling the trainer image: once a phase (an image's
+    size becomes known part way through its pull), with the size when it is known then."""
+    phase = (r.download or {}).get("phase")
+    if phase not in PREPARING or r.node_id is None:
+        return
+    last = db.scalar(select(TrainingEvent.data).where(TrainingEvent.job_id == job.id)
+                     .order_by(TrainingEvent.seq.desc()).limit(1)) or {}
+    if last.get("code") == "preparing" and last.get("phase") == phase:
+        return
+    node = db.get(Node, r.node_id)
+    total = int(r.download.get("total") or 0)
+    size = f" ({total / 1024**3:.1f} GiB)" if total else ""
+    tj.add_event(db, job, f"{PREPARING[phase]} on {node.name}{size} before the first step.",
+                 data={"code": "preparing", "phase": phase, "machine": node.name, "bytes": total or None})
+
+
 def progress(db: DbSession, r: Replica, report: dict, *, final: bool) -> None:
     """The trainer's progress from the agent's status (machines/messages.py _training)."""
     job = job_of(db, r.workload_id)
@@ -393,10 +420,22 @@ def progress(db: DbSession, r: Replica, report: dict, *, final: bool) -> None:
     trained = [m for m in lines if m.get("loss") is not None] or lines[-1:]
     newest = trained[-1] if trained else None
     due = final or now - _last_metrics.get(job.id, -METRICS_EVERY) >= METRICS_EVERY
+    stored = None   # the newest stored line's (step, train loss, valid loss), read once a line is to be stored
     for m in lines:
         keep = due and m is newest
         if not (m.get("eval_loss") is not None or keep):
             continue
+        if stored is None:
+            last = db.scalar(select(TrainingEvent.data).where(TrainingEvent.job_id == job.id,
+                                                             TrainingEvent.type == "metrics")
+                             .order_by(TrainingEvent.seq.desc()).limit(1)) or {}
+            stored = (last.get("step"), last.get("train_loss"), last.get("valid_loss"))
+        line = (m["step"], m.get("loss"), m.get("eval_loss"))
+        if line == stored:
+            # #656: the agent repeats an ended trainer's last line in each later status, since this side may have
+            # left it out within the 10 s; a line already stored is not stored again.
+            continue
+        stored = line
         data = {"step": m["step"], "total_steps": m.get("total_steps"), "train_loss": m.get("loss"),
                 "valid_loss": m.get("eval_loss"), "epoch": m.get("epoch"), "learning_rate": m.get("learning_rate"),
                 "grad_norm": m.get("grad_norm"), "token_accuracy": m.get("mean_token_accuracy"),   # 1.8.1 (#604)
@@ -459,11 +498,23 @@ def tick(db: DbSession, now: Optional[datetime] = None) -> set[int]:
     return changed
 
 
+# The live figures in a reason (forgeyard/workloads/placement.py, _ram_problem): "463.1 GiB free", "3 free of 8",
+# "2.5 GiB available", "(1.2 GiB short)". They move every round while the reason stays the same (#646).
+_LIVE = re.compile(r"\d+(?:\.\d+)? (?:[KMGT]iB )?(?=free\b|available\b|short\))")
+
+
+def steady(text: str) -> str:
+    """A waiting reason without its live figures: which machine, and why the job does not fit there."""
+    return _LIVE.sub("", text)
+
+
 def _say(db: DbSession, job: TrainingJob, text: str, data: dict) -> None:
-    """An event saying why the job waits (with its code for the console), unless its last event says the same."""
+    """An event saying why the job waits (with its code for the console), unless its last event gives the same reason.
+    The free memory, cores and cards in the text are left out of that comparison (#646): one event per change of
+    reason, not one per change of a free-memory figure. The event keeps the figures as they were when it was stored."""
     last = db.scalar(select(TrainingEvent.message).where(TrainingEvent.job_id == job.id)
                      .order_by(TrainingEvent.seq.desc()).limit(1))
-    if last != text[:1000]:
+    if steady(last) != steady(text[:1000]):
         tj.add_event(db, job, text, data=data)
 
 

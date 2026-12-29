@@ -4,6 +4,9 @@ forgeyard_train.py as the agent starts it. Exits 0 when every check holds, 1 wit
     python selftest.py [--program "<command that runs forgeyard_train.py>"]
 
 Checks (what the server and the agent rely on):
+0. where Triton is installed (the CUDA and ROCm images), the C stub its GPU driver compiles on first use builds here,
+   with the image's own compiler, C library headers and Python headers (#654: TRL's chunked log-prob kernel runs on
+   Triton on CUDA, and an image without a C compiler failed every GPU job at step 0 while this CPU test passed);
 1. a LoRA run exits 0 and leaves adapter/ with exactly adapter_config.json and adapter_model.safetensors, whose config
    names the base's repository, saves no whole module, and targets linear layers by their short names; metrics.jsonl
    has one line per step with a loss; result.json counts the steps and the tokens;
@@ -11,8 +14,8 @@ Checks (what the server and the agent rely on):
 3. started again on the same out directory, it resumes from that checkpoint (the metrics go on from the next step)
    and exits 0 with the adapter.
 
-Needs the trainer's own environment (images/train/requirements-cpu.txt). CI runs it in that venv and in the built CPU
-image (`--program "docker run …"` is not used: the image's own python runs it there).
+Needs the trainer's own environment (images/train/requirements-*.txt). CI runs it in the CPU venv, in the built CPU
+image and in the built CUDA image (`--program "docker run …"` is not used: the image's own python runs it there).
 """
 
 from __future__ import annotations
@@ -51,11 +54,33 @@ def check(ok: bool, what: str) -> None:
     print(f"ok: {what}", flush=True)
 
 
+def triton_builds() -> None:
+    """Compile each installed Triton GPU backend's driver.c as Triton does on its first GPU use, minus the GPU library:
+    the shared object is linked but not loaded, so libcuda or libamdhip64 need not be there. Fails on a missing compiler
+    (Triton's own "Failed to find C compiler"), missing libc headers or a missing Python.h."""
+    try:
+        import triton.backends
+        from triton.runtime.build import compile_so_from_file
+    except ImportError:
+        print("ok: no Triton here, so nothing compiles C at run time", flush=True)
+        return
+    backends = sorted(p for p in Path(triton.backends.__file__).parent.iterdir() if (p / "driver.c").is_file())
+    check(bool(backends), "Triton has a GPU backend with a driver.c")
+    for backend in backends:
+        try:
+            compile_so_from_file(str(backend / "driver.c"), f"selftest_{backend.name}_utils",
+                                 include_dirs=[str(backend / "include")])
+        except Exception as e:   # what a GPU job would hit at step 0
+            check(False, f"Triton's {backend.name} driver stub compiles ({type(e).__name__}: {e})")
+        check(True, f"Triton's {backend.name} driver stub compiles")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--program", default=f"{shlex.quote(sys.executable)} {shlex.quote(str(HERE / 'forgeyard_train.py'))}")
     args = ap.parse_args()
     program = shlex.split(args.program)
+    triton_builds()
     sys.path.insert(0, str(HERE))
     import tinymodel
 

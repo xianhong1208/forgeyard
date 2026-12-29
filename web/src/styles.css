@@ -2136,6 +2136,7 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .req-fact dd { overflow-wrap: anywhere; font-size: 13px; }
 .req-download { margin-top: 18px; }
 .req-settings { margin: 0 0 18px; }
+.ft-window { margin-top: 18px; }   /* #648: apart from the jobs table above it */
 .req-download h2, .req-settings h2 { margin-top: 0; font-size: 16px; }
 .req-settings-form { display: grid; gap: 12px; max-width: 640px; }
 .req-settings-form .check { align-items: flex-start; }
@@ -2289,9 +2290,9 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .ft-axis-y { margin-bottom: 4px; }
 .ft-axis-x { text-align: center; margin-top: 2px; }
 .ft-chart-help { margin: 10px 0 0; max-width: 72ch; }
-.mc-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 28px; margin: 4px 0 6px; }
+.mc-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 28px; margin: 14px 0 6px; }
 .mc-smooth { display: flex; align-items: center; gap: 10px; }
-.mc-smooth label, .mc-axis .field-label { font-size: 13px; font-weight: 600; color: var(--ink-2); margin: 0; }
+.mc-smooth label, .mc-axis .field-label { font-size: 13px; font-weight: 600; color: var(--ink-2); margin: 0; white-space: nowrap; }
 .mc-smooth input[type="range"] { width: 160px; accent-color: var(--heat); }
 .mc-smooth output { min-width: 3.2em; color: var(--ink-2); }
 .mc-axis { display: flex; align-items: center; gap: 10px; }
@@ -2338,6 +2339,7 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .cmp-missing { margin: 6px 0 0; padding-left: 20px; }
 .cmp-wrap { max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 .cmp-wrap:focus-visible { outline: 2px solid var(--heat); outline-offset: 2px; }
+.cmp-scroll { margin: 0 0 6px; }   /* #648: said only while the table is wider than its box */
 .cmp-table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 13px; }
 .cmp-table th, .cmp-table td { padding: 8px 12px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; }
 .cmp-table thead th { border-top: 0; vertical-align: bottom; min-width: 9rem; max-width: 16rem; }
@@ -2355,6 +2357,11 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .cmp-mark { display: inline-block; margin-left: 8px; padding: 0 6px; border-radius: 4px; background: var(--heat-soft); color: var(--heat-ink);
   font-size: 11px; font-weight: 600; }
 .cmp-off { background: var(--heat-soft); font-weight: 600; }
+@media (max-width: 600px) {
+  .cmp-table th, .cmp-table td { padding: 8px 8px; }
+  .cmp-table thead th, .cmp-table td { min-width: 6.5rem; }
+  .cmp-table .cmp-label { min-width: 6rem; max-width: 7.5rem; }
+}
 .ft-hp-list { margin: 0; display: grid; gap: 0; }
 .ft-hp-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 0; border-top: 1px solid var(--line); }
 .ft-hp-row:first-child { border-top: 0; }
@@ -2365,7 +2372,8 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .ft-chart-empty { margin: 0; padding: 36px 16px; text-align: center; border: 1px dashed var(--line); border-radius: 8px; background: var(--surface-2); }
 .ft-status-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 16px; color: var(--ink-2); }
 .ft-pace { font-family: var(--mono); font-size: 13px; white-space: nowrap; }   /* #603: tokens/s, time left */
-.ft-pace::before { content: "·"; margin-right: 10px; color: var(--muted); }
+.ft-paces { white-space: nowrap; }   /* #648: wraps as one group; a dot only between its figures */
+.ft-pace + .ft-pace::before { content: "·"; margin: 0 10px; color: var(--muted); }
 .ft-system-note { margin: 0 0 8px; }
 .ft-advanced > summary { cursor: pointer; display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; padding: 2px 0; }
 .ft-advanced > summary::marker { color: var(--muted); }
@@ -2375,6 +2383,8 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .ft-wait { display: inline-flex; align-items: flex-start; gap: 6px; overflow-wrap: anywhere; }
 .ft-wait svg { flex: none; margin-top: 2px; }
 .ft-error { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12px; max-height: 16em; overflow: auto; }
+.ft-error-last { margin: 6px 0 0; overflow-wrap: anywhere; }
+.ft-error-last code { font-family: var(--mono); font-size: 12.5px; font-weight: 600; }
 .ft-events-head { display: flex; justify-content: space-between; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
 .ft-events-head .check-line { margin: 0; font-size: 13px; }
 .ft-events { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 0; max-height: 480px; overflow: auto; }

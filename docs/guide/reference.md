@@ -1979,9 +1979,15 @@ training estimate free (the job's `estimate`), a CPU variant holds the estimate 
 fits, the job stays `queued` with an event saying why. The agent downloads the base model as for a deployment, fetches
 the dataset from the server (`GET /agent/v1/training/<replica>/train.jsonl`, with its machine credential, checked
 against its SHA-256), and keeps the job's files in its model cache (`training/<job>/`) until the job is finished.
-When the job starts, `hyperparameters` show the numbers it runs with. Its events: `Started on <machine> (...)`,
+When the job starts, `hyperparameters` show the numbers it runs with. Its events: `Started on <machine> (...)`;
+while the machine downloads the base model or pulls the trainer image before the first step, one event for each
+(`data.code` `preparing`, `phase` `model` or `image`, `machine`, `bytes` or null while the size is not known yet);
 then `metrics` events (`data`: `step`, `total_steps`, `train_loss`, `valid_loss`, `epoch`, `learning_rate`,
-`grad_norm`), at most one every 10 seconds plus each evaluation and the last step. Exit 0: `succeeded`, with
+`grad_norm`), at most one every 10 seconds plus each evaluation, the last step, and the step a stopped job stopped on
+(that one needs a 1.8.1 agent); a line the agent sends again is not stored twice. A `Stopping: ...` event (a
+deployment, the training window) says what the job resumes from: its checkpoint's step (`resume_step`), the
+checkpoint the trainer saves as it stops (`resume_from` `stop`: training had begun, no checkpoint yet), or step 0
+(`resume_from` `start`: the trainer was still loading). Exit 0: `succeeded`, with
 `trained_tokens`; exit 75 (the trainer saved a checkpoint and stopped): back to `queued`, resuming from
 `checkpoint_step` on that machine; anything else: `failed`, `error.code` `training_failed` and in `error.message` the
 reason and the last 20 lines of the trainer's log. Cancelling a running job stops its trainer (after the recipe's
@@ -2041,7 +2047,11 @@ fresh start (start over, a retry with no checkpoint left, a lost checkpoint) the
 new name, `<job id>R<n>`, so a trainer that lands on the old machine never finds the old checkpoint; the old
 directory is no longer kept and the agent removes it. Retries are by
 hand; nothing is retried on its own. A job answers `checkpoint` (where it would resume from: `{"step", "machine",
-"online", "kept_until"}`, or null) and, when it is failed, `retry_refused` (`{"code", "message"}` or null).
+"online", "kept_until"}`, or null) and, when it is failed, `retry_refused` (`{"code", "message"}` or null). Every
+job answers `run_seconds`: how long it ran, the sum of its spans of running from each `started` event to the event
+that took it off its machine (null before it first starts), so the time a failed job sat before a retry is not
+counted. A job waiting for a machine stores one waiting event per reason; the free memory, cores or cards in the text
+are the figures of the moment the event was stored.
 
 The audit log records `training.dataset_uploaded`, `training.dataset_deleted`, `training.job_created`,
 `training.job_cancelled`, `training.job_retried` (with `resume_step`), `training.job_restarted` (with `was` and
@@ -2065,6 +2075,7 @@ The audit log records `training.dataset_uploaded`, `training.dataset_deleted`, `
 | 409 | `job_not_failed`, `cannot_restart` | 1.8.1: retrying a job that is not failed; starting over a job that is neither failed nor queued waiting for the machine with its checkpoint |
 | 409 | `dataset_gone`, `base_gone`, `recipe_gone` | 1.8.1: retrying or starting over a job whose dataset was deleted, whose base model left the catalog or whose trainer recipe no longer exists |
 | 422 | `model_not_trainable` | The base is not a safetensors chat model from Hugging Face |
+| 422 | `model_lacks_num_hidden_layers`, `model_lacks_hidden_size`, `model_lacks_vocab_size`, `model_lacks_parameter_count` | 1.8.1: the base's catalog entry lacks that size (from its `config.json` or safetensors headers), so the memory estimate cannot be made. An entry added before 1.7.2 has no `intermediate_size`; that one is worked out from the parameter count, as for adapter slots |
 | 422 | `bad_failed_checkpoint_days`, `no_settings` | 1.8.1: `failed_checkpoint_days` is not a whole number from 0 to 90; a `PUT /api/training/settings` that names no field |
 | 422 | `bad_run_window` | `run_window` is not `{"start": "HH:MM", "end": "HH:MM", "tz"}` with a different start and end and a known time zone, or null |
 | 422 | `unsupported_method`, `invalid_hyperparameter` | A method other than supervised LoRA or QLoRA; a hyperparameter that is unknown or out of its range (`param` names it) |
