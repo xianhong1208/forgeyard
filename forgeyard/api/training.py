@@ -289,7 +289,11 @@ def create_job(body: JobIn, caller: Caller = Depends(current), db: DbSession = D
     why = tj.base_problem(base)
     if why:
         raise fail(422, "model_not_trainable", why, param="model")
-    from forgeyard.training import recipes as trainers
+    from forgeyard.training import estimate, recipes as trainers
+
+    lacks = estimate.missing(base.meta or {})
+    if lacks:   # #655: refused now, not failed at its first placement
+        raise fail(422, f"model_lacks_{lacks}", f"{base.name}: {estimate.missing_text(lacks)}.", param="model")
 
     trainer = trainers.get_trainer(db, body.trainer)
     if trainer is None:

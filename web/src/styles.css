@@ -2383,6 +2383,8 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .ft-wait { display: inline-flex; align-items: flex-start; gap: 6px; overflow-wrap: anywhere; }
 .ft-wait svg { flex: none; margin-top: 2px; }
 .ft-error { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12px; max-height: 16em; overflow: auto; }
+.ft-error-last { margin: 6px 0 0; overflow-wrap: anywhere; }
+.ft-error-last code { font-family: var(--mono); font-size: 12.5px; font-weight: 600; }
 .ft-events-head { display: flex; justify-content: space-between; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
 .ft-events-head .check-line { margin: 0; font-size: 13px; }
 .ft-events { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 0; max-height: 480px; overflow: auto; }

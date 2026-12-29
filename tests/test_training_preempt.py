@@ -430,3 +430,32 @@ def test_fy_trn_063_a_job_stopped_on_a_gpu_never_resumes_on_the_cpu(people):  # 
     assert again is not None and again.node_id == node and [g["index"] for g in again.gpus] == [4]
     assert job_row(job).estimate["device"] == "gpu"
     assert "resuming from step 5" in events(job)[-1].message
+
+
+def test_fy_trn_116_a_stop_says_what_a_job_without_a_checkpoint_resumes_from(people):  # noqa: F811
+    """FY-TRN-116 (#656): a job a deployment stops before training began (no step logged yet, no checkpoint) is said to
+    start again from step 0, not to resume from a checkpoint; one stopped after its first step but before its first
+    checkpoint resumes from the checkpoint the trainer saves as it stops; one with a checkpoint, from its step. The
+    events' data say the same for the console (resume_from start / stop, resume_step)."""
+    node, _ = gpu_node("gpu")
+    job = a_job(people)
+    tick()
+    r = the_replica(job)
+    report(node, r.uid, state="running", started_at=time.time(), training={"metrics": [], "checkpoint_step": None})
+    deploy(people.owner, "chat", **CHAT)
+    stop = events(job)[-1]
+    assert stop.message == "Stopping: deployment chat needs gpu; the job goes back to the queue and starts again from step 0."
+    assert (stop.data["resume_step"], stop.data["resume_from"]) == (None, "start")
+
+    second, _ = gpu_node("gpu-2", cards=(5,))
+    other = a_job(people)
+    tick()
+    r2 = the_replica(other)
+    assert r2.node_id == second
+    report(second, r2.uid, state="running", started_at=time.time(),
+           training={"metrics": [{"step": 1, "total_steps": 9, "loss": 2.0}], "checkpoint_step": None})
+    deploy(people.owner, "chat-2", **CHAT)
+    stop = events(other)[-1]
+    assert stop.message == ("Stopping: deployment chat-2 needs gpu-2; the job goes back to the queue and resumes from "
+                            "the checkpoint it saves as it stops.")
+    assert (stop.data["resume_step"], stop.data["resume_from"]) == (None, "stop")

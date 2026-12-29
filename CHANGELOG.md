@@ -6,8 +6,15 @@ version until 1.0.
 
 ## [Unreleased]
 
+**Upgrade notes.** No migration. The step a stopped training job stopped on is stored only when the machine's agent
+is this version (#656); the other fixes need no agent update.
+
 ### Fixed
 
+- Tests: the training tests place jobs with their own `dispatch.tick(...)`, while the app's training loop also ran a
+  round every 5 s on the real clock. On a slow host that round placed a job first and the test's tick found nothing
+  (EE-TRN-007 failed once on PostgreSQL). The app's loop is now idle in every test that uses the `people` fixture,
+  here and in the enterprise package (#652).
 - Fine-tuning job pages after the 1.8.1rc1 UI pass (#646, #647, #648). A job waiting for a machine stored a new event
   each time the machine's free memory changed by 0.1 GiB (two in 20 seconds; thousands over a day): it now stores one
   per change of reason (which machine, why it does not fit). "Running for" and "Took" counted the time a failed job
@@ -25,6 +32,18 @@ version until 1.0.
   `selftest.py` now compiles Triton's GPU driver stubs first, so it fails on a CPU when the compiler is missing, and
   CI's `train-image` job builds the CUDA image and runs the self-test in it. Agents need no update; the server pulls
   the new trainer image with the release.
+- Fine-tuning (#655): a chat model added to the catalog before 1.7.2 can be fine-tuned. Its entry has no
+  `intermediate_size`, and the training estimate now works it out from the parameter count, as the adapter slots do;
+  before, such a job was accepted and failed 5 seconds later with `estimate_failed`. A base that lacks a size the
+  estimate cannot do without is refused when the job is made: 422 `model_lacks_num_hidden_layers`,
+  `model_lacks_hidden_size`, `model_lacks_vocab_size` or `model_lacks_parameter_count`, and an `estimate_failed`
+  message names the one missing field.
+- Fine-tuning (#656): the metrics of the step a stopped job stopped on (where its checkpoint is) are stored, and an
+  ended trainer's last step is stored once, not twice. A `Stopping: ...` event for a job without a checkpoint no longer
+  says it resumes from its newest checkpoint: it starts again from step 0 while the trainer was still loading, or
+  resumes from the checkpoint the trainer saves as it stops. A failed job's page shows the last line of the trainer's
+  log first, above the whole message. A job's events say when its machine downloads the base model and pulls the
+  trainer image before the first step, with the size.
 
 ## [1.8.1rc1] — 2026-12-28
 

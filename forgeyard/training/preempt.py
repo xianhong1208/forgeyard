@@ -64,6 +64,18 @@ def room(db: DbSession, ctx, pick: Callable, *, exclude: Optional[int] = None, e
     return opt, chosen
 
 
+def resume(job: TrainingJob, r: Replica) -> tuple[str, dict]:
+    """What a job stopped now resumes from, in a "Stopping: ..." event (#656): words and event data. From its newest
+    checkpoint's step; else, once training began (the replica's first metrics line, workloads/state.py), from the
+    checkpoint the trainer saves on SIGTERM (the trainer contract, images/train/forgeyard_train.py); else (still
+    loading) nothing is saved and it starts again from step 0."""
+    if job.checkpoint_step:
+        return f"resumes from step {job.checkpoint_step}", {"resume_step": job.checkpoint_step}
+    if r.ready_at is not None:
+        return "resumes from the checkpoint it saves as it stops", {"resume_step": None, "resume_from": "stop"}
+    return "starts again from step 0", {"resume_step": None, "resume_from": "start"}
+
+
 def stop(db: DbSession, replicas: list[Replica], deployment: str, machine: str) -> set[int]:
     """Stop the jobs of these training replicas to make room for `deployment`; the machines to poke."""
     from forgeyard.machines.hub import hub
@@ -75,9 +87,8 @@ def stop(db: DbSession, replicas: list[Replica], deployment: str, machine: str) 
         job = dispatch.job_of(db, r.workload_id)
         nodes |= state.stop(db, r.workload, hub.connected_anywhere)
         if job is not None:
-            step = f" from step {job.checkpoint_step}" if job.checkpoint_step else ""
+            words, data = resume(job, r)
             tj.add_event(db, job, f"Stopping: deployment {deployment} needs {machine}; the job goes back to the "
-                                  f"queue and resumes{step or ' from its newest checkpoint'}.", level="warn",
-                         data={"code": "stopping", "deployment": deployment, "machine": machine,
-                               "resume_step": job.checkpoint_step or None})
+                                  f"queue and {words}.", level="warn",
+                         data={"code": "stopping", "deployment": deployment, "machine": machine, **data})
     return nodes
