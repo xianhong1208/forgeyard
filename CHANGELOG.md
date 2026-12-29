@@ -11,6 +11,10 @@ is this version (#656); the other fixes need no agent update.
 
 ### Fixed
 
+- Tests: the training tests place jobs with their own `dispatch.tick(...)`, while the app's training loop also ran a
+  round every 5 s on the real clock. On a slow host that round placed a job first and the test's tick found nothing
+  (EE-TRN-007 failed once on PostgreSQL). The app's loop is now idle in every test that uses the `people` fixture,
+  here and in the enterprise package (#652).
 - Fine-tuning job pages after the 1.8.1rc1 UI pass (#646, #647, #648). A job waiting for a machine stored a new event
   each time the machine's free memory changed by 0.1 GiB (two in 20 seconds; thousands over a day): it now stores one
   per change of reason (which machine, why it does not fit). "Running for" and "Took" counted the time a failed job
