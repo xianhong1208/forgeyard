@@ -1303,7 +1303,8 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
 /* ---------------------------------------------------------------- the guide */
 .topbar-title { display: flex; align-items: center; gap: 6px; color: #fff; font-weight: 600; font-size: 14.5px; }
 .guide-langs { display: flex; align-items: center; gap: 2px; }
-.guide-langs a { padding: 5px 10px; border-radius: 999px; color: var(--steel-ink); font-size: 13px; text-decoration: none; }
+.guide-langs a { padding: 5px 10px; border-radius: 999px; color: var(--steel-ink); font-size: 13px; text-decoration: none;
+  white-space: nowrap; }   /* #675: 繁體中文 stays on one line at 390 px */
 .guide-langs a:hover { color: #fff; }
 .guide-langs a.active { background: var(--steel-3); color: #fff; }
 .guide-layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 40px; align-items: start; }
@@ -1496,7 +1497,9 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
     background: var(--steel-2); border: 1px solid var(--steel-3); border-radius: var(--radius); color: #fff; cursor: pointer; }
   .usermenu { display: none; }
   .mainnav { display: none; position: absolute; top: 56px; left: 0; right: 0; flex-direction: column; gap: 0; padding: 8px 0;
-    background: var(--steel); border-top: 1px solid var(--steel-3); box-shadow: 0 16px 24px rgb(18 26 34 / 0.25); }
+    background: var(--steel); border-top: 1px solid var(--steel-3); box-shadow: 0 16px 24px rgb(18 26 34 / 0.25);
+    /* #673: the open menu scrolls within the screen below the 56 px bar, so Sign out and the languages can be reached */
+    max-height: calc(100vh - 56px); max-height: calc(100dvh - 56px); overflow-y: auto; overscroll-behavior: contain; }
   .mainnav.open { display: flex; }
   .mainnav a, .navbutton { padding: 13px 16px; border: 0; border-left: 3px solid transparent; font-size: 15px; text-align: left; }
   .mainnav a.active { border-left-color: var(--heat); border-bottom: 0; background: var(--steel-2); }

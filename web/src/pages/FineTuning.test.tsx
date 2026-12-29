@@ -989,7 +989,7 @@ describe("the training window", () => {
     mount("/fine-tuning/ftjob-aaa111");
     expect(await screen.findAllByText("等待訓練時段：20:00（Asia/Taipei）開始。")).toHaveLength(2);   // the notice and the log
     expect(screen.getByText("回到佇列：訓練時段結束了，從第 6 步接續。")).toBeTruthy();
-    expect(screen.getByText("停止中：訓練時段在 08:00（Asia/Taipei）結束，工作回到佇列，等 20:00 時段開始，從第 4 步接續。")).toBeTruthy();
+    expect(screen.getByText("停止中：訓練時段（20:00 到 08:00，Asia/Taipei）目前已關閉，工作回到佇列，等 20:00 時段開始，從第 4 步接續。")).toBeTruthy();
   });
 });
 
@@ -1107,6 +1107,48 @@ describe("comparing jobs", () => {
     expect(within(box).queryByRole("rowheader", { name: "Model" })).toBeNull();   // a group with no differing row goes too
     fireEvent.click(screen.getByLabelText("Only differences"));
     expect(rowOf("Base model")).toBeTruthy();
+  });
+
+  it("FY-WEB-1466 the compare table's loss rows show each job's current attempt only, never an attempt Start over dropped", async () => {
+    // #674: a failed job started over and waiting in the queue showed the dropped attempt's 0.107 in the compare table,
+    // while its own page said "Latest training loss —".
+    const started = (seq: number) => ev(seq, { message: "Started on lab.", data: { code: "started", machine: "lab" } });
+    const dropped = [started(1), metric(2, 5, 0.3, 0.35), metric(3, 6, 0.107, 0.2)];
+    const over = ev(4, { message: "Started over by opa.", data: { code: "restarted", by: "opa", dropped_step: 6 } });
+    const jobs = [done("ftjob-a1"), done("ftjob-b2", { status: "queued", finished_at: null }), done("ftjob-c3", { status: "running", finished_at: null })];
+    compareServer(jobs, { "ftjob-a1": [started(1), metric(2, 9, 0.25, 0.4)], "ftjob-b2": [...dropped, over],
+      "ftjob-c3": [...dropped, over, started(5), metric(6, 1, 2.5)] });
+    mount("/fine-tuning/compare?jobs=ftjob-a1,ftjob-b2,ftjob-c3");
+    const box = (await screen.findByRole("heading", { name: "Settings side by side" })).closest("section") as HTMLElement;
+    const cells = (label: string) => [...within(box).getByRole("rowheader", { name: new RegExp(`^${label}`) }).closest("tr")!.querySelectorAll("td")]
+      .map((td) => td.textContent);
+    expect(cells("Training loss")).toEqual(["0.250", "—", "2.500 (latest)"]);
+    expect(cells("Validation loss")).toEqual(["0.400", "—", "—"]);
+  });
+
+  it("FY-WEB-1467 the compare table marks a loss \"latest\" for a job that runs or waits and shows a finished job's as it is; in Chinese too", async () => {
+    // #674: a running or waiting job's newest loss was listed under "Final training loss".
+    const jobs = [done("ftjob-a1"), done("ftjob-b2", { status: "running", finished_at: null }), done("ftjob-c3", { status: "queued", finished_at: null }),
+      done("ftjob-d4", { status: "failed" }), done("ftjob-e5", { status: "cancelled" })];
+    const evs = (loss: number) => [metric(2, 4, loss, loss + 0.1)];
+    compareServer(jobs, { "ftjob-a1": evs(0.5), "ftjob-b2": evs(0.6), "ftjob-c3": evs(0.7), "ftjob-d4": evs(0.8), "ftjob-e5": evs(0.9) });
+    const table = async (path: string, heading: string) => {
+      mount(path);
+      const box = (await screen.findByRole("heading", { name: heading })).closest("section") as HTMLElement;
+      const rows = [...box.querySelectorAll('tr[data-row$="-loss"]')].map((tr) => [tr.querySelector("th")!.textContent, ...[...tr.querySelectorAll("td")].map((td) => td.textContent)]);
+      cleanup();
+      return rows;
+    };
+    const path = "/fine-tuning/compare?jobs=ftjob-a1,ftjob-b2,ftjob-c3,ftjob-d4,ftjob-e5";
+    expect(await table(path, "Settings side by side")).toEqual([
+      ["Training lossdiffers", "0.500", "0.600 (latest)", "0.700 (latest)", "0.800", "0.900"],
+      ["Validation lossdiffers", "0.600", "0.700 (latest)", "0.800 (latest)", "0.900", "1.000"],
+    ]);
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    expect(await table(path, "設定對照")).toEqual([
+      ["訓練 loss不同", "0.500", "0.600（目前）", "0.700（目前）", "0.800", "0.900"],
+      ["驗證 loss不同", "0.600", "0.700（目前）", "0.800（目前）", "0.900", "1.000"],
+    ]);
   });
 
   it("FY-WEB-1433 the selection round-trips through the URL: ids in order, each once, the first the baseline", async () => {
@@ -1515,7 +1557,7 @@ describe("what a job's page says around a stop, a failure and the first start (#
     jobPage(job(), evs);
     mount("/fine-tuning/ftjob-aaa111");
     expect(await screen.findByText("Stopping: deployment chat needs gpu-box; the job goes back to the queue, starting again from step 0 (it has no checkpoint yet).")).toBeTruthy();
-    expect(screen.getByText("Stopping: the training window closed at 08:00 (Asia/Taipei); the job goes back to the queue and continues when it opens at 20:00, resuming from the checkpoint it saves as it stops.")).toBeTruthy();
+    expect(screen.getByText("Stopping: the training window (20:00 to 08:00, Asia/Taipei) is closed now; the job goes back to the queue and continues when it opens at 20:00, resuming from the checkpoint it saves as it stops.")).toBeTruthy();
     expect(screen.getByText("Downloading the base model on gpu-box (3.8 GiB) before the first step.")).toBeTruthy();
     expect(screen.getByText("Pulling the trainer image on gpu-box before the first step.")).toBeTruthy();
     cleanup();
@@ -1524,7 +1566,7 @@ describe("what a job's page says around a stop, a failure and the first start (#
     jobPage(job(), evs);
     mount("/fine-tuning/ftjob-aaa111");
     expect(await screen.findByText("停止中：部署 chat 需要 gpu-box，工作會回到佇列，從第 0 步重新開始（還沒有 checkpoint）。")).toBeTruthy();
-    expect(screen.getByText("停止中：訓練時段在 08:00（Asia/Taipei）結束，工作回到佇列，等 20:00 時段開始，從停止時存下的 checkpoint 接續。")).toBeTruthy();
+    expect(screen.getByText("停止中：訓練時段（20:00 到 08:00，Asia/Taipei）目前已關閉，工作回到佇列，等 20:00 時段開始，從停止時存下的 checkpoint 接續。")).toBeTruthy();
     expect(screen.getByText(/^第一步之前，正在 gpu-box 下載基礎模型（3\.8 GiB）。$/)).toBeTruthy();
     expect(screen.getByText("第一步之前，正在 gpu-box 拉取訓練映像檔。")).toBeTruthy();
   });

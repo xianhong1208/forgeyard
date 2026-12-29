@@ -125,7 +125,8 @@ def test_fy_trn_066_at_the_window_end_a_preemptible_job_stops_and_resumes_later(
     tr = the_replica(job)
     assert (tr.state, tr.workload.desired_state) == ("stopping", "stopped")
     last = events(job)[-1]
-    assert last.level == "warn" and last.message.startswith("Stopping: the training window closed at 08:00")
+    assert last.level == "warn" and last.message.startswith(
+        "Stopping: the training window (20:00 to 08:00, Asia/Taipei) is closed now; the job goes back to the queue")
     assert "resumes from step 4" in last.message
     assert {k: last.data[k] for k in ("code", "end", "start", "tz", "resume_step")} == \
         {"code": "window_stopping", "end": "08:00", "start": "20:00", "tz": "Asia/Taipei", "resume_step": 4}   # #581
@@ -257,6 +258,26 @@ def test_fy_trn_117_the_window_stop_of_a_job_without_a_checkpoint(people):  # no
     report(node, the_replica(job).uid, state="running", training={"metrics": [], "checkpoint_step": None})
     tick_at(NEXT_DAY)
     last = events(job)[-1]
-    assert last.message == ("Stopping: the training window closed at 08:00 (Asia/Taipei); the job goes back to the "
-                            "queue and starts again from step 0 when it opens at 20:00.")
+    assert last.message == ("Stopping: the training window (20:00 to 08:00, Asia/Taipei) is closed now; the job goes "
+                            "back to the queue and starts again from step 0 when it opens at 20:00.")
     assert (last.data["resume_step"], last.data["resume_from"]) == (None, "start")
+
+
+def test_fy_trn_121_a_window_changed_while_a_job_runs_does_not_say_it_closed_at_its_end(people):  # noqa: F811
+    """FY-TRN-121 (#676): an admin changes the window while a job runs so that it is no longer open (22:57 UTC, the
+    window moved from 20:00-01:00 to 23:30-01:00 UTC). The stop event names the window and says it is
+    closed now; it does not quote the window's end (01:00) as the time it closed. Its code and data stay as they were."""
+    utc = ZoneInfo("UTC")
+    node, _ = training_node("cpu")
+    set_window(people, {"start": "20:00", "end": "01:00", "tz": "UTC"})
+    job = a_job(people)
+    tick_at(datetime(2026, 12, 28, 22, 50, tzinfo=utc))
+    report(node, the_replica(job).uid, state="running", training={"metrics": [], "checkpoint_step": 3})
+    set_window(people, {"start": "23:30", "end": "01:00", "tz": "UTC"})
+    tick_at(datetime(2026, 12, 28, 22, 57, tzinfo=utc))
+    last = events(job)[-1]
+    assert last.message == ("Stopping: the training window (23:30 to 01:00, UTC) is closed now; the job goes back to "
+                            "the queue and resumes from step 3 when it opens at 23:30.")
+    assert "closed at" not in last.message
+    assert {k: last.data[k] for k in ("code", "end", "start", "tz", "resume_step")} == \
+        {"code": "window_stopping", "end": "01:00", "start": "23:30", "tz": "UTC", "resume_step": 3}

@@ -2022,7 +2022,7 @@ nights: `PUT /api/training/settings` with `{"run_window": {"start": "20:00", "en
 Without a window jobs run at any time. `GET` answers `run_window`, `open` (now) and `opens_at` (Unix seconds, while it
 is closed). Outside the window no job starts: a queued job has an event `Waiting for the training window: it opens at
 <HH:MM> (<tz>).` When the window closes, each running preemptible job gets a `warn` event (`Stopping: the training
-window closed at <HH:MM> (<tz>); ...`), its trainer gets `stop_grace` to save a checkpoint, and the job goes back to
+window (<start> to <end>, <tz>) is closed now; ...`), its trainer gets `stop_grace` to save a checkpoint, and the job goes back to
 `queued` (`Back in the queue: the training window closed; it resumes from step <n>`); it resumes from that checkpoint
 when the window opens again. A job with `preemptible: false` runs to its end.
 
@@ -2051,7 +2051,8 @@ hand; nothing is retried on its own. A job answers `checkpoint` (where it would 
 job answers `run_seconds`: how long it trained, the sum of its attempts' spans from the attempt's first `metrics`
 event (its first step) to the event that took it off its machine (null before it first starts, 0 while its first
 attempt prepares), so neither the time a failed job sat before a retry nor the time spent downloading the base model
-or pulling the trainer image is counted. The download is one `preparing` event per phase per attempt. A job waiting for a machine stores one waiting event per reason; the free memory, cores or cards in the text
+or pulling the trainer image is counted. After `restart` only the attempts after it count (0 until the new attempt
+reaches a step); a `retry` keeps counting the attempts before it. The download is one `preparing` event per phase per attempt. A job waiting for a machine stores one waiting event per reason; the free memory, cores or cards in the text
 are the figures of the moment the event was stored.
 
 The audit log records `training.dataset_uploaded`, `training.dataset_deleted`, `training.job_created`,
