@@ -1563,8 +1563,12 @@ See [LoRA adapters through the API](reference.md#lora-adapters-through-the-api).
    the adapter** opens the deploy form with the base model and the adapter ticked; deploy it on vLLM as in [Serve LoRA
    adapters](#serve-lora-adapters).
 
-The time on the job page (**Running for** while it runs, **Took** once it is finished, **Trained so far** while a
-retried job waits) counts only the spans the job ran, not the time it sat failed or queued.
+The time on the job page (**Trained so far** while it runs or waits, **Training time** once it is finished) counts
+from each attempt's first step, not the time it sat failed or queued nor the time it spent downloading the base model.
+The loss next to it is the **Latest training loss** of the current attempt while the job runs or waits (none yet
+right after **Start over**), and the **Final training loss** once it is finished. A queued job's page names what it
+waits for; when it holds a checkpoint and the training window is closed, the window notice comes first and the
+checkpoint panel stays below it for **Start over on any machine**.
 
 **Create again** opens the form filled from a job (the numbers it ran with), to change one thing and train again. A
 dataset or base model deleted since is left out, and a note above the form says which ones to choose again. A

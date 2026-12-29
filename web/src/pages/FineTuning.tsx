@@ -17,7 +17,7 @@ import { api, ApiError, errorText, notifyUnauthorized } from "../lib/api";
 import { exact, when } from "../lib/format";
 import { usePoll } from "../lib/poll";
 import {
-  autoValue, canCompare, canRetry, checkHp, COMPARE_MAX, COMPARE_MIN, compareHref, emptyJobForm, fillDefaults, finalLosses, formFromJob, HP_NAMES,
+  attemptLosses, autoValue, canCompare, canRetry, checkHp, COMPARE_MAX, COMPARE_MIN, compareHref, emptyJobForm, fillDefaults, formFromJob, HP_NAMES,
   isFinished, jobBody, jobName, KEEP_DAYS_MAX, latestMetrics, lossPoints, pace, seqOf, SEED_MAX, SUFFIX_RE, methodName, systemPoints, VLLM_RANKS, waitsForCheckpoint, withoutGone,
   type DatasetRows, type DatasetsResponse, type EventsResponse, type FormProblems, type GoneField, type HpName, type JobEvent, type JobForm,
   type EstimatePart, type JobsResponse, type TrainingSettings, type SystemResponse, type JobStatus, type Trainer, type TrainersResponse, type TrainingDataset, type TrainingJob,
@@ -863,12 +863,11 @@ export function lastLine(text: string): string | null {
 
 export { methodName };
 
-/** How long the job ran (#647: the server's sum of its spans of running, not the time from its first start to its
- * end) and what to call it: "Running for" only while it runs, "Took" once it is finished, "Trained so far" while it
- * waits (a queued job may have run before a retry). Null seconds before it first starts. */
-export function jobDuration(j: Pick<TrainingJob, "status" | "run_seconds">): { seconds: number | null; label: "runningFor" | "took" | "ranSoFar" } {
-  const label = j.status === "running" ? "runningFor" : isFinished(j.status) ? "took" : "ranSoFar";
-  return { seconds: j.run_seconds ?? null, label };
+/** How long the job trained (#647, #663: the server's sum of its attempts' spans from the first step, so neither the
+ * time it sat nor the time it spent downloading the base model counts) and what to call it: "Trained so far" while it
+ * runs or waits, "Training time" once it is finished. Null seconds before it first starts. */
+export function jobDuration(j: Pick<TrainingJob, "status" | "run_seconds">): { seconds: number | null; label: "trainedSoFar" | "trainingTime" } {
+  return { seconds: j.run_seconds ?? null, label: isFinished(j.status) ? "trainingTime" : "trainedSoFar" };
 }
 
 // The events that say why a queued job waits (forgeyard/training/dispatch.py tick and place).
@@ -956,7 +955,8 @@ export function JobDetailPage() {
   const may = canTrain(user);
   const names = new Map((sets.data?.datasets ?? []).map((d) => [d.id, d.name]));
   const points = lossPoints(events);
-  const { train: lastTrain, valid: lastValid } = finalLosses(points);
+  const { train: lastTrain, valid: lastValid } = attemptLosses(events);
+  const lossWord = isFinished(j.status) ? "final" : "latest";   // #663: "Final" only once it is over
   const latest = latestMetrics(events);
   // #603: tokens/s and time left while the job runs, worked out from the metrics lines; hidden when not computable
   const speed = j.status === "running" ? pace(events) : { tokensPerSecond: null, secondsLeft: null };
@@ -1034,16 +1034,6 @@ export function JobDetailPage() {
           )}
         </section>
       )}
-      {holderShown && j.checkpoint && (
-        <section className="panel ft-retry" aria-labelledby="ft-wait-title">
-          <h2 id="ft-wait-title">{t("training.holder.title", { machine: j.checkpoint.machine })}</h2>
-          <p>{j.checkpoint.online ? t("training.holder.online", { machine: j.checkpoint.machine, step: t.num(j.checkpoint.step) })
-            : t("training.holder.offline", { machine: j.checkpoint.machine, step: t.num(j.checkpoint.step) })}
-            {!j.checkpoint.online && j.checkpoint.kept_until ? <> {t("training.holder.until", { machine: j.checkpoint.machine, date: exact(iso(j.checkpoint.kept_until)) })}</> : null}</p>
-          <button type="button" className="btn" disabled={busy} onClick={() => void act(() => restartJob(t, j))}>{t("training.restart.anywhere")}</button>
-          <p className="muted small">{t("training.restart.hint", { step: t.num(j.checkpoint.step) })}</p>
-        </section>
-      )}
       {created && <Notice tone="ok"><strong>{t("training.next.title")}</strong> {t("training.next.body")}</Notice>}
       <p className="ft-status-line"><JobStatusChip status={j.status} /> {hint && <span>{hint}</span>}
         {/* #648: the pace figures wrap as one group, a dot only between them (never at the start of a line). */}
@@ -1054,7 +1044,19 @@ export function JobDetailPage() {
           </span>
         )}
       </p>
-      {waiting && !holderShown && <Notice><span className="ft-wait">{eventText(t, waiting)}</span></Notice>}
+      {/* #664: the notice names the dispatcher's reason; only the checkpoint holder's own reason is the panel's to give.
+          A closed training window wins: the notice shows, and the panel stays below it for Start over. */}
+      {waiting && !(holderShown && waiting.data?.code === "checkpoint_waiting") && <Notice><span className="ft-wait">{eventText(t, waiting)}</span></Notice>}
+      {holderShown && j.checkpoint && (
+        <section className="panel ft-retry" aria-labelledby="ft-wait-title">
+          <h2 id="ft-wait-title">{t("training.holder.title", { machine: j.checkpoint.machine })}</h2>
+          <p>{j.checkpoint.online ? t("training.holder.online", { machine: j.checkpoint.machine, step: t.num(j.checkpoint.step) })
+            : t("training.holder.offline", { machine: j.checkpoint.machine, step: t.num(j.checkpoint.step) })}
+            {!j.checkpoint.online && j.checkpoint.kept_until ? <> {t("training.holder.until", { machine: j.checkpoint.machine, date: exact(iso(j.checkpoint.kept_until)) })}</> : null}</p>
+          <button type="button" className="btn" disabled={busy} onClick={() => void act(() => restartJob(t, j))}>{t("training.restart.anywhere")}</button>
+          <p className="muted small">{t("training.restart.hint", { step: t.num(j.checkpoint.step) })}</p>
+        </section>
+      )}
       {j.status === "succeeded" && adapter && <Notice tone="ok">{t.rich("training.succeeded", { name: <Link to={`/models/${encodeURIComponent(adapter)}`} className="mono">{adapter}</Link> })}</Notice>}
 
       {/* #602 (Tony, 2026-12-27, layout B): the four numbers a reader asks first, then every setting on demand. */}
@@ -1064,7 +1066,7 @@ export function JobDetailPage() {
             <div className="v mono" title={adapter ?? undefined}>{adapter ?? t(`training.status.${j.status}`)}</div></div>
           <div className="ft-key" data-key="base"><div className="k">{t("training.key.base")}</div>
             <div className="v" title={`${j.model} · ${method}`}><span className="mono">{j.model}</span> · {method}</div></div>
-          <div className="ft-key" data-key="loss"><div className="k">{lastValid !== null ? t("training.key.lossBoth") : t("training.key.loss")}</div>
+          <div className="ft-key" data-key="loss"><div className="k">{t(lastValid !== null ? `training.key.lossBoth.${lossWord}` : `training.key.loss.${lossWord}`)}</div>
             <div className="v mono">{lastTrain === null ? "—" : lastTrain.toFixed(3)}{lastValid !== null && <> / {lastValid.toFixed(3)}</>}</div></div>
           <div className="ft-key" data-key="time"><div className="k">{t(`training.field.${took.label}`)}</div>
             <div className="v">{took.seconds === null ? "—" : durationText(t, took.seconds)}</div></div>

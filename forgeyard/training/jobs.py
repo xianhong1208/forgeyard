@@ -198,36 +198,43 @@ def job_out(job: TrainingJob, files: dict[int, str], team: Optional[dict], model
             "estimate": job.estimate or None}
 
 
-# 1.8.1 (#647): the events that open and close a span of running. A job runs from "started" (placed on a machine) to
-# the event that takes it off it: back in the queue, finished, failed or cancelled.
+# 1.8.1 (#647, #663): the events that open and close a span of training. An attempt starts with "started" (placed on a
+# machine); its training begins at its first metrics event (the trainer's first step; until then the agent fetches the
+# base model and the image and the trainer loads, #663: a 7-minute download counted as training) and ends at the event
+# that takes it off the machine: back in the queue, finished, failed or cancelled.
 RUN_OPENS = "started"
 RUN_CLOSES = frozenset({"requeued", "finished", "failed", "cancelled"})
 
 
 def run_seconds(db: DbSession, jobs: list[TrainingJob], now: Optional[datetime] = None) -> dict[int, Optional[int]]:
-    """How long each job has run, the sum of its spans of running (#647), not the time from its first start to its
-    end: a job that failed, sat and was retried does not count the time it sat. A span still open counts up to `now`.
-    None for a job that never started."""
+    """How long each job has trained, the sum of its attempts' spans from the first step to the end (#647, #663), not
+    the time from its first start to its end: neither the time a job sat failed or queued nor the time an attempt spent
+    preparing counts. A span still open counts up to `now`. 0 for a job that started but never reached a step; None
+    for a job that never started."""
     now = as_utc(now or utcnow())
     ids = [j.id for j in jobs]
-    rows = db.execute(select(TrainingEvent.job_id, TrainingEvent.at, TrainingEvent.data)
+    rows = db.execute(select(TrainingEvent.job_id, TrainingEvent.seq, TrainingEvent.at, TrainingEvent.data)
                       .where(TrainingEvent.job_id.in_(ids), TrainingEvent.type == "message")
                       .order_by(TrainingEvent.job_id, TrainingEvent.seq)).all()
-    state = {i: [0.0, None, False] for i in ids}   # job id -> [seconds so far, open since, ever started]
-    for job_id, at, data in rows:
+    attempts: dict[int, list[list]] = {i: [] for i in ids}   # job id -> [[started seq, end seq or None, end time]]
+    for job_id, seq, at, data in rows:
         code = (data or {}).get("code")
-        s = state[job_id]
+        mine = attempts[job_id]
         if code == RUN_OPENS:
-            s[1], s[2] = as_utc(at), True
-        elif code in RUN_CLOSES and s[1] is not None:
-            s[0] += (as_utc(at) - s[1]).total_seconds()
-            s[1] = None
+            mine.append([seq, None, None])
+        elif code in RUN_CLOSES and mine and mine[-1][1] is None:
+            mine[-1][1:] = [seq, as_utc(at)]
     out: dict[int, Optional[int]] = {}
-    for j in jobs:
-        total, since, ran = state[j.id]
-        if since is not None:
-            total += (now - since).total_seconds()
-        out[j.id] = round(total) if ran else None
+    for job_id, mine in attempts.items():
+        total = 0.0
+        for begin, end, ended in mine:
+            q = (select(TrainingEvent.at).where(TrainingEvent.job_id == job_id, TrainingEvent.seq > begin,
+                                                TrainingEvent.type == "metrics")
+                 .order_by(TrainingEvent.seq).limit(1))
+            first = db.scalar(q.where(TrainingEvent.seq < end) if end is not None else q)
+            if first is not None:
+                total += ((ended or now) - as_utc(first)).total_seconds()
+        out[job_id] = round(total) if mine else None
     return out
 
 

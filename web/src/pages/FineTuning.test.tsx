@@ -524,7 +524,7 @@ describe("a job's page", () => {
     expect(screen.getByText("Auto values become numbers when the job starts.")).toBeTruthy();
   });
 
-  it("FY-WEB-1447 the time a job ran counts only its runs: Running for while it runs, Trained so far while it waits again, Took once finished", async () => {
+  it("FY-WEB-1447 the time a job trained counts only its runs: Trained so far while it runs or waits again, Training time once finished", async () => {
     // #647: a job that ran 6 minutes, failed, sat and was retried; the server's run_seconds is 360 (not the hours it sat)
     const shown = async (j: TrainingJob) => {
       jobServer(OPA, j, [[]]);
@@ -537,8 +537,8 @@ describe("a job's page", () => {
     };
     expect(await shown(job({ status: "queued", started_at: NOW - 86400, run_seconds: 360 }))).toEqual(["Trained so far", "6 min 00 s"]);
     expect(await shown(job({ status: "queued", started_at: null, run_seconds: null }))).toEqual(["Trained so far", "—"]);
-    expect(await shown(job({ status: "running", started_at: NOW - 86400, run_seconds: 425 }))).toEqual(["Running for", "7 min 05 s"]);
-    expect(await shown(job({ status: "failed", started_at: NOW - 86400, finished_at: NOW, run_seconds: 1147 }))).toEqual(["Took", "19 min 07 s"]);
+    expect(await shown(job({ status: "running", started_at: NOW - 86400, run_seconds: 425 }))).toEqual(["Trained so far", "7 min 05 s"]);
+    expect(await shown(job({ status: "failed", started_at: NOW - 86400, finished_at: NOW, run_seconds: 1147 }))).toEqual(["Training time", "19 min 07 s"]);
   });
 
   it("FY-WEB-1449 a queued job's hint gives way to the real reason: the training window, the machine with its checkpoint; with no reason yet it says it waits in line", async () => {
@@ -563,6 +563,66 @@ describe("a job's page", () => {
     mount("/fine-tuning/ftjob-aaa111");
     expect(await screen.findByText(LINE)).toBeTruthy();
     expect(screen.getAllByText("Retried by opa; it resumes from step 49 on gpu-box.")).toHaveLength(1);   // the event only
+  });
+
+  it("FY-WEB-1462 the loss key says Latest while the job runs or waits and Final once it is over, from the current attempt only; in Chinese too", async () => {
+    // #663: after a start over the page showed the dropped attempt's loss (0.110) as "Final training loss" next to step 1
+    const shown = async (j: TrainingJob, evs: JobEvent[]) => {
+      jobServer(OPA, j, [evs]);
+      mount("/fine-tuning/ftjob-aaa111");
+      const key = (await screen.findByRole("region", { name: /About this job|這次訓練/ })).querySelector('[data-key="loss"]') as HTMLElement;
+      const got = [key.querySelector(".k")!.textContent, key.querySelector(".v")!.textContent];
+      cleanup();
+      vi.unstubAllGlobals();
+      return got;
+    };
+    const started = (seq: number) => ev(seq, { message: "Started on lab.", data: { code: "started", machine: "lab" } });
+    const first = [started(1), metric(2, 930, 0.2), metric(3, 931, 0.11)];
+    const over = ev(4, { message: "Started over by opa.", data: { code: "restarted", by: "opa", dropped_step: 931 } });
+    // running, its new attempt at step 1: its own loss, never the dropped 0.110
+    expect(await shown(job({ status: "running" }), [...first, over, started(5), metric(6, 1, 2.5)])).toEqual(["Latest training loss", "2.500"]);
+    // started over, the new attempt has not logged a step yet: no loss
+    expect(await shown(job({ status: "running" }), [...first, over, started(5)])).toEqual(["Latest training loss", "—"]);
+    // started over and back in the queue, not placed yet: no loss either
+    expect(await shown(job({ status: "queued" }), [...first, over])).toEqual(["Latest training loss", "—"]);
+    // queued between two attempts of the same run (stopped by the window, resumes from its checkpoint): the last attempt's
+    expect(await shown(job({ status: "queued" }), first)).toEqual(["Latest training loss", "0.110"]);
+    // a retry with no checkpoint left starts from step 0: the failed attempt's loss is not the new one's
+    const fresh = ev(7, { message: "Retried by opa; no checkpoint left, it starts from step 0.", data: { code: "retried", by: "opa", resume_step: null } });
+    expect(await shown(job({ status: "queued" }), [...first, fresh])).toEqual(["Latest training loss", "—"]);
+    expect(await shown(job({ status: "succeeded", finished_at: NOW }), [...first, over, started(5), metric(6, 20, 0.3, 0.42)])).toEqual(["Final loss (training / validation)", "0.300 / 0.420"]);
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    expect(await shown(job({ status: "running" }), [started(5), metric(6, 1, 2.5, 2.75)])).toEqual(["目前的 loss（訓練／驗證）", "2.500 / 2.750"]);
+    expect(await shown(job({ status: "running" }), [started(5), metric(6, 1, 2.5)])).toEqual(["目前的訓練 loss", "2.500"]);
+  });
+
+  it("FY-WEB-1463 a job holding a checkpoint while the training window is closed names the window, with the checkpoint panel below it; in Chinese too", async () => {
+    // #664: the checkpoint panel hid the window notice; the newest event and the API said the reason was the window
+    const holderJob = job({ status: "queued", checkpoint: { step: 49, machine: "gpu-box", online: true, kept_until: null } });
+    const windowWait = ev(6, { message: "Waiting for the training window: it opens at 22:00 (UTC).", data: { code: "window_waiting", opens: "22:00", tz: "UTC" } });
+    jobServer(OPA, holderJob, [[windowWait, ev(5, { message: "Back in the queue: the training window closed; it resumes from step 49.", data: { code: "requeued", why: "window_closed", resume_step: 49 } })]]);
+    mount("/fine-tuning/ftjob-aaa111");
+    const panel = (await screen.findByRole("heading", { name: "Waiting for gpu-box" })).closest("section") as HTMLElement;
+    const notice = screen.getAllByText("Waiting for the training window: it opens at 22:00 (UTC).")[0];
+    expect(screen.getAllByText("Waiting for the training window: it opens at 22:00 (UTC).")).toHaveLength(2);   // notice + event
+    expect(notice.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();   // the reason first
+    expect(within(panel).getByRole("button", { name: "Start over on any machine" })).toBeTruthy();
+    cleanup();
+    vi.unstubAllGlobals();
+    // the machine is the reason: the panel says it, and no notice repeats it
+    const holderWait = ev(7, { message: "Waiting for gpu-box, which holds its checkpoint at step 49.", data: { code: "checkpoint_waiting", machine: "gpu-box", step: 49, online: true, until: null, reason: null } });
+    jobServer(OPA, holderJob, [[holderWait]]);
+    mount("/fine-tuning/ftjob-aaa111");
+    expect(await screen.findByRole("heading", { name: "Waiting for gpu-box" })).toBeTruthy();
+    expect(screen.getAllByText("Waiting for gpu-box, which holds its checkpoint at step 49.")).toHaveLength(1);   // the event only
+    cleanup();
+    vi.unstubAllGlobals();
+    localStorage.setItem(LANG_KEY, "zh-TW");
+    jobServer(OPA, holderJob, [[windowWait]]);
+    mount("/fine-tuning/ftjob-aaa111");
+    const zhPanel = (await screen.findByRole("heading", { name: "等待 gpu-box" })).closest("section") as HTMLElement;
+    const zhNotice = screen.getAllByText(/^等待訓練時段/)[0];
+    expect(zhNotice.compareDocumentPosition(zhPanel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("FY-WEB-1450 a succeeded job whose adapter was deleted says so instead of pointing to the Models page; a queued job's run time reads in Chinese", async () => {
@@ -805,7 +865,7 @@ describe("the charts' controls (as in Weights & Biases)", () => {
     expect(key("base").textContent).toContain("LoRA");
     expect(within(key("loss")).getByText("最後的 loss（訓練／驗證）")).toBeTruthy();
     expect(key("loss").textContent).toContain("0.190 / 1.438");
-    expect(within(key("time")).getByText("總共花了")).toBeTruthy();
+    expect(within(key("time")).getByText("訓練時間")).toBeTruthy();
     expect(within(key("time")).getByText("2 分 30 秒")).toBeTruthy();
     // every setting, in four groups, behind "完整設定"
     const more = within(summary).getByText("完整設定").closest("details") as HTMLElement;
@@ -817,10 +877,10 @@ describe("the charts' controls (as in Weights & Biases)", () => {
   });
 
   it("FY-WEB-1429 a running job says how long it has run so far; durations read in seconds, minutes, or hours", () => {
-    // #647: the time is the server's run_seconds (the spans the job ran); "Running for" only while it runs
-    expect(jobDuration({ status: "queued", run_seconds: null })).toEqual({ seconds: null, label: "ranSoFar" });
-    expect(jobDuration({ status: "running", run_seconds: 3725 })).toEqual({ seconds: 3725, label: "runningFor" });
-    expect(jobDuration({ status: "succeeded", run_seconds: 45 })).toEqual({ seconds: 45, label: "took" });
+    // #647, #663: the time is the server's run_seconds (the spans the job trained); "Training time" once it is over
+    expect(jobDuration({ status: "queued", run_seconds: null })).toEqual({ seconds: null, label: "trainedSoFar" });
+    expect(jobDuration({ status: "running", run_seconds: 3725 })).toEqual({ seconds: 3725, label: "trainedSoFar" });
+    expect(jobDuration({ status: "succeeded", run_seconds: 45 })).toEqual({ seconds: 45, label: "trainingTime" });
     const en = (k: string, v?: Record<string, string>) => `${k}:${JSON.stringify(v)}`;
     expect(durationText(en as never, 45)).toBe('training.duration.s:{"s":"45"}');
     expect(durationText(en as never, 150)).toBe('training.duration.m:{"m":"2","s":"30"}');

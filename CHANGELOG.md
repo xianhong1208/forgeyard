@@ -4,6 +4,22 @@ All notable changes are recorded here, in the [Keep a Changelog](https://keepach
 format. Versions follow [Semantic Versioning](https://semver.org/); each milestone is one minor
 version until 1.0.
 
+## [Unreleased]
+
+### Fixed
+
+- Fine-tuning job pages after the 1.8.1rc2 UI pass (#663, #664). "Downloading the base model" was stored again about
+  every 20 s while the model downloaded (22 times for one 1.4 GiB model), because the job's system samples came in
+  between: it is now one event per phase per attempt. The job's time counted the download as training ("Took 7 min
+  39 s" for under a minute of training): `run_seconds` now counts from each attempt's first step, and the page says
+  **Trained so far** while the job runs or waits and **Training time** once it is finished (the compare page's row
+  too). A job stopped after it had trained in this attempt said it resumes from its older checkpoint's step; it now
+  says it resumes from the checkpoint it saves as it stops. The loss key says **Latest training loss** while the job
+  runs or waits, from the current attempt only (after **Start over** it no longer shows the dropped attempt's loss),
+  and **Final training loss** once it is finished. A queued job that holds a checkpoint while the training window is
+  closed showed only the checkpoint panel ("runs there as soon as it has room"); the window notice now shows first,
+  with the panel below it. Server and console change; no agent update.
+
 ## [1.8.1rc2] — 2026-12-29
 
 Second release candidate of 1.8.1. On 1.8.1rc1 every fine-tuning job on an NVIDIA GPU failed at step 0 with "Failed

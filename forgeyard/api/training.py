@@ -8,8 +8,8 @@ names of OpenAI's fine-tuning API. No /v1 endpoint: training is an operator's ac
   `GET …/{id}/events`: forgeyard/training/jobs.py. `POST …/{id}/retry` and `POST …/{id}/restart` (1.8.1, #623):
   a failed job back to the queue, from its checkpoint or from step 0, audited as `training.job_retried` and
   `training.job_restarted`; a job answers `checkpoint` (where it would resume from) and `retry_refused`:
-  forgeyard/training/retry.py. A job also answers `run_seconds` (1.8.1, #647): the time it ran, the sum of its spans
-  of running (null before it first starts). `GET …/{id}/system`: the job's GPU memory and utilisation
+  forgeyard/training/retry.py. A job also answers `run_seconds` (1.8.1, #647, #663): the time it trained, the sum of its
+  attempts' spans from the first step (null before it first starts). `GET …/{id}/system`: the job's GPU memory and utilisation
   samples (1.8.1, #603), never part of the events list: forgeyard/training/system.py.
 - `GET /api/training/settings` (anyone signed in) and `PUT` (admins): the training window (1.8.1, #580),
   `run_window`: `{"start": "HH:MM", "end": "HH:MM", "tz": "<time zone>"}` (tz UTC when left out), or null for any
