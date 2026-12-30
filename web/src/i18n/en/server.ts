@@ -79,7 +79,7 @@ export default {
   "server.code.cannot_wake": "The model cannot wake up now: {message}",
   "server.code.no_ready_replica": "The model has no ready replica: {message}",
   "server.code.budget_exhausted": "The budget for cloud requests is used up for this month: {message}",
-  "server.code.budget_unpriced": "This cloud model has no price, and a budget applies: {message}",
+  "server.code.budget_unpriced": "This provider model has no price, and a budget applies: {message}",
   "server.code.managed_by_deployment": "This runs for a deployment: stop or delete it on the deployment's page.",
   "server.code.managed_by_directory": "A directory manages this account: change its e-mail or delete it at the identity provider.",
   "server.code.sso_only": "This server signs in through single sign-on only: use a sign-in button below.",

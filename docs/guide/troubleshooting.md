@@ -715,7 +715,7 @@ the first answer*, 120 s by default: raise it under **Advanced**). Every code is
 A model that goes to a cloud provider adds these. The answer's `X-Forgeyard-Target` says whether a
 provider answered.
 
-- `404 model_not_found` for a model listed on **Cloud models**: it is cloud-only, and the key's cloud
+- `404 model_not_found` for a model listed on **Provider models**: it is cloud-only, and the key's cloud
   setting is not **Allowed**.
 - `400 cloud_only_model`: the request had `X-Forgeyard-Local-Only: 1` (or the route is
   **Local only**), but the model is served only by a cloud provider.
@@ -816,13 +816,13 @@ offline. The message gives each replica's state, for example
 **Do:** open the deployment's page. Wait while it downloads or starts (the page shows the progress).
 If a replica keeps failing, its output on that page says why; a machine that is offline is in
 [An agent shows offline](#an-agent-shows-offline). To have such requests go to a cloud provider
-meanwhile, put a cloud model in a later tier of the deployment's **Routing and fallback**
-([Cloud providers](cloud-providers.md#let-a-deployment-spill-to-a-cloud-model)); another local deployment
+meanwhile, put a provider model in a later tier of the deployment's **Routing and fallback**
+([Cloud providers](cloud-providers.md#let-a-deployment-spill-to-a-provider-model)); another local deployment
 works too ([Share requests between two local deployments](how-to.md#share-requests-between-two-local-deployments)).
 
 ## A request does not spill to the cloud
 
-**You see:** a deployment has a cloud model in a later tier of its routing and fallback, but requests still fail (503, 429) or wait while the
+**You see:** a deployment has a provider model in a later tier of its routing and fallback, but requests still fail (503, 429) or wait while the
 local replicas are busy or down. The answers carry no `X-Forgeyard-Spilled`.
 
 **Why**, in the order to check:

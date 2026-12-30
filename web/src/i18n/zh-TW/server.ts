@@ -77,7 +77,7 @@ export default {
   "server.code.cannot_wake": "模型現在無法喚醒：{message}",
   "server.code.no_ready_replica": "這個模型沒有就緒的副本：{message}",
   "server.code.budget_exhausted": "本月的雲端請求預算已經用完：{message}",
-  "server.code.budget_unpriced": "這個雲端模型沒有價格，而且有預算限制：{message}",
+  "server.code.budget_unpriced": "這個供應商模型沒有價格，而且有預算限制：{message}",
   "server.code.managed_by_deployment": "這是由部署執行的：請到該部署的頁面停止或刪除它。",
   "server.code.managed_by_directory": "這個帳號由目錄管理：請到身分提供者那裡修改電子郵件或刪除帳號。",
   "server.code.sso_only": "這台伺服器只接受單一登入：請按下方的登入按鈕。",

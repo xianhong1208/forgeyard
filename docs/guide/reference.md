@@ -2620,7 +2620,7 @@ to use it: [Check the setup health](how-to.md#check-the-setup-health).
 | `extra-args-override` | warning | A deployment's extra engine arguments repeat a flag Forgeyard sets (memory, context, address, key) |
 | `gated-model-no-token` | note | A deployment of a gated Hugging Face model has no token of its own, and the server has none. An error once its download was refused |
 | `key-cloud-without-budget` | warning | A key may use the cloud (also through the server's default) and reaches a provider, but no budget applies: none on the key, its person or the provider |
-| `cloud-model-unpriced` | error | A route's cloud model has no input or output price while any budget exists: its requests answer 402 `budget_unpriced` |
+| `cloud-model-unpriced` | error | A route's provider model has no input or output price while any budget exists: its requests answer 402 `budget_unpriced` |
 | `cloud-model-cost-unknown` | note | The same without budgets: its cost is unknown |
 | `provider-no-key` | error | An enabled provider whose kind needs an API key has none |
 | `provider-blocked-by-egress` | error | A provider's host is not in `EGRESS_ALLOWED_HOSTS` |

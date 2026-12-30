@@ -115,12 +115,12 @@ multimodal chat, embeddings, rerank, text classification, speech to text, text t
 vision), each
 with the path it answers at under `/v1`, and one line per deployment: where it runs (machine and
 cards), its memory and its state. **Deploy a model** is there too, and each deployment has its page
-at `/serving/<id>`. A deployment with a cloud model in a later tier of its
+at `/serving/<id>`. A deployment with a provider model in a later tier of its
 [routing and fallback](#routing-tiers-and-cloud-providers) shows its provider, such as *→ Gemini*;
 the tiers themselves are on the deployment's page.
 
 **Models** is the library, what you can deploy, in three tabs: **Catalog** (the default), **Engines**
-and, for admins, **Sources**. Cloud models and providers are on the **Cloud** page (admins). Links
+and, for admins, **Sources**. Provider models and providers are on the **Cloud** page (admins). Links
 from 1.3 (`/models/deployments/<id>`, `/models/deploy`, `/models?tab=routes`, `/models/routes/<id>`,
 `/providers`) open the new places.
 
@@ -603,11 +603,11 @@ the batch downloads them. See [Send a batch](how-to.md#send-a-batch) and [Batche
 - Each model name at `/v1` is a **route** (in the API). A route has **targets** in **tiers**: local
   deployments and providers' models. A deployment's own route starts with one tier, the deployment.
   An admin changes it in the deployment's **Routing and fallback**, on its page: targets in **one
-  tier share** the requests (local deployments by load, cloud models by weight), and a **later tier**
+  tier share** the requests (local deployments by load, provider models by weight), and a **later tier**
   is used only when the earlier ones cannot serve. A later tier may hold another local deployment
   ([Share requests between two local deployments](how-to.md#share-requests-between-two-local-deployments))
-  or a cloud model. An admin can also make a **cloud model**, a name of its own for a provider's model, on
-  **Cloud → Cloud models**.
+  or a provider model. An admin can also make a **provider model**, a name of its own for a provider's model, on
+  **Cloud → Provider models**.
 - **Local first.** A request goes to the next tier only before its answer starts, and only when the
   local tier is unavailable, **busy** (every replica at its deployment's *Concurrent requests*), or
   answers 429 or 503. A prompt too long for the local context spills only if the route says so.

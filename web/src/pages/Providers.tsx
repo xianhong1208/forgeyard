@@ -130,8 +130,8 @@ export function CloudPage() {
           </>
         ) : (
           <>
-            <HelpLink page="cloud-providers" anchor="serve-a-cloud-model-under-a-name-of-its-own">{t("cloud.help.ownName")}</HelpLink>
-            <HelpLink page="cloud-providers" anchor="let-a-deployment-spill-to-a-cloud-model">{t("cloud.help.fallback")}</HelpLink>
+            <HelpLink page="cloud-providers" anchor="serve-a-provider-model-under-a-name-of-its-own">{t("cloud.help.ownName")}</HelpLink>
+            <HelpLink page="cloud-providers" anchor="let-a-deployment-spill-to-a-provider-model">{t("cloud.help.fallback")}</HelpLink>
             <HelpLink page="cloud-providers" anchor="who-may-use-the-cloud">{t("cloud.help.keys")}</HelpLink>
           </>
         )}

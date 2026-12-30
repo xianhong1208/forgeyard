@@ -91,7 +91,7 @@ describe("the requests page", () => {
     expect(within(r2).getByText("Playground")).toBeTruthy();
     expect(within(r2).getByText("local_busy")).toBeTruthy();
     expect(within(r2).getByText("Spilled: busy")).toBeTruthy();
-    expect(within(r2).getByText("a deleted cloud model (#9)")).toBeTruthy();   // its provider model was deleted
+    expect(within(r2).getByText("a deleted provider model (#9)")).toBeTruthy();   // its provider model was deleted
     expect(screen.queryByRole("button", { name: "Older requests" })).toBeNull();
     expect(listCalls(fetch).map((q) => q.get("before"))).toEqual([null, "41"]);
     expect(screen.queryByRole("region", { name: "Request log settings" })).toBeNull();
