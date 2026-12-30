@@ -2913,3 +2913,13 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 :root[data-theme="c"] .dp-setting.panel { box-shadow: none; }
 /* A link in a "⋯" menu (Edit, Recent requests) reads like the menu's other items, not like body text links. */
 :root .content .rowmenu-panel a[role="menuitem"] { color: var(--ink); text-decoration: none; }
+
+/* Night (Tony 2026-12-30: GPU use hard to see): "other use" a clear light grey, "free" the card's dark with a visible
+   frame, Forgeyard's share orange; so the three read apart on every night palette. */
+:root[data-mode="dark"] .slot-col,
+:root[data-mode="dark"] .membar { background: rgb(255 255 255 / 0.04); border-color: rgb(255 255 255 / 0.28); }
+:root[data-mode="dark"] .slot-col .s-other,
+:root[data-mode="dark"] .membar-other,
+:root[data-mode="dark"] .memlegend .s-other,
+:root[data-mode="dark"] .sw-other { background: #a39b8e; }
+:root[data-mode="dark"] .slot { border-color: rgb(255 255 255 / 0.30); }
