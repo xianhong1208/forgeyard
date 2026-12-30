@@ -59,7 +59,7 @@ export function HeaderCard({ eyebrow, mark, title, status, primary, menu, menuLa
       {figures.length > 0 && (
         <dl className="dp-figures" aria-label={figuresLabel}>
           {figures.map((x) => (
-            <div key={x.key} className="dp-fig" data-tile={x.key} title={x.title}>
+            <div key={x.key} className="dp-fig" data-tile={x.key} title={x.title ?? (typeof x.value === "string" ? x.value : undefined)}>
               <dt className="dp-tile-k">{x.label}</dt>
               <dd className="dp-tile-v">{x.value}</dd>
               {x.sub && <dd className="dp-tile-sub">{x.sub}</dd>}

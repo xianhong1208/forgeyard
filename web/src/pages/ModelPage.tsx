@@ -133,7 +133,7 @@ function ModelView({ p, machines, deployments, reload }: {
     { key: "size", label: t("modelpage.fig.size"), value: bytes(m.size_bytes) },
     { key: "params", label: t("modelpage.fig.params"), value: m.summary.params ? params(m.summary.params) : "—" },
     { key: "context", label: t("modelpage.fig.context"), value: m.summary.max_context ? t.num(m.summary.max_context) : "—" },
-    { key: "licence", label: t("modelpage.fact.licence"), value: licence, sub: m.gated ? <><IconLock size={11} aria-hidden="true" /> {t("modelpage.gated")}</> : undefined },
+    { key: "licence", label: t("modelpage.fact.licence"), value: licence, title: m.license ?? t("modelpage.noLicence"), sub: m.gated ? <><IconLock size={11} aria-hidden="true" /> {t("modelpage.gated")}</> : undefined },
     { key: "deployed", label: t("modelpage.fig.deployed"), value: t.num(m.deployments) },
     { key: "cached", label: t("modelpage.fig.inCache"), value: t.num(cachedOn), sub: t.plural("modelpage.fig.ofMachines", p.machines.length) },
   ];

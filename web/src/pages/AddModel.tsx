@@ -170,7 +170,7 @@ function RecommendedList({ data, error, onPick, chosen }: {
                   <p className="rec-gated small"><IconLock size={13} aria-hidden="true" /> {t("addmodel.rec.gated")}</p>
                 )}
                 <div className="rec-foot">
-                  <span className="mono small muted rec-src">{m.source.replace("hf://", "")}{m.file ? ` · ${m.file}` : ""}</span>
+                  <span className="mono small muted rec-src" title={`${m.source}${m.file ? ` · ${m.file}` : ""}`}>{m.source.replace("hf://", "")}{m.file ? ` · ${m.file}` : ""}</span>
                   {m.in_catalog
                     ? <span className="chip chip-tone-ok" title={t("addmodel.inCatalog", { name: m.in_catalog })}>{t("addmodel.inCatalog", { name: m.in_catalog })}</span>
                     : <button type="button" className="btn btn-small" onClick={() => onPick(m)}>{t("addmodel.choose")}</button>}

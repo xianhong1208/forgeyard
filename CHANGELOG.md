@@ -8,6 +8,17 @@ version until 1.0.
 
 ### Preview only (not for a release)
 
+- Long text no longer squeezes the layout (an audit of every page at 1440, 1024, 768 and 390 px in both languages):
+  column headings stay on one line (narrow tables scroll inside their box instead of stacking 上/下/文 one character
+  per line); on phones a segmented control that does not fit wraps whole buttons onto a second row instead of
+  stacking "Search Hugging Face" three high; a provider's add-model row puts its buttons on their own row below
+  1171 px; GPU time's figure explanations wrap under the figure instead of running out of the box (768 px scrolled
+  sideways); an engine card's update and trial chips wrap instead of being cut; a model card's facts line wraps
+  instead of losing the licence; an engine card's description on a model's Engines tab is shown whole; in Add a
+  model a long "In the catalog as …" chip moves to its own line instead of squeezing the source to a few letters.
+  Text still cut to fit carries the whole text in its title: header figures whose value is text, the deployment's
+  endpoint name and a model's licence figure, a catalog card's model name, a machine card's hardware line and a
+  recommended model's source. Console change.
 - A key's cloud setting, explained: the three choices have plainer
   help without `/v1/models`, and a small diagram beside them (below them on phones) shows what the chosen one does:
   requests leave the key for your machines (two replica slots); when both are busy the next one waits in a queue

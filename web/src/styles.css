@@ -231,6 +231,10 @@ select:disabled { color: var(--muted); background-color: var(--surface-2); }
 .table th { text-align: left; font-size: 11px; font-family: var(--mono); font-weight: 500; text-transform: uppercase; letter-spacing: 0.06em;
   color: var(--muted); padding: 11px 14px; background: var(--surface-2); border-bottom: 1px solid var(--line); }
 .table td { padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+/* A column heading stays on one line (narrow tables scroll inside .table-wrap instead of stacking 上/下/文). */
+.table thead th { white-space: nowrap; }
+/* A provider's models: the model id and what it serves stay whole; the price column wraps. */
+.pm-table td:first-child .mono, .pm-table td:nth-child(2) { white-space: nowrap; }
 .table tr:last-child td { border-bottom: 0; }
 .row-pending td { background: var(--heat-wash-2); }
 .cell-user { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -492,7 +496,7 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
 .engine-version-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .engine-version-number { flex: none; color: var(--ink-2); }
 .engine-update { align-items: center; }
-.engine-update-state { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+.engine-update-state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .engine-update .eu-badge { max-width: 100%; }
 .engine-review { flex: none; }
 .engine-error { margin: 0; }
@@ -1237,7 +1241,9 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
 .rec-src { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .rec-foot .btn, .rec-foot .chip { flex: none; }
 /* A long catalog name ("In the catalog as accept-qwen3-embedding-0.6b") is cut, not wider than a phone. */
-.rec-foot .rec-src { flex: 1 1 0; }
+/* The source keeps at least ~14 characters; a long catalog chip moves to its own line instead of squeezing it. */
+.rec-foot { flex-wrap: wrap; }
+.rec-foot .rec-src { flex: 1 1 14ch; }
 .rec-foot .chip { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; line-height: 21px; }
 
 .hub-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto; gap: 12px; align-items: end; }
@@ -1257,6 +1263,12 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
 .suggest-main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .suggest-line { margin: 0; }
 .segmented-small button { min-height: 30px; font-size: 13px; }
+/* Phones: a segmented control that does not fit wraps whole buttons onto a second row (1px gaps draw the lines),
+   never the words inside a button ("Search Hugging Face" stacked three high). */
+@media (max-width: 760px) {
+  .segmented { flex-wrap: wrap; gap: 1px; background: var(--line); }
+  .segmented button { flex: 1 1 auto; border-left: 0; background: var(--surface); white-space: nowrap; }
+}
 .suggest-parts { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 2px; max-width: 420px; }
 .suggest-parts li { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px dotted var(--line-strong); padding: 2px 0; }
 .suggest-fit, .suggest-nofit { display: flex; align-items: flex-start; gap: 6px; margin: 8px 0; }
@@ -1412,6 +1424,11 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
 .model-add { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto; gap: 12px 16px; align-items: end; margin-top: 16px; }
 .model-add select { width: 100%; }
 .model-add-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 2px; }
+/* Below a wide screen the buttons take their own row, so the three fields keep room for their labels and choices. */
+@media (max-width: 1170px) {
+  .model-add { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); }
+  .model-add-actions { grid-column: 1 / -1; }
+}
 .import-list { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); }
 .import-list input[type="search"], .import-list > .row-gap input { min-height: 34px; padding: 4px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); font: inherit; max-width: 100%; }
 .import-list ul { list-style: none; margin: 10px 0; padding: 0; max-height: 320px; overflow: auto; display: grid; gap: 2px; }
@@ -1916,7 +1933,6 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .lp-card:hover { border-color: var(--ink-2); background: var(--surface-2); }
 .lp-card-top { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .lp-card-hw { display: flex; flex-wrap: wrap; gap: 4px; }
-.lp-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .lp-jump { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 18px; font-size: 13px; }
 .lp-jump a { display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border: 1px solid var(--line); border-radius: 15px; background: var(--surface);
   color: var(--ink-2); font-weight: 550; white-space: nowrap; text-decoration: none; }
@@ -2454,10 +2470,14 @@ a.chip-update:hover { border-color: var(--heat-ink); }
   .usage-controls-sticky .segmented { overflow-x: auto; scrollbar-width: none; }
   .usage-controls-sticky .segmented::-webkit-scrollbar { display: none; }
   .usage-controls-sticky .segmented button { flex: 1 0 auto; min-height: 34px; white-space: nowrap; }
+  .usage-controls-sticky .segmented { flex-wrap: nowrap; gap: 0; background: var(--surface); }
+  .usage-controls-sticky .segmented button + button { border-left: 1px solid var(--line); }
 }
 /* #682: a tile's value never wraps; its detail is a small line of its own. */
 .usage-totals dd { white-space: nowrap; }
 .usage-totals .usage-detail { display: block; margin-top: 2px; font-size: 12px; white-space: normal; }
+/* GPU time: the explanation after a figure ("of GPU time was serving requests") wraps under it instead of running out of the box. */
+.usage-totals-gpu dd .small { display: block; margin-top: 2px; font-size: 12px; white-space: normal; }
 .usage-totals:has(+ .usage-totals-more) { margin-bottom: 10px; }
 @media (min-width: 981px) {
   .usage-totals-more { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
@@ -3033,6 +3053,8 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .lib-dots { gap: 5px; }
 .lib-dots .dp-dot { width: 12px; height: 12px; }
 .lib-line { margin: 0; font-size: 13px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A model card's facts (format · size · parameters · licence) wrap rather than lose the licence to "…". */
+.model-tile .lib-line { white-space: normal; }
 .lib-chips { position: relative; z-index: 1; }
 .lib-engines { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; min-width: 0; color: var(--ink-2); }
 .lib-tag, .lib-link, .lib-tile .chip-row a, .lib-tile .eu-badge, .lib-tile .tr-chip, .lib-tile .catalog-actions, .lib-tile .lib-dl { position: relative; z-index: 1; }

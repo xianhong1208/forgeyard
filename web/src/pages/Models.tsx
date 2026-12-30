@@ -224,7 +224,7 @@ function ModelCard({ m, machines, caches, canManage, canDeploy, reload, download
       <div className="tile-head">
         <ModelMark m={m} size={44} />
         <div className="tile-name">
-          <h2 className="lib-name"><Link to={modelHref(m.name)} className="tile-link">{name}</Link></h2>
+          <h2 className="lib-name" title={name}><Link to={modelHref(m.name)} className="tile-link">{name}</Link></h2>
           <span className="mono lib-src" title={src.full}>{src.text}{m.mmproj ? t("library.projector") : ""}</span>
         </div>
       </div>

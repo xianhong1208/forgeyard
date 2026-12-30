@@ -518,7 +518,7 @@ function Models({ p, admin, kinds, onChanged }: { p: Provider; admin: boolean; k
         onApplied={(text) => { setRefreshing(false); setNote(text); onChanged(); }} />}
       {p.models.length === 0 ? <p className="muted small">{admin ? t("cloud.models.noneAdmin") : t("cloud.models.none")}</p> : (
         <div className="table-wrap">
-          <table className="table">
+          <table className="table pm-table">
             <thead>
               <tr>
                 <th>{t("cloud.models.col.model")}</th><th>{t("cloud.models.col.serves")}</th>{p.external && <th>{t("cloud.models.col.price")}</th>}

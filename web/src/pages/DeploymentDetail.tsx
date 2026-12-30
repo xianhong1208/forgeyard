@@ -283,7 +283,7 @@ function depFigures(t: T, d: Deployment): Figure[] {
       ? { key: "hours", label: t("deployment.gw.ramMonth", { month: g.month }), title: t("deployment.gw.gpuTitle"), value: t("usage.gpu.gibHours", { n: gibHours(g.ram_mib_ms) }) }
       : { key: "hours", label: g ? t("deployment.gw.gpuMonth", { month: g.month }) : t("deployment.tile.gpuHours"), title: t("deployment.gw.gpuTitle"),
         value: g ? gpuHours(g.gpu_ms) : "—", sub: g ? t("deployment.tile.busy", { share: percent(g.busy_share) }) : undefined },
-    { key: "model", label: t("deployment.fig.endpoint"), value: <code className="gw-model">{d.served_name}</code>, sub: path ? <span className="mono">{path}</span> : undefined },
+    { key: "model", label: t("deployment.fig.endpoint"), value: <code className="gw-model">{d.served_name}</code>, title: d.served_name, sub: path ? <span className="mono">{path}</span> : undefined },
   ];
 }
 

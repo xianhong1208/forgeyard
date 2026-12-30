@@ -310,7 +310,7 @@ function Tile({ m, serverTime, p }: { m: Machine; serverTime: string; p: Placeme
         <div className="tile-name">
           <h2><StatusDot status={m.status} /><Link to={`/machines/${m.id}`} className="tile-link">{m.name}</Link>
             {m.status !== "online" && <span className={`chip chip-machine-${m.status}`}>{t.maybe(`fleet.machineStatus.${m.status}`, m.status)}</span>}</h2>
-          <span>{MACHINE_KIND[kind].label} · {cardLine(m)}</span>
+          <span title={`${MACHINE_KIND[kind].label} · ${cardLine(m)}`}>{MACHINE_KIND[kind].label} · {cardLine(m)}</span>
         </div>
       </div>
       {rows.length > 0 && (
