@@ -452,7 +452,7 @@ async def upstream_models(provider_id: int, caller: Caller = Depends(require_adm
 # ------------------------------------------------------------------ provider models
 def _model_values(p: Provider, m: ModelIn) -> dict:
     if m.api not in APIS:
-        raise fail(422, "bad_api", f"api: {' or '.join(APIS)} (cloud models serve chat and embeddings)")
+        raise fail(422, "bad_api", f"api: {' or '.join(APIS)} (provider models serve chat and embeddings)")
     if m.api == "openai-embeddings" and not quirks.get(p.kind).embeddings:
         raise fail(422, "bad_api", f"{quirks.get(p.kind).label} has no embeddings API.")
     drop = sorted({d.strip() for d in m.drop_params if d and d.strip()})
