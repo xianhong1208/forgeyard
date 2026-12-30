@@ -17,6 +17,14 @@ version until 1.0.
   an example row and the one action that fills them (Machines, Serving, Fine-tuning, API keys, Usage), and one
   numbered step style (the add-machine drawer's) for numbered steps and the deploy form's sections. The chip,
   `web/src/lib/theme.ts` and the variants not chosen are removed once one is picked. Console change.
+- Day and night for the console: a sun/moon button in the top bar (on phones next to the menu button) switches
+  between the day look and a night look, and the new look spreads out as a circle from the button (about half a
+  second; at once in browsers without view transitions or when the system asks for less motion). The choice is kept
+  in this browser; until one is made the console follows the system's light/dark setting, set before the first
+  paint so a dark system never sees a light flash. Every look of the preview (the current one, A, B and C) has a
+  night version: deep, slightly warm surfaces, raised panels lighter than the page, the same orange accent, text at
+  least 4.5:1, and night colours for charts, code and log blocks, chips, tables, inputs, menus, the drawer and the
+  memory bars. The hard-coded edge and text colours of notices and chips became colour tokens. Console change.
 
 ### Changed
 
