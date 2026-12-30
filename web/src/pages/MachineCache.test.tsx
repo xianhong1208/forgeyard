@@ -46,7 +46,7 @@ function server(route: (url: string, init?: RequestInit) => Reply | undefined) {
   return fetch;
 }
 
-function mount(path = "/machines/1") {
+function mount(path = "/machines/1?tab=cache") {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <AuthProvider>

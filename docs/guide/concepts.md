@@ -46,9 +46,11 @@ The **Machines** page shows one tile per machine, with a mark for its kind: **NV
 other use (other programs on the card), then free.
 The tile also says how much memory is free, how many models run there, and their
 names. Above the tiles, a summary counts the machines of each kind and the offline ones: *1 NVIDIA
-machine*, *2 CPU-only machines* (a machine, however many cards it has). Choose a machine for its own page: a **memory map** that splits each card by what holds it
-(named, with what it reserved), what runs there, its GPU access and runtimes, and its agent. Admins
-revoke or remove a machine there.
+machine*, *2 CPU-only machines* (a machine, however many cards it has). Choose a machine for its own page. A card at the top keeps its status, free memory and key
+figures in view; tabs below it hold one thing each: **Overview** (how the machine is doing and why, in one line, and
+four short cards), **Memory** (a **memory map** that splits each card by what holds it, named, with what it reserved),
+**Running**, **Model cache**, **Settings** (GPU access and runtimes, teams, engine images, the agent update) and
+**Details** (the agent's facts). Admins revoke or remove a machine there.
 
 ## GPU access
 

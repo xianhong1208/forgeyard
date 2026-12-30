@@ -87,7 +87,7 @@ describe("vision models (1.4, #86)", () => {
       if (url.startsWith("/api/workloads/103/replicas/0/logs")) return { status: 200, body: { source: "live", text: "", truncated: false, state: "healthy" } };
       return undefined;
     });
-    mount("/serving/3");
+    mount("/serving/3?tab=replicas");
     const tryIt = (await screen.findByRole("heading", { name: "Try it" })).closest("section") as HTMLElement;
     expect(within(tryIt).getByText(/a small test image \(two coloured squares\)/)).toBeTruthy();
     expect(within(tryIt).queryByLabelText("Input")).toBeNull();

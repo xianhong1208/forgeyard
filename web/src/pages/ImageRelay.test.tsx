@@ -48,7 +48,7 @@ function machinePage(features: string[], { role = "admin", status = "online", ma
   });
   vi.stubGlobal("fetch", fetch);
   vi.stubGlobal("XMLHttpRequest", FakeXHR);
-  render(<MemoryRouter initialEntries={["/machines/1"]}><AuthProvider><App /></AuthProvider></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/machines/1?tab=settings"]}><AuthProvider><App /></AuthProvider></MemoryRouter>);
   return fetch;
 }
 

@@ -37,6 +37,22 @@ version until 1.0.
   A link to `#update`, `#engine-images`, `#gpu-access` or `#routing` opens its setting. Models in cache and Events
   show the first 5 with **Show all**. The intros of Engine images, Teams, Routing and fallback and the gateway panel
   are one sentence; the rest is in the guide. Console change.
+- A machine's and a deployment's own page are tabbed. A header card stays above every tab: the name, kind and
+  status pill, one big number (a machine: free GPU memory; a deployment: ready replicas), the main action and the **⋯**
+  menu, and one row of key figures (a machine: GPUs Forgeyard may use, free RAM, what runs there, models in cache,
+  agent version, last heartbeat, platform; a deployment: requests and errors in 7 days, p50 / p95, GPU hours this
+  month, the model name and its endpoint). Below it, pill tabs, each with one kind of content: a machine has
+  **Overview**, **Memory**, **Running**, **Model cache** (the whole list), **Settings** and **Details** (the agent's
+  facts, the heartbeat, how the gateway reaches replicas); a deployment has **Overview**, **Replicas** (with Try it),
+  **Memory**, **Routing** (the gateway and Routing and fallback), **Output**, **Events** and **Settings** (When not in
+  use). **Overview** opens first: one line that says how the thing is doing and why ("Healthy: 3 usable GPUs with
+  132 GiB free", "Needs attention: offline for 3 h, last heartbeat 10:42", "Stopped by tony 3 h ago", "Failing:
+  replica #0 (failed): …"), then four cards, each with a Good / Neutral / Attention chip, a small chart and one or two
+  sentences (a machine: GPU use, Running, Model cache, Agent; a deployment: Traffic, Latency, Replicas, Memory) and a
+  link to its tab. The tab is in the address (`?tab=memory`), so Back and Forward move between tabs, and a link to a
+  section (`#update`, `#engine-images`, `#gpu-access`, `#routing`, `#cloud-fallback`) opens the tab that holds it and
+  scrolls to it. The tabs follow the keyboard pattern for tabs (arrow keys, Home, End); on phones the tab row scrolls
+  sideways and the key figures take two columns. The section links and the summary tiles are gone. Console change.
 
 ### Changed
 

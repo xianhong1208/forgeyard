@@ -74,7 +74,7 @@ describe("machines page", () => {
     expect(within(box).getByRole("link", { name: "a100-box" }).getAttribute("href")).toBe("/machines/1");
     view.unmount();
 
-    mount("/machines/1");
+    mount("/machines/1?tab=memory");
     expect(await screen.findByRole("heading", { level: 1, name: "a100-box" })).toBeTruthy();
     expect(screen.getByText("simulated inventory")).toBeTruthy();
     expect(screen.getByText("rack=r2")).toBeTruthy();
@@ -102,7 +102,7 @@ describe("machines page", () => {
     expect(summary.textContent).toContain("1 offline");
     view.unmount();
 
-    mount("/machines/2");
+    mount("/machines/2?tab=memory");
     const card = await screen.findByRole("group", { name: "GPU #0" });
     expect(card.textContent).toContain("gfx1151");
     expect(within(card).getByText("unified memory")).toBeTruthy();
@@ -458,7 +458,7 @@ describe("what runs on a machine (1.4)", () => {
 
   it("FY-WEB-224 a machine's memory map splits each card by what holds it, named, with what it reserved", async () => {
     server(route(true));
-    mount("/machines/1");
+    mount("/machines/1?tab=memory");
     const four = await screen.findByRole("group", { name: "GPU #4" });
     // Each holder is named by its workload first, then by its deployment once /api/deployments has answered.
     await waitFor(() => expect(within(four).getAllByRole("link").map((a) => a.textContent)).toEqual(
@@ -472,6 +472,7 @@ describe("what runs on a machine (1.4)", () => {
     expect(two.querySelector(".holder-chip")?.textContent).toBe("notebook");
     expect(within(four).getAllByRole("link")[0].getAttribute("href")).toBe("/serving/30");
     expect(within(screen.getByRole("group", { name: "GPU #0" })).queryAllByRole("link")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("tab", { name: "Running" }));
     const running = screen.getByRole("region", { name: /Running here/ });
     expect(within(running).getAllByRole("listitem")).toHaveLength(7);
     expect(within(running).queryByRole("link", { name: "notebook" })).toBeNull();
@@ -484,7 +485,7 @@ describe("what runs on a machine (1.4)", () => {
 
   it("FY-WEB-225 users see a machine's page without Revoke, Remove, Deploy here or New app here", async () => {
     server(route(false), { ...OWNER, role: "user", is_owner: false });
-    mount("/machines/1");
+    mount("/machines/1?tab=memory");
     await screen.findByRole("heading", { level: 1, name: "a100-box" });
     await screen.findByRole("group", { name: "GPU #4" });
     for (const name of ["Revoke", "Remove", "Change GPU access"]) expect(screen.queryByRole("button", { name })).toBeNull();

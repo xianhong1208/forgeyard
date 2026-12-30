@@ -22,7 +22,7 @@ function show(limits: unknown) {
       : url === "/api/machines" ? data : url === "/api/machines/join-tokens" ? { tokens: [] } : undefined;
     return new Response(JSON.stringify(body ?? {}), { status: body ? 200 : 404 });
   }));
-  render(<MemoryRouter initialEntries={["/machines/1"]}><AuthProvider><App /></AuthProvider></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/machines/1?tab=details"]}><AuthProvider><App /></AuthProvider></MemoryRouter>);
 }
 
 afterEach(() => {

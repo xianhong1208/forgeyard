@@ -260,7 +260,7 @@ describe("a deployment's routing and fallback", () => {
 
   it("FY-WEB-255 everyone else sees it, read-only, and never asks for the route options", async () => {
     const fetch = world(USER);
-    mount("/serving/1");
+    mount("/serving/1?tab=routing");
     const panel = await screen.findByRole("region", { name: "Routing and fallback" });
     expect(within(panel).getByText("Gemini/gemini-2.5-flash")).toBeTruthy();
     expect(within(panel).queryByRole("button", { name: /Save/ })).toBeNull();

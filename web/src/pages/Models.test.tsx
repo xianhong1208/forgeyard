@@ -161,7 +161,7 @@ describe("models", () => {
       if (url.startsWith("/api/workloads/11/replicas/0/logs")) return { status: 200, body: { source: "live", text: "INFO: Uvicorn running", truncated: false, state: "healthy" } };
       return undefined;
     });
-    mount("/serving/3");
+    mount("/serving/3?tab=routing");
     expect(await screen.findByRole("heading", { name: "chat" })).toBeTruthy();
     const gw = screen.getByRole("region", { name: "Through the gateway" });
     expect(within(gw).getByText("qwen3-4b").tagName).toBe("CODE");
@@ -171,6 +171,7 @@ describe("models", () => {
     expect(screen.getByText(/this replica reserves 14.38 GiB/)).toBeTruthy();
     expect(screen.getByText(/50 GiB used of 80 GiB/)).toBeTruthy();
     expect(screen.getByText(/gpu_memory_utilization 0.174/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Replicas" }));
     fireEvent.change(screen.getByLabelText("Input"), { target: { value: "Hi" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send" })));
     expect((await screen.findByLabelText("Answer")).textContent).toBe("A GPU is a processor.");
@@ -182,7 +183,7 @@ describe("models", () => {
     const note = "cpu-01 could not reach huggingface.co; placed on cpu-02 instead";
     server((url) => url === "/api/deployments/3" ? { status: 200, body: { deployment: dep(rep({ state: "healthy", reason: null, download: null,
       placement_note: note })), events: [], server_time: "", can_manage: true } } : undefined);
-    mount("/serving/3");
+    mount("/serving/3?tab=replicas");
     expect(await screen.findByRole("heading", { name: "chat" })).toBeTruthy();
     // 1.4 (#81): a model is seen under Models only; its page no longer sends you to a workload.
     expect(screen.queryByText(/Runs as workload/)).toBeNull();
@@ -195,7 +196,7 @@ describe("models", () => {
     server((url) => url === "/api/deployments/3" ? { status: 200, body: { deployment: dep(rep({ state: "healthy", reason: null, download: null })), events: [], server_time: "", can_manage: false } }
       : url === "/api/models" ? { status: 200, body: { ...catalog, can_manage: false, can_deploy: false, sources: undefined } } : undefined,
     { ...OWNER, role: "user", is_owner: false });
-    mount("/serving/3");
+    mount("/serving/3?tab=replicas");
     expect(await screen.findByRole("heading", { name: "chat" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
@@ -319,7 +320,7 @@ describe("models", () => {
       if (url === "/api/deployments/3") return { status: 200, body: { deployment: zero, events: [], server_time: "", can_manage: true } };
       return undefined;
     });
-    mount("/serving/3");
+    mount("/serving/3?tab=replicas");
     expect(await screen.findByRole("heading", { name: "topics" })).toBeTruthy();
     expect(screen.getByText(/your text and the labels to choose from/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Input"), { target: { value: "My invoice is wrong" } });
@@ -342,7 +343,7 @@ describe("models", () => {
       if (url === "/api/deployments/3") return { status: 200, body: { deployment: current, events: [], server_time: "", can_manage: true } };
       return undefined;
     });
-    mount("/serving/3");
+    mount("/serving/3?tab=replicas");
     expect(await screen.findByRole("heading", { name: "photos" })).toBeTruthy();
     expect(screen.getByText(/the small test image \(two coloured squares\), answered with its vector/)).toBeTruthy();
     expect(screen.queryByLabelText("Input")).toBeNull();
@@ -352,7 +353,7 @@ describe("models", () => {
     expect(JSON.parse(String(fetch.mock.calls.find(([u]) => u === "/api/deployments/3/try")?.[1]?.body))).toEqual({});
     cleanup();
     current = embedDep(["text", "image"]);
-    mount("/serving/3");
+    mount("/serving/3?tab=replicas");
     expect(await screen.findByRole("heading", { name: "photos" })).toBeTruthy();
     expect(screen.getByText(/your text and the small test image/)).toBeTruthy();
     expect(screen.getByLabelText("Input")).toBeTruthy();

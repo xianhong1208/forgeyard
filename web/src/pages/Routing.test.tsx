@@ -128,7 +128,7 @@ describe("a deployment's routing and fallback (1.5.4)", () => {
 
   it("FY-WEB-971 a change to the rules alone is marked not saved, and undoing it clears the mark", async () => {
     world(route([local(1, 1, "chat-q4"), local(2, 2, "chat-q8", 1)]));
-    mount("/serving/1");
+    mount("/serving/1?tab=routing");
     const panel = await screen.findByRole("region", { name: "Routing and fallback" });
     expect(summary(panel)).toBe(RULES);
     const wait = within(panel).getByLabelText("Wait for a free local slot (ms)");
@@ -153,7 +153,7 @@ describe("a deployment's routing and fallback (1.5.4)", () => {
   it("FY-WEB-973 in Traditional Chinese: 分流與備援, 新增一層, 儲存分流與備援, and the summary", async () => {
     localStorage.setItem(LANG_KEY, "zh-TW");
     world(route([local(1, 1, "chat-q4")]));
-    mount("/serving/1");
+    mount("/serving/1?tab=routing");
     const panel = await screen.findByRole("region", { name: "分流與備援" });
     expect(within(panel).getByText("這個部署忙碌或停擺時，請求可以交給下一層。")).toBeTruthy();
     expect(summary(panel)).toBe("只有一層有目標：請求沒有別的地方可去。把另一個本機部署或供應商模型放進後面的層。");
@@ -168,7 +168,7 @@ describe("a deployment's routing and fallback (1.5.4)", () => {
 
   it("FY-WEB-974 in English the help links point at the general how-to and the cloud one", async () => {
     world(route([local(1, 1, "chat-q4")]));
-    mount("/serving/1");
+    mount("/serving/1?tab=routing");
     const panel = await screen.findByRole("region", { name: "Routing and fallback" });
     expect(within(panel).getByRole("link", { name: "How do I share requests between two local deployments?" }).getAttribute("href"))
       .toContain("/how-to#share-requests-between-two-local-deployments");

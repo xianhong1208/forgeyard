@@ -33,7 +33,7 @@ afterEach(() => {
 describe("GPU health on the machine page", () => {
   it("FY-WEB-1241 a card with memory errors or Xids says so on its row, in English and Chinese; a healthy card does not", async () => {
     withHealth({ 0: { ecc_uncorrected: 2, rows_pending: true }, 1: { ecc_uncorrected: 0, xid: [{ xid: 79, at: "2026-12-01T10:00:00+00:00" }] } });
-    render(<MemoryRouter initialEntries={["/machines/1"]}><AuthProvider><App /></AuthProvider></MemoryRouter>);
+    render(<MemoryRouter initialEntries={["/machines/1?tab=memory"]}><AuthProvider><App /></AuthProvider></MemoryRouter>);
     const gpu0 = await screen.findByRole("group", { name: "GPU #0" });
     const chip = within(gpu0).getByText("memory errors");
     expect(chip.getAttribute("title")).toBe("2 uncorrectable ECC errors since the driver loaded\n"
@@ -44,7 +44,7 @@ describe("GPU health on the machine page", () => {
     expect(within(screen.getByRole("group", { name: "GPU #2" })).queryByText(/memory errors|Xid/)).toBeNull();
     cleanup();
     localStorage.setItem(LANG_KEY, "zh-TW");
-    render(<MemoryRouter initialEntries={["/machines/1"]}><AuthProvider><App /></AuthProvider></MemoryRouter>);
+    render(<MemoryRouter initialEntries={["/machines/1?tab=memory"]}><AuthProvider><App /></AuthProvider></MemoryRouter>);
     expect(within(await screen.findByRole("group", { name: "GPU #0" })).getByText("記憶體錯誤")).toBeTruthy();
   });
 });

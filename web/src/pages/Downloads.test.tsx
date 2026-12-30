@@ -187,7 +187,7 @@ describe("Download to…", () => {
       if (url === "/api/downloads" && init?.method === "POST") return { status: 201, body: { downloads: [dl()], skipped: [] } };
       return undefined;
     }, OPERATOR);
-    mount("/machines/1");
+    mount("/machines/1?tab=cache");
     const section = (await screen.findByRole("heading", { name: /Models in cache/ })).closest("section") as HTMLElement;
     expect(await within(section).findByText("other")).toBeTruthy();
     expect(within(section).getByText("Downloading the model: 512 MiB of 1.3 GiB (40%)")).toBeTruthy();
@@ -215,12 +215,13 @@ describe("Download to…", () => {
       if (url === "/api/machines/1/fetch-via" && init?.method === "PUT") return { status: 200, body: { machine: { ...machines.machines[0], fetch_via: "server" } } };
       return undefined;
     });
-    mount("/machines/1");
+    mount("/machines/1?tab=cache");
     const section = (await screen.findByRole("heading", { name: /Models in cache/ })).closest("section") as HTMLElement;
     const button = await within(section).findByRole("button", { name: /Download a model here/ }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
     expect(button.title).toBe("This machine's agent cannot download ahead: update the agent.");
-    // The setting is folded at the bottom of the page, under Settings; its line says the current value.
+    // The setting is folded on the Settings tab; its line says the current value.
+    fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
     expect((await screen.findByTestId("setting-value-set-fetch")).textContent).toBe("Auto");
     const select = screen.getByLabelText("Internet access for downloads") as HTMLSelectElement;
     expect(select.value).toBe("auto");

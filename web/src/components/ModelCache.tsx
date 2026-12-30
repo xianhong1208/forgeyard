@@ -6,7 +6,6 @@ import { IconDatabase, IconDownload, IconFileDownload, IconPuzzle, IconTrash } f
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 
-import { ShowAllButton, useShowAll } from "./DetailPage";
 import { DownloadDialog, DownloadList } from "./DownloadTo";
 import { api, errorText } from "../lib/api";
 import { FETCH_VIA_HINT, FETCH_VIA_LABEL, isActive, recentDownloads } from "../lib/downloads";
@@ -24,9 +23,9 @@ const DOWNLOADS_POLL_MS = 2000;
 
 // The machine's page folds its Internet access setting at the bottom (FetchViaField), shown once the cache has been
 // reported: onReported says when.
-export function ModelCacheSection({ m, poll, onChanged, onError, onReported }: {
+export function ModelCacheSection({ m, poll, onChanged, onError, onReported, onCache }: {
   m: Machine; poll: number; onChanged: (text: string) => void; onError: (text: string) => void;
-  onReported?: (reported: boolean) => void;
+  onReported?: (reported: boolean) => void; onCache?: (c: MachineCache | null) => void;
 }) {
   const t = useT();
   const { data, error, reload } = useApi<MachineCache>(`/machines/${m.id}/cache`);
@@ -51,9 +50,10 @@ export function ModelCacheSection({ m, poll, onChanged, onError, onReported }: {
 
   const c = data;
   const rows = c ? cacheRows(c) : [];
-  const list = useShowAll(rows, 5);
   const reported = !!c?.reported;
   useEffect(() => { onReported?.(reported); }, [reported, onReported]);
+  // The page's header and Overview read the same report (no second request).
+  useEffect(() => { onCache?.(c ?? null); }, [c, onCache]);
   const count = c ? c.models.length + c.engines.length : 0;
 
   const remove = async (row: CacheRow) => {
@@ -131,10 +131,9 @@ export function ModelCacheSection({ m, poll, onChanged, onError, onReported }: {
             <p className="empty-line">{t("machine.cache.empty")}</p>
           ) : (
             <ul className="cachelist" id={`cache-list-${m.id}`}>
-              {list.shown.map((row) => <CacheItem key={row.key} row={row} c={c} busy={busy} onRemove={(r) => void remove(r)} />)}
+              {rows.map((row) => <CacheItem key={row.key} row={row} c={c} busy={busy} onRemove={(r) => void remove(r)} />)}
             </ul>
           )}
-          {list.more && <ShowAllButton all={list.all} setAll={list.setAll} total={list.total} controls={`cache-list-${m.id}`} />}
           {c.truncated && <p className="field-hint cache-note">{t("machine.cache.truncated")}</p>}
           {(c.partial_bytes ?? 0) > 0 && (
             <div className="cache-partial">

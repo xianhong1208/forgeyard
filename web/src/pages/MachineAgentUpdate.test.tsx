@@ -88,7 +88,7 @@ describe("updating an agent", () => {
       : url === "/api/machines/1/agent-update" ? { status: 200, body: UPDATE } : undefined));
     const writeText = vi.fn(async () => undefined);
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
-    mount("/machines/1");
+    mount("/machines/1?tab=settings");
     const section = await screen.findByRole("region", { name: "Update the agent" });
     expect(within(section).getByText(/Its agent is 1\.4\.0; the server is 1\.4\.2/)).toBeTruthy();
     const block = await within(section).findByLabelText("Update command: On a100-box");
@@ -107,7 +107,7 @@ describe("updating an agent", () => {
       : url === "/api/machines/1/agent-update"
         ? { status: 200, body: { ...UPDATE, method: null, known: false, steps: [], alternative: null, notes: [], reason: "This agent does not say how it runs (agents before 1.4.2 do not)." } }
         : undefined));
-    mount("/machines/1");
+    mount("/machines/1?tab=settings");
     const section = await screen.findByRole("region", { name: "Update the agent" });
     expect(await within(section).findByText(/agents before 1\.4\.2 do not/)).toBeTruthy();
     expect(within(section).queryByRole("button", { name: "Copy" })).toBeNull();
@@ -117,14 +117,14 @@ describe("updating an agent", () => {
   it("FY-WEB-436 a current agent: says it matches, and offers the command only when there is one", async () => {
     server((url) => (url === "/api/machines" ? { status: 200, body: machines(null) }
       : url === "/api/machines/1/agent-update" ? { status: 200, body: { ...UPDATE, behind: null } } : undefined));
-    mount("/machines/1");
+    mount("/machines/1?tab=settings");
     const section = await screen.findByRole("region", { name: "Update the agent" });
     expect(await within(section).findByText(/matches the server \(1\.4\.2\)\. The command below starts it again/)).toBeTruthy();
     expect(within(section).queryByText(/: update$/)).toBeNull();
     cleanup();
     server((url) => (url === "/api/machines" ? { status: 200, body: machines(null) }
       : url === "/api/machines/1/agent-update" ? { status: 200, body: { ...UPDATE, behind: null, known: false, steps: [], alternative: null, notes: [], reason: "The agent could not describe how it runs." } } : undefined));
-    mount("/machines/1");
+    mount("/machines/1?tab=settings");
     const again = await screen.findByRole("region", { name: "Update the agent" });
     await within(again).findByText("The agent could not describe how it runs.");
     expect(within(again).queryByText(/The command below/)).toBeNull();
@@ -133,14 +133,14 @@ describe("updating an agent", () => {
   it("FY-WEB-435 others see that it is behind but never ask for the command; nothing when current", async () => {
     const fetch = server((url) => (url === "/api/machines" ? { status: 200, body: { ...machines(), can_manage: false } } : undefined),
       { ...OWNER, role: "user", is_owner: false });
-    mount("/machines/1");
+    mount("/machines/1?tab=settings");
     const section = await screen.findByRole("region", { name: "Update the agent" });
     expect(within(section).getByText("An admin sees the command that updates it here.")).toBeTruthy();
     expect(fetch.mock.calls.some(([u]) => String(u).includes("agent-update"))).toBe(false);
     cleanup();
     server((url) => (url === "/api/machines" ? { status: 200, body: { ...machines(null), can_manage: false } } : undefined),
       { ...OWNER, role: "user", is_owner: false });
-    mount("/machines/1");
+    mount("/machines/1?tab=memory");
     await screen.findByRole("region", { name: "Memory map" });
     expect(screen.queryByRole("region", { name: "Update the agent" })).toBeNull();
     expect(screen.queryByText(/: update$/)).toBeNull();
@@ -152,7 +152,7 @@ describe("updating an agent", () => {
     data.machines[1].replica_tls = { state: "ok", not_after: "2026-12-21T12:00:00+00:00", reason: null };
     server((url) => (url === "/api/machines" ? { status: 200, body: data }
       : url === "/api/machines/1/agent-update" ? { status: 200, body: UPDATE } : undefined));
-    mount("/machines/1");
+    mount("/machines/1?tab=settings");
     const chip = await screen.findByRole("link", { name: /not encrypted: update the agent/ });
     expect(chip.getAttribute("href")).toBe("/machines/1#update");
     expect(screen.getByText(/^Not encrypted \(plain HTTP\): its agent is older than 1\.4\.5/)).toBeTruthy();
@@ -168,7 +168,7 @@ describe("updating an agent", () => {
     data.machines[1].replica_tls = { state: "missing", not_after: null, reason: "the CSR cannot be read" };
     server((url) => (url === "/api/machines" ? { status: 200, body: data }
       : url === "/api/machines/1/agent-update" || url === "/api/machines/2/agent-update" ? { status: 200, body: { ...UPDATE, behind: null } } : undefined));
-    mount("/machines/1");
+    mount("/machines/1?tab=settings");
     expect(await screen.findByText("Encrypted (TLS), certificate valid until 2026-12-21")).toBeTruthy();
     expect(screen.queryByText(/not encrypted/)).toBeNull();
     cleanup();
@@ -183,7 +183,7 @@ describe("updating an agent", () => {
     const host = { ...UPDATE, steps: [{ title: "On a100-box", command: run }], nvidia_devices: "host" };
     server((url) => (url === "/api/machines" ? { status: 200, body: machines() }
       : url === "/api/machines/1/agent-update" ? { status: 200, body: host } : undefined));
-    mount("/machines/1");
+    mount("/machines/1?tab=settings");
     const section = await screen.findByRole("region", { name: "Update the agent" });
     expect((await within(section).findByLabelText("Update command: On a100-box")).textContent).toBe(run);
     const note = within(section).getByText(/passes every NVIDIA device of the host \(\/dev\/nvidia\*\) with --device/);
@@ -192,7 +192,7 @@ describe("updating an agent", () => {
     expect(note.textContent).toMatch(/still this machine's GPU access setting/);
     cleanup();
     localStorage.setItem(LANG_KEY, "zh-TW");
-    mount("/machines/1");
+    mount("/machines/1?tab=settings");
     const zh = await screen.findByRole("region", { name: "更新 agent" });
     await within(zh).findByLabelText("更新指令：On a100-box");
     const zhNote = within(zh).getByText(/找出主機上的每個 NVIDIA 裝置（\/dev\/nvidia\*），並用 --device 傳入/);
@@ -204,7 +204,7 @@ describe("updating an agent", () => {
     for (const nvidia_devices of ["listed", null, undefined]) {
       server((url) => (url === "/api/machines" ? { status: 200, body: machines() }
         : url === "/api/machines/1/agent-update" ? { status: 200, body: { ...UPDATE, nvidia_devices } } : undefined));
-      mount("/machines/1");
+      mount("/machines/1?tab=settings");
       const section = await screen.findByRole("region", { name: "Update the agent" });
       await within(section).findByLabelText("Update command: On a100-box");
       expect(within(section).queryByText(/every NVIDIA device of the host/)).toBeNull();
@@ -226,7 +226,7 @@ describe("updating an agent", () => {
     server((url) => (url === "/api/machines" ? { status: 200, body: machines() }
       : url === "/api/machines/1/agent-update" ? { status: 200, body: coded } : undefined));
     localStorage.setItem(LANG_KEY, "zh-TW");
-    mount("/machines/1");
+    mount("/machines/1?tab=settings");
     const zh = await screen.findByRole("region", { name: "更新 agent" });
     await within(zh).findByLabelText("更新指令：在 a100-box 上");
     expect(within(zh).getByText("a100-box 連不到映像檔倉庫？")).toBeTruthy();
@@ -239,7 +239,7 @@ describe("updating an agent", () => {
     // An older server sends no codes: its English text, as before.
     server((url) => (url === "/api/machines" ? { status: 200, body: machines() }
       : url === "/api/machines/1/agent-update" ? { status: 200, body: UPDATE } : undefined));
-    mount("/machines/1");
+    mount("/machines/1?tab=settings");
     const old = await screen.findByRole("region", { name: "更新 agent" });
     await within(old).findByLabelText("更新指令：On a100-box");
     expect(within(old).getByText("a100-box cannot reach the registry?")).toBeTruthy();
@@ -250,7 +250,7 @@ describe("updating an agent", () => {
       reason_code: "agentSaid", reason_params: { reason: "no engine" } };
     server((url) => (url === "/api/machines" ? { status: 200, body: machines() }
       : url === "/api/machines/1/agent-update" ? { status: 200, body: unknown } : undefined));
-    mount("/machines/1");
+    mount("/machines/1?tab=settings");
     const why = await screen.findByRole("region", { name: "更新 agent" });
     expect(await within(why).findByText("agent 無法說明它的執行方式：no engine。請照說明文件更新。")).toBeTruthy();
   });

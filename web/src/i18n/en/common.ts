@@ -33,4 +33,14 @@ export default {
   "common.detail.settings": "Settings",
   "common.detail.showAll": "Show all {count}",
   "common.detail.showFewer": "Show fewer",
+  // Preview 2026-12-30: the tabbed detail page and its Overview.
+  "common.detail.tabs": "Sections of this page",
+  "common.detail.overview": "Overview",
+  "common.detail.details": "Details",
+  "common.detail.verdict": "Overall",
+  "common.detail.tone.good": "Good",
+  "common.detail.tone.neutral": "Neutral",
+  "common.detail.tone.bad": "Attention",
+  "common.detail.listSep": ", ",
+  "common.detail.openTab": "Open the {tab} tab",
 } as const;

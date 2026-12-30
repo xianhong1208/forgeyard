@@ -34,4 +34,14 @@ export default {
   "common.detail.settings": "設定",
   "common.detail.showAll": "顯示全部 {count} 項",
   "common.detail.showFewer": "收合",
+  // Preview 2026-12-30: the tabbed detail page and its Overview.
+  "common.detail.tabs": "這一頁的分頁",
+  "common.detail.overview": "重點",
+  "common.detail.details": "詳細資料",
+  "common.detail.verdict": "綜合來看",
+  "common.detail.tone.good": "良好",
+  "common.detail.tone.neutral": "普通",
+  "common.detail.tone.bad": "需留意",
+  "common.detail.listSep": "、",
+  "common.detail.openTab": "開啟「{tab}」分頁",
 } satisfies Record<keyof typeof en, string>;

@@ -433,7 +433,7 @@ with nowhere else to go waits ([No free host port](troubleshooting.md#a-replica-
 
 ### Choose its internet access
 
-On the machine's page (admins), under **Models in cache**, set **Internet access for downloads**
+On the machine's page (admins), on the **Settings** tab, set **Internet access for downloads**
 ([details](#give-an-offline-machine-models-through-the-server)):
 
 - **Always through the server**: for a machine with no internet access at all, like `amd-01`. Every
@@ -2817,7 +2817,7 @@ pg_restore --clean --if-exists -d forgeyard forgeyard-before-1.6.5.dump
 
 ## Update an agent
 
-Every machine's page has an **Update the agent** section. For admins it shows the complete command that brings
+Every machine's page has an **Update the agent** setting on its **Settings** tab. For admins it shows the complete command that brings
 that machine's agent to the server's version, made from what the agent reported about how it runs (agents from
 1.4.2 on report it each time they connect):
 
@@ -3539,7 +3539,7 @@ already carries the agent's connection (for example an `ssh -R 7860:…` tunnel)
 machine or in the tunnel changes. For the whole path, from joining such a machine to a deployed model,
 see [Run a machine without internet access](#run-a-machine-without-internet-access).
 
-1. Open the machine's page (admins). Under **Models in cache**, set **Internet access for downloads**:
+1. Open the machine's page (admins). On the **Settings** tab, set **Internet access for downloads**:
    - **Auto** (the default): downloads directly; once the source cannot be reached from that machine
      (the name does not resolve, the connection is refused, reset or times out, the network is
      unreachable), the rest of that download, and the next ones from that host for an hour, come

@@ -1,5 +1,6 @@
 // A machine's own page (1.4): its kind, a memory map of each card split by what holds it, what runs
-// there, its GPU access, and the agent's details. Admins revoke or remove it here.
+// there, its GPU access, and the agent's details. Admins revoke or remove it here. Preview 2026-12-30: a header card
+// with the key figures above tabs (Overview, Memory, Running, Model cache, Settings, Details).
 import { IconArrowLeft, IconLock, IconPlus } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -8,9 +9,11 @@ import { useAuth } from "../auth";
 import { AdvisorBanner } from "../components/Advisor";
 import { AgentUpdateSection, BehindChip, TlsChip } from "../components/AgentUpdate";
 import { HolderChips, HolderIcon, KindMark, MemBar, MemLegend, usePlacement } from "../components/Fleet";
-import { DetailHeader, type PillTone, Setting, SettingsGroup, StatusPill, SummaryTiles, type Tile } from "../components/DetailPage";
+import {
+  type CardTone, type Figure, HeaderCard, Meter, MiniBars, OverviewCard, type PillTone, Setting, SettingsGroup, StatusPill, TabBar, type TabDef, TabPanel,
+  useTabs, Verdict,
+} from "../components/DetailPage";
 import { HelpLink, HelpLinks } from "../components/HelpLink";
-import { Jump } from "../components/LibraryPage";
 import type { RowMenuItem } from "../components/Menu";
 import { EngineImagesSection } from "../components/ImageUpload";
 import { FetchViaField, ModelCacheSection } from "../components/ModelCache";
@@ -21,19 +24,22 @@ import { api, errorText } from "../lib/api";
 import {
   MACHINE_KIND, workloadTitle, cardLine, cardMemory, cards, cpuOf, machineKind, machineMemory, memoryRows, uniqueHolders, whereOnMachine, type Placement,
 } from "../lib/fleet";
-import { behindText } from "../lib/agentUpdate";
+import { behindDetail, behindText } from "../lib/agentUpdate";
+import { diskShares } from "../lib/cache";
+import { formatTime } from "../i18n/format";
+import { agentTone, cacheTone, machineVerdict, memoryTone, runningTone, VERDICT_TONE } from "../lib/overview";
 import { FETCH_VIA_LABEL } from "../lib/downloads";
 import { exact } from "../lib/format";
 import { requestsLink } from "../lib/requests";
 import { censusLines, changeText, recentChanges } from "../lib/gpuChanges";
 import { memoryProblems, recentXids } from "../lib/gpuHealth";
 import { ageSeconds, ago, archLabel, bytes, limitsView, replicaAddressNote } from "../lib/machines";
-import { tlsLine } from "../lib/replicaTls";
+import { tlsChip, tlsLine } from "../lib/replicaTls";
 import { useDocumentTitle } from "../lib/title";
-import type { Accelerator, Machine, MachinesResponse, ReachVia, TeamsResponse } from "../lib/types";
+import type { Accelerator, Machine, MachineCache, MachinesResponse, ReachVia, TeamsResponse } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { AsleepHereLine } from "../components/Sleep";
-import { allowlistSummary, canRunWorkloads, gpuCards, runtimeLine } from "../lib/workloads";
+import { allowedCards, allowlistSummary, canRunWorkloads, gpuCards, runtimeLine } from "../lib/workloads";
 import { POLL_MS } from "./Machines";
 
 // The facts line's heartbeat, after the status word: "heartbeat 41 s ago", "last heartbeat 5 min ago" (offline) or
@@ -133,6 +139,7 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
   const showUpdate = m.status !== "revoked" && (canManage || !!m.agent_behind);
   const [cacheReported, setCacheReported] = useState(false);
   const [imageCount, setImageCount] = useState<number | null>(null);
+  const [cache, setCache] = useState<MachineCache | null>(null);
   const teams = (m.teams ?? []).map((x) => x.title);
   const menu: RowMenuItem[] = [
     // 1.6.3 (#40): the requests this machine answered (admins: everyone's; others: their own).
@@ -147,128 +154,158 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
   ) : null;
   const gpu = cards(m).length > 0;
   const threads = Number(cpu?.detail.threads) || 0;
-  const tiles: Tile[] = [
+  const revoked = m.status === "revoked";
+  const hbAge = ageSeconds(serverTime, m.last_heartbeat_at);
+  const big: Figure = {
+    key: "free", label: gpu ? t("machine.tile.freeGpu") : t("machine.tile.free"), value: bytes(mem.free),
+    sub: <>{t("machine.map.of", { total: bytes(mem.total) })}{kind === "amd-apu" ? t("machine.facts.shared") : ""}</>,
+  };
+  const cacheCount = cache && cache.reported && cache.ok !== false ? cache.models.length : null;
+  const figures: Figure[] = [
     gpu
       ? { key: "gpus", label: t("machine.tile.gpus"), value: allowlistSummary(m), sub: cardLine(m) }
       : { key: "cpu", label: t("machine.tile.cpu"), value: threads ? t.num(threads) : "—", sub: cardLine(m) },
-    { key: "free", label: gpu ? t("machine.tile.freeGpu") : t("machine.tile.free"), value: bytes(mem.free),
-      sub: <>{t("machine.map.of", { total: bytes(mem.total) })}{kind === "amd-apu" ? t("machine.facts.shared") : ""}
-        {(kind === "nvidia" || kind === "amd-gpu") && ram ? <> · {t("machine.tile.ram", { free: bytes(ram.free), total: bytes(ram.total) })}</> : null}</> },
+    ...(gpu && ram ? [{ key: "ram", label: t("machine.fig.freeRam"), value: bytes(ram.free), sub: t("machine.fig.ofTotal", { total: bytes(ram.total) }) }] : []),
     { key: "running", label: t("machine.runningHere"), value: running === null ? "…" : String(running),
       sub: p.loaded ? t.plural("machine.tile.models", uniqueHolders(models).length) : undefined },
-    { key: "agent", label: t("machine.agent.title"), value: m.agent_version ?? t("machine.agent.unknown"),
+    ...(!revoked ? [{ key: "cached", label: t("machine.cache.title"), value: cacheCount === null ? "—" : String(cacheCount),
+      sub: cache && cache.reported && cache.ok !== false ? bytes(cache.used_bytes) : undefined }] : []),
+    { key: "agent", label: t("machine.fig.agent"), value: m.agent_version ?? t("machine.agent.unknown"),
       sub: behind ? <span className="dp-tile-warn">{behind}</span> : m.protocol ? t("machine.agent.protocol", { protocol: m.protocol }).replace(/^\s*·\s*/, "") : undefined },
+    revoked
+      ? { key: "heartbeat", label: t("machine.fig.revoked"), value: t.ago(ageSeconds(serverTime, m.revoked_at)), sub: exact(m.revoked_at) }
+      : { key: "heartbeat", label: t("machine.fig.heartbeat"), value: t.ago(hbAge), sub: <span title={exact(m.last_heartbeat_at)}>{m.last_heartbeat_at ? formatTime(m.last_heartbeat_at, t.lang) : ""}</span> },
+    ...(platform ? [{ key: "platform", label: t("machine.agent.platform"), value: m.platform.distro || m.platform.os || "—", sub: m.platform.arch || undefined }] : []),
   ];
+  const chips = [
+    <BehindChip key="behind" m={m} />,
+    <TlsChip key="tls" m={m} />,
+    limits && (
+      <span key="limits" className="chip chip-limits" title={t("machine.limits.hint")}>
+        {limits.hardwareOnly ? t("machine.limits.hardwareOnly") : t("machine.limits.chip")}
+      </span>
+    ),
+    m.simulated && <span key="sim" className="chip chip-simulated" title={t("machine.simulatedTitle")}>{t("machine.simulated")}</span>,
+    ...Object.entries(m.labels).map(([k, v]) => <span key={`l-${k}`} className="chip mono">{k}={v}</span>),
+  ];
+  const hasChips = !!(behind || tlsChip(m) || limits || m.simulated || Object.keys(m.labels).length);
+  const tabs: TabDef[] = [
+    { key: "overview", label: t("common.detail.overview") },
+    { key: "memory", label: t("machine.tab.memory") },
+    { key: "running", label: t("machine.tab.running"), anchors: ["models"] },
+    ...(!revoked ? [{ key: "cache", label: t("machine.tab.cache") }] : []),
+    { key: "settings", label: t("common.detail.settings"),
+      anchors: ["set-fetch", "set-images", "engine-images", "set-teams", "set-gpu", "gpu-access", "set-update", "update"] },
+    { key: "details", label: t("common.detail.details"), anchors: ["agent", "set-agent", "set-reach"] },
+  ];
+  const tab = useTabs(tabs);
+  const label = (key: string) => tabs.find((x) => x.key === key)?.label ?? key;
   return (
     <>
-      <DetailHeader eyebrow={`01 · ${MACHINE_KIND[kind].label}`} mark={<KindMark kind={kind} size={52} />} title={m.name}
+      <HeaderCard eyebrow={`01 · ${MACHINE_KIND[kind].label}`} mark={<KindMark kind={kind} size={52} />} title={m.name}
         status={<StatusPill tone={MACHINE_TONE[m.status]}>{t.maybe(`common.status.${m.status}`, m.status)}</StatusPill>}
-        primary={primary} menu={menu} menuLabel={t("common.detail.more")} />
-      <AdvisorBanner pages={[`machine:${m.id}`]} />
+        primary={primary} menu={menu} menuLabel={t("common.detail.more")}
+        big={big} figures={figures} figuresLabel={t("common.detail.summary")} chips={hasChips ? chips : undefined} />
       {message && <Notice tone={message.tone}>{message.text}</Notice>}
-      <p className="mk-facts">
-        <span><span title={exact(m.last_heartbeat_at)}>{heartbeatDetail(m, serverTime)}</span>
-          {m.on_other_server && <> · <span title={t("machine.onOtherServerTitle")}>{t("machine.onOtherServer")}</span></>}</span>
-        {platform && <span>{platform}</span>}
-        <BehindChip m={m} />
-        <TlsChip m={m} />
-        {limits && (
-          <span className="chip chip-limits" title={t("machine.limits.hint")}>
-            {limits.hardwareOnly ? t("machine.limits.hardwareOnly") : t("machine.limits.chip")}
-          </span>
-        )}
-        {m.simulated && (
-          <span className="chip chip-simulated" title={t("machine.simulatedTitle")}>{t("machine.simulated")}</span>
-        )}
-        {Object.entries(m.labels).map(([k, v]) => <span key={k} className="chip mono">{k}={v}</span>)}
-      </p>
-      <SummaryTiles tiles={tiles} label={t("common.detail.summary")} />
-      <Jump links={[
-        ["models", t("shell.nav.models")], ["memory", t("machine.memoryMap")], ["running", t("machine.runningHere")],
-        ...(m.status !== "revoked" ? [["cache", t("machine.cache.title")] as [string, string]] : []),
-        ["settings", t("common.detail.settings")],
-      ]} />
+      <TabBar tabs={tabs} active={tab.active} onSelect={tab.select} label={t("common.detail.tabs")} idPrefix="mk" />
 
-      <section className="panel mk-section" id="models" aria-labelledby="mk-models">
-        <div className="panel-head">
-          <h2 id="mk-models">{t("shell.nav.models")}</h2>
-        </div>
-        {p.loaded ? <HolderChips list={models} empty={t("machine.noModel")} /> : <p className="muted small">{t("common.loading")}</p>}
-        {p.loaded && <AsleepHereLine list={p.asleep(m.id)} />}
-      </section>
+      <TabPanel tab="overview" active={tab.active} idPrefix="mk">
+        <MachineOverview m={m} p={p} serverTime={serverTime} cache={cache} canPlace={canPlace} hrefOf={tab.hrefOf} label={label} />
+        {/* The advisor's findings about this machine come after the summary, so the summary fits one screen. */}
+        <AdvisorBanner pages={[`machine:${m.id}`]} />
+      </TabPanel>
 
-      <section className="panel mk-section" id="memory" aria-labelledby="mk-map">
-        <div className="panel-head"><h2 id="mk-map">{t("machine.memoryMap")}</h2><MemLegend /></div>
-        {memoryRows(m).length === 0 ? <p className="muted small">{t("machine.noMemory")}</p> : (
-          <div className="memmap">
-            {memoryRows(m).map((a) => <MapRow key={a.key} m={m} a={a} p={p} restricted={m.gpu_allowlist !== null && m.gpu_allowlist !== undefined} />)}
+      <TabPanel tab="memory" active={tab.active} idPrefix="mk">
+        <section className="panel mk-section" id="memory" aria-labelledby="mk-map">
+          <div className="panel-head"><h2 id="mk-map">{t("machine.memoryMap")}</h2><MemLegend /></div>
+          {memoryRows(m).length === 0 ? <p className="muted small">{t("machine.noMemory")}</p> : (
+            <div className="memmap">
+              {memoryRows(m).map((a) => <MapRow key={a.key} m={m} a={a} p={p} restricted={m.gpu_allowlist !== null && m.gpu_allowlist !== undefined} />)}
+            </div>
+          )}
+        </section>
+      </TabPanel>
+
+      <TabPanel tab="running" active={tab.active} idPrefix="mk">
+        <section className="panel mk-section" id="models" aria-labelledby="mk-models">
+          <div className="panel-head">
+            <h2 id="mk-models">{t("shell.nav.models")}</h2>
           </div>
-        )}
-      </section>
+          {p.loaded ? <HolderChips list={models} empty={t("machine.noModel")} /> : <p className="muted small">{t("common.loading")}</p>}
+          {p.loaded && <AsleepHereLine list={p.asleep(m.id)} />}
+        </section>
+        <section className="panel mk-section" id="running" aria-labelledby="mk-running">
+          <div className="panel-head">
+            <h2 id="mk-running">{t("machine.runningHere")} <span className="muted small">· {uniqueHolders(here).length}</span></h2>
+          </div>
+          {!p.loaded ? <p className="muted small">{t("common.loading")}</p> : here.length === 0 ? <p className="empty-line">{t("machine.nothingHere")}</p> : (
+            <ul className="runlist">
+              {uniqueHolders(here).map((h) => {
+                const all = here.filter((x) => x.key === h.key);
+                return (
+                  <li key={h.key}>
+                    <span className="runlist-k"><HolderIcon h={h} size={16} /></span>
+                    <span className="runlist-name">
+                      {h.href ? <Link to={h.href}>{h.name}</Link> : <span className="strong" title={workloadTitle(h.name)}>{h.name}</span>}
+                      <small>{h.trial ? h.trial.model : h.kind === "workload" ? t("machine.workloadLine", { kind: String(h.workload.kind), runtime: String(h.workload.runtime) }) : h.deployment?.model.name}</small>
+                    </span>
+                    <span className="runlist-where">{all.map((x) => whereOnMachine(x.replica)).join(" ")}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      </TabPanel>
 
-      <section className="panel mk-section" id="running" aria-labelledby="mk-running">
-        <div className="panel-head">
-          <h2 id="mk-running">{t("machine.runningHere")} <span className="muted small">· {uniqueHolders(here).length}</span></h2>
-        </div>
-        {!p.loaded ? <p className="muted small">{t("common.loading")}</p> : here.length === 0 ? <p className="empty-line">{t("machine.nothingHere")}</p> : (
-          <ul className="runlist">
-            {uniqueHolders(here).map((h) => {
-              const all = here.filter((x) => x.key === h.key);
-              return (
-                <li key={h.key}>
-                  <span className="runlist-k"><HolderIcon h={h} size={16} /></span>
-                  <span className="runlist-name">
-                    {h.href ? <Link to={h.href}>{h.name}</Link> : <span className="strong" title={workloadTitle(h.name)}>{h.name}</span>}
-                    <small>{h.trial ? h.trial.model : h.kind === "workload" ? t("machine.workloadLine", { kind: String(h.workload.kind), runtime: String(h.workload.runtime) }) : h.deployment?.model.name}</small>
-                  </span>
-                  <span className="runlist-where">{all.map((x) => whereOnMachine(x.replica)).join(" ")}</span>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
+      {!revoked && (
+        <TabPanel tab="cache" active={tab.active} idPrefix="mk">
+          <ModelCacheSection m={m} poll={POLL_MS} onChanged={onChanged} onError={onError} onReported={setCacheReported} onCache={setCache} />
+        </TabPanel>
+      )}
 
-      {m.status !== "revoked" && <ModelCacheSection m={m} poll={POLL_MS} onChanged={onChanged} onError={onError} onReported={setCacheReported} />}
+      <TabPanel tab="settings" active={tab.active} idPrefix="mk">
+        <SettingsGroup>
+          {canManage && cacheReported && !revoked && (
+            <Setting id="set-fetch" title={t("machine.fetchVia.label")} summary={FETCH_VIA_LABEL[m.fetch_via ?? "auto"]}>
+              <FetchViaField m={m} onChanged={onChanged} onError={onError} />
+            </Setting>
+          )}
+          {!revoked && (
+            <Setting id="set-images" title={t("machine.img.title")} anchors={["engine-images"]}
+              summary={imageCount !== null ? t.plural("machine.tile.images", imageCount) : m.status === "online" ? t("machine.set.imagesCopy") : t("machine.set.imagesOffline")}>
+              <EngineImagesSection m={m} machines={machines} canManage={canManage} onChanged={onChanged} onError={onError} onCount={setImageCount} />
+            </Setting>
+          )}
+          {/* 1.7.1 (#465): the teams it belongs to; admins change them. */}
+          <Setting id="set-teams" title={t("machine.teams.title")} summary={teams.length ? teams.join(", ") : t("machine.set.sharedPool")}>
+            <MachineTeams m={m} canManage={canManage} onChanged={onChanged} onError={onError} />
+          </Setting>
+          {!revoked && (
+            <Setting id="set-gpu" title={t("machine.gpu.title")} anchors={["gpu-access"]}
+              summary={gpu ? t("machine.gpu.may", { what: allowlistSummary(m) }) : workloads ? t("machine.set.cpuOnly") : t("machine.gpu.noApps")}>
+              <GpuAccess m={m} ramFree={ram?.free ?? null} canManage={canManage} onChanged={onChanged} onError={onError} />
+            </Setting>
+          )}
+          {showUpdate && (
+            <Setting id="set-update" title={t("machine.update.title")} anchors={["update"]}
+              summary={behind ?? t("machine.set.upToDate")}>
+              <AgentUpdateSection m={m} canManage={canManage} />
+            </Setting>
+          )}
+        </SettingsGroup>
+      </TabPanel>
 
-      <SettingsGroup>
-        {canManage && cacheReported && m.status !== "revoked" && (
-          <Setting id="set-fetch" title={t("machine.fetchVia.label")} summary={FETCH_VIA_LABEL[m.fetch_via ?? "auto"]}>
-            <FetchViaField m={m} onChanged={onChanged} onError={onError} />
-          </Setting>
-        )}
-        {m.status !== "revoked" && (
-          <Setting id="set-images" title={t("machine.img.title")} anchors={["engine-images"]}
-            summary={imageCount !== null ? t.plural("machine.tile.images", imageCount) : m.status === "online" ? t("machine.set.imagesCopy") : t("machine.set.imagesOffline")}>
-            <EngineImagesSection m={m} machines={machines} canManage={canManage} onChanged={onChanged} onError={onError} onCount={setImageCount} />
-          </Setting>
-        )}
-        {/* 1.7.1 (#465): the teams it belongs to; admins change them. */}
-        <Setting id="set-teams" title={t("machine.teams.title")} summary={teams.length ? teams.join(", ") : t("machine.set.sharedPool")}>
-          <MachineTeams m={m} canManage={canManage} onChanged={onChanged} onError={onError} />
-        </Setting>
-        {m.status !== "revoked" && (
-          <Setting id="set-gpu" title={t("machine.gpu.title")} anchors={["gpu-access"]}
-            summary={gpu ? t("machine.gpu.may", { what: allowlistSummary(m) }) : workloads ? t("machine.set.cpuOnly") : t("machine.gpu.noApps")}>
-            <GpuAccess m={m} ramFree={ram?.free ?? null} canManage={canManage} onChanged={onChanged} onError={onError} />
-          </Setting>
-        )}
-        <Setting id="set-agent" title={t("machine.set.agentDetails")}
-          summary={[m.agent_version ? t("machines.agent", { version: m.agent_version }) : null, m.hostname, m.ip].filter(Boolean).join(" · ") || t("machine.agent.unknown")}>
-          <AgentDetails m={m} platform={platform} limits={limits} drivers={drivers} failed={failed} kind={kind} canManage={canManage} />
-        </Setting>
-        {showUpdate && (
-          <Setting id="set-update" title={t("machine.update.title")} anchors={["update"]}
-            summary={behind ?? t("machine.set.upToDate")}>
-            <AgentUpdateSection m={m} canManage={canManage} />
-          </Setting>
-        )}
-        {canManage && m.status !== "revoked" && workloads && (
-          <Setting id="set-reach" title={t("machine.reachVia.label")} summary={t(`machine.reachVia.${m.reach_via ?? "auto"}`)}>
+      <TabPanel tab="details" active={tab.active} idPrefix="mk">
+        <AgentDetails m={m} platform={platform} limits={limits} drivers={drivers} failed={failed} kind={kind} canManage={canManage}
+          heartbeat={heartbeatDetail(m, serverTime)} />
+        {canManage && !revoked && workloads && (
+          <section className="panel mk-section" id="set-reach" aria-labelledby="mk-reach">
+            <h2 id="mk-reach">{t("machine.reachVia.label")}</h2>
             <ReachViaField m={m} onChanged={onChanged} onError={onError} />
-          </Setting>
+          </section>
         )}
-      </SettingsGroup>
+      </TabPanel>
       <HelpLinks>
         <HelpLink page="how-to" anchor="restrict-gpus-on-a-shared-machine">{t("machine.help.restrict")}</HelpLink>
         <HelpLink page="how-to" anchor="limit-what-a-machine-runs">{t("machine.help.limits")}</HelpLink>
@@ -282,16 +319,125 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
 
 const MACHINE_TONE: Record<Machine["status"], PillTone> = { online: "ok", offline: "warn", revoked: "bad" };
 
-// The agent's facts (version, platform, addresses, what it may run), a setting folded at the bottom of the page.
-function AgentDetails({ m, platform, limits, drivers, failed, kind, canManage }: {
+// The Overview tab: the verdict and four cards (GPU or RAM use, what runs here, the model cache, the agent).
+function MachineOverview({ m, p, serverTime, cache, canPlace, hrefOf, label }: {
+  m: Machine; p: Placement & { loaded: boolean }; serverTime: string; cache: MachineCache | null; canPlace: boolean;
+  hrefOf: (tab: string) => string; label: (tab: string) => string;
+}) {
+  const t = useT();
+  const online = m.status === "online";
+  const gpus = cards(m);
+  const usable = allowedCards(m);
+  const restricted = m.gpu_allowlist !== null && m.gpu_allowlist !== undefined;
+  const sum = (list: Accelerator[]) => list.map((a) => cardMemory(a, p.onRow(m.id, a)))
+    .reduce((s, x) => ({ total: s.total + x.total, forgeyard: s.forgeyard + x.forgeyard, other: s.other + x.other, free: s.free + x.free }),
+      { total: 0, forgeyard: 0, other: 0, free: 0 });
+  const cpu = cpuOf(m);
+  const ram = cpu ? sum([cpu]) : null;
+  const useMem = gpus.length ? sum(usable) : (ram ?? { total: 0, forgeyard: 0, other: 0, free: 0 });
+  const broken = gpus.filter((a) => memoryProblems(a).length > 0);
+  const brokenNames = broken.map((a) => `GPU #${a.index}`).join(", ");
+  const here = p.onMachine(m.id);
+  const holders = uniqueHolders(here);
+  const placedReplicas = here.filter((h) => h.kind !== "workload").length;
+  const behind = !!m.agent_behind;
+
+  const verdict = machineVerdict({ status: m.status, behind, memoryErrors: broken.length, gpus: gpus.length, usable: usable.length });
+  const age = ageSeconds(serverTime, m.last_heartbeat_at);
+  const verdictText = verdict === "revoked" ? t("machine.ov.v.revoked", { ago: t.ago(ageSeconds(serverTime, m.revoked_at)) })
+    : verdict === "offline" ? t("machine.ov.v.offline", { age: age === null ? "?" : t.duration(age),
+      time: !m.last_heartbeat_at ? "?" : (age ?? 0) < 20 * 3600 ? formatTime(m.last_heartbeat_at, t.lang) : exact(m.last_heartbeat_at) })
+    : verdict === "behind" ? t("machine.ov.v.behind", { agent: m.agent_behind?.agent ?? "?", server: m.agent_behind?.server ?? "?" })
+    : verdict === "memory" ? t("machine.ov.v.memory", { cards: brokenNames })
+    : verdict === "noGpu" ? t("machine.ov.v.noGpu")
+    : gpus.length ? t.plural("machine.ov.v.healthyGpu", usable.length, { free: bytes(useMem.free) })
+    : t("machine.ov.v.healthyCpu", { free: bytes(useMem.free) });
+  const verdictLabel = verdict === "revoked" ? t("machine.ov.label.revoked") : verdict === "healthy" ? t("machine.ov.label.healthy") : t("machine.ov.label.attention");
+
+  const memTone = memoryTone({ online, memoryErrors: broken.length, gpus: gpus.length, usable: usable.length, free: useMem.free, total: useMem.total });
+  const runTone = runningTone({ online, running: online ? holders.length : placedReplicas });
+  const cTone = cacheTone(cache);
+  const aTone = agentTone({ behind, version: m.agent_version });
+  const cardTones: CardTone[] = [
+    { key: "gpu", title: gpus.length ? t("machine.ov.gpu") : t("machine.ov.ram"), tone: memTone },
+    { key: "running", title: t("machine.tab.running"), tone: runTone },
+    ...(m.status !== "revoked" ? [{ key: "cache", title: t("machine.tab.cache"), tone: cTone }] : []),
+    { key: "agent", title: t("machine.agent.title"), tone: aTone },
+  ];
+  const shares = cache && cache.reported && cache.ok !== false && cache.sizes ? diskShares(cache) : null;
+  const top = holders.slice(0, 3);
+  return (
+    <>
+      <Verdict tone={VERDICT_TONE[verdict]} label={verdictLabel} text={verdictText} cards={cardTones} />
+      <div className="dp-ovgrid">
+        <OverviewCard id="gpu" title={cardTones[0].title} tone={memTone} tab="memory" tabLabel={label("memory")} href={hrefOf("memory")}
+          visual={gpus.length
+            ? <MiniBars label={t("machine.ov.gpu.bars")} bars={gpus.map((a) => {
+              const c = cardMemory(a, p.onRow(m.id, a));
+              return { key: a.key, name: `#${a.index}`, used: c.total ? (c.total - c.free) / c.total : 0, off: restricted && a.allowed === false };
+            })} />
+            : <Meter label={t("machine.ov.ram.bar")} parts={[{ share: useMem.total ? useMem.forgeyard / useMem.total : 0, kind: "fy" },
+              { share: useMem.total ? useMem.other / useMem.total : 0, kind: "other" }]} />}>
+          <p>{gpus.length
+            ? t("machine.ov.gpu.line", { usable: String(usable.length), total: String(gpus.length), free: bytes(useMem.free), cap: bytes(useMem.total) })
+            : t("machine.ov.ram.line", { free: bytes(useMem.free), total: bytes(useMem.total) })}</p>
+          <p className="muted">{broken.length ? t("machine.ov.gpu.memory", { cards: brokenNames })
+            : gpus.length && !usable.length ? t("machine.ov.gpu.none")
+            : !online ? t("machine.ov.gpu.offline")
+            : memTone === "neutral" ? t("machine.ov.gpu.full") : t("machine.ov.gpu.room")}</p>
+        </OverviewCard>
+
+        <OverviewCard id="running" title={t("machine.tab.running")} tone={runTone} tab="running" tabLabel={label("running")} href={hrefOf("running")}
+          visual={<div className="dp-ovcount"><strong>{p.loaded ? holders.length : "…"}</strong>
+            {top.length > 0 && <ul className="dp-ovtop">{top.map((h) => <li key={h.key}><HolderIcon h={h} size={14} />{h.href ? <Link to={h.href}>{h.name}</Link> : <span>{h.name}</span>}</li>)}
+              {holders.length > top.length && <li className="muted">{t("machine.ov.run.more", { count: holders.length - top.length })}</li>}</ul>}</div>}>
+          <p>{!online ? (placedReplicas ? t.plural("machine.ov.run.stranded", placedReplicas) : t("machine.ov.run.offline"))
+            : holders.length ? t("machine.ov.run.reserved", { fy: bytes(gpus.length ? sum(gpus).forgeyard : useMem.forgeyard) })
+            : canPlace ? t("machine.ov.run.none", { deploy: t("machine.deployHere") }) : t("machine.ov.run.noneIdle")}</p>
+        </OverviewCard>
+
+        {m.status !== "revoked" && (
+          <OverviewCard id="cache" title={t("machine.tab.cache")} tone={cTone} tab="cache" tabLabel={label("cache")} href={hrefOf("cache")}
+            visual={shares ? <Meter label={t("machine.ov.cache.bar")} parts={[{ share: shares.cache, kind: "fy" }, { share: shares.other, kind: "other" }]} /> : undefined}>
+            {!cache || !cache.reported ? <p>{t("machine.ov.cache.none")}</p>
+              : cache.ok === false ? <p>{t("machine.ov.cache.unusable", { reason: cache.reason ?? "" })}</p>
+              : (
+                <>
+                  <p>{cache.total_bytes && cache.free_bytes !== null && cache.free_bytes !== undefined
+                    ? t("machine.ov.cache.line", { models: t.plural("machine.tile.models", cache.models.length), used: bytes(cache.used_bytes),
+                      free: bytes(cache.free_bytes), total: bytes(cache.total_bytes) })
+                    : t("machine.ov.cache.lineNoDisk", { models: t.plural("machine.tile.models", cache.models.length), used: bytes(cache.used_bytes) })}</p>
+                  {cTone !== "good" && <p className="muted">{cTone === "bad" ? t("machine.ov.cache.low") : t("machine.ov.cache.tight")}</p>}
+                </>
+              )}
+          </OverviewCard>
+        )}
+
+        <OverviewCard id="agent" title={t("machine.agent.title")} tone={aTone} tab={behind ? "settings" : "details"}
+          tabLabel={label(behind ? "settings" : "details")} href={behind ? `/machines/${m.id}#update` : hrefOf("details")}
+          visual={<p className="dp-ovver"><span className="mono">{m.agent_version ?? "?"}</span>
+            {(m.agent_behind?.server ?? m.server_version) && <span className="muted"> · {t("machine.ov.agent.server", { version: m.agent_behind?.server ?? m.server_version ?? "" })}</span>}</p>}>
+          <p>{behind && m.agent_behind ? behindDetail(m.agent_behind) : m.agent_version ? t("machine.ov.agent.ok", { agent: m.agent_version }) : t("machine.ov.agent.unknown")}</p>
+          {behind && <p className="muted">{t("machine.ov.agent.update")}</p>}
+        </OverviewCard>
+      </div>
+    </>
+  );
+}
+
+// The agent's facts (heartbeat, version, platform, addresses, what it may run): the Details tab.
+function AgentDetails({ m, platform, limits, drivers, failed, kind, canManage, heartbeat }: {
   m: Machine; platform: string; limits: ReturnType<typeof limitsView>; drivers: unknown[]; failed: [string, { reason?: string | null }][];
-  kind: ReturnType<typeof machineKind>; canManage: boolean;
+  kind: ReturnType<typeof machineKind>; canManage: boolean; heartbeat: string;
 }) {
   const t = useT();
   return (
     <section className="panel mk-section" id="agent" aria-labelledby="mk-agent">
       <h2 id="mk-agent">{t("machine.agent.title")}</h2>
       <dl className="facts">
+        <div className="fact"><dt>{t("machine.fig.heartbeat")}</dt>
+          <dd><span title={exact(m.status === "revoked" ? m.revoked_at : m.last_heartbeat_at)}>{heartbeat}</span>
+            {m.on_other_server && <> · <span title={t("machine.onOtherServerTitle")}>{t("machine.onOtherServer")}</span></>}</dd></div>
         <div className="fact"><dt>{t("machine.agent.version")}</dt><dd>{m.agent_version ?? t("machine.agent.unknown")}{m.protocol ? <span className="muted">{t("machine.agent.protocol", { protocol: m.protocol })}</span> : null}</dd></div>
         {platform && <div className="fact"><dt>{t("machine.agent.platform")}</dt><dd>{platform}</dd></div>}
         {m.hostname && <div className="fact"><dt>{t("machine.agent.hostname")}</dt><dd className="mono">{m.hostname}</dd></div>}

@@ -47,7 +47,7 @@ function machinePage(features: string[], fetchVia: "auto" | "server" | "direct",
     return new Response(JSON.stringify(r.body), { status: r.status });
   });
   vi.stubGlobal("fetch", fetch);
-  render(<MemoryRouter initialEntries={["/machines/1"]}><AuthProvider><App /></AuthProvider></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/machines/1?tab=cache"]}><AuthProvider><App /></AuthProvider></MemoryRouter>);
   return fetch;
 }
 
