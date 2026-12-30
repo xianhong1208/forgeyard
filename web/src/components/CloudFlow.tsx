@@ -54,10 +54,11 @@ export function CloudFlow({ level, className = "" }: { level: CloudLevel; classN
         <rect className="cf-slot cf-slot-2" x="128" y="47" width="25" height="24" rx="4" />
         <rect className={`cf-box cf-box-cloud${spill ? " cf-on" : ""}`} x="180" y="66" width="76" height="76" rx="6" />
         <text className="cf-label" x="218" y="82">{t("keys.flow.cloud")}</text>
+        {/* the cloud-only model: struck through when this key cannot use it; no cross here, so the provider itself never
+            looks blocked when the key may spill to it (Tony 2026-12-30) */}
         <g className={`cf-chip${level === "on" ? " cf-chip-on" : " cf-chip-off"}`}>
           <rect x="185" y="114" width="66" height="20" rx="10" />
           <text x="218" y="127.5">{t("keys.flow.cloudOnly")}</text>
-          {level !== "on" && <path className="cf-x" d={X} transform="translate(251 114)" />}
         </g>
 
         {/* requests: two fill the slots, the third waits or spills, the fourth (Allowed) goes to the cloud-only model */}
