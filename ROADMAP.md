@@ -797,8 +797,10 @@ on NVIDIA and AMD cards:
 5. charts in the style of Weights & Biases show progress: loss, validation loss, learning rate and gradient norm,
    smoothing and zoom (#581); then GPU memory, utilisation, throughput and time left (#603), token accuracy and
    perplexity (#604); comparing jobs follows (#599);
-6. the adapter is uploaded to the server and **deployed in one click** on any machine with
-   1.7.2's adapter support, so one card serves many fine-tuned variants.
+6. the adapter is uploaded to the server and **deployed in one click** with 1.7.2's adapter support, so one card
+   serves many fine-tuned variants. Adapters are served by **vLLM only** for now: a machine without vLLM (the
+   llama.cpp machines, such as AMD APUs and CPU-only machines) can train an adapter, but it is served on a vLLM
+   machine; llama.cpp is in Later (#680).
 
 Training holds whole GPUs for hours, so on shared machines serving comes first: a training job is
 preemptible (it saves a checkpoint and resumes later), and a site-wide training window keeps it to
@@ -818,6 +820,9 @@ Other model types are separate items in Later; multi-machine distributed trainin
   directly when the machines can reach each other and through the server otherwise, instead of always
   through the server (1.4.1; #525).
 - **Models larger than one machine.** vLLM with Ray across several machines (#526).
+- **Fine-tuned adapters on llama.cpp** (#680): today only vLLM serves adapters. Either convert an adapter to a GGUF
+  LoRA served with `llama-server --lora` on the GGUF base, or merge it into the base and export a quantized GGUF, so
+  machines that serve with llama.cpp can use what they train. Research first; decided after 1.8.1.
 - **Fine-tuning other model types:** vision-language models (#528), embedding and reranker models (#529),
   speech recognition (#530), image-generation LoRA (#531).
 - **Prefix-aware routing.** Requests that share a long prompt go to the replica that already has
