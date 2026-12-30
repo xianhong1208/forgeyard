@@ -220,7 +220,9 @@ describe("Download to…", () => {
     const button = await within(section).findByRole("button", { name: /Download a model here/ }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
     expect(button.title).toBe("This machine's agent cannot download ahead: update the agent.");
-    const select = within(section).getByLabelText("Internet access for downloads") as HTMLSelectElement;
+    // The setting is folded at the bottom of the page, under Settings; its line says the current value.
+    expect((await screen.findByTestId("setting-value-set-fetch")).textContent).toBe("Auto");
+    const select = screen.getByLabelText("Internet access for downloads") as HTMLSelectElement;
     expect(select.value).toBe("auto");
     fireEvent.change(select, { target: { value: "server" } });
     expect(await screen.findByText("a100-box's internet access for downloads: Always through the server.")).toBeTruthy();

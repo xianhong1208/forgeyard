@@ -9,6 +9,7 @@ import fixture from "../test/machines.json";
 import type { Deployment, Replica, Workload } from "../lib/types";
 import { POLL_MS } from "./Machines";
 import { NVIDIA_DEVICES } from "../lib/dockerAgent";
+import { openMore } from "../test/detail";
 
 const OWNER = { id: 1, username: "owner", email: null, role: "admin", status: "active", is_owner: true, has_password: true, created_at: "2026-11-09T00:00:00Z", last_login_at: null };
 type Reply = { status: number; body: unknown };
@@ -227,12 +228,12 @@ describe("machines page", () => {
     view.unmount();
     mount("/machines/1");
     await screen.findByRole("heading", { level: 1, name: "a100-box" });
-    const box = document.body;
-    fireEvent.click(within(box).getByRole("button", { name: "Revoke" }));
+    fireEvent.click(within(await openMore()).getByRole("menuitem", { name: "Revoke" }));
     expect(confirm).toHaveBeenCalledOnce();
     expect(fetch.mock.calls.some(([u]) => u === "/api/machines/1/revoke")).toBe(false);
     confirm.mockReturnValue(true);
-    await act(async () => fireEvent.click(within(box).getByRole("button", { name: "Revoke" })));
+    const menu = await openMore();
+    await act(async () => fireEvent.click(within(menu).getByRole("menuitem", { name: "Revoke" })));
     expect(fetch.mock.calls.some(([u, i]) => u === "/api/machines/1/revoke" && i?.method === "POST")).toBe(true);
     expect(await screen.findByText("Revoked a100-box; its agent was disconnected.")).toBeTruthy();
   });

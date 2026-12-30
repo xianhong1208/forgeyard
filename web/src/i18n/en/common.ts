@@ -28,4 +28,9 @@ export default {
   "common.status.online": "online",
   "common.status.offline": "offline",
   "common.example": "Example: what shows up here",
+  "common.detail.more": "More actions",
+  "common.detail.summary": "Summary",
+  "common.detail.settings": "Settings",
+  "common.detail.showAll": "Show all {count}",
+  "common.detail.showFewer": "Show fewer",
 } as const;

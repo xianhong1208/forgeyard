@@ -19,11 +19,14 @@ import {
 import { bytes } from "../lib/machines";
 import type { Machine } from "../lib/types";
 import { useApi } from "../lib/useApi";
+import { HelpLink } from "./HelpLink";
 import { Notice } from "./ui";
 import { useT } from "../i18n/react";
 
-export function EngineImagesSection({ m, machines, canManage, onChanged, onError }: {
+export function EngineImagesSection({ m, machines, canManage, onChanged, onError, onCount }: {
   m: Machine; machines: Machine[]; canManage: boolean; onChanged: (text: string) => void; onError: (text: string) => void;
+  // How many images it lists (null: not listed), for the folded setting's summary line.
+  onCount?: (n: number | null) => void;
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -42,6 +45,8 @@ export function EngineImagesSection({ m, machines, canManage, onChanged, onError
     if (window.location.hash === "#engine-images") here.current?.scrollIntoView?.({ block: "start" });
   }, []);
   const disk = v ? engineDiskLine(v) : null;
+  const count = v && v.listed ? v.images.length : null;
+  useEffect(() => { onCount?.(count); }, [count, onCount]);
 
   const remove = async (i: EngineImage) => {
     setBusy(i.id);
@@ -78,8 +83,9 @@ export function EngineImagesSection({ m, machines, canManage, onChanged, onError
         </span>
       </div>
       <p className="small muted img-lead">
-        {t.rich("machine.img.lead", { command: <code className="mono"> docker save IMAGE | gzip &gt; image.tar.gz</code> })}
+        {t.rich("machine.img.lead", { command: <code className="mono">docker save IMAGE | gzip &gt; image.tar.gz</code> })}
       </p>
+      <HelpLink page="how-to" anchor="upload-an-engine-image-to-a-machine">{t("machine.help.upload")}</HelpLink>
       {canManage && blocked && <p className="small muted">{blocked}</p>}
       {!live && m.status === "online" && <p className="field-hint cache-note">{t("machine.img.cannotList")}</p>}
       {live && !v && !error && <p className="muted small">{t("machine.img.asking", { name: m.name })}</p>}

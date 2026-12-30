@@ -7,6 +7,7 @@ import { MemoryRouter, useLocation } from "react-router";
 
 import App from "../App";
 import { AuthProvider } from "../auth";
+import { openMore } from "../test/detail";
 import machinesFixture from "../test/machines.json";
 import { LANG_KEY } from "../i18n/lang";
 import { bytes, memoryTotals } from "../lib/machines";
@@ -110,13 +111,14 @@ describe("recent requests (1.6.3, #40)", () => {
   it("FY-WEB-1071 a machine's page links to the requests it answered: everyone's for admins, your own for others", async () => {
     server((url) => (url === "/api/machines" ? { status: 200, body: structuredClone(machinesFixture) } : undefined));
     mount("/machines/1");
-    expect((await screen.findByRole("link", { name: "Recent requests" })).getAttribute("href")).toBe("/requests?everyone=true&machine=1");
+    expect(within(await openMore()).getByRole("menuitem", { name: "Recent requests" }).getAttribute("href")).toBe("/requests?everyone=true&machine=1");
     cleanup();
     server((url) => (url === "/api/machines" ? { status: 200, body: { ...structuredClone(machinesFixture), can_manage: false } } : undefined),
       { ...OWNER, role: "user", is_owner: false });
     mount("/machines/1");
-    expect((await screen.findByRole("link", { name: "Recent requests" })).getAttribute("href")).toBe("/requests?machine=1");
-    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+    const menu = await openMore();
+    expect(within(menu).getByRole("menuitem", { name: "Recent requests" }).getAttribute("href")).toBe("/requests?machine=1");
+    expect(within(menu).queryByRole("menuitem", { name: "Remove" })).toBeNull();
   });
 
   it("FY-WEB-1238 (#417) a GPU machine's page says CPU models may use its CPU and RAM, whatever its GPU access, and shows GPU and RAM apart; the list's RAM cell says so", async () => {
@@ -135,8 +137,10 @@ describe("recent requests (1.6.3, #40)", () => {
     expect(within(card).getByText("no GPU")).toBeTruthy();
     expect(within(card).getByText(/^CPU models may use/).textContent).toBe(
       `CPU models may use its 128 CPU threads and its ${bytes(cpu.vram_total)} RAM (${bytes(cpu.vram_free)} free), whatever the GPU access; each takes the cores and memory it asks for.`);
-    expect(screen.getByText(/^GPU .* · RAM /).textContent).toBe(
-      `GPU ${bytes(gpu.free)} free of ${bytes(gpu.total)} · RAM ${bytes(cpu.vram_free)} free of ${bytes(cpu.vram_total)}`);
+    // The summary tile: the GPUs' free memory, with the RAM apart on its second line.
+    const summary = screen.getByRole("region", { name: "Summary" });
+    expect(within(summary).getByText("Free GPU memory").parentElement?.textContent).toBe(
+      `Free GPU memory${bytes(gpu.free)}of ${bytes(gpu.total)} · RAM ${bytes(cpu.vram_free)} free of ${bytes(cpu.vram_total)}`);
     cleanup();
     box.runtime_info = { process: { ok: false, reason: "no user" }, container: { ok: false, reason: "docker not found" } };
     localStorage.setItem(LANG_KEY, "zh-TW");

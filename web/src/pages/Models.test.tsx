@@ -166,7 +166,7 @@ describe("models", () => {
     const gw = screen.getByRole("region", { name: "Through the gateway" });
     expect(within(gw).getByText("qwen3-4b").tagName).toBe("CODE");
     expect(within(gw).getByText(`${window.location.origin}/v1/chat/completions`)).toBeTruthy();
-    expect(within(gw).getByText("#0 on a100")).toBeTruthy();
+    expect(within(gw).getByText((_, el) => el?.tagName === "SPAN" && el.textContent === "#0 on a100")).toBeTruthy();
     expect(within(gw).getByText("http://10.0.0.5:31800/")).toBeTruthy();
     expect(screen.getByText(/this replica reserves 14.38 GiB/)).toBeTruthy();
     expect(screen.getByText(/50 GiB used of 80 GiB/)).toBeTruthy();

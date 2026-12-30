@@ -63,7 +63,7 @@ export function Output({ w }: { w: Workload }) {
   }, [logs, follow]);
 
   return (
-    <section className="panel" aria-labelledby="output-title">
+    <section className="panel" id="output" aria-labelledby="output-title">
       <div className="panel-head">
         <h2 id="output-title">{t("deployment.out.title")}</h2>
         <div className="row-gap">

@@ -11,6 +11,7 @@ import { AuthProvider } from "../auth";
 import { LANG_KEY } from "../i18n/lang";
 import type { EngineImagesView } from "../lib/imageUpload";
 import type { CatalogResponse, Deployment, DownloadTargets, EditResponse, EstimateResponse, MachineCache, Replica, Workload } from "../lib/types";
+import { openMore } from "../test/detail";
 import fixture from "../test/machines.json";
 
 const OWNER = { id: 1, username: "owner", email: null, role: "admin", status: "active", is_owner: true, has_password: true, created_at: "2026-11-09T00:00:00Z", last_login_at: null };
@@ -94,10 +95,11 @@ describe("a machine's page in zh-TW", () => {
     for (const name of ["模型", "在這裡執行 · 0", "GPU 存取和執行環境", "agent 資訊"]) expect(screen.getByRole("heading", { name })).toBeTruthy();
     expect(await screen.findByRole("heading", { name: /^快取中的模型/ })).toBeTruthy();
     expect(await screen.findByRole("heading", { name: /^推論引擎的映像檔/ })).toBeTruthy();
-    expect(screen.getByText("線上")).toBeTruthy();
+    expect(screen.getByTestId("dp-status").textContent).toBe("線上");
     expect(screen.getByText("心跳 4 秒前")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "撤銷" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "移除" })).toBeTruthy();
+    const menu = await openMore();
+    expect(within(menu).getByRole("menuitem", { name: "撤銷" })).toBeTruthy();
+    expect(within(menu).getByRole("menuitem", { name: "移除" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "部署到這裡" })).toBeTruthy();
     expect(screen.getByText("這裡還沒有在執行任何東西。")).toBeTruthy();
     expect(screen.getByText(/^執行方式：行程（以 forgeyard-run 身分，rlimit 限制） · 容器：docker 27\.1$/)).toBeTruthy();
@@ -115,12 +117,15 @@ describe("a machine's page in zh-TW", () => {
     const { unmount } = mount("/machines/2");
     const zh = await screen.findByText(/^最後心跳 /);
     expect(zh.textContent).toBe("最後心跳 41 秒前");
-    expect(zh.closest("span")?.parentElement?.textContent).toMatch(/^ 離線 · 最後心跳 41 秒前$/);
+    // The status is the header's pill; the facts line says only the heartbeat.
+    expect(screen.getByTestId("dp-status").textContent).toBe("離線");
+    expect(zh.closest("span")?.parentElement?.textContent).toBe("最後心跳 41 秒前");
     unmount();
     mount("/machines/2", "en");
     const en = await screen.findByText(/^last heartbeat /);
     expect(en.textContent).toBe("last heartbeat 41 s ago");
-    expect(en.closest("span")?.parentElement?.textContent).toBe(" offline · last heartbeat 41 s ago");
+    expect(screen.getByTestId("dp-status").textContent).toBe("offline");
+    expect(en.closest("span")?.parentElement?.textContent).toBe("last heartbeat 41 s ago");
   });
 
   it("FY-WEB-717 in English the plurals read as before: one other image, two partial files", async () => {
@@ -135,12 +140,12 @@ describe("a machine's page in zh-TW", () => {
     machineServer(false, undefined, { on_other_server: true });
     const { unmount } = mount("/machines/1");
     const zh = await screen.findByText("agent 連在另一台伺服器上");
-    expect(zh.closest("span")?.parentElement?.textContent).toBe(" 線上 · 心跳 4 秒前 · agent 連在另一台伺服器上");
+    expect(zh.closest("span")?.parentElement?.textContent).toBe("心跳 4 秒前 · agent 連在另一台伺服器上");
     expect(zh.getAttribute("title")).toBe("這個資料庫由多台伺服器共用。這個頁面來自 agent 沒有連線的那台伺服器：變更、即時輸出和刪除會透過它連線的那台伺服器送到 agent，但上傳和複製映像檔只能在那台伺服器上操作。");
     unmount();
     mount("/machines/1", "en");
     const en = await screen.findByText("agent connected to another server");
-    expect(en.closest("span")?.parentElement?.textContent).toBe(" online · heartbeat 4 s ago · agent connected to another server");
+    expect(en.closest("span")?.parentElement?.textContent).toBe("heartbeat 4 s ago · agent connected to another server");
     expect(en.getAttribute("title")).toBe("Several servers share this database. This page comes from a server the agent is not connected to: changes, live output and removals reach the agent through the server it is connected to, but image uploads and copies work only on that server.");
   });
 
@@ -148,12 +153,12 @@ describe("a machine's page in zh-TW", () => {
     machineServer(false, undefined, { on_other_server: false });
     const { unmount } = mount("/machines/1", "en");
     const hb = await screen.findByText("heartbeat 4 s ago");
-    expect(hb.closest("span")?.parentElement?.textContent).toBe(" online · heartbeat 4 s ago");
+    expect(hb.closest("span")?.parentElement?.textContent).toBe("heartbeat 4 s ago");
     unmount();
     machineServer();
     mount("/machines/1", "en");
     const again = await screen.findByText("heartbeat 4 s ago");
-    expect(again.closest("span")?.parentElement?.textContent).toBe(" online · heartbeat 4 s ago");
+    expect(again.closest("span")?.parentElement?.textContent).toBe("heartbeat 4 s ago");
     expect(screen.queryByText(/another server/)).toBeNull();
   });
 
@@ -266,7 +271,7 @@ describe("a deployment's page in zh-TW", () => {
       expect(screen.getByRole("heading", { name })).toBeTruthy();
     }
     expect(screen.getByText("1/1 就緒")).toBeTruthy();
-    expect(document.querySelector(".wl-status .chip-big")?.textContent).toBe("執行中");
+    expect(screen.getByTestId("dp-status").textContent).toBe("執行中");
     const table = screen.getByRole("table");
     expect(within(table).getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["#", "狀態", "機器", "裝置", "執行內容", "保留", "開始時間"]);
     expect(within(table).getByText("健康")).toBeTruthy();
@@ -276,7 +281,9 @@ describe("a deployment's page in zh-TW", () => {
     const event = screen.getByText("Replica 0 placed on a100-box GPU #0.", { exact: false });
     expect(event.textContent).toBe("已放置Replica 0 placed on a100-box GPU #0.");
     expect(within(event).getByText("已放置").tagName).toBe("B");
-    for (const name of ["編輯", "停止", "刪除"]) expect(screen.getByRole(name === "編輯" ? "link" : "button", { name })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "停止" })).toBeTruthy();
+    const menu = await openMore();
+    for (const name of ["編輯", "刪除"]) expect(within(menu).getByRole("menuitem", { name })).toBeTruthy();
     expect(await screen.findByText(/^即時取自 agent，每 2 秒更新；顯示最後 300 行。$/)).toBeTruthy();
     headingsInChinese();
   });

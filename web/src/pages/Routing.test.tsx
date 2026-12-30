@@ -97,7 +97,7 @@ describe("a deployment's routing and fallback (1.5.4)", () => {
     mount("/serving/1#routing");
     const panel = await screen.findByRole("region", { name: "Routing and fallback" });
     expect(panel.id).toBe("routing");
-    expect(within(panel).getByText(/another local deployment or a provider model\. Targets in one tier share the requests\./)).toBeTruthy();
+    expect(within(panel).getByText("When this deployment is busy or down, a request can move on to the next tier.")).toBeTruthy();
     expect(summary(panel)).toBe(ONE_TIER);
     // The gateway panel names the section, and offers to add a tier.
     const gw = screen.getByRole("region", { name: "Through the gateway" });
@@ -155,7 +155,7 @@ describe("a deployment's routing and fallback (1.5.4)", () => {
     world(route([local(1, 1, "chat-q4")]));
     mount("/serving/1");
     const panel = await screen.findByRole("region", { name: "分流與備援" });
-    expect(within(panel).getByText("這個部署忙碌或停擺時，請求可以依序交給後面的層：另一個本機部署或供應商模型。同一層裡的目標一起分攤請求。能不能使用雲端，由 API 金鑰決定。")).toBeTruthy();
+    expect(within(panel).getByText("這個部署忙碌或停擺時，請求可以交給下一層。")).toBeTruthy();
     expect(summary(panel)).toBe("只有一層有目標：請求沒有別的地方可去。把另一個本機部署或供應商模型放進後面的層。");
     expect(within(panel).getByRole("link", { name: "怎麼讓兩個本機部署分攤請求？" }).getAttribute("href")).toContain("share-requests-between-two-local-deployments");
     expect(within(panel).getByRole("link", { name: "怎麼讓部署溢出到供應商模型？" }).getAttribute("href")).toContain("let-a-deployment-spill-to-a-provider-model");
