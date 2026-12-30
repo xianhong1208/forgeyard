@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// #189, page group 4: API keys, Cloud (providers, prices, budgets, cloud models, routes), Users, the audit log, my
+// #189, page group 4: API keys, Cloud (providers, prices, budgets, provider models, routes), Users, the audit log, my
 // account and Trust this server, in Traditional Chinese, and the English text they had before.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -266,7 +266,7 @@ describe("Cloud in zh-TW", () => {
     mount("/cloud");
     expect(await screen.findByRole("heading", { level: 1, name: "雲端" })).toBeTruthy();
     const tabs = screen.getByRole("tablist", { name: "雲端" });
-    expect(within(tabs).getAllByRole("tab").map((x) => x.textContent)).toEqual(["供應商", "雲端模型"]);
+    expect(within(tabs).getAllByRole("tab").map((x) => x.textContent)).toEqual(["供應商", "供應商模型"]);
     const row = (await screen.findByRole("link", { name: "openai" })).closest("tr") as HTMLElement;
     expect(within(row).getByText("雲端")).toBeTruthy();
     expect(within(row).getByText("預算超過 80%")).toBeTruthy();
@@ -350,7 +350,7 @@ describe("Cloud in zh-TW", () => {
     expect(await screen.findByText("已把 OpenRouter 的價格套用到 1 個模型。略過：o-mystery: OpenRouter 沒有列出它。")).toBeTruthy();
   });
 
-  it("FY-WEB-828 cloud models and a route's page in zh-TW: tiers, where each target is, and when a request moves on", async () => {
+  it("FY-WEB-828 provider models and a route's page in zh-TW: tiers, where each target is, and when a request moves on", async () => {
     zh();
     server((url) => {
       if (url === "/api/routes") return { status: 200, body: { routes: [SMART], cloud: "on", is_admin: true } };
@@ -359,6 +359,8 @@ describe("Cloud in zh-TW", () => {
     });
     mount("/cloud?tab=models");
     const card = await screen.findByRole("article", { name: "模型名稱 smart" });
+    // #688: the tab says where these models run, in Taiwan wording.
+    expect(screen.getByText(/這些模型在供應商那邊執行，不在你的機器上：送給它們的請求會離開你的網路/)).toBeTruthy();
     expect(within(card).getByText("先本機，再雲端")).toBeTruthy();
     expect(within(card).getByText("對話")).toBeTruthy();
     expect(within(card).getByText("首先")).toBeTruthy();
@@ -367,7 +369,7 @@ describe("Cloud in zh-TW", () => {
     expect(screen.getByText(/用戶端把這個名稱當作/)).toBeTruthy();
     fireEvent.click(within(card).getByRole("link", { name: "編輯" }));
     expect(await screen.findByRole("heading", { level: 1, name: "smart" })).toBeTruthy();
-    expect(screen.getByText("04 · 雲端 · 雲端模型")).toBeTruthy();
+    expect(screen.getByText("04 · 雲端 · 供應商模型")).toBeTruthy();
     expect(screen.getByText("對話 · 由 owner 建立")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "層" })).toBeTruthy();
     expect(screen.getByText("接著，第 2 層")).toBeTruthy();
@@ -388,14 +390,14 @@ describe("Cloud in zh-TW", () => {
     expect(targetName(gone)).toBe("(removed)");
     expect(spillRules(SMART)).toBe("Moves to the next tier when no local replica is ready, every replica is busy, the engine answers 429 or 503, the prompt is longer than the local context (after waiting up to 250 ms for a slot). Never once the answer has started.");
     expect(spillRules({ ...SMART, wait_ms: 0, spill_on_long_prompt: false })).toBe("Moves to the next tier when no local replica is ready, every replica is busy, the engine answers 429 or 503. Never once the answer has started.");
-    expect(spillRules(one)).toBe("Only one tier has a target: a request has nowhere else to go. Put another local deployment or a cloud model in a later tier.");
+    expect(spillRules(one)).toBe("Only one tier has a target: a request has nowhere else to go. Put another local deployment or a provider model in a later tier.");
     expect(spillRules({ ...one, local_only: true })).toBe("Never leaves your network (local only).");
     expect(targetHeader("local:chat")).toBe("local chat");
     zh();
     expect(ROUTE_KIND_LABEL.cloud).toBe("僅雲端");
     expect(targetWhere(off)).toBe("雲端 · 供應商已停用");
     expect(targetName(gone)).toBe("（已移除）");
-    expect(spillRules(one)).toBe("只有一層有目標：請求沒有別的地方可去。把另一個本機部署或雲端模型放進後面的層。");
+    expect(spillRules(one)).toBe("只有一層有目標：請求沒有別的地方可去。把另一個本機部署或供應商模型放進後面的層。");
     expect(spillRules({ ...SMART, wait_ms: 0, spill_on_long_prompt: false })).toBe("沒有就緒的本機副本、每個副本都在忙、或推論引擎回傳 429 或 503 時，移到下一層。回答一旦開始就不會再移。");
     expect(targetHeader("local:chat")).toBe("本機 chat");
     expect(targetHeader("provider:Gemini/x")).toBe("Gemini/x");

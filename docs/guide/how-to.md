@@ -1460,7 +1460,7 @@ health says when a deployment of a gated model has no token to use (`gated-model
 ## Share requests between two local deployments
 
 A deployment's **Routing and fallback** section, on its page, takes other local deployments as well as
-cloud models. Use it to put two copies of a model behind one model name: a 4-bit and an 8-bit build of
+provider models. Use it to put two copies of a model behind one model name: a 4-bit and an 8-bit build of
 the same model, or the same model on two machines. Admins:
 
 1. Deploy the second copy as usual, under a model name of its own (say `qwen3-8b-q8` beside
@@ -1468,7 +1468,7 @@ the same model, or the same model on two machines. Admins:
 2. Open the first deployment from **Serving**. In **Routing and fallback**, add the second deployment:
    - **to the first tier**, beside the deployment itself, to **share** the requests: the ready replicas
      of both take them in turn, the one with the fewest requests in flight first. (Weights split
-     requests between cloud models only.)
+     requests between provider models only.)
    - **to a later tier** (**Add a tier**), to use it **only when the first tier cannot serve**: no
      replica is ready, every one is busy, or the engine answers 429 or 503. See
      [when a request spills](cloud-providers.md#when-a-request-spills).
@@ -1477,7 +1477,7 @@ the same model, or the same model on two machines. Admins:
 Clients keep sending the first deployment's model name; `X-Forgeyard-Target` on the answer says which
 deployment served it. The second deployment still answers under its own name too. A local tier needs no
 cloud setting on the key: every key may use it. To share two deployments under a new name instead, make
-one on **Cloud → Cloud models** with both in its first tier.
+one on **Cloud → Provider models** with both in its first tier.
 
 ## Serve LoRA adapters
 
@@ -1602,8 +1602,8 @@ instead.
 Admins: open **Cloud → Providers**, choose **Add a provider**, pick OpenAI, Anthropic, Google
 Gemini, Azure OpenAI, OpenRouter or *OpenAI-compatible server*, paste the key, and **Test
 connection**. Add the models you want, then use one: open a deployment, and in **Routing and
-fallback** choose **Add a tier**, put the cloud model in it and **Save routing**; or serve it under a
-name of its own with **Cloud → Cloud models → New cloud model**. Give the keys that may use it a cloud setting other than
+fallback** choose **Add a tier**, put the provider model in it and **Save routing**; or serve it under a
+name of its own with **Cloud → Provider models → New provider model**. Give the keys that may use it a cloud setting other than
 **Never** on **API keys**, or choose a [cloud policy](#choose-the-cloud-policy-for-keys).
 [Cloud providers](cloud-providers.md#add-a-provider) has the steps for each provider, and what each
 one's endpoint cannot do.
@@ -1644,7 +1644,7 @@ Admins, once providers are in use:
 1. **Set prices.** On **Cloud → Providers**, choose **Refresh prices from OpenRouter**. Check the suggested
    matches, tick the rows to take, and choose **Apply ticked**. For a model OpenRouter does not list,
    open its provider, choose **Prices** on the model, type the prices from the provider's pricing
-   page (US dollars per million tokens), and **Save prices**. A cloud model without a price is counted
+   page (US dollars per million tokens), and **Save prices**. A provider model without a price is counted
    *without a price*, and is refused under any budget.
 2. **Watch the cost.** **Usage** → **Cost** shows the cost per day, key, person, model or provider,
    and how much was served locally.
@@ -2889,7 +2889,7 @@ local tier. Admins see the results in three places:
 - **Get started → Setup health** lists every finding, with what to do and a link to where it is
   fixed.
 - **A count in the top bar** shows errors and warnings. It disappears when there are none.
-- **A banner on the page concerned** (Machines, Serving, API keys, Cloud, a cloud model,
+- **A banner on the page concerned** (Machines, Serving, API keys, Cloud, a provider model,
   a deployment, Users) shows that page's findings.
 
 Users and operators see none of it.

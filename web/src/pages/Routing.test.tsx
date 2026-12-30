@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // 1.5.4: a deployment's "cloud fallback" is its "Routing and fallback": a later tier may hold another local
-// deployment as well as a cloud model. The editor's summary follows the tiers on screen and says when they are
+// deployment as well as a provider model. The editor's summary follows the tiers on screen and says when they are
 // not saved (it used to read the saved route: "one tier" while two were shown).
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -88,7 +88,7 @@ const mount = (path: string) => render(<MemoryRouter initialEntries={[path]}><Au
 const summary = (within_: HTMLElement) => within(within_).getByTestId("route-summary").textContent;
 // The route's kind, beside the section's title.
 const kind = (panel: HTMLElement) => panel.querySelector(".panel-head .chip")?.textContent;
-const ONE_TIER = "Only one tier has a target: a request has nowhere else to go. Put another local deployment or a cloud model in a later tier.";
+const ONE_TIER = "Only one tier has a target: a request has nowhere else to go. Put another local deployment or a provider model in a later tier.";
 const RULES = "Moves to the next tier when no local replica is ready, every replica is busy, the engine answers 429 or 503. Never once the answer has started.";
 
 describe("a deployment's routing and fallback (1.5.4)", () => {
@@ -97,7 +97,7 @@ describe("a deployment's routing and fallback (1.5.4)", () => {
     mount("/serving/1#routing");
     const panel = await screen.findByRole("region", { name: "Routing and fallback" });
     expect(panel.id).toBe("routing");
-    expect(within(panel).getByText(/another local deployment or a cloud model\. Targets in one tier share the requests\./)).toBeTruthy();
+    expect(within(panel).getByText(/another local deployment or a provider model\. Targets in one tier share the requests\./)).toBeTruthy();
     expect(summary(panel)).toBe(ONE_TIER);
     // The gateway panel names the section, and offers to add a tier.
     const gw = screen.getByRole("region", { name: "Through the gateway" });
@@ -110,7 +110,7 @@ describe("a deployment's routing and fallback (1.5.4)", () => {
     fireEvent.change(await within(panel).findByLabelText("Add to tier 2"), { target: { value: "local:2" } });
     expect(summary(panel)).toBe(`${RULES}Not saved yet.`);
     expect(kind(panel)).toBe("local");
-    // A cloud model after it: the kind says so before saving.
+    // A provider model after it: the kind says so before saving.
     fireEvent.click(within(panel).getByRole("button", { name: /Add a tier/ }));
     fireEvent.change(await within(panel).findByLabelText("Add to tier 3"), { target: { value: "provider:8" } });
     expect(kind(panel)).toBe("local, then cloud");
@@ -155,10 +155,10 @@ describe("a deployment's routing and fallback (1.5.4)", () => {
     world(route([local(1, 1, "chat-q4")]));
     mount("/serving/1");
     const panel = await screen.findByRole("region", { name: "分流與備援" });
-    expect(within(panel).getByText("這個部署忙碌或停擺時，請求可以依序交給後面的層：另一個本機部署或雲端模型。同一層裡的目標一起分攤請求。能不能使用雲端，由 API 金鑰決定。")).toBeTruthy();
-    expect(summary(panel)).toBe("只有一層有目標：請求沒有別的地方可去。把另一個本機部署或雲端模型放進後面的層。");
+    expect(within(panel).getByText("這個部署忙碌或停擺時，請求可以依序交給後面的層：另一個本機部署或供應商模型。同一層裡的目標一起分攤請求。能不能使用雲端，由 API 金鑰決定。")).toBeTruthy();
+    expect(summary(panel)).toBe("只有一層有目標：請求沒有別的地方可去。把另一個本機部署或供應商模型放進後面的層。");
     expect(within(panel).getByRole("link", { name: "怎麼讓兩個本機部署分攤請求？" }).getAttribute("href")).toContain("share-requests-between-two-local-deployments");
-    expect(within(panel).getByRole("link", { name: "怎麼讓部署溢出到雲端模型？" }).getAttribute("href")).toContain("let-a-deployment-spill-to-a-cloud-model");
+    expect(within(panel).getByRole("link", { name: "怎麼讓部署溢出到供應商模型？" }).getAttribute("href")).toContain("let-a-deployment-spill-to-a-provider-model");
     fireEvent.click(within(panel).getByRole("button", { name: /新增一層/ }));
     fireEvent.change(await within(panel).findByLabelText("加入第 2 層"), { target: { value: "local:2" } });
     expect(summary(panel)).toContain("尚未儲存。");
@@ -172,12 +172,12 @@ describe("a deployment's routing and fallback (1.5.4)", () => {
     const panel = await screen.findByRole("region", { name: "Routing and fallback" });
     expect(within(panel).getByRole("link", { name: "How do I share requests between two local deployments?" }).getAttribute("href"))
       .toContain("/how-to#share-requests-between-two-local-deployments");
-    expect(within(panel).getByRole("link", { name: "How do I let a deployment spill to a cloud model?" }).getAttribute("href"))
-      .toContain("/cloud-providers#let-a-deployment-spill-to-a-cloud-model");
+    expect(within(panel).getByRole("link", { name: "How do I let a deployment spill to a provider model?" }).getAttribute("href"))
+      .toContain("/cloud-providers#let-a-deployment-spill-to-a-provider-model");
     expect(within(panel).queryByText(/Cloud fallback/)).toBeNull();
   });
 
-  it("FY-WEB-975 a name of its own (Cloud → Cloud models): the summary follows the editor too", async () => {
+  it("FY-WEB-975 a name of its own (Cloud → Provider models): the summary follows the editor too", async () => {
     world(route([local(1, 1, "chat-q4")]), route([gemini(4, 0)], { id: 9, served_name: "flash", deployment_id: null }));
     mount("/cloud/models/9");
     await screen.findByRole("heading", { level: 1, name: "flash" });

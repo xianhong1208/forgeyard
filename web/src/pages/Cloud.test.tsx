@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // 1.4 (#81, #92): fewer places for one model. Serving lists what runs; Models is the library; a
-// deployment's page holds its routing and fallback (its cloud fallback before 1.5.4); Cloud has Providers and Cloud models; the old addresses
+// deployment's page holds its routing and fallback (its cloud fallback before 1.5.4); Cloud has Providers and Provider models; the old addresses
 // open the new places.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -64,7 +64,7 @@ const CLOUD_ONLY = route({ id: 9, served_name: "flash", targets: [cloud(4, 0)] }
 // A name of its own over chat, then OpenAI: listed before chat's own route, so the mark must come from chat's own.
 const NAMED_MIXED = route({ id: 10, served_name: "smart", targets: [local(8, 1, "chat"), cloud(9, 1, true, { ...PROVIDER, id: 5, name: "openai" })] });
 const ALIAS = route({ id: 11, served_name: "chat-pool", targets: [local(5, 1, "chat"), local(10, 4, "small")] });
-// A provider inside your network (an own vLLM elsewhere) under a name of its own: still a cloud model's place.
+// A provider inside your network (an own vLLM elsewhere) under a name of its own: still a provider model's place.
 const OWN_SERVER = route({ id: 12, served_name: "lab", targets: [cloud(11, 0, true, { ...PROVIDER, id: 4, name: "lab-vllm", external: false })] });
 const ROUTES = [NAMED_MIXED, MIXED, PLAIN, OFF, CLOUD_ONLY, ALIAS, OWN_SERVER];
 
@@ -111,7 +111,7 @@ function world(user = OWNER, extra?: (url: string, init?: RequestInit) => Reply 
 }
 
 describe("where each route lives", () => {
-  it("FY-WEB-250 a deployment's own route is on its page; names an admin made are cloud models when a provider is in them, other names otherwise", () => {
+  it("FY-WEB-250 a deployment's own route is on its page; names an admin made are provider models when a provider is in them, other names otherwise", () => {
     const { cloud: c, other } = ownNames(ROUTES);
     expect(c.map((r) => r.served_name)).toEqual(["smart", "flash", "lab"]);
     expect(other.map((r) => r.served_name)).toEqual(["chat-pool"]);
@@ -216,7 +216,7 @@ function Back() {
 }
 
 describe("Serving", () => {
-  it("FY-WEB-253 a deployment that can move on to a cloud model shows → its provider in the list, linked to its page", async () => {
+  it("FY-WEB-253 a deployment that can move on to a provider model shows → its provider in the list, linked to its page", async () => {
     world();
     mount("/serving");
     const chat = await screen.findByRole("group", { name: "Deployment chat" });
@@ -270,15 +270,17 @@ describe("a deployment's routing and fallback", () => {
 });
 
 describe("Cloud", () => {
-  it("FY-WEB-256 has Providers and Cloud models; cloud models and other names are listed, a deployment's fallback only named", async () => {
+  it("FY-WEB-256 has Providers and Provider models; provider models and other names are listed, a deployment's fallback only named", async () => {
     world();
     mount("/cloud");
     expect((await screen.findByRole("tab", { name: "Providers" })).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("heading", { level: 1, name: "Cloud" })).toBeTruthy();
     expect(await screen.findByText(/redirects never followed/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "Cloud models" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Provider models" }));
     expect(where()).toBe("/cloud?tab=models");
-    const models = await screen.findByRole("region", { name: "Cloud models" });
+    const models = await screen.findByRole("region", { name: "Provider models" });
+    // #688: the tab says where these models run.
+    expect(within(models).getByText(/run at the provider, not on your machines: requests to them leave your network/)).toBeTruthy();
     expect(within(models).getAllByRole("article").map((a) => a.getAttribute("aria-label")))
       .toEqual(["Model name smart", "Model name flash", "Model name lab"]);
     const other = screen.getByRole("region", { name: "Other names for deployments" });
@@ -286,10 +288,10 @@ describe("Cloud", () => {
     // The deployments' own routes are not cards here: they are named with a link to their page.
     expect(screen.queryByRole("article", { name: "Model name chat" })).toBeNull();
     expect(screen.getByRole("link", { name: "chat" }).getAttribute("href")).toBe("/serving/1#routing");
-    expect(screen.getByRole("link", { name: /New cloud model/ }).getAttribute("href")).toBe("/cloud/models/new");
+    expect(screen.getByRole("link", { name: /New provider model/ }).getAttribute("href")).toBe("/cloud/models/new");
   });
 
-  it("FY-WEB-257 a new cloud model is made on Cloud and opens there; its page goes back to Cloud models", async () => {
+  it("FY-WEB-257 a new provider model is made on Cloud and opens there; its page goes back to Provider models", async () => {
     const posted: Record<string, unknown>[] = [];
     world(OWNER, (url, init) => {
       if (url === "/api/routes" && init?.method === "POST") {
@@ -299,13 +301,13 @@ describe("Cloud", () => {
       return undefined;
     });
     mount("/cloud/models/new");
-    expect(await screen.findByRole("heading", { level: 1, name: "New cloud model" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: "New provider model" })).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Model name"), { target: { value: "flash" } });
     fireEvent.change(await screen.findByLabelText("Add to tier 1"), { target: { value: "provider:8" } });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() => expect(where()).toBe("/cloud/models/9"));
     expect(posted[0]).toMatchObject({ served_name: "flash", api: "openai-chat", targets: [{ tier: 0, kind: "provider", provider_model_id: 8 }] });
     expect(await screen.findByRole("heading", { level: 1, name: "flash" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /Cloud models/ }).getAttribute("href")).toBe("/cloud?tab=models");
+    expect(screen.getByRole("link", { name: /Provider models/ }).getAttribute("href")).toBe("/cloud?tab=models");
   });
 });

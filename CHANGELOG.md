@@ -6,6 +6,13 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Changed
+
+- Cloud page: the **Cloud models** tab is now **Provider models** (zh-TW 供應商模型), and the same name is used
+  wherever the console, the guide and error messages named such a model (#688). The tab says that these models run at
+  the provider, not on your machines, and that requests to them leave your network. The page stays **Cloud**; a
+  key's cloud setting and the usage filter "Local or cloud" are unchanged. Console change only; no API change.
+
 ### Fixed
 
 - Console at phone width (#673, #675). The open menu at 390x844 was about 900 px tall and did not scroll, so **Sign

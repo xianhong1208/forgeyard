@@ -16,8 +16,8 @@ local models come first. [繁體中文版](zh-TW/cloud-providers.md)
 - A deployment answers at `/v1` under its model name. On its page, **Routing and fallback** holds
   later tiers that an admin adds: a provider's model, used when the local replicas are busy or down,
   or another local deployment.
-- An admin can also make a **cloud model**: a provider's model under a name of its own, on
-  **Cloud → Cloud models**.
+- An admin can also make a **provider model**: a provider's model under a name of its own, on
+  **Cloud → Provider models**.
 - Both are **routes** in the API (`/api/routes`): a model name with **targets** in **tiers**. Every
   deployment has its route, with the deployment as its first target.
 - Forgeyard talks to every provider through that provider's **own OpenAI-compatible endpoint**.
@@ -36,8 +36,8 @@ On **Cloud → Providers**, choose **Add a provider**, pick the kind and paste t
    provider listed, or why it refused.
 2. Open the provider and add its models: by name, or with **Import from /models** (not for Azure,
    whose list does not show your deployments).
-3. Use a model: in a later tier of a deployment's [routing and fallback](#let-a-deployment-spill-to-a-cloud-model),
-   or as a [cloud model of its own](#serve-a-cloud-model-under-a-name-of-its-own).
+3. Use a model: in a later tier of a deployment's [routing and fallback](#let-a-deployment-spill-to-a-provider-model),
+   or as a [provider model of its own](#serve-a-provider-model-under-a-name-of-its-own).
 
 **Outside your network** is ticked for every kind except *OpenAI-compatible server*, which is ticked
 when its base URL is a public address (or a name that resolves to one) and left unticked for a
@@ -87,9 +87,9 @@ need no cloud permission to use it. A public address ticks it (Together, Groq an
 parties); untick it only if the server really is yours. Over a VPN with a private address, you may tick **Allow plain HTTP**.
 Forgeyard drops nothing from requests to it.
 
-## Let a deployment spill to a cloud model
+## Let a deployment spill to a provider model
 
-To let a deployment spill to a cloud model when it is busy or down:
+To let a deployment spill to a provider model when it is busy or down:
 
 1. Open the deployment from **Serving**. Its page has a **Routing and fallback** section (called
    *Cloud fallback* before 1.5.4).
@@ -98,17 +98,17 @@ To let a deployment spill to a cloud model when it is busy or down:
 
 The same section takes other local deployments too, in the same tier or a later one: see
 [Share requests between two local deployments](how-to.md#share-requests-between-two-local-deployments).
-In the **Serving** list, a deployment with a cloud model in a later tier shows a small mark with its
+In the **Serving** list, a deployment with a provider model in a later tier shows a small mark with its
 provider, such as *→ Gemini*.
 
-## Serve a cloud model under a name of its own
+## Serve a provider model under a name of its own
 
-Open **Cloud**, then **Cloud models**, and choose **New cloud model**. Give it the name clients will
+Open **Cloud**, then **Provider models**, and choose **New provider model**. Give it the name clients will
 send as `model`, add the provider's model, and **Create**. Only keys whose cloud setting is
-**Allowed** see a cloud model that has nothing local in it.
+**Allowed** see a provider model that has nothing local in it.
 
 A name of your own can also point at deployments only: several deployments behind one name, or one
-under a second name. Make it the same way. **Cloud models** lists those under *Other names for
+under a second name. Make it the same way. **Provider models** lists those under *Other names for
 deployments*, and each deployment's page lists the names it also answers as.
 
 Every answer says who served it, in the header `X-Forgeyard-Target`: `local:<deployment>#<replica>`
@@ -160,7 +160,7 @@ of getting an unconstrained answer back:
 
 With nothing else to take it, the request gets what it would have got without the cloud: busy, it
 goes to a local replica anyway; unavailable, 503 with the reason, which also names the providers
-skipped and the parameter. A cloud model that only such providers serve answers 400
+skipped and the parameter. A provider model that only such providers serve answers 400
 `structured_output_not_supported`.
 
 Within a cloud tier, a target that answers 429 or 5xx, or cannot be reached, is skipped and tried
@@ -471,9 +471,9 @@ The egress rules refused the request before it was sent. The base URL is http, i
 `EGRESS_ALLOWED_HOSTS`, or resolves to a private, link-local or metadata address. The message says
 which.
 
-### A model is not found, but it is on Cloud models
+### A model is not found, but it is on Provider models
 
-It is a cloud model with nothing local in it, and the key's cloud setting is not **Allowed**. Such models are "not
+It is a provider model with nothing local in it, and the key's cloud setting is not **Allowed**. Such models are "not
 found" for such keys, exactly like a name that does not exist.
 
 ### A request did not spill
