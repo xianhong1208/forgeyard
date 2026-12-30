@@ -166,7 +166,7 @@ export function UsagePage() {
               {t.rich("usage.empty", { v1: <code>/v1</code>, whose: data.everyone ? t("usage.empty.anyone") : t("usage.empty.your") })}
             </p>
             <p className="row-gap">
-              <Link to="/keys" className="btn">{t("usage.createKey")}</Link>
+              <Link to="/keys?new" className="btn">{t("usage.createKey")}</Link>
               <Link to="/playground" className="btn btn-quiet">{t("usage.openPlayground")}</Link>
             </p>
           </div>

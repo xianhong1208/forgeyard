@@ -78,7 +78,7 @@ describe("API keys", () => {
     fireEvent.click(within(screen.getByRole("group", { name: "Allowed models" })).getByLabelText("chat"));
     fireEvent.change(screen.getByLabelText("Requests per minute"), { target: { value: "30" } });
     fireEvent.change(screen.getByLabelText("Expires"), { target: { value: "30" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create key" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(await screen.findByText("Copy your key now")).toBeTruthy();
     expect(posted).toEqual([{ name: "ci", models: ["chat"], rpm: 30, tpm: null, expires_in_days: 30, cloud: "off", budget_micros: null }]);
     expect(screen.getByLabelText("The new API key").textContent).toBe("fyk_SECRETVALUE0123456789");
@@ -302,7 +302,7 @@ describe("cloud setting of keys (1.2)", () => {
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "batch" } });
     const group = screen.getByRole("radiogroup", { name: "May this key use cloud providers?" });
     fireEvent.click(within(group).getByLabelText(/Only to spill/));
-    fireEvent.click(screen.getByRole("button", { name: "Create key" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() => expect(posted[0]).toMatchObject({ name: "batch", cloud: "fallback" }));
     expect(screen.getByRole("heading", { name: "Cloud policy" })).toBeTruthy();
   });
@@ -463,7 +463,7 @@ describe("API keys: revoked keys folded away, shorter rows", () => {
     server((url) => (url.startsWith("/api/keys") ? { status: 200, body: keys({ keys: [old("k2", "a"), old("k3", "b")] }) } : undefined), USER);
     mount("/keys");
     expect(await screen.findByText(/No active keys/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Create a key/ })).toBeTruthy();
+    expect(within(screen.getByText(/No active keys/).closest(".panel") as HTMLElement).getByRole("button", { name: "New key" })).toBeTruthy();
     expect(table()).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Show 2 revoked keys" }));
     expect(table()!.querySelectorAll("tbody tr")).toHaveLength(2);

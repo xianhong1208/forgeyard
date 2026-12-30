@@ -276,7 +276,9 @@ Forgeyard*. Even with all cards allowed, saving the choice once ticks this step 
 ## 5. Add a recommended model
 
 1. Open **Models** → **Add a model** (on the **Catalog** tab).
-2. **Recommended** lists models known to work. Pick one that fits your machine:
+2. **Recommended** lists models known to work. The chips above it pick a type (**Chat**, **Embeddings & rerank**,
+   **Speech to text** …, each with how many there are), and **Fits my machines** keeps the ones that fit on an online
+   machine now; each entry says where it fits, or how much memory it needs. Pick one that fits your machine:
    - a GPU with at least 8 GB free: **Qwen3 0.6B** (1.4 GB download);
    - only a CPU: **Qwen3 1.7B (GGUF, for the CPU)** (1.2 GB download, about 3 GB of RAM).
 3. Forgeyard reads the model's details from Hugging Face without downloading it, and shows the
@@ -300,7 +302,7 @@ right there with **Try it**, or in the **Playground**.
 ## 7. Create an API key
 
 1. Open **API keys** → **New key**.
-2. Give it a name, for example `laptop`, and choose **Create key**.
+2. Give it a name, for example `laptop`, and choose **Create**.
 3. Copy the key (`fyk_…`) now: it is shown only once. Forgeyard keeps only a hash of it.
 
 On the computer that will call the model, keep it in a variable and get the CA file:

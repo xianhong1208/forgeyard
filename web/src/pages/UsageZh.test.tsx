@@ -205,7 +205,7 @@ describe("Usage in Traditional Chinese", () => {
     mount();
     const empty = (await screen.findByText("/v1", { selector: ".usage-empty code" })).closest("p")!;
     expect(empty.textContent).toBe("這段期間沒有請求。這個頁面會計算你的 API 金鑰經由 /v1 的每一次呼叫，以及試用區中的每一則訊息；新的請求幾秒內就會出現。");
-    expect(screen.getByRole("link", { name: "建立 API 金鑰" }).getAttribute("href")).toBe("/keys");
+    expect(screen.getByRole("link", { name: "新增金鑰" }).getAttribute("href")).toBe("/keys?new");
     expect(screen.getByRole("link", { name: "開啟試用區" }).getAttribute("href")).toBe("/playground");
     expect(await screen.findByText(/^最近 30 天你的金鑰和試用區沒有請求。 請求經過閘道後，圖表就會填上。$/)).toBeTruthy();
   });

@@ -73,7 +73,8 @@ export function ApiKeysPage() {
   // 1.6.1 (#190): "Make a team key" on a team's page opens the form with that team chosen.
   const [search] = useSearchParams();
   const forTeam = search.get("team");
-  const [creating, setCreating] = useState(forTeam !== null);
+  // #683: ?new (the Usage page's "New key") opens the form too.
+  const [creating, setCreating] = useState(forTeam !== null || search.has("new"));
   const [issued, setIssued] = useState<NewKeyResponse | null>(null);
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -111,11 +112,13 @@ export function ApiKeysPage() {
         index={t("keys.index")}
         title={t("keys.title")}
         lead={t("keys.lead")}
-        actions={
-          <button type="button" className="btn btn-primary" aria-expanded={creating} onClick={() => (creating ? close() : setCreating(true))}>
+        // #683: one button for one action: hidden while the form (or the new key) is open, which has its own
+        // Create and Cancel.
+        actions={creating ? undefined : (
+          <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
             <IconPlus size={16} aria-hidden="true" /> {t("keys.new")}
           </button>
-        }
+        )}
       />
       <AdvisorBanner pages={["keys"]} />
       <HelpLinks>
@@ -173,7 +176,7 @@ export function ApiKeysPage() {
                   <p className="muted">{t("keys.empty.you")}</p>
                   {!creating && (
                     <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
-                      <IconPlus size={16} aria-hidden="true" /> {t("keys.empty.create")}
+                      <IconPlus size={16} aria-hidden="true" /> {t("keys.new")}
                     </button>
                   )}
                 </>
@@ -188,7 +191,7 @@ export function ApiKeysPage() {
                 </p>
                 {!everyone && !creating && (
                   <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
-                    <IconPlus size={16} aria-hidden="true" /> {t("keys.empty.create")}
+                    <IconPlus size={16} aria-hidden="true" /> {t("keys.new")}
                   </button>
                 )}
               </div>
