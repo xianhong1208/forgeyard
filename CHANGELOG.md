@@ -6,6 +6,18 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Added
+
+- **Add a machine** is a side panel in four steps (#685, preview): where the agent runs (Linux service, Docker, Windows
+  (WSL2), from source) and on what hardware (NVIDIA, AMD, CPU only), with what that choice needs; an optional check
+  command for that choice; the join command for exactly that choice, with the time left on its token; and a live wait
+  that turns into the new machine when it joins, with **Add another machine**. The join token is made only when the
+  command step is reached, so its 15 minutes no longer run while the choice is made. After 3 minutes without the
+  machine the panel lists the likely causes for the chosen platform; a token that ran out or was cancelled offers a
+  new command in place. API: `GET /api/machines/join-tokens/{id}` says whether a token is `unused`, `used` (and by
+  which machine), `cancelled` or `expired`; admins only, like the other join-token routes. No migration. For the
+  preview only, `?add=classic` on the Machines page still opens the previous inline card.
+
 ### Fixed
 
 - Console at phone width (#673, #675). The open menu at 390x844 was about 900 px tall and did not scroll, so **Sign

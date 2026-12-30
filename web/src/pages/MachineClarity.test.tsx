@@ -222,7 +222,7 @@ describe("where the commands run, and Windows (WSL2) (1.5.6, #282)", () => {
     server((url, init) => url === "/api/machines/join-tokens" && init?.method === "POST" ? { status: 201, body: created }
       : url === "/api/machines/join-tokens" ? { status: 200, body: { tokens: [] } }
         : url === "/api/tls" ? { status: 200, body: { mode: "forgeyard-ca", https: true } } : undefined);
-    mount("/machines");
+    mount("/machines?add=classic");   // #685: the inline card, kept behind this flag on the preview
     await screen.findByRole("article", { name: "Machine a100-box" });
     fireEvent.click(screen.getByRole("button", { name: "Add a machine" }));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create join command" })));

@@ -12,7 +12,7 @@ agent was installed with the one-line install (service `forgeyard-agent`, settin
    amd-smi list
    ```
 
-2. Add it like any other machine: **Machines** → **Add a machine** → **One-line install**, and
+2. Add it like any other machine: **Machines** → **Add a machine** → **Linux service** → **AMD GPU or APU**, and
    run the command there.
 3. Check what the agent sees:
 
@@ -142,7 +142,7 @@ command here runs in that distribution's shell (type `wsl` in PowerShell to open
 
    Docker Desktop with its WSL2 backend works too. A Docker alternative without GPU support starts the
    agent, but cannot run models on the GPU.
-4. **Machines** → **Add a machine** → **Docker** → **Windows (WSL2)**, fill in the form, and run the
+4. **Machines** → **Add a machine** → **Windows (WSL2)**, go on to **Run the join command**, fill in the form, and run the
    command in the distribution:
 
    ```bash
@@ -182,8 +182,9 @@ on Docker Hub as `docker.io/tonyhuang1101/forgeyard-agent`, for linux/amd64 and 
 need amd64: ROCm is x86_64 only), tagged with the release's version. The command pulls the one that
 matches your server.
 
-**Machines** → **Add a machine** → **Docker** writes the command for you: pick the machine's GPUs
-(NVIDIA, AMD, CPU only, or [Windows (WSL2)](#add-a-windows-machine-wsl2)) and fill in the form above the command.
+**Machines** → **Add a machine** → **Docker** writes the command for you: pick the machine's hardware (NVIDIA, AMD or
+CPU only; for Windows pick [Windows (WSL2)](#add-a-windows-machine-wsl2) instead of Docker), go on to **Run the join
+command** and fill in the form above the command.
 Like every command on that page, it runs on the machine you add, in a Linux shell (bash): SSH in first
 when it is another computer. The command follows the form as
 you type, **Copy** copies exactly what is shown, and the values are remembered in this browser for

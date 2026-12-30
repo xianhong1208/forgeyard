@@ -22,7 +22,7 @@ from forgeyard import __version__, audit, teams as tm
 from forgeyard.api.deps import Caller, current, fail, public_base, require_admin, require_operator
 from forgeyard.api.tls import agent_commands
 from forgeyard.config import get_settings
-from forgeyard.db import Accelerator, JoinToken, Node, TeamMember, get_db, new_session, utcnow
+from forgeyard.db import Accelerator, JoinToken, Node, TeamMember, as_utc, get_db, new_session, utcnow
 from forgeyard.install import commands as install_commands, update as agent_update
 from forgeyard.machines import cache, engineimages, imagecopy, sight, store, upload
 from forgeyard.machines.hub import OTHER_SERVER, hub
@@ -194,6 +194,25 @@ def create_join_token(request: Request, caller: Caller = Depends(require_admin),
 @router.get("/join-tokens")
 def list_join_tokens(_: Caller = Depends(require_admin), db: DbSession = Depends(get_db)):
     return {"tokens": [token_out(t) for t in store.live_join_tokens(db)]}
+
+
+@router.get("/join-tokens/{public_id}")
+def join_token_status(public_id: str, _: Caller = Depends(require_admin), db: DbSession = Depends(get_db)):
+    """One join token's state, for Add a machine's live step (#685): `unused` (still works), `used` (with the machine
+    it admitted), `cancelled` or `expired`. Never the token or its hash."""
+    row = db.scalar(select(JoinToken).where(JoinToken.public_id == public_id))
+    if row is None:
+        raise fail(404, "not_found", "No such join token.")
+    machine = None
+    if row.used_at is not None:
+        # A cancelled token is marked used without a machine (cancel_join_token).
+        state = "used" if row.node_id is not None else "cancelled"
+        node = db.get(Node, row.node_id) if row.node_id is not None else None
+        if node is not None:
+            machine = {"id": node.id, "name": node.name}
+    else:
+        state = "unused" if utcnow() < as_utc(row.expires_at) else "expired"
+    return {**token_out(row), "state": state, "used_at": row.used_at, "machine": machine}
 
 
 @router.delete("/join-tokens/{public_id}")
