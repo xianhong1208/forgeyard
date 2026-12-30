@@ -6,6 +6,24 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.8.1] — 2026-12-30
+
+Fine-tuning (#41): LoRA and QLoRA fine-tuning of chat models from the console and `/api/training/*`, on NVIDIA and AMD
+GPUs and on CPU machines, with a training window, preemption by serving (the job saves a checkpoint and resumes),
+retry from a checkpoint, charts in the style of Weights & Biases, job comparison, and adapters deployed with vLLM in
+one click. The enterprise edition adds approval before a job runs and scheduled jobs. Also the high-availability
+follow-ups (#571, #572, #573). 1.8.1 is 1.8.1rc3 plus the console fixes below; it was verified on real machines before
+this release (`docs/verified-hardware.md`, #583). What is new since 1.8.0 and how to upgrade: the release candidates'
+notes below.
+
+**Upgrade notes from 1.8.0.** Back up the data folder: the server migrates the database at start (the 1.8.1rc1
+notes). **Update the agents to 1.8.1** on every machine that trains or serves next to a training job; a 1.8.1rc3 agent
+runs the same agent code. The first training job on each machine pulls `forgeyard-train:1.8.1-cuda` (NVIDIA) or
+`forgeyard-train:1.8.1-rocm` (AMD); pull it beforehand to skip that wait. Fine-tuned adapters are served by vLLM only
+for now; llama.cpp machines can train, and their adapters are served on a vLLM machine (#680). An extension must be its
+build for 1.8.1. From 1.8.1rc3: no migration and no agent change besides the version; `run_seconds` restarts at zero
+after Start over (#674).
+
 ### Changed
 
 - Acceptance scripts: the two-cats test image (COCO val2017 000000039769) now comes from the same file on Hugging Face

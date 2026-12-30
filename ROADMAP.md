@@ -777,7 +777,7 @@ the rest one release at a time.
 | Version | What you get |
 |---|---|
 | **1.8.0: high availability** *(enterprise edition)* | **More than one server:** limits, budgets and the balancer share their state in PostgreSQL (no other service to install), and one server is elected to schedule, so the gateway keeps answering when a server stops (#196). A community server refuses to start next to another one on the same database. Released as 1.8.0. |
-| **1.8.1: fine-tuning** | A first-class **single-machine LoRA / QLoRA fine-tune**: pick a base model, upload a dataset, train with sensible defaults and a loss curve, then **deploy the adapter in one click** on vLLM (details below; #41). *Enterprise edition:* team GPU-hour quotas and machine pools for training jobs, approval before a job runs, scheduled jobs, export of training audit events. *Enterprise edition, high-availability follow-up:* forwarding between servers, so tunnel-only machines and the console's agent actions work through any server (#547). Released as 1.8.1rc3 (rc1 failed every CUDA training job at step 0, #654; rc3 carries an agent fix, #662). Real fine-tuning runs on NVIDIA and AMD passed on rc2 (#583); the final 1.8.1 follows the preemption rerun and the full regression on rc3. |
+| **1.8.1: fine-tuning** | A first-class **single-machine LoRA / QLoRA fine-tune**: pick a base model, upload a dataset, train with sensible defaults and a loss curve, then **deploy the adapter in one click** on vLLM (details below; #41). *Enterprise edition:* team GPU-hour quotas and machine pools for training jobs, approval before a job runs, scheduled jobs, export of training audit events. *Enterprise edition, high-availability follow-up:* forwarding between servers, so tunnel-only machines and the console's agent actions work through any server (#547). Released as 1.8.1 (2026-12-30), after three release candidates and real fine-tuning runs on NVIDIA and AMD (#583). |
 | **1.8.2: live alerts** | **Alerts streamed live** to the console and the apps, as they happen (#479). Sample outputs of a fine-tuning job at each checkpoint (#605). Training datasets imported from the Hugging Face Hub, as a pinned snapshot with a column mapping (#611). *Enterprise edition:* on-call schedules, escalation when an alert is not acknowledged, per-team alert rules and quiet hours, on top of notification routing. |
 | **1.9.0: dev environments and agent updates** | **Jupyter or VS Code on a GPU machine**, handed back when you are done, with admin caps and audit entries (#38; planned for 1.7.3 until 2026-12-17). **Update an agent from the console:** one machine, or all of them one at a time stopping at the first failure, with a health check, automatic rollback, history, audit events and a per-machine opt-out (#555; agents from 1.8.0 and earlier need one last manual update). *Enterprise edition:* team quotas and machine pools for environments, per-team policy (idle and lifetime caps, egress allowlist, allowed images), scheduled stops, an admin opening an environment as its owner with a written reason and an audit entry, export of environment audit events; for agent updates, a canary, waves by pool, team or label, maintenance windows, approval by a second admin, following the server version automatically, and rollout reports in the audit export. |
 
@@ -797,8 +797,10 @@ on NVIDIA and AMD cards:
 5. charts in the style of Weights & Biases show progress: loss, validation loss, learning rate and gradient norm,
    smoothing and zoom (#581); then GPU memory, utilisation, throughput and time left (#603), token accuracy and
    perplexity (#604); comparing jobs follows (#599);
-6. the adapter is uploaded to the server and **deployed in one click** on any machine with
-   1.7.2's adapter support, so one card serves many fine-tuned variants.
+6. the adapter is uploaded to the server and **deployed in one click** with 1.7.2's adapter support, so one card
+   serves many fine-tuned variants. Adapters are served by **vLLM only** for now: a machine without vLLM (the
+   llama.cpp machines, such as AMD APUs and CPU-only machines) can train an adapter, but it is served on a vLLM
+   machine; llama.cpp is in Later (#680).
 
 Training holds whole GPUs for hours, so on shared machines serving comes first: a training job is
 preemptible (it saves a checkpoint and resumes later), and a site-wide training window keeps it to
@@ -818,6 +820,9 @@ Other model types are separate items in Later; multi-machine distributed trainin
   directly when the machines can reach each other and through the server otherwise, instead of always
   through the server (1.4.1; #525).
 - **Models larger than one machine.** vLLM with Ray across several machines (#526).
+- **Fine-tuned adapters on llama.cpp** (#680): today only vLLM serves adapters. Either convert an adapter to a GGUF
+  LoRA served with `llama-server --lora` on the GGUF base, or merge it into the base and export a quantized GGUF, so
+  machines that serve with llama.cpp can use what they train. Research first; decided after 1.8.1.
 - **Fine-tuning other model types:** vision-language models (#528), embedding and reranker models (#529),
   speech recognition (#530), image-generation LoRA (#531).
 - **Prefix-aware routing.** Requests that share a long prompt go to the replica that already has
