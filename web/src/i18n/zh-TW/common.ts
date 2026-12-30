@@ -28,4 +28,5 @@ export default {
   "common.status.expired": "已過期",
   "common.status.online": "線上",
   "common.status.offline": "離線",
+  "common.example": "範例：之後會像這樣出現在這裡",
 } satisfies Record<keyof typeof en, string>;

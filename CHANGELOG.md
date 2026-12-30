@@ -6,6 +6,18 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Preview only (not for a release)
+
+- Three switchable looks for the console, to choose from on a preview: `?theme=a|b|c` in the address (kept in this
+  browser; `?theme=current` goes back), and a temporary **Theme** chip at the bottom right. Without the flag the
+  console looks as before. **A**: Traditional Chinese text in a CJK system font first (no web font), larger and
+  bolder page titles, line height 1.7 for Chinese and 1.6 for English, body text in a deep blue-black. **B**: A plus
+  a warm off-white page, groups set apart by soft tints instead of borders, rounder cards with light shadows, and
+  the orange kept to the primary button, the current menu entry and key marks. **C**: B plus empty lists that show
+  an example row and the one action that fills them (Machines, Serving, Fine-tuning, API keys, Usage), and one
+  numbered step style (the add-machine drawer's) for numbered steps and the deploy form's sections. The chip,
+  `web/src/lib/theme.ts` and the variants not chosen are removed once one is picked. Console change.
+
 ### Changed
 
 - Usage → Overview and Cost: one range and one grouping for the whole tab (#681). The **Over time** chart drew the

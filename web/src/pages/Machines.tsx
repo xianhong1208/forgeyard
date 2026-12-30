@@ -21,6 +21,8 @@ import { ageSeconds, ago, bytes, toMs } from "../lib/machines";
 import type { JoinToken, Machine, MachinesResponse, NewJoinToken, TlsInfo } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { AsleepHereLine } from "../components/Sleep";
+import { ExampleEmpty } from "../components/ExampleEmpty";
+import { useTheme } from "../lib/theme";
 
 // Machines change state on their own (heartbeats, a dropped network): poll so the page follows.
 export const POLL_MS = 5000;
@@ -228,6 +230,20 @@ export function MachinesPage() {
 
 function EmptyMachines({ canManage, adding, onAdd }: { canManage: boolean; adding: boolean; onAdd: () => void }) {
   const t = useT();
+  const theme = useTheme();
+  if (theme === "c") {
+    return (
+      <ExampleEmpty title={t("machines.empty.title")}
+        body={canManage ? t("machines.example.bodyAdmin") : t("machines.example.bodyUser")}
+        rows={[
+          { name: "gpu-01", detail: t("machines.example.gpu"), status: t("machines.example.online") },
+          { name: "cpu-box", detail: t("machines.example.cpu"), status: t("machines.example.online") },
+        ]}
+        action={canManage && !adding
+          ? <button type="button" className="btn btn-primary" onClick={onAdd}><IconPlus size={16} aria-hidden="true" /> {t("machines.add")}</button>
+          : undefined} />
+    );
+  }
   return (
     <section className="empty">
       <div className="empty-art" aria-hidden="true">

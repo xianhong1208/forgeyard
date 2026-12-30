@@ -172,4 +172,9 @@ export default {
   "machines.check.serverPort": "The port must be 1-65535.",
   "machines.check.rangeShape": "LOW-HIGH, e.g. 33000-33002.",
   "machines.check.rangeBounds": "Within 1024-65535, low before high.",
+  "machines.example.bodyAdmin": "Add a machine to run models on it. It shows up here with its GPUs and free memory, like the example.",
+  "machines.example.bodyUser": "An admin adds machines. Once you are an operator in a team, its machines show up here, like the example.",
+  "machines.example.gpu": "2 × NVIDIA A100 80GB · 112 of 160 GB free",
+  "machines.example.cpu": "CPU only · 64 GB RAM",
+  "machines.example.online": "online",
 } as const;

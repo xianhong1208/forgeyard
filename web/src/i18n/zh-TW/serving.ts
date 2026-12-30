@@ -39,4 +39,10 @@ export default {
   "serving.holdsNothing": "不佔用任何資源",
   "serving.asleepSince": "，從 {when} 開始休眠",
   "serving.wakesOn": " · 會在 {machine} 上喚醒",
+  "serving.example.body": "部署一個模型後，它會像範例這樣出現在這裡，可以從 {v1} 呼叫。",
+  "serving.example.bodyNoCatalog": "先把模型加進目錄；部署後就會像範例這樣出現在這裡。",
+  "serving.example.bodyCannot": "模型由管理員和操作員部署。就緒的模型會像範例這樣出現在這裡。",
+  "serving.example.chat": "對話 · gpu-01 上的 vLLM · 1 個副本",
+  "serving.example.embed": "嵌入 · gpu-01 上的 vLLM",
+  "serving.example.ready": "就緒",
 } satisfies Record<keyof typeof en, string>;

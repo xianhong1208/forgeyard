@@ -162,4 +162,9 @@ export default {
   "machines.check.serverPort": "連接埠必須是 1 到 65535。",
   "machines.check.rangeShape": "格式是「下限-上限」，例如 33000-33002。",
   "machines.check.rangeBounds": "必須在 1024 到 65535 之間，下限在前。",
+  "machines.example.bodyAdmin": "加入一台機器，就能在上面跑模型。加入後會像範例這樣，列出它的 GPU 和剩餘記憶體。",
+  "machines.example.bodyUser": "機器由管理員加入。你成為團隊的操作員後，那個團隊的機器就會像範例這樣出現在這裡。",
+  "machines.example.gpu": "2 × NVIDIA A100 80GB · 160 GB 中剩 112 GB",
+  "machines.example.cpu": "只有 CPU · 64 GB 記憶體",
+  "machines.example.online": "在線",
 } satisfies Record<keyof typeof en, string>;

@@ -243,4 +243,7 @@ export default {
   "usage.budgets.monthly": "{name} 的每月預算（美元）",
   "usage.budgets.noBudget": "沒有預算",
   "usage.budgets.save": "儲存",
+  "usage.example.title": "還沒有請求",
+  "usage.example.body": "{whose}金鑰呼叫 {v1} 之後，每個模型會像範例這樣，連同請求數和 token 數出現在這裡。",
+  "usage.example.detail": "1,240 次請求 · 輸入 390,741 token · 輸出 193,550",
 } satisfies Record<keyof typeof en, string>;

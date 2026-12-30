@@ -2566,3 +2566,109 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 }
 .addm-label { margin: 0 0 -4px; font-family: var(--mono); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
 .addm-renew { display: block; margin-top: 8px; }
+
+/* ================================================================ preview themes (temporary, lib/theme.ts)
+   ?theme=a|b|c sets data-theme on <html>; without it nothing here applies. Each variant builds on the one before:
+   A typography, B surfaces and the accent, C example empty states and one numbered step style. */
+
+/* ---- A: typography. Traditional Chinese reads in a CJK face first (system fonts only), larger and bolder titles,
+   a looser line height, body text in a deep blue-black instead of near-black. */
+:root[data-theme] {
+  --ink: #1a2a40;
+  --ink-2: #3a4759;
+  --muted: #5a6672;
+  --cjk-first: "Noto Sans TC", "Noto Sans CJK TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+}
+:root[data-theme]:lang(zh-TW) { --font: var(--cjk-first); }
+:root[data-theme] body { line-height: 1.6; }
+:root[data-theme]:lang(zh-TW) body { line-height: 1.7; }
+:root[data-theme] .page-header h1 { font-size: 38px; font-weight: 800; line-height: 1.2; letter-spacing: -0.025em; }
+:root[data-theme]:lang(zh-TW) .page-header h1 { font-weight: 700; letter-spacing: 0.01em; }
+:root[data-theme] h2 { font-size: 18px; font-weight: 700; }
+:root[data-theme] .lead { font-size: 16px; line-height: 1.7; }
+:root[data-theme]:lang(zh-TW) .lead, :root[data-theme]:lang(zh-TW) .muted { letter-spacing: 0.01em; }
+:root[data-theme] .table td { line-height: 1.5; }
+
+/* ---- B: a warm off-white page, groups set apart by soft tints rather than heavy borders, rounder and lighter cards,
+   and the orange kept for the primary action, the current place and key marks. */
+:root[data-theme="b"], :root[data-theme="c"] {
+  --bg: #f6f3ec;
+  --surface: #fffdf9;
+  --surface-2: #f2ede3;
+  --line: #e8e1d4;
+  --line-strong: #cfc6b5;
+  --muted: #625c52;
+  --radius: 12px;
+  --shadow-soft: 0 1px 2px rgb(60 44 20 / 0.04), 0 4px 14px rgb(60 44 20 / 0.05);
+}
+:root:is([data-theme="b"], [data-theme="c"]) .panel,
+:root:is([data-theme="b"], [data-theme="c"]) .table-wrap,
+:root:is([data-theme="b"], [data-theme="c"]) .tile,
+:root:is([data-theme="b"], [data-theme="c"]) .kindsec,
+:root:is([data-theme="b"], [data-theme="c"]) .empty { border-color: var(--line); box-shadow: var(--shadow-soft); }
+:root:is([data-theme="b"], [data-theme="c"]) .page-header { border-bottom: 0; padding-bottom: 6px; }
+:root:is([data-theme="b"], [data-theme="c"]) .table th { border-bottom: 0; }
+:root:is([data-theme="b"], [data-theme="c"]) .table td { border-bottom-color: #f0eadf; }
+:root:is([data-theme="b"], [data-theme="c"]) .kindsec-head { border-bottom: 0; }
+:root:is([data-theme="b"], [data-theme="c"]) .kinds li { border-color: transparent; }
+:root:is([data-theme="b"], [data-theme="c"]) code { border-color: transparent; background: var(--surface-2); }
+:root:is([data-theme="b"], [data-theme="c"]) .chip { border-radius: 999px; border-color: transparent; }
+:root:is([data-theme="b"], [data-theme="c"]) .notice { border-radius: var(--radius); }
+/* The one accent: the primary action is orange with dark text; everything else steps back to ink and tints. */
+:root:is([data-theme="b"], [data-theme="c"]) .btn-primary { background: var(--heat); border-color: var(--heat); color: var(--steel); box-shadow: none; font-weight: 650; }
+:root:is([data-theme="b"], [data-theme="c"]) .btn-primary:hover { background: #e39412; border-color: #e39412; }
+:root:is([data-theme="b"], [data-theme="c"]) .btn { border-radius: 999px; }
+:root:is([data-theme="b"], [data-theme="c"]) .segmented { border-radius: 999px; border-color: var(--line-strong); }
+:root:is([data-theme="b"], [data-theme="c"]) .segmented button.on { background: var(--steel); box-shadow: none; }
+:root:is([data-theme="b"], [data-theme="c"]) .tabs { border-bottom-color: var(--line); }
+:root:is([data-theme="b"], [data-theme="c"]) .tabs button.on, :root:is([data-theme="b"], [data-theme="c"]) .tabs a.on { border-bottom-color: var(--ink); }
+:root:is([data-theme="b"], [data-theme="c"]) .eyebrow { color: var(--muted); }
+:root:is([data-theme="b"], [data-theme="c"]) .panel-link { border-color: var(--line); box-shadow: var(--shadow-soft); background: var(--surface-2); }
+:root:is([data-theme="b"], [data-theme="c"]) .chip-owner,
+:root:is([data-theme="b"], [data-theme="c"]) .chip-here,
+:root:is([data-theme="b"], [data-theme="c"]) .chip-status-pending { background: var(--surface-2); color: var(--ink-2); }
+:root:is([data-theme="b"], [data-theme="c"]) .chip-role-operator { background: var(--surface-2); color: var(--ink-2); }
+:root:is([data-theme="b"], [data-theme="c"]) .content a:not(.btn) { color: #22517a; }
+:root:is([data-theme="b"], [data-theme="c"]) .row-pending td { background: #fbf6ea; }
+
+/* ---- C: example empty states (components/ExampleEmpty.tsx). */
+.xempty { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; align-items: center; padding: 28px;
+  margin-bottom: 20px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-soft, none); }
+.xempty-copy h2 { font-size: 22px; margin-bottom: 8px; }
+.xempty-copy p { margin: 0 0 18px; color: var(--ink-2); max-width: 56ch; }
+.xempty-action { display: flex; flex-wrap: wrap; gap: 8px; }
+.xempty-example { margin: 0; padding: 16px; background: var(--surface-2); border-radius: var(--radius); }
+.xempty-example figcaption { margin-bottom: 10px; font-size: 12.5px; color: var(--muted); }
+.xempty-example ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.xempty-example li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; padding: 12px 14px;
+  background: var(--surface); border: 1px dashed var(--line-strong); border-radius: calc(var(--radius) - 4px); }
+.xempty-name { font-family: var(--mono); font-size: 13.5px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.xempty-detail { grid-column: 1; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.xempty-status { grid-column: 2; grid-row: 1 / span 2; background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+@media (max-width: 760px) {
+  .xempty { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 20px; }
+}
+
+/* ---- C: one numbered step style, the add-machine drawer's (.addm-num): a 28 px circle, the current step in orange. */
+:root[data-theme="c"] .steps { list-style: none; padding-left: 0; counter-reset: fy-step; gap: 12px; }
+:root[data-theme="c"] .steps > li { position: relative; padding-left: 40px; min-height: 28px; counter-increment: fy-step; }
+:root[data-theme="c"] .steps > li::before { content: counter(fy-step); position: absolute; left: 0; top: 0; width: 28px; height: 28px; border-radius: 50%;
+  display: grid; place-items: center; font-family: var(--mono); font-size: 12px; font-weight: 600; line-height: 1;
+  border: 2px solid var(--line-strong); background: var(--surface); color: var(--ink-2); }
+:root[data-theme="c"] .steps > li ul, :root[data-theme="c"] .steps > li ol { list-style: disc; padding-left: 18px; }
+:root[data-theme="c"] .onb-mark { width: 28px; height: 28px; border-width: 2px; font-family: var(--mono); font-size: 12px; font-weight: 600; }
+:root[data-theme="c"] .onb-current .onb-mark { background: var(--heat); border-color: var(--heat); color: var(--steel); box-shadow: none; }
+:root[data-theme="c"] .onb-current { background: var(--surface); }
+:root[data-theme="c"] .deploy-layout { counter-reset: fy-deploy; }
+:root[data-theme="c"] .deploy-layout .panel > h2 { display: flex; align-items: center; gap: 12px; counter-increment: fy-deploy; }
+:root[data-theme="c"] .deploy-layout .panel > h2::before { content: counter(fy-deploy); flex: none; width: 28px; height: 28px; border-radius: 50%;
+  display: grid; place-items: center; font-family: var(--mono); font-size: 12px; font-weight: 600; line-height: 1;
+  border: 2px solid var(--line-strong); background: var(--surface); color: var(--ink-2); }
+
+/* ---- the preview's theme chip (temporary) */
+.theme-switch { position: fixed; right: 12px; bottom: 12px; z-index: 50; display: flex; align-items: center; gap: 2px; padding: 4px;
+  background: var(--steel); color: var(--steel-ink); border-radius: 999px; box-shadow: 0 6px 20px rgb(18 26 34 / 0.25); font-size: 12px; }
+.theme-switch-label { padding: 0 6px 0 8px; }
+.theme-switch button { min-width: 28px; height: 26px; padding: 0 8px; border: 0; border-radius: 999px; background: none; color: var(--steel-ink);
+  font: inherit; font-weight: 600; cursor: pointer; }
+.theme-switch button.on { background: var(--heat); color: var(--steel); }

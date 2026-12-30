@@ -393,4 +393,11 @@ export default {
   "training.system.thinned": "Showing {shown} of {total} samples, spread evenly over the job's time.",
   "training.pace.tokens": "{rate} tokens/s",
   "training.pace.left": "about {time} left",
+  "training.example.title": "No training jobs yet",
+  "training.example.body": "Train a model on your own examples. Each job shows up here with its progress, like the example.",
+  "training.example.bodyNoData": "Train a model on your own examples: upload a dataset first, then start a job from it. Jobs show up here, like the example.",
+  "training.example.bodyViewer": "Admins and operators train models. Jobs you can see show up here, like the example.",
+  "training.example.upload": "Upload a dataset",
+  "training.example.detail": "Qwen3-8B → support-bot-lora · 2,400 examples · 18 min",
+  "training.example.done": "succeeded",
 } as const;

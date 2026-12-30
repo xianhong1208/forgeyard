@@ -20,6 +20,8 @@ import { sleepState } from "../lib/sleep";
 import { SleepBadge } from "../components/Sleep";
 import { when } from "../lib/format";
 import { usePoll, WORKLOADS_POLL_MS } from "../lib/poll";
+import { ExampleEmpty } from "../components/ExampleEmpty";
+import { useTheme } from "../lib/theme";
 
 // What each kind runs on, for the empty page: the kind's name (fleet.modelKind.*) and its engines (serving.kind.*).
 const KINDS = [
@@ -58,6 +60,7 @@ export function ServingPage() {
   const routes = useApi<RoutesResponse>("/routes");
   usePoll(deps.reload, WORKLOADS_POLL_MS);
   const canDeploy = cat.data?.can_deploy ?? false;
+  const theme = useTheme();
 
   return (
     <>
@@ -79,7 +82,21 @@ export function ServingPage() {
       {deps.error && <Notice tone="error">{deps.error}</Notice>}
       {/* 1.5.2 (#95, PR 4): engine trials that run now hold a card or RAM, but are not served. */}
       <ServingTrials list={deps.data?.trials} />
-      {deps.data && deps.data.deployments.length === 0 && (
+      {deps.data && deps.data.deployments.length === 0 && theme === "c" && (
+        <ExampleEmpty title={t("serving.empty.title")}
+          body={!canDeploy ? t("serving.example.bodyCannot")
+            : cat.data && cat.data.models.length === 0 ? t("serving.example.bodyNoCatalog")
+              : t.rich("serving.example.body", { v1: <code>/v1</code> })}
+          rows={[
+            { name: "qwen3-8b", detail: t("serving.example.chat"), status: t("serving.example.ready") },
+            { name: "bge-m3", detail: t("serving.example.embed"), status: t("serving.example.ready") },
+          ]}
+          action={!canDeploy ? undefined
+            : cat.data && cat.data.models.length === 0
+              ? (cat.data.can_manage ? <Link to="/models" className="btn btn-primary"><IconPlus size={16} aria-hidden="true" /> {t("serving.empty.addModel")}</Link> : undefined)
+              : <Link to="/serving/deploy" className="btn btn-primary"><IconPlus size={16} aria-hidden="true" /> {t("serving.deploy")}</Link>} />
+      )}
+      {deps.data && deps.data.deployments.length === 0 && theme !== "c" && (
         <section className="empty">
           <div className="empty-art empty-art-lanes" aria-hidden="true">
             <span className="lane" /><span className="lane lane-hot" /><span className="lane" />

@@ -27,4 +27,5 @@ export default {
   "common.status.expired": "expired",
   "common.status.online": "online",
   "common.status.offline": "offline",
+  "common.example": "Example: what shows up here",
 } as const;

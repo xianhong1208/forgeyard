@@ -224,4 +224,9 @@ export default {
   "keys.connect.note.codex": "Codex uses the Responses API and sends the whole conversation each time; Forgeyard keeps no response state, so nothing else is needed.",
   "keys.connect.note.claude-code": "Anthropic does not support Claude Code with models other than Claude, through any gateway: it may work with a local model, but you are on your own. Its prompts are long: Claude Code does not compact a conversation before 100,000 tokens.",
   "keys.connect.note.aider": "Aider reaches the model through LiteLLM's openai/ prefix. The metadata file tells it the model's context; put it in your home folder or the repository's root.",
+  "keys.example.title": "No API keys yet",
+  "keys.example.body": "Make a key to call your models from your own code. Each key shows up here, like the example.",
+  "keys.example.bodyAll": "Nobody has a key yet. Keys people make show up here, like the example.",
+  "keys.example.detail": "fy-…a1b2 · all models · used 2 min ago",
+  "keys.example.active": "active",
 } as const;

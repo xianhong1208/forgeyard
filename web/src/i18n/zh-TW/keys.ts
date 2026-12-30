@@ -217,4 +217,9 @@ export default {
   "keys.connect.note.codex": "Codex 用 Responses API，每次都送出整段對話；Forgeyard 不保存回應，所以不需要其他設定。",
   "keys.connect.note.claude-code": "Anthropic 不支援 Claude Code 透過任何閘道使用 Claude 以外的模型：接本機模型也許能用，但出問題要自己處理。它的提示詞很長：Claude Code 至少到 100,000 個 token 才會壓縮對話。",
   "keys.connect.note.aider": "Aider 透過 LiteLLM 的 openai/ 前綴連到模型。中繼資料檔告訴它模型的上下文長度，請放在家目錄或儲存庫的根目錄。",
+  "keys.example.title": "還沒有 API 金鑰",
+  "keys.example.body": "建立一把金鑰，就能從你的程式呼叫模型。每把金鑰都會像範例這樣出現在這裡。",
+  "keys.example.bodyAll": "目前還沒有人建立金鑰。大家建立的金鑰會像範例這樣出現在這裡。",
+  "keys.example.detail": "fy-…a1b2 · 所有模型 · 2 分鐘前用過",
+  "keys.example.active": "使用中",
 } satisfies Record<keyof typeof en, string>;

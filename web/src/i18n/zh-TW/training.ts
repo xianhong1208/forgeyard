@@ -393,4 +393,11 @@ export default {
   "training.system.thinned": "共 {total} 筆取樣，平均挑出 {shown} 筆顯示。",
   "training.pace.tokens": "每秒 {rate} 個 token",
   "training.pace.left": "約剩 {time}",
+  "training.example.title": "還沒有訓練工作",
+  "training.example.body": "用你自己的範例資料訓練模型。每個工作都會像範例這樣，連同進度出現在這裡。",
+  "training.example.bodyNoData": "用你自己的範例資料訓練模型：先上傳資料集，再從資料集建立工作。工作會像範例這樣出現在這裡。",
+  "training.example.bodyViewer": "模型由管理員和操作員訓練。你看得到的工作會像範例這樣出現在這裡。",
+  "training.example.upload": "上傳資料集",
+  "training.example.detail": "Qwen3-8B → support-bot-lora · 2,400 筆資料 · 18 分鐘",
+  "training.example.done": "成功",
 } satisfies Record<keyof typeof en, string>;

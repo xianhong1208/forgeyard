@@ -252,4 +252,7 @@ export default {
   "usage.budgets.monthly": "Monthly budget of {name} (USD)",
   "usage.budgets.noBudget": "no budget",
   "usage.budgets.save": "Save",
+  "usage.example.title": "No requests yet",
+  "usage.example.body": "When {whose} keys call {v1}, each model shows up here with its requests and tokens, like the example.",
+  "usage.example.detail": "1,240 requests · 390,741 tokens in · 193,550 out",
 } as const;
