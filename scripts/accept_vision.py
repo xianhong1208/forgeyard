@@ -65,7 +65,7 @@ from accept_m4 import wait_all_ready  # noqa: E402
 import replica_port  # noqa: E402
 
 PREFIX = "accept-vis-"
-COCO_CATS = "http://images.cocodataset.org/val2017/000000039769.jpg"   # CC BY 4.0, two cats and two remotes
+COCO_CATS = "https://huggingface.co/datasets/huggingface/cats-image/resolve/4613f5f1d3642cc2d56ffdf1b58c9d0f912cdc1f/cats_image.jpeg"   # CC BY 4.0, COCO val2017 000000039769 (same bytes, pinned revision), two cats and two remotes
 MODELS = {
     "rtdetr-v2-r18": {"source": "hf://PekingU/rtdetr_v2_r18vd", "revision": "5650961749fa93567c0d46fc7f43ea4f9e914107",
                       "task": "detect"},

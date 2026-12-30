@@ -69,7 +69,7 @@ sys.path.insert(0, str(HERE))
 
 PREFIX = "accept-tf-"
 RECIPE = "transformers"
-COCO_CATS = "http://images.cocodataset.org/val2017/000000039769.jpg"   # CC BY 4.0: two cats on a pink blanket
+COCO_CATS = "https://huggingface.co/datasets/huggingface/cats-image/resolve/4613f5f1d3642cc2d56ffdf1b58c9d0f912cdc1f/cats_image.jpeg"   # CC BY 4.0, COCO val2017 000000039769 (same bytes, pinned revision): two cats on a pink blanket
 MODELS = {
     "clip-vit-b-32-laion-embed": {"source": "hf://laion/CLIP-ViT-B-32-laion2B-s34B-b79K",
                                   "revision": "1a25a446712ba5ee05982a381eed697ef9b435cf", "task": "embed", "kind": "clip"},

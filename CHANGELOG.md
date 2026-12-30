@@ -6,6 +6,13 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Changed
+
+- Acceptance scripts: the two-cats test image (COCO val2017 000000039769) now comes from the same file on Hugging Face
+  (`huggingface/cats-image`, pinned to a revision) instead of `images.cocodataset.org`. On 2026-12-30 that host served
+  it at about 600 bytes a second from the lab, so the regression refused to start for over an hour; the Hugging Face
+  copy is byte for byte the same file and loads in under a second. Tests only; no server or agent change.
+
 ### Fixed
 
 - Console at phone width (#673, #675). The open menu at 390x844 was about 900 px tall and did not scroll, so **Sign
