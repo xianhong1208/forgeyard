@@ -166,20 +166,20 @@ export default {
   "keys.policy.none": "No cloud",
   "keys.policy.none.help": "New keys get Never, and people may not open their own keys to the cloud; only an admin can, key by key.",
   "keys.policy.opt-in": "People may opt in to spill",
-  "keys.policy.opt-in.help": "New keys get Never; people may set their own keys to Only to spill.",
+  "keys.policy.opt-in.help": "New keys get Never; people may set their own keys to When local is busy.",
   "keys.policy.spill": "Spill by default",
   "keys.policy.spill.help":
-    "New keys get Only to spill (a request may go to the cloud when local is busy or down); people may not set their own keys to Allowed.",
+    "New keys get When local is busy (a request may go to the cloud when local is busy or down); people may not set their own keys to Allowed.",
   "keys.policy.allowed": "Cloud allowed",
-  "keys.policy.allowed.help": "New keys get Only to spill; people may set their own keys to Allowed, cloud-only models too.",
+  "keys.policy.allowed.help": "New keys get When local is busy; people may set their own keys to Allowed, provider models with nothing local too.",
 
   "keys.cloud.off": "Never",
-  "keys.cloud.fallback": "Only to spill",
+  "keys.cloud.fallback": "When local is busy",
   "keys.cloud.on": "Allowed",
-  "keys.cloud.off.help": "Requests never leave your network. Cloud-only models do not exist for this key.",
+  "keys.cloud.off.help": "Requests with this key always stay on your network. Provider models with nothing local are hidden from this key and cannot be called.",
   "keys.cloud.fallback.help":
-    "A local model may spill to the cloud when local is busy or down. Cloud-only models do not exist for this key.",
-  "keys.cloud.on.help": "Also cloud-only models (listed in /v1/models).",
+    "Local first: only when every local replica is busy or down does a request go to a cloud provider. Provider models with nothing local stay hidden from this key.",
+  "keys.cloud.on.help": "As above, and also provider models with nothing local (they appear in this key's /v1/models).",
 
   "keys.limits.title": "Limits for keys",
   "keys.limits.lead":

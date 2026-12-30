@@ -132,7 +132,7 @@ describe("API keys in zh-TW", () => {
     expect(within(row).getByText("所有部署")).toBeTruthy();
     expect(within(row).getByText("每分鐘 60 次請求")).toBeTruthy();
     expect(within(row).getByText("每分鐘 1.5 萬個 token")).toBeTruthy();
-    expect(within(row).getByText("永不").getAttribute("title")).toBe("請求永遠不會離開你的網路。對這把金鑰來說，只在雲端的模型不存在。");
+    expect(within(row).getByText("永不").getAttribute("title")).toBe("這把金鑰的請求一律留在你的網路裡。只由供應商提供、沒有本機部署的模型，這把金鑰看不到也叫不到。");
     expect(within(row).getByText("啟用中")).toBeTruthy();
     expect(within(row).getAllByText("從未").length).toBe(2);
     expect(row.querySelector("td")?.getAttribute("data-label")).toBe("金鑰");
@@ -146,7 +146,7 @@ describe("API keys in zh-TW", () => {
     const policy = screen.getByLabelText("政策") as HTMLSelectElement;
     expect([...policy.options].map((o) => o.textContent)).toEqual(["不使用雲端", "個人可自行選擇溢出", "預設溢出", "允許雲端", "自訂"]);
     expect(policy.value).toBe("opt-in");
-    expect(screen.getByText("新金鑰預設為「永不」；個人可以把自己的金鑰設為「僅溢出時」。")).toBeTruthy();
+    expect(screen.getByText("新金鑰預設為「永不」；個人可以把自己的金鑰設為「本機不夠用時」。")).toBeTruthy();
     headingsInChinese();
   });
 
@@ -168,7 +168,7 @@ describe("API keys in zh-TW", () => {
     expect(screen.getByText("留空：使用預設值；最多 120。")).toBeTruthy();
     const picks = screen.getByRole("radiogroup", { name: "這把金鑰可以使用雲端供應商嗎？" });
     expect(within(picks).getByText("允許").closest("label")?.getAttribute("title")).toBe("管理員尚未允許個人金鑰這樣設定");
-    fireEvent.click(within(picks).getByText("僅溢出時"));
+    fireEvent.click(within(picks).getByText("本機不夠用時"));
     expect(screen.getByLabelText("每月預算（美元）")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("每月預算（美元）"), { target: { value: "-1" } });
     fireEvent.change(screen.getByLabelText("名稱"), { target: { value: "ci" } });
@@ -227,7 +227,7 @@ describe("API keys in zh-TW", () => {
     expect(keyModels(k)).toBe("chat, embed");
     expect(foldLabel(revoked, false)).toBe("顯示 2 把已撤銷或已過期的金鑰");
     expect(foldLabel([revoked[1]], true)).toBe("隱藏已過期的金鑰");
-    expect(CLOUD_LABEL.fallback).toBe("僅溢出時");
+    expect(CLOUD_LABEL.fallback).toBe("本機不夠用時");
     expect(CLOUD_POLICIES.map((p) => p.label)).toEqual(["不使用雲端", "個人可自行選擇溢出", "預設溢出", "允許雲端"]);
     expect(policyLabel("custom")).toBe("自訂");
   });
@@ -375,7 +375,7 @@ describe("Cloud in zh-TW", () => {
     expect(screen.getByText("接著，第 2 層")).toBeTruthy();
     expect(screen.getByLabelText("Gemini/gemini-2.5-flash 的權重")).toBeTruthy();
     expect(screen.getByText(/沒有就緒的本機副本、每個副本都在忙、推論引擎回傳 429 或 503、或提示詞超過本機的上下文長度時，移到下一層（最多先等 250 毫秒/)).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "什麼時候往下移" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "什麼時候改送下一層" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "儲存" })).toBeTruthy();
     headingsInChinese(["smart"]);
   });

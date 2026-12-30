@@ -325,8 +325,8 @@ export default {
   "cloud.route.choice": "{name} ({where})",
   "cloud.route.addTier": "Add a tier",
   "cloud.route.noProviderModels": "No provider models yet: <link>add a provider</link> and its models first.",
-  "cloud.route.rules": "When to move on",
-  "cloud.route.localOnly": "<strong>Local only.</strong> Never leaves your network, whatever a key allows: cloud targets are skipped.",
+  "cloud.route.rules": "When a request moves to the next tier",
+  "cloud.route.localOnly": "<strong>Local only.</strong> Requests to this name stay on your network and cloud tiers are skipped, even for a key that allows the cloud.",
   "cloud.route.longPrompt":
     "<strong>Spill a prompt that is too long</strong> for the local deployment's context (estimated from its size, plus max_tokens).",
   "cloud.route.wait": "Wait for a free local slot (ms)",
