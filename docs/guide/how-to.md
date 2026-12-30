@@ -2000,7 +2000,8 @@ when the person who made it leaves. See [Teams](concepts.md#teams).
 4. **Give it machines** (admins, 1.7.1): on the team's page, **Machines** → **Add machine**, or on a machine's page,
    **Teams**. The team's operators and managers see those machines and deploy on them, and the team's deployments
    place only there. A machine may be in several teams; one in no team is in the shared pool, which every operator
-   sees and uses. People who are not operators see no machine.
+   sees and uses. People who are not operators see no machine. What already runs on a machine keeps running when its
+   teams change.
 5. **Give it deployments** (admins and the team's operators): choose the **Team** when deploying, or on a
    deployment's **Change** page. The team's operators and managers deploy, stop, start, change (the engine version
    and extra arguments too) and delete them.

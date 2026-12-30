@@ -29,4 +29,9 @@ export default {
   "common.status.online": "線上",
   "common.status.offline": "離線",
   "common.example": "範例：之後會像這樣出現在這裡",
+  "common.detail.more": "更多動作",
+  "common.detail.summary": "摘要",
+  "common.detail.settings": "設定",
+  "common.detail.showAll": "顯示全部 {count} 項",
+  "common.detail.showFewer": "收合",
 } satisfies Record<keyof typeof en, string>;

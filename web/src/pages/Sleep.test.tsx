@@ -346,7 +346,7 @@ describe("sleep when idle: Serving and the deployment page", () => {
     mount("/serving/3");
     expect((await facts()).Now).toBe("Asleep since 5 min ago; it holds no memory");
     expect(screen.getByText(/^Asleep since 5 min ago: nobody used it for 30 min/).textContent).toContain("The next request wakes it, or Wake now; the last start took 74 s.");
-    expect(screen.getByText("Asleep", { selector: ".chip" }).className).toContain("chip-big");
+    expect(screen.getByTestId("dp-status").textContent).toBe(" Asleep");
     fireEvent.click(screen.getByRole("button", { name: "Wake now" }));
     await waitFor(() => expect(posts).toEqual(["/api/deployments/3/start"]));
     cleanup();

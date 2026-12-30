@@ -3,6 +3,7 @@
 // admins and people in a team; team keys on the API keys page; a team's usage; a deployment's team on its Change page,
 // and what a team's manager (not an operator) may change there.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { openMore } from "../test/detail";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useLocation } from "react-router";
 
@@ -419,10 +420,10 @@ describe("recent requests (1.6.3, #40)", () => {
     cleanup();
     deploymentServer(MIA, false);
     mount("/serving/3");
-    expect((await screen.findByRole("link", { name: "Recent requests" })).getAttribute("href")).toBe("/requests?deployment=3");
+    expect(within(await openMore()).getByRole("menuitem", { name: "Recent requests" }).getAttribute("href")).toBe("/requests?deployment=3");
     cleanup();
     deploymentServer(OWNER, true);
     mount("/serving/3");
-    expect((await screen.findByRole("link", { name: "Recent requests" })).getAttribute("href")).toBe("/requests?everyone=true&deployment=3");
+    expect(within(await openMore()).getByRole("menuitem", { name: "Recent requests" }).getAttribute("href")).toBe("/requests?everyone=true&deployment=3");
   });
 });

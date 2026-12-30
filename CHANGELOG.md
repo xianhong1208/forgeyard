@@ -17,6 +17,18 @@ version until 1.0.
   an example row and the one action that fills them (Machines, Serving, Fine-tuning, API keys, Usage), and one
   numbered step style (the add-machine drawer's) for numbered steps and the deploy form's sections. The chip,
   `web/src/lib/theme.ts` and the variants not chosen are removed once one is picked. Console change.
+- One layout for a machine's and a deployment's own page. The header has the name (in the normal font), a larger
+  coloured status pill and one main action for the state (a deployment: **Start** when stopped, **Stop** when
+  running, **Wake now** when asleep; a machine: **Deploy here** when online, **Update the agent** when its agent is
+  behind); the other actions (Edit, Revoke, Remove, Delete, Recent requests, Stop while asleep) are in a **⋯** menu,
+  and Remove and Delete still ask first. Then a row of summary tiles (a machine: GPUs Forgeyard may use, free memory,
+  what runs there, the agent; a deployment: ready replicas, requests in 7 days, p50 / p95, GPU hours this month), a
+  row of links to the sections, the sections, and **Settings** at the bottom, each folded to one line with its
+  current value (a machine: Internet access for downloads, Engine images, Teams, GPU access and runtimes, Agent
+  details, Update the agent, How the gateway reaches replicas; a deployment: When not in use, Routing and fallback).
+  A link to `#update`, `#engine-images`, `#gpu-access` or `#routing` opens its setting. Models in cache and Events
+  show the first 5 with **Show all**. The intros of Engine images, Teams, Routing and fallback and the gateway panel
+  are one sentence; the rest is in the guide. Console change.
 
 ### Changed
 

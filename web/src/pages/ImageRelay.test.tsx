@@ -105,7 +105,7 @@ describe("Upload an image", () => {
   it("FY-WEB-362 admins upload to a machine whose agent can load images; otherwise the button says why, and others see none", async () => {
     machinePage(["workloads", "image_load"]);
     let section = await imagesSection();
-    expect(within(section).getByText(/save it on a machine that has it/)).toBeTruthy();
+    expect(within(section).getByText(/saved on a machine that has it/)).toBeTruthy();
     expect((within(section).getByRole("button", { name: /Upload an image/ }) as HTMLButtonElement).disabled).toBe(false);
     cleanup();
     machinePage(["workloads"]);

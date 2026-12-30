@@ -190,7 +190,7 @@ export function RoutingEditor({ r, admin, opts, reload, embedded = false }: {
                   <span className={`chip ${d.kind === "local" ? "chip-tone-ok" : d.cloud ? "chip-tone-wait" : "chip-tone-ok"}`}>
                     {d.kind === "local" ? t("cloud.route.chip.local") : d.cloud ? t("cloud.route.chip.cloud") : t("cloud.route.chip.own")}
                   </span>
-                  <span className="mono tier-name">{d.name}</span>
+                  <span className={d.kind === "local" ? "tier-name" : "mono tier-name"}>{d.name}</span>
                   <span className="muted small">{d.where}</span>
                   {admin && (
                     <span className="tier-edit">

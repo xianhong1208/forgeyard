@@ -2567,6 +2567,67 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .addm-label { margin: 0 0 -4px; font-family: var(--mono); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
 .addm-renew { display: block; margin-top: 8px; }
 
+/* ================================================================ detail-page template (components/DetailPage.tsx)
+   A thing's own page: header (name, status pill, one primary action, "⋯"), summary tiles, section links, sections,
+   and settings folded at the bottom. */
+.dp-header { align-items: flex-end; }
+.dp-head-main { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.dp-head-text { min-width: 0; }
+.dp-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.dp-title-row h1 { margin: 0; }
+.dp-lead { margin-top: 6px; }
+.dp-actions { align-items: center; }
+.dp-more { padding-left: 10px; padding-right: 10px; }
+.rowmenu-panel .rowmenu-danger { color: var(--bad); }
+.dp-pill { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 13px 0 11px; border-radius: 999px; font-size: 14px;
+  font-weight: 600; line-height: 1; white-space: nowrap; border: 1px solid transparent; }
+.dp-pill-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+.dp-pill svg + * , .dp-pill svg { flex: none; }
+.dp-pill:has(svg) .dp-pill-dot { display: none; }
+.dp-pill-ok { background: var(--ok-soft); color: var(--ok); border-color: #bfe0cc; }
+.dp-pill-run { background: var(--heat-soft); color: var(--heat-ink); border-color: #f3d39b; }
+.dp-pill-wait { background: var(--info-soft); color: var(--info); border-color: #c7d9eb; }
+.dp-pill-warn { background: #fdf0d8; color: #8a4b00; border-color: #efcf96; }
+.dp-pill-bad { background: var(--bad-soft); color: var(--bad); border-color: #f2c4c0; }
+.dp-pill-off { background: var(--surface-2); color: var(--ink-2); border-color: var(--line); }
+.dp-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; margin: 0 0 16px; }
+.dp-tile { padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); min-width: 0; }
+.dp-tile-k { color: var(--muted); font-size: 13px; }
+.dp-tile-v { margin-top: 6px; font-size: 22px; font-weight: 650; line-height: 1.25; color: var(--ink); overflow-wrap: anywhere; }
+.dp-tile-sub { margin-top: 4px; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.dp-tile-warn { color: #8a4b00; }
+.dp-showall { margin-top: 8px; }
+.panel-head .dp-showall { margin-top: 0; }
+.dp-settings { margin: 28px 0 20px; }
+.dp-settings > h2 { margin: 0 0 10px; }
+.dp-setting.panel { padding: 0; margin-bottom: 10px; }
+.dp-setting > summary { display: flex; align-items: center; gap: 6px 16px; padding: 14px 20px; cursor: pointer; list-style: none; border-radius: var(--radius); }
+.dp-setting > summary::-webkit-details-marker { display: none; }
+.dp-setting > summary:hover { background: var(--surface-2); }
+.dp-setting > summary:focus-visible { outline: 2px solid var(--heat); outline-offset: -2px; }
+.dp-setting-title { font-weight: 600; color: var(--ink); flex: none; }
+.dp-setting-value { flex: 1 1 auto; min-width: 0; color: var(--muted); font-size: 13.5px; text-align: right; overflow-wrap: anywhere; }
+.dp-setting-chev { flex: none; color: var(--muted); transition: transform 0.15s; }
+.dp-setting[open] > summary .dp-setting-chev { transform: rotate(180deg); }
+.dp-setting[open] > summary { border-bottom: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0; }
+.dp-setting-body { padding: 14px 20px 18px; }
+/* The section inside a setting drops its card, and its title (the summary line says it). */
+:root .dp-setting .dp-setting-body > .panel { border: 0; box-shadow: none; background: transparent; padding: 0; margin: 0; }
+:root .dp-setting .dp-setting-body > .panel > h2,
+:root .dp-setting .dp-setting-body > .panel > .panel-head > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+:root .dp-setting .dp-setting-body > .panel > .panel-head { justify-content: flex-end; }
+:root .dp-setting .dp-setting-body > .panel > .panel-head:not(:has(> :not(h2))) { display: none; }
+@media (max-width: 760px) {
+  .dp-head-main { align-items: flex-start; }
+  .dp-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .dp-tile { padding: 12px; }
+  .dp-tile-v { font-size: 18px; }
+  .dp-setting > summary { flex-wrap: wrap; padding: 12px 14px; }
+  .dp-setting-title { flex: 1 1 auto; }
+  .dp-setting-value { order: 3; flex-basis: 100%; text-align: left; }
+  .dp-setting-body { padding: 12px 14px 14px; }
+}
+
 /* ================================================================ preview themes (temporary, lib/theme.ts)
    ?theme=a|b|c sets data-theme on <html>; without it nothing here applies. Each variant builds on the one before:
    A typography, B surfaces and the accent, C example empty states and one numbered step style. */
@@ -2684,3 +2745,11 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 :root[data-theme="c"] .empty { border: 1px solid var(--line-card); box-shadow: var(--shadow-card); }
 :root[data-theme="c"] .panel-link { background: var(--surface); }
 :root[data-theme="c"] .panel-link:hover { border-color: #bfb19a; }
+
+/* Preview, the detail-page template in the warm themes: tiles and folded settings as cards of the same edge. */
+:root:is([data-theme="b"], [data-theme="c"]) .dp-tile { border-color: var(--line); box-shadow: var(--shadow-soft); }
+:root[data-theme="c"] .dp-tile { border: 1px solid var(--line-card); box-shadow: var(--shadow-card); }
+:root[data-theme="c"] .dp-tile-v { font-size: 24px; letter-spacing: -0.01em; }
+:root[data-theme="c"] .dp-setting.panel { box-shadow: none; }
+/* A link in a "⋯" menu (Edit, Recent requests) reads like the menu's other items, not like body text links. */
+:root .content .rowmenu-panel a[role="menuitem"] { color: var(--ink); text-decoration: none; }
