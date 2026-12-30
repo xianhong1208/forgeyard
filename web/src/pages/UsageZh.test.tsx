@@ -137,17 +137,15 @@ describe("Usage in Traditional Chinese", () => {
     expect(within(list).getAllByRole("listitem")[15].textContent).toContain("其他 5 個");
   });
 
-  it("FY-WEB-803 the chart: title, controls, the readout, the legend and its table in Chinese; dates by Intl", async () => {
+  it("FY-WEB-803 the chart: title, the readout, the legend and its table in Chinese; dates by Intl", async () => {
     screenWidth(false);
     routes({}, [["k1", "laptop (fyk_ab…)", [3, 0, 5, 2]], ["console", "Console playground", [1, 1, 0, 0]], ["other", "Other (2)", [0, 1, 1, 0]]]);
     mount();
-    expect(await screen.findByRole("group", { name: /^每天的請求。用左右方向鍵逐天讀取。$/ })).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("拆分依據"), { target: { value: "key" } });
+    expect(await screen.findByRole("group", { name: /^每天的請求，依模型。用左右方向鍵逐天讀取。$/ })).toBeTruthy();   // #681: the page's grouping
+    fireEvent.click(screen.getByRole("button", { name: "金鑰" }));
     const chart = await screen.findByRole("group", { name: /^每天的請求，依金鑰。用左右方向鍵逐天讀取。$/ });
     expect(chart.getAttribute("aria-roledescription")).toBe("折線圖");
     expect(screen.getByRole("heading", { name: "隨時間變化" })).toBeTruthy();
-    expect(within(screen.getByRole("group", { name: "圖表檢視" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["每日", "每週", "每月"]);
-    expect([...(screen.getByLabelText("拆分依據") as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(["總計", "金鑰", "模型", "供應商", "來源"]);
     expect((screen.getByLabelText("顯示") as HTMLSelectElement).selectedOptions[0].textContent).toBe("請求");
     const legend = screen.getByRole("list", { name: "每天的請求，依金鑰：各條線及其總計" });
     expect(within(legend).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["laptop (fyk_ab…)10", "主控台試用區2", "其他（2）2"]);
@@ -157,7 +155,7 @@ describe("Usage in Traditional Chinese", () => {
     fireEvent.click(screen.getByText("顯示數字"));
     const table = screen.getByRole("table", { name: "每天的請求，依金鑰" });
     expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["日期", "laptop (fyk_ab…)", "主控台試用區", "其他（2）", "總計"]);
-    expect(screen.getByText(/^最近 30 天，2026-11-20 至 2026-11-23（UTC）。最新的一天還沒結束（虛線）。 前五大之外的會加總成「其他」。 1 個完全沒有用量的沒有列出。$/)).toBeTruthy();
+    expect(screen.getByText(/^最近 4 天，2026-11-20 至 2026-11-23（UTC），每天一個點。今天還沒結束（虛線）。 前五大之外的會加總成「其他」。 1 個完全沒有用量的沒有列出。$/)).toBeTruthy();
   });
 
   it("FY-WEB-804 the Cost tab: totals, the unpriced warning, the cost table and its foot in Chinese", async () => {
@@ -207,6 +205,6 @@ describe("Usage in Traditional Chinese", () => {
     expect(empty.textContent).toBe("這段期間沒有請求。這個頁面會計算你的 API 金鑰經由 /v1 的每一次呼叫，以及試用區中的每一則訊息；新的請求幾秒內就會出現。");
     expect(screen.getByRole("link", { name: "建立 API 金鑰" }).getAttribute("href")).toBe("/keys");
     expect(screen.getByRole("link", { name: "開啟試用區" }).getAttribute("href")).toBe("/playground");
-    expect(await screen.findByText(/^最近 30 天你的金鑰和試用區沒有請求。 請求經過閘道後，圖表就會填上。$/)).toBeTruthy();
+    expect(await screen.findByText(/^最近 7 天你的金鑰和試用區沒有請求。 請求經過閘道後，圖表就會填上。$/)).toBeTruthy();
   });
 });

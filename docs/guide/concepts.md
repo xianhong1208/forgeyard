@@ -547,11 +547,13 @@ and on a GPU it shares the card by default.
   heading to sort by it, and again for the other way round. On a phone each row is one line, the
   name and the number it is sorted by; tap it for the other columns, and choose the order with
   **Sort by**. A long name is cut short: hover it, or open the row, for the whole name.
-- **Over time**, on both tabs, draws one of those numbers as a line chart: per day (the last 30
-  days), week (13 weeks, from Monday) or month (12 months), in total or one line per key, model,
-  provider or person (admins, with **Everyone**). The five largest get a line each and the rest are
-  added up as *Other*. Hover a point or use the arrow keys to read a period's values; **Show the
-  numbers** lists them as a table. Days are UTC, and the latest period is still going on (dashed).
+- The bar at the top (**Today**, **7 days** or **30 days**; the grouping; **Mine** or **Everyone**) sets the whole
+  tab: the totals, the chart and the table. It stays in view while the page scrolls.
+- **Over time**, on both tabs, draws one of those numbers per day over the range at the top, one line per group
+  of the grouping at the top (one line when grouped by day; per provider when grouped by local or cloud). Usage is
+  counted per UTC day, not per hour, so **Today** is one point. The five largest get a line each and the rest are
+  added up as *Other*. Hover a point or use the arrow keys to read a day's values; **Show the numbers** lists them
+  as a table. Today is still going on (dashed).
 
 ## The request log
 

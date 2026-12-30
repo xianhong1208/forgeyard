@@ -6,6 +6,19 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Changed
+
+- Usage → Overview and Cost: one range and one grouping for the whole tab (#681). The **Over time** chart drew the
+  last 30 days whatever the top bar said, and had its own **Split by** and **Daily / Weekly / Monthly**, so Cost
+  showed two sets of filters. The chart now draws one point per day over the range at the top (**Today** is one
+  point: usage is counted per UTC day, not per hour, and the caption says so) and one line per group of the
+  grouping at the top; Overview keeps **Show**. The 13-week and 12-month views are gone with the chart's own
+  controls. The top bar stays in view while the page scrolls, and on Cost this month's budgets come after the
+  totals, chart and table, which the bar changes. Console change.
+- Usage tiles (#682): requests, errors, tokens, latency p50 and p95 on the first row; media, speech, video, images
+  and app traffic on a second row, each only with data. A tile's value no longer wraps; its detail ("390,741 in ·
+  193,550 out") is a small line of its own. Console change.
+
 ### Fixed
 
 - Console at phone width (#673, #675). The open menu at 390x844 was about 900 px tall and did not scroll, so **Sign

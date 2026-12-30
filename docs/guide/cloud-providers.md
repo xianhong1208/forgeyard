@@ -276,7 +276,7 @@ structured output would be dropped is not sent there at all ([When a request spi
 
 **Usage → Cost** shows what requests cost, in US dollars, per day, key, person (admins), model or
 provider, with the share served locally and the requests that have no price, and **Cost over time**
-charts it per day, week or month, in total or per key, model, provider or person. It is Forgeyard's
+charts it per day over the same range, one line per group of the grouping at the top. It is Forgeyard's
 estimate of what the providers charge, not their invoice.
 
 ### How a request's cost is worked out
