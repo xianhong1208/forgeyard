@@ -204,23 +204,30 @@ def job_out(job: TrainingJob, files: dict[int, str], team: Optional[dict], model
 # that takes it off the machine: back in the queue, finished, failed or cancelled.
 RUN_OPENS = "started"
 RUN_CLOSES = frozenset({"requeued", "finished", "failed", "cancelled"})
+RUN_DROPS = "restarted"   # #674 (Tony, 2026-12-30): Start over drops the attempts before it, their time as their loss
 
 
 def run_seconds(db: DbSession, jobs: list[TrainingJob], now: Optional[datetime] = None) -> dict[int, Optional[int]]:
     """How long each job has trained, the sum of its attempts' spans from the first step to the end (#647, #663), not
     the time from its first start to its end: neither the time a job sat failed or queued nor the time an attempt spent
-    preparing counts. A span still open counts up to `now`. 0 for a job that started but never reached a step; None
-    for a job that never started."""
+    preparing counts. A span still open counts up to `now`. Start over drops the attempts before it (#674): only the
+    attempts after it count, while a retry or a resume after a stop keeps counting the attempts it continues from. 0
+    for a job that started but never reached a step (or started over and has not trained since); None for a job that
+    never started."""
     now = as_utc(now or utcnow())
     ids = [j.id for j in jobs]
     rows = db.execute(select(TrainingEvent.job_id, TrainingEvent.seq, TrainingEvent.at, TrainingEvent.data)
                       .where(TrainingEvent.job_id.in_(ids), TrainingEvent.type == "message")
                       .order_by(TrainingEvent.job_id, TrainingEvent.seq)).all()
     attempts: dict[int, list[list]] = {i: [] for i in ids}   # job id -> [[started seq, end seq or None, end time]]
+    dropped: set[int] = set()   # jobs started over: 0, not None, until their new attempt trains
     for job_id, seq, at, data in rows:
         code = (data or {}).get("code")
         mine = attempts[job_id]
-        if code == RUN_OPENS:
+        if code == RUN_DROPS:
+            mine.clear()
+            dropped.add(job_id)
+        elif code == RUN_OPENS:
             mine.append([seq, None, None])
         elif code in RUN_CLOSES and mine and mine[-1][1] is None:
             mine[-1][1:] = [seq, as_utc(at)]
@@ -234,7 +241,7 @@ def run_seconds(db: DbSession, jobs: list[TrainingJob], now: Optional[datetime] 
             first = db.scalar(q.where(TrainingEvent.seq < end) if end is not None else q)
             if first is not None:
                 total += ((ended or now) - as_utc(first)).total_seconds()
-        out[job_id] = round(total) if mine else None
+        out[job_id] = round(total) if mine or job_id in dropped else None
     return out
 
 

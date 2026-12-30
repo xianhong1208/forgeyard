@@ -603,3 +603,49 @@ def test_fy_trn_106_a_job_answers_the_time_it_ran_not_the_time_it_sat(people):  
     listed = next(x for x in people.opa.get("/api/training/jobs").json()["data"] if x["id"] == job)
     # timing: the request runs a fraction of a second after the second start's minute; 10 s covers a slow runner
     assert 360 + 60 <= got["run_seconds"] <= 360 + 70 and 360 + 60 <= listed["run_seconds"] <= 360 + 70
+
+
+def test_fy_trn_122_start_over_drops_the_time_of_the_attempts_before_it(people):  # noqa: F811
+    """FY-TRN-122 (#674, Tony 2026-12-30): after Start over `run_seconds` counts only the attempts after it, as the
+    loss does. A job that trained 6 minutes, failed and was started over answers 0 while it is queued (it has started,
+    so not null); once its new attempt trains, only that attempt's span from its first step counts, in the list as on
+    its own page. A retry keeps the time of the attempts before it (FY-TRN-106)."""
+    training_node("two")
+    job = a_job(people)
+    tick()
+    first_step(job)
+    fail_with_checkpoint(job)
+    db = new_session()
+    try:
+        row = db.scalar(select(TrainingJob).where(TrainingJob.public_id == job))
+        evs = {(e.data or {}).get("code") or e.type: e for e in db.scalars(select(TrainingEvent).where(
+            TrainingEvent.job_id == row.id)).all()}
+        end = utcnow() - timedelta(hours=1)
+        evs["started"].at, evs["failed"].at = end - timedelta(minutes=8), end
+        evs["metrics"].at = end - timedelta(minutes=6)
+        row.finished_at = end
+        db.commit()
+    finally:
+        db.close()
+    assert people.opa.get(f"/api/training/jobs/{job}").json()["run_seconds"] == 360
+    assert people.opa.post(f"/api/training/jobs/{job}/restart").status_code == 200
+    got = people.opa.get(f"/api/training/jobs/{job}").json()
+    assert (got["status"], got["run_seconds"]) == ("queued", 0)
+    tick()
+    assert job_row(job).status == "running"
+    assert people.opa.get(f"/api/training/jobs/{job}").json()["run_seconds"] == 0   # preparing: no step yet
+    first_step(job, 2)   # not step 1 with loss 1.5: the line the dropped attempt stored last is not stored twice (#656)
+    db = new_session()
+    try:   # the new attempt's start, three minutes ago; its first step, one minute ago
+        db.get(TrainingEvent, started(job).id).at = utcnow() - timedelta(minutes=3)
+        last = db.scalar(select(TrainingEvent).where(TrainingEvent.job_id == job_row(job).id,
+                                                     TrainingEvent.type == "metrics").order_by(TrainingEvent.seq.desc()))
+        last.at = utcnow() - timedelta(minutes=1)
+        db.commit()
+    finally:
+        db.close()
+    got = people.opa.get(f"/api/training/jobs/{job}").json()
+    listed = next(x for x in people.opa.get("/api/training/jobs").json()["data"] if x["id"] == job)
+    # timing: the request runs a fraction of a second after the new attempt's minute; 10 s covers a slow runner
+    assert 60 <= got["run_seconds"] <= 70 and 60 <= listed["run_seconds"] <= 70
+

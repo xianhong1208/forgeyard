@@ -86,8 +86,11 @@ def close(db: DbSession, window: dict, now: datetime) -> set[int]:
 
     nodes: set[int] = set()
     for r in preempt.releasable(db).values():
-        nodes |= _stop(db, r, f"Stopping: the training window closed at {window['end']} ({window['tz']}); the job goes "
-                              f"back to the queue and {{resume}} when it opens at {window['start']}.",
+        # #676: the window may close early (an admin changed it), so the event names the window, not its end as the
+        # time it closed; the event's own time says when the job was stopped.
+        nodes |= _stop(db, r, f"Stopping: the training window ({window['start']} to {window['end']}, {window['tz']}) is "
+                              f"closed now; the job goes back to the queue and {{resume}} when it opens at "
+                              f"{window['start']}.",
                        {"stopped_for": STOPPED_FOR, "code": "window_stopping", "end": window["end"],
                         "start": window["start"], "tz": window["tz"]})
     return nodes
