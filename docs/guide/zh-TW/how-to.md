@@ -10,7 +10,7 @@
    amd-smi list
    ```
 
-2. 用和其他機器一樣的方式加入：**機器** → **加入機器** → **一行安裝**，然後在這台機器上執行那段指令。
+2. 用和其他機器一樣的方式加入：**機器** → **加入機器** → **Linux 服務** → **AMD 顯示卡或 APU**，然後在這台機器上執行那段指令。
 3. 確認 agent 偵測到的內容：
 
    ```bash
@@ -89,7 +89,7 @@ sudo docker save ghcr.io/ggml-org/llama.cpp:server-vulkan-v1.0.0-b12359-b1b770d 
    ```
 
    使用 WSL2 後端的 Docker Desktop 也可以。不支援 GPU 的 Docker 替代品能啟動 agent，但無法在 GPU 上執行模型。
-4. **機器** → **加入機器** → **Docker** → **Windows 機器（WSL2）**，填好表單，在發行版裡執行指令：
+4. **機器** → **加入機器** → **Windows 機器（WSL2）**，前往 **執行加入指令**，填好表單，在發行版裡執行指令：
 
    ```bash
    sudo docker run -d --name forgeyard-agent --restart always --network host \
@@ -118,7 +118,7 @@ sudo docker save ghcr.io/ggml-org/llama.cpp:server-vulkan-v1.0.0-b12359-b1b770d 
 
 每台機器執行一個 `docker run`，取代安裝腳本。每個版本發布時，都會把 agent 映像檔發布到 Docker Hub 的 `docker.io/tonyhuang1101/forgeyard-agent`，支援 linux/amd64 和 linux/arm64（AMD 顯示卡只能用 amd64：ROCm 只支援 x86_64），tag 就是該版本的版本號。指令會拉取和你的伺服器相符的那一版。
 
-**機器** → **加入機器** → **Docker** 會幫你產生這個指令：選好機器的顯示卡（NVIDIA、AMD、僅 CPU，或 [Windows 機器（WSL2）](#add-a-windows-machine-wsl2)），再填好指令上方的表單。和那個頁面上的每個指令一樣，它要在你加入的機器上用 Linux shell（bash）執行；如果是另一台電腦，先用 SSH 連進去。指令會隨著你輸入即時更新，**複製** 複製的就是畫面上顯示的內容，填過的值也會記在這個瀏覽器裡，下一台機器直接沿用：
+**機器** → **加入機器** → **Docker** 會幫你產生這個指令：選好機器的硬體（NVIDIA、AMD 或僅 CPU；Windows 請改選 [Windows 機器（WSL2）](#add-a-windows-machine-wsl2)，不要選 Docker），前往 **執行加入指令**，再填好指令上方的表單。和那個頁面上的每個指令一樣，它要在你加入的機器上用 Linux shell（bash）執行；如果是另一台電腦，先用 SSH 連進去。指令會隨著你輸入即時更新，**複製** 複製的就是畫面上顯示的內容，填過的值也會記在這個瀏覽器裡，下一台機器直接沿用：
 
 - **那台機器上的模型目錄**（預設 `/srv/forgeyard-models`）：放模型的目錄，要選空間夠大的磁碟。它會同時填進 `-v` 冒號的兩邊和 `FORGEYARD_MODEL_CACHE`。必須是絕對路徑，不能有空白、引號或冒號。
 - **機器名稱**（選填）：這台機器在 **機器** 上顯示的名稱；留空就用它的主機名稱。可以用英文字母、數字、`.`、`_` 和 `-`，最多 64 個字元。填了會加上 `FORGEYARD_NAME`。

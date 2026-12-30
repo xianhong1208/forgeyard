@@ -24,6 +24,9 @@ function server(route: (url: string, init?: RequestInit) => Reply | undefined, u
   return fetch;
 }
 
+// #685: the inline card these tests drive stays behind ?add=classic on the preview; the default is the drawer.
+const CLASSIC = "/machines?add=classic";
+
 function mount(path = "/machines") {
   return render(
     <MemoryRouter initialEntries={[path]}>
@@ -116,7 +119,7 @@ describe("machines page", () => {
       if (url === "/api/machines/join-tokens") return { status: 200, body: { tokens: [] } };
       return undefined;
     });
-    mount();
+    mount(CLASSIC);
     expect(await screen.findByText("No machines yet")).toBeTruthy();
     expect(screen.getByText(/one line installs the agent as a service/)).toBeTruthy();
     const [, inEmpty] = screen.getAllByRole("button", { name: "Add a machine" });
@@ -150,7 +153,7 @@ describe("machines page", () => {
         if (url === "/api/machines/join-tokens") return { status: 200, body: { tokens: [] } };
         return undefined;
       });
-      const view = mount();
+      const view = mount(CLASSIC);
       await screen.findByText("No machines yet");
       fireEvent.click(screen.getAllByRole("button", { name: "Add a machine" })[0]);
       await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create join command" })));
@@ -253,7 +256,7 @@ describe("machines page", () => {
       if (url === "/api/machines/join-tokens") return { status: 200, body: { tokens: [] } };
       return undefined;
     });
-    mount();
+    mount(CLASSIC);
     await screen.findByRole("article", { name: "Machine a100-box" });
     // The fixture has an offline machine: the one-time trust command is offered.
     expect((await screen.findByText("Machines offline since this server switched to HTTPS?")).tagName).toBe("SUMMARY");
@@ -308,7 +311,7 @@ describe("machines page", () => {
     });
     const writeText = vi.fn(async () => undefined);
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
-    const view = mount();
+    const view = mount(CLASSIC);
     await screen.findByRole("article", { name: "Machine a100-box" });
     fireEvent.click(screen.getByRole("button", { name: "Add a machine" }));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create join command" })));
@@ -355,7 +358,7 @@ describe("machines page", () => {
 
     // Remembered in this browser: a new join command starts from the same values.
     view.unmount();
-    mount();
+    mount(CLASSIC);
     await screen.findByRole("article", { name: "Machine a100-box" });
     fireEvent.click(screen.getByRole("button", { name: "Add a machine" }));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create join command" })));
@@ -380,7 +383,7 @@ describe("machines page", () => {
       if (url === "/api/machines/join-tokens") return { status: 200, body: { tokens: [] } };
       return undefined;
     });
-    mount();
+    mount(CLASSIC);
     await screen.findByRole("article", { name: "Machine a100-box" });
     fireEvent.click(screen.getByRole("button", { name: "Add a machine" }));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create join command" })));

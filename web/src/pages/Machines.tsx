@@ -1,10 +1,11 @@
 import { IconCpu, IconPlus, IconServer2 } from "@tabler/icons-react";
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 
 import { BehindChip } from "../components/AgentUpdate";
 import { AdvisorBanner } from "../components/Advisor";
 import { AddMachineWays } from "../components/AddMachine";
+import { AddMachineDrawer } from "../components/AddMachineDrawer";
 import { HelpLink, HelpLinks } from "../components/HelpLink";
 import { HolderChips, KindMark, MemLegend, StatusDot, usePlacement } from "../components/Fleet";
 import { CopyBox, Notice, PageHeader } from "../components/ui";
@@ -54,6 +55,11 @@ export function MachinesPage() {
     );
   }, [canManage]);
   const [adding, setAdding] = useState(false);
+  // #685: Add a machine is a step-by-step drawer. `?add=classic` keeps the inline card reachable for comparison on the
+  // preview (temporary).
+  const [params] = useSearchParams();
+  const classic = params.get("add") === "classic";
+  const [drawerToken, setDrawerToken] = useState<string | null>(null);
   const [issued, setIssued] = useState<NewJoinToken | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
@@ -93,15 +99,16 @@ export function MachinesPage() {
     }
   };
 
-  const closeAdd = () => {
+  const closeAdd = useCallback(() => {
     setAdding(false);
     setIssued(null);
-  };
+    setDrawerToken(null);
+  }, []);
 
   const machines = data?.machines ?? null;
   const p = usePlacement(POLL_MS);
   const joinedSince = issued && machines ? machines.filter((m) => toMs(m.joined_at) >= toMs(issued.created_at)) : [];
-  const waiting = canManage ? tokens.filter((t) => t.id !== issued?.id) : [];
+  const waiting = canManage ? tokens.filter((t) => t.id !== issued?.id && t.id !== drawerToken) : [];
 
   return (
     <>
@@ -126,7 +133,10 @@ export function MachinesPage() {
       {loadError && <Notice tone="error">{loadError}</Notice>}
       {message && <Notice tone={message.tone}>{message.text}</Notice>}
 
-      {adding && (
+      {adding && !classic && (
+        <AddMachineDrawer tls={tlsInfo} machines={machines} onClose={closeAdd} onIssued={setDrawerToken} />
+      )}
+      {adding && classic && (
         <section className="panel panel-link add-machine" aria-labelledby="add-machine-title">
           <h2 id="add-machine-title">{issued ? t("machines.runThis") : t("machines.add")}</h2>
           {!issued ? (

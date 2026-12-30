@@ -102,7 +102,7 @@ Each one alone missing or changed:
 | The server's volume lost | The agent says `… is not the server this agent trusts` | Start over: `sudo docker compose down -v`, `rm .env`, `sudo sh install.sh` |
 
 A machine whose agent volume is lost joins again with a join token from the Machines page
-(**Add a machine** → **Create join command**, then copy only the `fyj_…` token):
+(**Add a machine** → **Linux service** → **Next** → **Get the join command**, then copy only the `fyj_…` token):
 
 ```bash
 sudo docker compose stop agent-nvidia
@@ -183,8 +183,13 @@ Forgeyard now shows **Get started**: a checklist of the next steps that ticks it
 
 After the single-host install this host is already there: skip to step 4, or add another machine.
 
-1. Open **Machines** → **Add a machine** → **Create join command**.
-2. Keep **One-line install** selected and copy the command. It looks like this:
+1. Open **Machines** → **Add a machine**. A panel opens at the side with four steps.
+2. **Where it runs, and on what**: keep **Linux service** and pick the machine's hardware (NVIDIA GPU, AMD GPU or
+   APU, CPU only). The panel lists what that choice needs on the machine. **Next**.
+3. **Check the machine** (optional): a command that changes nothing. It shows the GPUs and checks that the machine
+   reaches this server. Run it there, or skip it.
+4. **Run the join command**: the join token is made only now, so its 15 minutes start here; the time left is
+   shown. Copy the command. It looks like this:
 
    ```bash
    curl -fsSk https://192.168.1.20:7860/api/tls/ca.pem -o forgeyard-ca.pem && \
@@ -194,8 +199,9 @@ After the single-host install this host is already there: skip to step 4, or add
      sudo sh -s -- --join fyj_… --ca-fingerprint sha256:3f9a…
    ```
 
-   The token in it works **once**, within **15 minutes**.
-3. Paste it into a terminal on the machine. If you are root, remove `sudo`.
+   The token in it works **once**, within **15 minutes**. When it runs out, the panel offers a new command and
+   keeps your choices.
+5. Paste it into a terminal on the machine. If you are root, remove `sudo`. Then **I ran it**.
 
 It prints:
 
@@ -256,11 +262,14 @@ What happened, in order:
 7. It installed and started the service `forgeyard-agent`, which starts with the machine and
    restarts if it stops.
 
-Back on the Machines page, the machine appears within seconds, with its GPUs.
+**Wait for the machine** turns into the new machine, with its kind and cards, within seconds of the join. **Add
+another machine** makes a new command for the same choices. If the machine has not joined after 3 minutes, the
+panel lists the likely causes for the platform you chose (the address, the certificate, the agent's log).
 
-Other ways: the **Docker** tab runs the agent as a container, one `docker run` that pulls the
+Other ways, in the first step: **Docker** runs the agent as a container, one `docker run` that pulls the
 agent image of your server's version ([Run the agent in Docker](how-to.md#run-the-agent-in-docker));
-the **Manual** tab uses a Forgeyard checkout and a config file. AMD and CPU-only machines work the same way
+**Windows (WSL2)** runs it in Docker inside WSL2 ([Add a Windows machine](how-to.md#add-a-windows-machine-wsl2));
+**From source** uses a Forgeyard checkout and a config file. AMD and CPU-only machines work the same way
 ([AMD](how-to.md#add-an-amd-machine), [CPU only](how-to.md#add-a-cpu-only-machine)).
 
 ## 4. Choose the GPUs Forgeyard may use

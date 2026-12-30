@@ -24,6 +24,7 @@ export const SAME_IN_BOTH: readonly string[] = [
   "fleet.legend.forgeyard",
   "fleet.cpu",
   "machines.way.docker",
+  "addmachine.where.docker", // #685: the product name
   "machines.ram",
   "machines.agent",
   "serving.perGpu",
