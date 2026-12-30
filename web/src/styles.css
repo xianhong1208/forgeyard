@@ -2773,10 +2773,15 @@ a.chip-update:hover { border-color: var(--heat-ink); }
   border-radius: var(--radius); background: var(--steel-2); border: 1px solid var(--steel-3); color: var(--steel-ink); cursor: pointer; }
 .mode-toggle:hover { color: #fff; border-color: #3d4c59; }
 .mode-toggle:focus-visible { outline: 2px solid var(--heat); outline-offset: 2px; }
-.health-badge + .mode-toggle, .mode-toggle + .usermenu { margin-left: -16px; }
-@media (max-width: 760px) {
+/* The top bar's gap is 28 px, and 12 px from 1171 px up: keep the toggle 8-10 px from its neighbours, never over them. */
+.health-badge + .mode-toggle, .mode-toggle + .usermenu { margin-left: -18px; }
+@media (min-width: 1171px) { .health-badge + .mode-toggle, .mode-toggle + .usermenu { margin-left: -4px; } }
+/* Collapsed top bar (up to 1170 px, gap 12 px): the toggle sits right, after the alerts badge and before the menu
+   button, 8 px from each; without a badge it is pushed right on its own. */
+@media (max-width: 1170px) {
   .mode-toggle { order: 2; margin-left: auto; width: 40px; height: 40px; }
   .health-badge + .mode-toggle { margin-left: -4px; }
+  .mode-toggle + .usermenu { margin-left: 0; }
 }
 
 /* The switch: the new look spreads out as a circle from the button (lib/mode.ts animates the clip); no cross-fade. */
