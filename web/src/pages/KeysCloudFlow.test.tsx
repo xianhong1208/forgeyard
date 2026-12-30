@@ -99,18 +99,16 @@ describe("API keys: the cloud setting, explained (preview)", () => {
     expect(words(box)).toMatch(/straight to a model that exists only at the cloud provider/);
   });
 
-  it("FY-WEB-1773 hovering or focusing a choice shows it while there; leaving goes back to the chosen one", async () => {
+  it("FY-WEB-1773 the diagram changes only when a choice is picked, not on hover or focus (Tony 2026-12-30)", async () => {
     reducedMotion(false);
     server();
     const box = await openForm("New key");
     fireEvent.mouseEnter(radio(box, "Allowed").closest("label")!);
-    expect(figure(box).dataset.level).toBe("on");
-    fireEvent.mouseLeave(radio(box, "Allowed").closest("label")!);
     expect(figure(box).dataset.level).toBe("off");
     fireEvent.focus(radio(box, "When local is busy"));
-    expect(figure(box).dataset.level).toBe("fallback");
-    fireEvent.blur(radio(box, "When local is busy"));
     expect(figure(box).dataset.level).toBe("off");
+    fireEvent.click(radio(box, "When local is busy"));
+    expect(figure(box).dataset.level).toBe("fallback");
   });
 
   it("FY-WEB-1774 zh-TW labels in the diagram and words for screen readers", async () => {

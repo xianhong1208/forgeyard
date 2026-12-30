@@ -451,7 +451,6 @@ function CreateKey({ data, team: forTeam, onCancel, onCreated }: { data: KeysRes
   const [expiry, setExpiry] = useState("");
   const cloudSettings = data.cloud ?? NO_CLOUD;
   const [cloud, setCloud] = useState<CloudLevel>(cloudSettings.default);
-  const [peek, setPeek] = useState<CloudLevel | null>(null);
   const [budget, setBudget] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -545,16 +544,16 @@ function CreateKey({ data, team: forTeam, onCancel, onCreated }: { data: KeysRes
                 const over = !admin && cloudAbove(c, cloudSettings.max);
                 return (
                   <label key={c} className={`card-pick${over ? " row-off" : ""}`} title={over ? t("keys.create.notAllowed") : undefined}
-                    onMouseEnter={() => setPeek(c)} onMouseLeave={() => setPeek(null)}>
+                   >
                     <input type="radio" name="key-cloud" checked={cloud === c} disabled={over} onChange={() => setCloud(c)}
-                      onFocus={() => setPeek(c)} onBlur={() => setPeek(null)} />
+                      />
                     <span className="strong">{CLOUD_LABEL[c]}</span> <span className="muted small">{CLOUD_HELP[c]}</span>
                   </label>
                 );
               })}
             </div>
             {/* The picture follows the choice, or the one under the pointer or focus while it is there. */}
-            <CloudFlow level={peek ?? cloud} />
+            <CloudFlow level={cloud} />
           </div>
         </fieldset>
         {cloud !== "off" && (
