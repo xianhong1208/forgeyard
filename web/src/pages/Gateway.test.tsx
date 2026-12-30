@@ -301,7 +301,7 @@ describe("cloud setting of keys (1.2)", () => {
     fireEvent.click(screen.getByRole("button", { name: /New key/ }));
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "batch" } });
     const group = screen.getByRole("radiogroup", { name: "May this key use cloud providers?" });
-    fireEvent.click(within(group).getByLabelText(/When local is busy/));
+    fireEvent.click(within(group).getByLabelText(/^When local is busy/));
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() => expect(posted[0]).toMatchObject({ name: "batch", cloud: "fallback" }));
     expect(screen.getByRole("heading", { name: "Cloud policy" })).toBeTruthy();
@@ -318,7 +318,7 @@ describe("cloud setting of keys (1.2)", () => {
     fireEvent.click(screen.getByRole("button", { name: /New key/ }));
     const group = screen.getByRole("radiogroup", { name: "May this key use cloud providers?" });
     expect((within(group).getByLabelText(/Allowed/) as HTMLInputElement).disabled).toBe(true);
-    expect((within(group).getByLabelText(/When local is busy/) as HTMLInputElement).disabled).toBe(false);
+    expect((within(group).getByLabelText(/^When local is busy/) as HTMLInputElement).disabled).toBe(false);
     expect(screen.queryByRole("heading", { name: "Cloud policy" })).toBeNull();
   });
 });

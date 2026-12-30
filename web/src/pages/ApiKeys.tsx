@@ -6,6 +6,7 @@ import { AdvisorBanner } from "../components/Advisor";
 import { useAuth } from "../auth";
 import { HelpLink, HelpLinks } from "../components/HelpLink";
 import { BudgetMeter } from "../components/BudgetMeter";
+import { CloudFlow } from "../components/CloudFlow";
 import { ConnectTool } from "../components/ConnectTool";
 import { CopyBox, Field, Notice, PageHeader, TrustHint } from "../components/ui";
 import type { Key } from "../i18n/core";
@@ -399,6 +400,7 @@ function KeyRow({ k, everyone, isAdmin, limits, cloud, editing, onEdit, onSaved,
                   : budgetLock ? t("keys.lock.lockedClear", { owner, by: budgetLock })
                     : isAdmin && !own ? t("keys.form.budgetAdmin", { owner })
                       : t("keys.form.budgetHint")} />
+              <CloudFlow level={cloudLevel} className="cloud-flow-row" />
               <div className="row-gap limits-actions">
                 <button type="submit" className="btn btn-primary btn-small"
                   disabled={!isAdmin && !!lockedBy.rpm && !!lockedBy.tpm && !!cloudLock && !!budgetLock}>{t("keys.form.save")}</button>
@@ -449,6 +451,7 @@ function CreateKey({ data, team: forTeam, onCancel, onCreated }: { data: KeysRes
   const [expiry, setExpiry] = useState("");
   const cloudSettings = data.cloud ?? NO_CLOUD;
   const [cloud, setCloud] = useState<CloudLevel>(cloudSettings.default);
+  const [peek, setPeek] = useState<CloudLevel | null>(null);
   const [budget, setBudget] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -536,16 +539,22 @@ function CreateKey({ data, team: forTeam, onCancel, onCreated }: { data: KeysRes
         </div>
         <fieldset className="allowlist key-cloud">
           <legend>{t("keys.form.cloud")}</legend>
-          <div className="cloud-picks" role="radiogroup" aria-label={t("keys.create.cloudAria")}>
-            {CLOUD_LEVELS.map((c) => {
-              const over = !admin && cloudAbove(c, cloudSettings.max);
-              return (
-                <label key={c} className={`card-pick${over ? " row-off" : ""}`} title={over ? t("keys.create.notAllowed") : undefined}>
-                  <input type="radio" name="key-cloud" checked={cloud === c} disabled={over} onChange={() => setCloud(c)} />
-                  <span className="strong">{CLOUD_LABEL[c]}</span> <span className="muted small">{CLOUD_HELP[c]}</span>
-                </label>
-              );
-            })}
+          <div className="cloud-pick-row">
+            <div className="cloud-picks" role="radiogroup" aria-label={t("keys.create.cloudAria")}>
+              {CLOUD_LEVELS.map((c) => {
+                const over = !admin && cloudAbove(c, cloudSettings.max);
+                return (
+                  <label key={c} className={`card-pick${over ? " row-off" : ""}`} title={over ? t("keys.create.notAllowed") : undefined}
+                    onMouseEnter={() => setPeek(c)} onMouseLeave={() => setPeek(null)}>
+                    <input type="radio" name="key-cloud" checked={cloud === c} disabled={over} onChange={() => setCloud(c)}
+                      onFocus={() => setPeek(c)} onBlur={() => setPeek(null)} />
+                    <span className="strong">{CLOUD_LABEL[c]}</span> <span className="muted small">{CLOUD_HELP[c]}</span>
+                  </label>
+                );
+              })}
+            </div>
+            {/* The picture follows the choice, or the one under the pointer or focus while it is there. */}
+            <CloudFlow level={peek ?? cloud} />
           </div>
         </fieldset>
         {cloud !== "off" && (
@@ -650,6 +659,8 @@ function FromEnv({ names }: { names?: string[] }) {
   );
 }
 
+const COMBINE = ["keys.combine.1", "keys.combine.2", "keys.combine.3", "keys.combine.4", "keys.combine.5", "keys.combine.6", "keys.combine.7"] as const;
+
 function CloudPanel({ cloud, envSeeds, onSaved }: { cloud: CloudSettings; envSeeds?: string[]; onSaved: () => void }) {
   const t = useT();
   const [f, setF] = useState<CloudSettings>(cloud);
@@ -706,6 +717,12 @@ function CloudPanel({ cloud, envSeeds, onSaved }: { cloud: CloudSettings; envSee
         {error && <div style={{ marginTop: 12 }}><Notice tone="error">{error}</Notice></div>}
         <button type="submit" className="btn" style={{ marginTop: 14 }}>{t("keys.policy.save")}</button>
       </form>
+      {/* Folded: how the policy, a key's setting, Local only and budgets work together (forgeyard/gateway/keys.py
+          effective_cloud and get_cloud, gateway/route.py allowed_tiers, gateway/budgets.py). */}
+      <details className="policy-combine">
+        <summary>{t("keys.combine.title")}</summary>
+        <ol>{COMBINE.map((k) => <li key={k}>{t(k)}</li>)}</ol>
+      </details>
     </section>
   );
 }

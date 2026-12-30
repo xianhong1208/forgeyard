@@ -8,6 +8,18 @@ version until 1.0.
 
 ### Preview only (not for a release)
 
+- A key's cloud setting, explained: the three choices (**Never**, **When local is busy**, **Allowed**) have plainer
+  help without `/v1/models`, and a small diagram beside them (below them on phones) shows what the chosen one does:
+  requests leave the key for your machines (two replica slots); when both are busy the next one waits in a queue
+  (Never) or crosses the company network to a cloud provider (When local is busy, Allowed); with Allowed some go
+  straight to a model that exists only at the provider. It follows the choice under the pointer or keyboard focus,
+  loops every 4 seconds, uses the theme's colours in every look and in night mode, has the same in words for screen
+  readers, and stands still when the system asks for less motion. Also in a key's Limits editor. Console change.
+- Under the admins' **Cloud policy** on API keys, a folded note **How these settings combine**: the strictest of the
+  policy, the key's own setting, a model's Local only and budgets wins; lowering the cap applies at once but keeps
+  people's own setting; admins' settings and own keys are not capped; a policy change rewrites no key; the
+  Playground uses no key; Local only beats Allowed and Never skips cloud tiers; the default never goes above the cap.
+  Console change.
 - Three switchable looks for the console, to choose from on a preview: `?theme=a|b|c` in the address (kept in this
   browser; `?theme=current` goes back), and a temporary **Theme** chip at the bottom right. Without the flag the
   console looks as before. **A**: Traditional Chinese text in a CJK system font first (no web font), larger and

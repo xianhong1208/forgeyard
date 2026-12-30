@@ -3043,3 +3043,86 @@ a.lib-tag:hover { border-color: var(--ink-2); color: var(--ink); }
   .fchip { flex: none; }
 }
 .dp-fig .engine-image { display: flex; font-size: 14px; color: var(--ink); max-width: 100%; }
+
+/* ================================================================ a key's cloud setting, drawn (components/CloudFlow.tsx)
+   Beside the three choices (below them on phones). One 4 s loop: two requests fill the replica slots, the third waits
+   (Never) or crosses to the cloud provider, the fourth (Allowed) goes to the cloud-only model. Theme tokens only; with
+   reduced motion the dots stand at rest and the open paths are drawn. */
+.cloud-pick-row { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 8px 20px; align-items: center; }
+.cloud-flow { margin: 0; width: 100%; max-width: 260px; }
+.cloud-flow svg { display: block; width: 100%; height: auto; overflow: visible; }
+.limits-form .cloud-flow-row { grid-column: 1 / -1; margin: 0; max-width: 260px; }
+@media (max-width: 760px) {
+  .cloud-pick-row { grid-template-columns: minmax(0, 1fr); }
+  .cloud-pick-row .cloud-flow { justify-self: center; }
+}
+.cf-net { fill: none; stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; opacity: 0.8; }
+.cf-net-label { font-size: 8.5px; fill: var(--muted); font-family: var(--font); }
+.cf-box { fill: var(--surface); stroke: var(--line-strong); stroke-width: 1; }
+.cf-box-cloud.cf-on { stroke: var(--heat); }
+.cf-label { font-size: 9px; font-weight: 600; fill: var(--ink-2); text-anchor: middle; font-family: var(--font); }
+.cf-slot { fill: var(--heat-soft); stroke: var(--heat-line); stroke-width: 1; }
+.cf-path { fill: none; stroke: var(--line-strong); stroke-width: 1.5; }
+.cf-path.cf-open { stroke: var(--heat); }
+.cf-path.cf-shut { stroke-dasharray: 2 3; opacity: 0.6; }
+.cf-path-only.cf-shut { display: none; }
+.cf-x { fill: none; stroke: var(--bad); stroke-width: 1.6; stroke-linecap: round; }
+.cf-chip rect { fill: var(--surface-2); stroke: var(--line-strong); stroke-width: 1; }
+.cf-chip text { font-size: 8px; fill: var(--ink-2); text-anchor: middle; font-family: var(--font); }
+.cf-chip-off rect, .cf-chip-off text { opacity: 0.55; }
+.cf-chip-off text { text-decoration: line-through; }
+.cf-chip-on rect { stroke: var(--heat); }
+.cf-dot { fill: var(--heat); stroke: var(--surface); stroke-width: 1; }
+.cf-queue { font-size: 8px; font-weight: 600; fill: var(--heat-ink); text-anchor: middle; font-family: var(--font); }
+
+/* The loop. Dots sit at rest in the markup; each keyframe moves them from the key (36, 77) to there. */
+.cloud-flow-anim .cf-dot, .cloud-flow-anim .cf-queue, .cloud-flow-anim .cf-slot, .cloud-flow-anim .cf-open,
+.cloud-flow-anim .cf-box-cloud.cf-on, .cloud-flow-anim .cf-chip-on rect {
+  /* longhands: the build's minifier turns the shorthand without a name into "none" */
+  animation-duration: 4s; animation-timing-function: linear; animation-iteration-count: infinite; animation-fill-mode: both; }
+.cloud-flow-anim .cf-dot-a { animation-name: cf-a; }
+.cloud-flow-anim .cf-dot-b { animation-name: cf-b; }
+.cloud-flow-anim .cf-dot-c-wait { animation-name: cf-c-wait; }
+.cloud-flow-anim .cf-queue { animation-name: cf-queue; }
+.cloud-flow-anim .cf-dot-c-cloud { animation-name: cf-c-cloud; }
+.cloud-flow-anim .cf-dot-d { animation-name: cf-d; }
+.cloud-flow-anim .cf-slot-1 { animation-name: cf-slot-1; }
+.cloud-flow-anim .cf-slot-2 { animation-name: cf-slot-2; }
+.cloud-flow-anim .cf-path-cloud.cf-open, .cloud-flow-anim .cf-box-cloud.cf-on { animation-name: cf-lit-cloud; }
+.cloud-flow-anim .cf-path-only.cf-open, .cloud-flow-anim .cf-chip-on rect { animation-name: cf-lit-only; }
+@keyframes cf-a {
+  0% { transform: translate(-75.5px, 18px); opacity: 0; } 3% { transform: translate(-75.5px, 18px); opacity: 1; }
+  18%, 84% { transform: translate(0, 0); opacity: 1; } 90%, 100% { transform: translate(0, 0); opacity: 0; }
+}
+@keyframes cf-b {
+  0%, 12% { transform: translate(-104.5px, 18px); opacity: 0; } 15% { transform: translate(-104.5px, 18px); opacity: 1; }
+  30%, 84% { transform: translate(0, 0); opacity: 1; } 90%, 100% { transform: translate(0, 0); opacity: 0; }
+}
+@keyframes cf-c-wait {
+  0%, 37% { transform: translate(-40px, 11px); opacity: 0; } 40% { transform: translate(-40px, 11px); opacity: 1; }
+  48%, 86% { transform: translate(0, 0); opacity: 1; } 94% { transform: translate(35.5px, -7px); opacity: 1; }
+  98%, 100% { transform: translate(35.5px, -7px); opacity: 0; }
+}
+@keyframes cf-queue { 0%, 48% { opacity: 0; } 51%, 86% { opacity: 1; } 89%, 100% { opacity: 0; } }
+@keyframes cf-c-cloud {
+  0%, 37% { transform: translate(-164px, -23px); opacity: 0; } 40% { transform: translate(-164px, -23px); opacity: 1; }
+  56%, 80% { transform: translate(0, 0); opacity: 1; } 86%, 100% { transform: translate(0, 0); opacity: 0; }
+}
+@keyframes cf-d {
+  0%, 57% { transform: translate(-149px, -47px); opacity: 0; } 60% { transform: translate(-149px, -47px); opacity: 1; }
+  68% { transform: translate(-95px, 4px); opacity: 1; } 76%, 88% { transform: translate(0, 0); opacity: 1; }
+  94%, 100% { transform: translate(0, 0); opacity: 0; }
+}
+@keyframes cf-slot-1 { 0%, 16% { fill: var(--surface-2); stroke: var(--line-strong); } 18%, 86% { fill: var(--heat-soft); stroke: var(--heat-line); } 90%, 100% { fill: var(--surface-2); stroke: var(--line-strong); } }
+@keyframes cf-slot-2 { 0%, 28% { fill: var(--surface-2); stroke: var(--line-strong); } 30%, 86% { fill: var(--heat-soft); stroke: var(--heat-line); } 90%, 100% { fill: var(--surface-2); stroke: var(--line-strong); } }
+@keyframes cf-lit-cloud { 0%, 38% { stroke: var(--line-strong); } 41%, 82% { stroke: var(--heat); } 86%, 100% { stroke: var(--line-strong); } }
+@keyframes cf-lit-only { 0%, 57% { stroke: var(--line-strong); } 60%, 90% { stroke: var(--heat); } 94%, 100% { stroke: var(--line-strong); } }
+@media (prefers-reduced-motion: reduce) {
+  .cloud-flow-anim .cf-dot, .cloud-flow-anim .cf-queue, .cloud-flow-anim .cf-slot, .cloud-flow-anim .cf-open,
+  .cloud-flow-anim .cf-box-cloud.cf-on, .cloud-flow-anim .cf-chip-on rect { animation: none; }
+}
+
+/* "How these settings combine" under the cloud policy: folded, a compact numbered list. */
+.policy-combine { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 10px; font-size: 13.5px; }
+.policy-combine summary { cursor: pointer; font-weight: 600; color: var(--ink-2); }
+.policy-combine ol { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 6px; color: var(--ink-2); max-width: 78ch; }

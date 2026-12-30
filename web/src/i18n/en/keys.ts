@@ -173,13 +173,37 @@ export default {
   "keys.policy.allowed": "Cloud allowed",
   "keys.policy.allowed.help": "New keys get When local is busy; people may set their own keys to Allowed, provider models with nothing local too.",
 
+  "keys.combine.title": "How these settings combine",
+  "keys.combine.1":
+    "Four layers decide whether a request may go to the cloud, and the strictest one wins: this cloud policy (what new keys get, and the most people may give their own keys); the key's own setting; Local only on a model's routing; and budgets (key, person, team, provider). When a budget is used up, that provider is skipped: the request stays local, and a model that only the cloud serves is refused.",
+  "keys.combine.2":
+    "Lowering the most people may give their keys applies at once to keys set higher, but their own setting is kept; raising it gives it back. The keys table shows the key's own setting next to \"now … (server maximum)\".",
+  "keys.combine.3": "Not capped: a setting an admin put on someone's key (locked for its owner), and admins' own keys.",
+  "keys.combine.4":
+    "Changing the policy rewrites no key's own setting; what new keys get applies to keys made from now on. Keys from before 1.2 are Never.",
+  "keys.combine.5": "The Playground does not use your keys: admins may always use the cloud there; everyone else gets the most people may give their own keys.",
+  "keys.combine.6": "Local only on a model beats a key's Allowed; a key set to Never skips a model's cloud tiers.",
+  "keys.combine.7": "What new keys get is never above the most people may give their keys: it is lowered to that.",
   "keys.cloud.off": "Never",
   "keys.cloud.fallback": "When local is busy",
   "keys.cloud.on": "Allowed",
-  "keys.cloud.off.help": "Requests with this key always stay on your network. Provider models with nothing local are hidden from this key and cannot be called.",
+  "keys.cloud.off.help":
+    "Only models on your own machines; data never leaves your network. When local is busy a request waits or gets 'too busy'; it is never sent to the cloud. Models that exist only at a cloud provider cannot be used with this key.",
   "keys.cloud.fallback.help":
-    "Local first: only when every local replica is busy or down does a request go to a cloud provider. Provider models with nothing local stay hidden from this key.",
-  "keys.cloud.on.help": "As above, and also provider models with nothing local (they appear in this key's /v1/models).",
+    "Your own machines first; only when every local replica is busy or down does a request go to a cloud provider. Models that exist only in the cloud cannot be used with this key.",
+  "keys.cloud.on.help": "As above, and also models that exist only at a cloud provider.",
+  "keys.flow.key": "This key",
+  "keys.flow.local": "Your machines",
+  "keys.flow.cloud": "Cloud provider",
+  "keys.flow.network": "Company network",
+  "keys.flow.cloudOnly": "Cloud-only model",
+  "keys.flow.queue": "Queued",
+  "keys.flow.off":
+    "Diagram: requests from this key go to your machines. When both replicas are busy, the next request waits in a queue; the path to the cloud provider is blocked, and the cloud-only model cannot be used.",
+  "keys.flow.fallback":
+    "Diagram: requests from this key go to your machines. When both replicas are busy, the next request crosses the company network boundary to the cloud provider; the cloud-only model cannot be used.",
+  "keys.flow.on":
+    "Diagram: requests from this key go to your machines, and to the cloud provider when both replicas are busy; some requests also go straight to a model that exists only at the cloud provider.",
 
   "keys.limits.title": "Limits for keys",
   "keys.limits.lead":

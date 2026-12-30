@@ -132,7 +132,7 @@ describe("API keys in zh-TW", () => {
     expect(within(row).getByText("所有部署")).toBeTruthy();
     expect(within(row).getByText("每分鐘 60 次請求")).toBeTruthy();
     expect(within(row).getByText("每分鐘 1.5 萬個 token")).toBeTruthy();
-    expect(within(row).getByText("永不").getAttribute("title")).toBe("這把金鑰的請求一律留在你的網路裡。只由供應商提供、沒有本機部署的模型，這把金鑰看不到也叫不到。");
+    expect(within(row).getByText("永不").getAttribute("title")).toBe("只用你自己機器上的模型，資料不會離開公司網路。本機忙不過來時會排隊或回『太忙』，不會改送雲端；只在雲端供應商那邊的模型，這把金鑰用不了。");
     expect(within(row).getByText("啟用中")).toBeTruthy();
     expect(within(row).getAllByText("從未").length).toBe(2);
     expect(row.querySelector("td")?.getAttribute("data-label")).toBe("金鑰");
