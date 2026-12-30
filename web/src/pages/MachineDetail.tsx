@@ -163,7 +163,15 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
   const cacheCount = cache && cache.reported && cache.ok !== false ? cache.models.length : null;
   const figures: Figure[] = [
     gpu
-      ? { key: "gpus", label: t("machine.tile.gpus"), value: allowlistSummary(m), sub: cardLine(m) }
+      ? (() => {
+          // The value stays short (the card numbers, or the whole-machine summary); the count and the card model go on
+          // the small line, so the figure never wraps (Tony 2026-12-30: the header row broke on "#1, #4, #6 (of 8)").
+          const all = gpuCards(m), ok = allowedCards(m);
+          const some = m.gpu_allowlist !== null && m.gpu_allowlist !== undefined && ok.length > 0 && ok.length < all.length;
+          return { key: "gpus", label: t("machine.tile.gpus"),
+                   value: some ? ok.map((a) => `#${a.index}`).join(", ") : allowlistSummary(m),
+                   sub: some ? <>{t("machine.fig.ofCards", { count: all.length })} · {cardLine(m)}</> : cardLine(m) };
+        })()
       : { key: "cpu", label: t("machine.tile.cpu"), value: threads ? t.num(threads) : "—", sub: cardLine(m) },
     ...(gpu && ram ? [{ key: "ram", label: t("machine.fig.freeRam"), value: bytes(ram.free), sub: t("machine.fig.ofTotal", { total: bytes(ram.total) }) }] : []),
     { key: "running", label: t("machine.runningHere"), value: running === null ? "…" : String(running),
@@ -175,7 +183,7 @@ function MachineView({ m, machines, serverTime, p, canManage, message, onRevoke,
     revoked
       ? { key: "heartbeat", label: t("machine.fig.revoked"), value: t.ago(ageSeconds(serverTime, m.revoked_at)), sub: exact(m.revoked_at) }
       : { key: "heartbeat", label: t("machine.fig.heartbeat"), value: t.ago(hbAge), sub: <span title={exact(m.last_heartbeat_at)}>{m.last_heartbeat_at ? formatTime(m.last_heartbeat_at, t.lang) : ""}</span> },
-    ...(platform ? [{ key: "platform", label: t("machine.agent.platform"), value: m.platform.distro || m.platform.os || "—", sub: m.platform.arch || undefined }] : []),
+    // The platform is on the Details tab: as a header figure its long name wrapped over three lines.
   ];
   const chips = [
     <BehindChip key="behind" m={m} />,

@@ -408,6 +408,7 @@ export default {
   "machine.tab.cache": "Model cache",
   "machine.fig.freeRam": "Free RAM",
   "machine.fig.ofTotal": "of {total}",
+  "machine.fig.ofCards": "of {count}",
   "machine.fig.agent": "Agent version",
   "machine.fig.heartbeat": "Last heartbeat",
   "machine.fig.revoked": "Revoked",

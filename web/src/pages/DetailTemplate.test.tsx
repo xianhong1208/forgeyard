@@ -164,14 +164,16 @@ describe("a machine's page", () => {
     expect(big.querySelector(".dp-tile-sub")?.textContent).toBe(`of ${bytes(free.total)}`);
     const figures = screen.getByLabelText("Summary");
     const tile = (label: string) => within(figures).getByText(label).parentElement!;
-    expect(tile("GPUs Forgeyard may use").querySelector(".dp-tile-v")?.textContent).toBe("#1, #4, #6 of 8");
+    // The value stays short; the count goes on the small line (the header row must not wrap).
+    expect(tile("GPUs Forgeyard may use").querySelector(".dp-tile-v")?.textContent).toBe("#1, #4, #6");
+    expect(tile("GPUs Forgeyard may use").querySelector(".dp-tile-sub")?.textContent).toMatch(/^of 8 · /);
+    expect(within(figures).queryByText("Platform")).toBeNull();
     expect(tile("Free RAM").querySelector(".dp-tile-v")?.textContent).toBe(bytes(cpu.vram_free));
     expect(tile("Free RAM").querySelector(".dp-tile-sub")?.textContent).toBe(`of ${bytes(cpu.vram_total)}`);
     await waitFor(() => expect(tile("Running here").querySelector(".dp-tile-v")?.textContent).toBe("0"));
     expect(tile("Agent version").querySelector(".dp-tile-v")?.textContent).toBe("0.1.0");
     await waitFor(() => expect(tile("Models in cache").querySelector(".dp-tile-v")?.textContent).toBe("2"));
     expect(tile("Last heartbeat").querySelector(".dp-tile-v")?.textContent).toBe("4 s ago");
-    expect(tile("Platform").querySelector(".dp-tile-v")?.textContent).toBe("Linux");
   });
 
   it("FY-WEB-1624 the tabs replace the section links: each tab's panel holds its sections, Settings and Details last", async () => {

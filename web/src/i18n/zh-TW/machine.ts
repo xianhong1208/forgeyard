@@ -391,6 +391,7 @@ export default {
   "machine.tab.cache": "模型快取",
   "machine.fig.freeRam": "可用 RAM",
   "machine.fig.ofTotal": "共 {total}",
+  "machine.fig.ofCards": "共 {count} 張",
   "machine.fig.agent": "agent 版本",
   "machine.fig.heartbeat": "最後心跳",
   "machine.fig.revoked": "撤銷時間",
