@@ -200,5 +200,5 @@ def test_fy_aed_004_the_full_regression_runs_them(scripts):
     assert acc.VIDEO_START_MODELS == (("gpu", "wan2.2-ti2v-5b"),)
     assert (video.MODELS["wan2.2-ti2v-5b"]["source"], video.MODELS["wan2.2-ti2v-5b"]["revision"]) == pinned["wan2.2-ti2v-5b"]
     args = acc.parse_args(["--server", "https://127.0.0.1:9"])
-    assert args.img_edit_url.startswith("http://images.cocodataset.org/")
+    assert args.img_edit_url.startswith("https://huggingface.co/datasets/huggingface/cats-image/")
     assert acc.parse_args(["--server", "https://127.0.0.1:9", "--img-edit-url", "none"]).img_edit_url == "none"
