@@ -244,8 +244,8 @@ describe("models", () => {
       : url === "/api/models" ? { status: 200, body: { ...catalog, recipes: [recipe] } }
         : url === "/api/recipes/vllm" ? { status: 200, body: { recipe: { ...recipe, yaml: "name: vllm\n" }, can_manage: true, machines: [], deployments: [], models: [] } }
           : undefined);
-    // #686: the commands are on the engine's page (the Engines list no longer has Details).
-    mount("/models/engines/vllm");
+    // #686: the commands are on the engine's page (the Engines list no longer has Details); preview 2026-12-30: its Offline tab.
+    mount("/models/engines/vllm?tab=offline");
     await screen.findByRole("heading", { level: 1, name: "vllm" });
     const card = document.body;
     fireEvent.click(within(card).getByText("Machine without registry access: load the image"));
@@ -276,7 +276,7 @@ describe("models", () => {
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Catalog (1)", "Engines", "Sources"]);
     expect(screen.getByRole("heading", { name: "Catalog" })).toBeTruthy();
     // Download to… and Deploy stay on a catalog row; the engines and sources are on their own tabs.
-    const row = screen.getByText("Qwen3 4B").closest("tr")!;
+    const row = screen.getByText("Qwen3 4B").closest("article")!;
     // The short source (the repository); everything, revision included, in its tooltip.
     expect(within(row).getByText("Qwen/Qwen3-4B").getAttribute("title")).toBe("hf://Qwen/Qwen3-4B @ 1cfa9a72");
     // The row's actions are one group (stacked in one column at desktop widths, so none is clipped).

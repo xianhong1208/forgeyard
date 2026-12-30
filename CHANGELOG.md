@@ -84,8 +84,25 @@ version until 1.0.
   **Review** when there is a newer version or build (#686). A line above the list counts the engines and those with
   a newer version, with the last check and **Check again**. The image, the description, the variants and the
   offline commands are on the engine's page (the row's name opens it); a custom engine's **Edit** and **Delete**
-  are in the row's **⋯** menu. On a phone each row stacks. Preview only: `?layout=cards` shows the same facts as
-  compact cards of one height.
+  are in the row's **⋯** menu. On a phone each row stacks. Later on the preview (2026-12-30) the rows became cards;
+  see the next entry.
+- Models → Catalog and Engines as cards, and a model's and an engine's page as a header card with tabs, like the
+  Machines pages (preview, Tony 2026-12-30). **Catalog**: chips count the models of each type (Chat, Embeddings &
+  rerank, Text classification, Speech, Images, Video, Vision, LoRA adapters) and filter by it (`?type=`, **All**
+  first); one card per model with its type mark, name and source, whether it is deployed, in cache on N machines or
+  not downloaded, one dot per machine (in its cache or not; one request per machine to the existing cache API), one
+  line of facts (format, size, parameters, licence), the engines it runs on (an adapter: its base), and Deploy with
+  **⋯**. **Engines**: chips count the engines, those with a newer version and each kind of hardware, and filter
+  (`?filter=newer|nvidia|amd|cpu`); one card per engine, still grouped by the kind of model it serves. The
+  temporary `?layout=cards` flag is gone. **A model's page**: the big number is the GPU memory one copy needs (else
+  its size), figures for task, format, size, parameters, context, licence, deployments and caches; **Deploy** as the
+  main action, Download to…, Display name and Remove in **⋯**; tabs Overview (a verdict: ready, not downloaded,
+  machines offline, does not fit, no engine, adapter; four cards), Machines, Deployments, Engines, Files, Details.
+  **An engine's page**: the big number is its version with the last check under it; figures for what it serves,
+  hardware, image, variants and the last check; **Review update** as the main action when newer, Try it out,
+  Download to…, Copy / Edit / Delete in **⋯**; tabs Overview, Variants (with Machines), Models it runs, Updates (newer
+  versions, a copy's source, trials), Offline, Details (with Parameters). Old `#section` links open the tab that
+  holds the section. No API change. Console change.
 ### Added
 
 - **Add a machine** is a side panel in four steps (#685, preview): where the agent runs (Linux service, Docker, Windows

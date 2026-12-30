@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// #686: the Engines tab as a list grouped by model type, with the update state as its own column, a summary line
-// above it, and (preview only) the same facts as compact cards behind ?layout=cards. FY-WEB-1560 to 1564.
+// #686: the Engines tab grouped by model type, with the update state on each engine and a summary line above it;
+// preview 2026-12-30: cards like the Machines page, the counts as filter chips. FY-WEB-1560 to 1564.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router";
@@ -119,56 +119,51 @@ describe("Models → Engines as a grouped list (#686)", () => {
     expect(within(panel()).getAllByText("Review")).toHaveLength(2);
   });
 
-  it("FY-WEB-1562 the summary line counts the engines and those with a newer version, and follows a new check", async () => {
+  it("FY-WEB-1562 the chips count the engines and those with a newer version, and follow a new check; the line under them says the last check", async () => {
     let next: EngineUpdatesResult = { ...RESULT, engines: { ...RESULT.engines, "sd-cpp": upd("sd-cpp", "up_to_date") } };
     server({ result: RESULT, can_check: true }, RECIPES, () => ({ status: 200, body: { result: next, can_check: true } }));
     mount("/models?tab=engines");
-    await waitFor(() => expect(summary()).toBe("10 engines · 2 have a newer version · Last checked 3 min ago by owner"));
+    const chip = (key: string) => panel().querySelector(`[data-filter="${key}"]`)?.textContent?.trim();
+    await waitFor(() => expect(chip("newer")).toBe("2 with a newer version"));
+    expect(chip("all")).toBe("10 engines");
+    expect(summary()).toMatch(/Last checked 3 min ago by owner$/);
     fireEvent.click(within(panel()).getByRole("button", { name: "Check again" }));
-    await waitFor(() => expect(summary()).toMatch(/^10 engines · 1 has a newer version · Last checked/));
+    await waitFor(() => expect(chip("newer")).toBe("1 with a newer version"));
     next = { ...next, engines: { ...next.engines, vllm: upd("vllm", "up_to_date") } };
     fireEvent.click(within(panel()).getByRole("button", { name: "Check again" }));
-    await waitFor(() => expect(summary()).toMatch(/^10 engines · none has a newer version · Last checked/));
+    await waitFor(() => expect(chip("newer")).toBe("0 with a newer version"));
     cleanup();
-    // Before the first check: the count of engines, and the button to check.
+    // Before the first check: the count of engines, no newer chip, and the button to check.
     server({ result: null, can_check: true }, RECIPES.slice(0, 1));
     mount("/models?tab=engines");
-    await waitFor(() => expect(summary()).toBe("1 engine · Not checked for newer versions yet."));
+    await waitFor(() => expect(summary()).toMatch(/Not checked for newer versions yet\.$/));
+    expect(chip("all")).toBe("1 engine");
+    expect(chip("newer")).toBeUndefined();
     expect(within(panel()).getByRole("button", { name: "Check for newer versions" })).toBeTruthy();
     cleanup();
     localStorage.setItem(LANG_KEY, "zh-TW");
     server({ result: RESULT, can_check: true });
     mount("/models?tab=engines");
-    await waitFor(() => expect(screen.getByRole("region", { name: "推論引擎" }).querySelector(".eu-last")?.textContent)
-      .toMatch(/^10 個推論引擎 · 2 個有新版本 · 上次檢查/));
+    await waitFor(() => expect(screen.getByRole("region", { name: "推論引擎" }).querySelector('[data-filter="newer"]')?.textContent?.trim()).toBe("2 個有新版本"));
+    expect(screen.getByRole("region", { name: "推論引擎" }).querySelector(".eu-last")?.textContent).toMatch(/上次檢查/);
   });
 
-  it("FY-WEB-1563 ?layout=cards shows the same engines and facts as compact cards; any other value keeps the list", async () => {
-    server({ result: RESULT, can_check: true });
-    const view = mount("/models?tab=engines");
-    await screen.findByRole("article", { name: "Engine vllm" });
-    expect(panel().dataset.layout).toBe("list");
-    expect(panel().querySelector(".engine-cols")).not.toBeNull();
-    expect(panel().querySelectorAll(".engine-row")).toHaveLength(RECIPES.length);
-    view.unmount();
-    mount("/models?tab=engines&layout=cards");
-    const card = await screen.findByRole("article", { name: "Engine vllm" });
-    expect(panel().dataset.layout).toBe("cards");
-    expect(panel().querySelector(".engine-cols")).toBeNull();
-    expect(panel().querySelectorAll(".engine-card")).toHaveLength(RECIPES.length);
-    expect(groupNames()).toEqual(["Chat and text", "Embeddings, rerank and classification", "Speech", "Images and video", "Vision"]);
-    expect(within(card).getByText("Serves Chat")).toBeTruthy();
-    expect(within(card).getByLabelText("Runs on: NVIDIA")).toBeTruthy();
-    expect(await within(card).findByRole("link", { name: "0.34.0 available" })).toBeTruthy();
-    expect(within(card).getByRole("link", { name: "Review the newer versions of vllm" })).toBeTruthy();
-    // No image reference and no description on a card either.
-    expect(within(card).queryByText(/example\.org/)).toBeNull();
-    expect(within(card).queryByText(/at length/)).toBeNull();
-    cleanup();
-    server({ result: RESULT, can_check: true });
-    mount("/models?tab=engines&layout=grid");
-    await screen.findByRole("article", { name: "Engine vllm" });
-    expect(panel().dataset.layout).toBe("list");
+  it("FY-WEB-1563 cards are the only layout: ?layout= changes nothing; a card says what it serves and where it runs, with no image or description", async () => {
+    for (const path of ["/models?tab=engines", "/models?tab=engines&layout=cards", "/models?tab=engines&layout=list"]) {
+      server({ result: RESULT, can_check: true });
+      mount(path);
+      const card = await screen.findByRole("article", { name: "Engine vllm" });
+      expect(panel().querySelectorAll("article.engine-tile")).toHaveLength(RECIPES.length);
+      expect(panel().querySelector(".engine-cols, .engine-row")).toBeNull();
+      expect(groupNames()).toEqual(["Chat and text", "Embeddings, rerank and classification", "Speech", "Images and video", "Vision"]);
+      expect(within(card).getByText("Serves Chat")).toBeTruthy();
+      expect(within(card).getByLabelText("Runs on: NVIDIA")).toBeTruthy();
+      expect(await within(card).findByRole("link", { name: "0.34.0 available" })).toBeTruthy();
+      expect(within(card).getByRole("link", { name: "Review the newer versions of vllm" })).toBeTruthy();
+      expect(within(card).queryByText(/example\.org/)).toBeNull();
+      expect(within(card).queryByText(/at length/)).toBeNull();
+      cleanup();
+    }
   });
 
   it("FY-WEB-1564 helpers: an engine's group, the grouping, and the count of built-in engines with a newer version", () => {

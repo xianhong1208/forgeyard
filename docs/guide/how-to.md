@@ -3262,20 +3262,38 @@ two-factor sign-in are removed too: those people sign in with their password alo
 
 ## Look at a model or an engine
 
-Open **Models** and click a model's name in the **Catalog**, or an engine's name on the **Engines** tab
-(names link to these pages everywhere: on **Serving**, on a deployment's page, in a machine's model
-cache, in **Download to…**). Everyone signed in may look.
+Open **Models**. The **Catalog** shows one card per model. The chips on top count the models of each type (*Chat*,
+*Embeddings & rerank*, *Text classification*, *Speech*, *Images*, *Video*, *Vision*, *LoRA adapters*); click one to
+show only that type (the address keeps it, `?type=speech`), **All** to show every model. A card says the model's type,
+its name and source, whether it is **deployed** (how many times), **in cache** on some machines or **not downloaded**,
+one dot per machine (green: that machine's model cache has it), one line of facts (format, size, parameters,
+licence) and the engines that run it; a LoRA adapter names its base model instead. **Deploy** is on the card;
+**Download to…** and **Remove** are in its **⋯** menu.
 
-A **model's page** (`/models/<name>`) has a line of facts (task, size, licence, what one copy needs with
-the first engine's defaults, how many deployments) and links to its sections:
+The **Engines** tab shows one card per engine, under the kind of model it serves. The chips on top count the engines,
+those with a newer version and those for each kind of hardware (NVIDIA, AMD, CPU), and filter the same way
+(`?filter=newer`, `?filter=amd`, …).
 
-- **Overview**: the source and revision (with a link to Hugging Face), the licence, the task and the path
-  under `/v1` it answers at, the architecture.
-- **Machines**: each machine, whether its model cache has the model (as its agent last reported, with
-  the size there and what uses it), whether a copy **fits** there now (on a GPU, else on the CPU; the
-  deploy page's estimate, with the engine's defaults), and the engine variant it would run with whether
-  that image or program is there now. Pick another engine above the table to see its verdicts.
-  **Deploy here** and **Download here** start from that machine.
+Click a name to open its page (names link to these pages everywhere: on **Serving**, on a deployment's page, in a
+machine's model cache, in **Download to…**). Everyone signed in may look. Both pages start with a card: the name, a
+status, one big number, the main action, a **⋯** menu with the other actions, and a row of key figures. Tabs follow;
+the tab is in the address (`?tab=machines`), and an old link to a section (`#updates`, `#trials`, `#params` …) opens
+the tab that holds it.
+
+A **model's page** (`/models/<name>`): the big number is the GPU memory one copy needs with the first engine's
+defaults (or the size, when nothing estimates it); the figures are the task, format, size, parameters, context,
+licence, deployments and how many machines have it in cache. **Deploy** (an adapter: **Deploy with** its base) is
+the main action; **Download to…**, **Display name** (admins: for example *Qwen3 4B* for `accept-qwen3-4b`; the name
+itself never changes) and **Remove** are in **⋯**. The tabs:
+
+- **Overview**: one line that says whether it is ready (*Ready to deploy: fits on 2 machines, in cache on 2*, *Not
+  downloaded yet*, *Does not fit any machine now*, the machines where it fits being offline, no engine, or an
+  adapter), then four cards: where it fits, which caches hold it, its deployments and its engines.
+- **Machines**: each machine, whether its model cache has the model (as its agent last reported, with the size
+  there and what uses it), whether a copy **fits** there now (on a GPU, else on the CPU; the deploy page's
+  estimate, with the engine's defaults), and the engine variant it would run with whether that image or program is
+  there now. Pick another engine above the table to see its verdicts. **Deploy here** and **Download here** start
+  from that machine.
   - A machine without a GPU the engine can use (an AMD APU for faster-whisper, whose CTranslate2 runs on
     CUDA only) is judged on its CPU: *fits on the CPU*, with the memory a copy uses out of the machine's
     system memory. On an APU that is the system memory, not the part set aside for the GPU (for example
@@ -3289,23 +3307,28 @@ the first engine's defaults, how many deployments) and links to its sections:
 - **Files**, folded to one line (how many files a machine downloads, their size, the model file);
   **Show files** lists them with their sizes, and the repository's other files (other quantisations
   and projectors) that are not downloaded.
+- **Details**: the source and revision (with a link to Hugging Face), the licence, the task and the path
+  under `/v1` it answers at, the architecture.
 
-**Deploy**, **Download to…** and **Remove** are at the top (on the catalog, the last two are in the row's **⋯**
-menu). An admin sets the
-**Display name** there, for example *Qwen3 4B* for `accept-qwen3-4b`; leave it empty to show the name.
-The name itself never changes.
+An **engine's page** (`/models/engines/<name>`): the big number is its version, with the last check's result under
+it; the figures are what it serves, the hardware it runs on, its image, its variants and the last check. When the
+last check found a newer version, **Review update** is the main action. **⋯** holds **Try it out**, **Download
+to…**, and for admins **Copy as a custom engine** (a built-in engine) or **Edit** and **Delete** (a custom one). The
+tabs:
 
-An **engine's page** (`/models/engines/<name>`) has **Overview** (what it serves and at which path, the
-formats it reads, how it shares a GPU), **Variants** (per kind of hardware: the image or program, whether
-the image is pinned by digest, what the machine needs, and the commands to carry an image to a machine
-without registry access), **Machines** (the variant each machine would run, and whether its image is in
-the machine's engine, as the machine last listed its images, or its program in the model cache; when it
-is not, how it comes and its size, as on a model's page),
-**Parameters** (folded: their defaults and ranges), and the **deployments** and **catalog models** that use
-it. A connected machine lists its images again when the page opens and its last listing is older than ten
-minutes; **List again** asks now. An offline machine shows its last listing. An admin **edits** or
-**deletes** a custom engine there, and **copies** a built-in one as a custom engine (for example to try a
-newer image).
+- **Overview**: one line (ready, a newer version, no machine has the hardware it needs, or not fetched to any
+  machine yet), then four cards: its variants, the machines that have it, the models it runs and the updates (a
+  custom engine: its trials).
+- **Variants**: per kind of hardware, the image or program, whether the image is pinned by digest and what the
+  machine needs; then **Machines**: the variant each machine would run, and whether its image is in the machine's
+  engine, as the machine last listed its images, or its program in the model cache; when it is not, how it comes
+  and its size, as on a model's page. A connected machine lists its images again when the page opens and its last
+  listing is older than ten minutes; **List again** asks now. An offline machine shows its last listing.
+- **Models it runs**: the catalog models and the deployments that use it.
+- **Updates**: the newer versions (a built-in engine), where a copy came from (a copy), and its trials.
+- **Offline**: the commands to carry an image to a machine without registry access.
+- **Details**: what it serves and at which path, the formats it reads, how it shares a GPU, and its
+  **Parameters** (folded: their defaults and ranges).
 
 ## See whether an engine has a newer version
 
@@ -3320,11 +3343,11 @@ on Docker Hub or GHCR for its tags, and GitHub for the release notes of what it 
 minute (at most a minute and a half). The result is kept until the next check, with when it ran and who ran
 it, and everyone signed in sees it; the check is in the audit log.
 
-- **The Engines list** shows the result in its own column: *0.36.0 available*, *Newer build*, *Up to date* or
+- **The Engines list** shows the result on each card: *0.36.0 available*, *Newer build*, *Up to date* or
   *Could not check* (when a registry or GitHub could not be reached; the badge's tooltip says why, and the other
   engines are still checked). An engine with a newer version or build also gets **Review**, which opens its
-  page's Newer versions section. The line above the list counts them: *11 engines · 6 have a newer version ·
-  Last checked … · Check again*.
+  page's Updates tab. A chip on top counts them (*6 with a newer version*; click it to show only those), and the
+  line under the chips says *Last checked … · Check again*.
 - **An engine's page** has a **Newer versions** section, one block per newer version, newest first:
   - which variants have an image of that version, with its tag and the digest it has now, and why the others
     do not (for example *No v0.36.0-cu129 image in docker.io/vllm/vllm-openai; this variant's images stop at

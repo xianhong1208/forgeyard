@@ -1,5 +1,8 @@
-import { IconCpu, IconLock, IconPhoto, IconPlus } from "@tabler/icons-react";
-import { useEffect, useRef, useState } from "react";
+import {
+  IconArrowUpCircle, IconBrain, IconCpu, IconEngine, IconLock, IconMicrophone, IconMovie, IconPhoto, IconPhotoAi, IconPlus, IconPuzzle, IconScan,
+  IconTags, IconVectorBezier2,
+} from "@tabler/icons-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useSearchParams } from "react-router";
 
 import { useAuth } from "../auth";
@@ -7,21 +10,26 @@ import { AbilityChips } from "../components/AbilityChips";
 import { TrialCardChip } from "../components/EngineTrials";
 import { DownloadDialog, DownloadList, useDownloads } from "../components/DownloadTo";
 import { CheckBar, UpdateBadge } from "../components/EngineUpdates";
+import { ModelKindIcon } from "../components/Fleet";
 import { HelpLink, HelpLinks } from "../components/HelpLink";
 import { RowMenu } from "../components/Menu";
 import { CopyBlock, CopyBox, Notice, PageHeader } from "../components/ui";
 import { useT } from "../i18n/react";
 import { AddModel } from "./AddModel";
 import { api, errorText } from "../lib/api";
+import {
+  type CatalogType, type EngineFilter, type ModelState, cachedOn, catalogType, engineFilterParam, engineMatches, modelState, typeCounts, typeParam,
+} from "../lib/catalog";
 import { catalogDownloads } from "../lib/downloads";
 import { engineCarry } from "../lib/engineImages";
 import { imageTag, when } from "../lib/format";
+import { abilities } from "../lib/imageEdit";
 import { bytes } from "../lib/machines";
-import { HARDWARE_LABEL, engineHardware, freeName, groupEngines, newerCount, renameRecipe } from "../lib/engines";
-import { engineHref, modelHref } from "../lib/pages";
+import { HARDWARE_LABEL, type Hardware, engineHardware, freeName, groupEngines, newerCount, renameRecipe } from "../lib/engines";
+import { catalogKind, engineHref, modelHref } from "../lib/pages";
 import { TASK_LABEL, mediaText, params, shortSource, taskLabel } from "../lib/models";
-import type { CatalogModel, CatalogResponse, EngineUpdate, EngineUpdatesResponse, ModelDownload, ModelSources, Recipe,
-  RecipeVariant } from "../lib/types";
+import type { CatalogModel, CatalogResponse, EngineUpdate, EngineUpdatesResponse, Machine, MachineCache, MachinesResponse, ModelDownload, ModelSources,
+  Recipe, RecipeVariant } from "../lib/types";
 import { useApi } from "../lib/useApi";
 
 // 1.4 (#92): Models is the model library: what can be deployed (Catalog), how each kind of model
@@ -89,38 +97,189 @@ function Library({ tab }: { tab: LibraryTab }) {
   );
 }
 
-// 1.4: the downloads ahead of a deployment ("Download to…"); the list shows only those under way or just failed (1.6.2).
+// Preview 2026-12-30 (Tony: "like the Machines pages"): the catalog as cards. Chips on top count the models of each
+// type and filter by it (?type=); each card says the model's type, name and source, whether it is deployed, in cache
+// or not downloaded yet, one line of facts, one dot per machine (in its cache or not), the engines that run it, and
+// Deploy with the rest in "⋯". The downloads ahead of a deployment ("Download to…", 1.4) show on the model's card while
+// under way or just failed (1.6.2).
 function Catalog({ data, reload }: { data: CatalogResponse; reload: () => void }) {
   const t = useT();
+  const [params, setParams] = useSearchParams();
+  const type = typeParam(params.get("type"));
   const dl = useDownloads("/downloads");
+  const ms = useApi<MachinesResponse>("/machines");
+  const machines = useMemo(() => (ms.data?.machines ?? []).filter((m) => m.status !== "revoked"), [ms.data]);
+  const caches = useCaches(ms.data ? machines : null);
   const [dialog, setDialog] = useState<CatalogModel | null>(null);
   const [note, setNote] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const reloadDl = dl.reload;
   const byModel = (id: number): ModelDownload[] => catalogDownloads((dl.data?.downloads ?? []).filter((d) => d.model?.id === id));
   const said = (tone: "ok" | "error") => (text: string) => { setNote({ tone, text }); reloadDl(); };
+  const pick = (next: CatalogType | null) => {
+    const q = new URLSearchParams(params);
+    if (next) q.set("type", next); else q.delete("type");
+    setParams(q);
+  };
+  const shown = type ? data.models.filter((m) => catalogType(m) === type) : data.models;
   return (
     <>
       {note && <Notice tone={note.tone}>{note.text}</Notice>}
       {dialog && <DownloadDialog model={dialog} onClose={() => setDialog(null)} onStarted={said("ok")} />}
       {data.can_manage && <AddModel onAdded={reload} empty={data.models.length === 0} />}
-      <section className="panel" aria-labelledby="catalog-title">
-        <div className="panel-head"><h2 id="catalog-title">{t("library.tab.catalog")}</h2><span className="muted small">{t.plural("library.models", data.models.length)}</span></div>
-        {data.models.length === 0 ? (
+      <h2 id="catalog-title" className="sr-only">{t("library.tab.catalog")}</h2>
+      {data.models.length === 0 ? (
+        <section className="panel" aria-labelledby="catalog-title">
           <p className="muted small catalog-empty">{data.can_manage ? t("library.catalog.emptyManage") : t("library.catalog.emptyUser")}</p>
-        ) : (
-          <div className="table-wrap catalog-wrap">
-            <table className="table catalog-table">
-              <thead><tr><th>{t("library.col.model")}</th><th>{t("library.col.task")}</th><th>{t("library.col.format")}</th><th>{t("library.col.size")}</th>
-                <th>{t("library.col.architecture")}</th><th>{t("library.col.licence")}</th><th>{t("library.col.engines")}</th><th /></tr></thead>
-              <tbody>{data.models.map((m) => (
-                <ModelRow key={m.id} m={m} canManage={data.can_manage} canDeploy={data.can_deploy} reload={reload}
-                  downloads={byModel(m.id)} onDownload={() => setDialog(m)} onChanged={said("ok")} onError={said("error")} />
-              ))}</tbody>
-            </table>
+        </section>
+      ) : (
+        <>
+          <div className="fchips" role="group" aria-label={t("library.cat.types")}>
+            <button type="button" className="fchip" aria-pressed={type === null} data-type="all" onClick={() => pick(null)}>
+              <span>{t("library.cat.all")}</span> <strong>{t.num(data.models.length)}</strong>
+            </button>
+            {typeCounts(data.models).map(({ type: x, count }) => (
+              <button key={x} type="button" className="fchip" aria-pressed={type === x} data-type={x} onClick={() => pick(x)}>
+                <TypeIcon type={x} size={16} /> <span>{t(`library.cat.type.${x}`)}</span> <strong>{t.num(count)}</strong>
+              </button>
+            ))}
           </div>
-        )}
-      </section>
+          {shown.length === 0 ? <p className="empty-line">{t("library.cat.noneOfType", { type: t(`library.cat.type.${type as CatalogType}`) })}</p> : (
+            <div className="tiles lib-tiles" aria-labelledby="catalog-title">
+              {shown.map((m) => (
+                <ModelCard key={m.id} m={m} machines={machines} caches={caches} canManage={data.can_manage} canDeploy={data.can_deploy} reload={reload}
+                  downloads={byModel(m.id)} onDownload={() => setDialog(m)} onChanged={said("ok")} onError={said("error")} />
+              ))}
+            </div>
+          )}
+        </>
+      )}
     </>
+  );
+}
+
+// Each machine's model cache as its agent last reported it, for the dots on the cards (one request per machine; a
+// machine that cannot answer holds nothing we know of).
+function useCaches(machines: Machine[] | null): Record<number, MachineCache | null> {
+  const [caches, setCaches] = useState<Record<number, MachineCache | null>>({});
+  const ids = machines ? machines.map((m) => m.id).join(",") : null;
+  useEffect(() => {
+    if (!ids) return;
+    let alive = true;
+    void Promise.all(ids.split(",").map((id) => api<MachineCache>(`/machines/${id}/cache`).then((c) => [Number(id), c] as const, () => [Number(id), null] as const)))
+      .then((list) => { if (alive) setCaches(Object.fromEntries(list)); });
+    return () => { alive = false; };
+  }, [ids]);
+  return caches;
+}
+
+const TYPE_ICON: Record<CatalogType, typeof IconBrain> = {
+  chat: IconBrain, embed: IconVectorBezier2, classify: IconTags, speech: IconMicrophone, image: IconPhotoAi, video: IconMovie,
+  vision: IconScan, adapter: IconPuzzle,
+};
+
+function TypeIcon({ type, size }: { type: CatalogType; size: number }) {
+  const I = TYPE_ICON[type];
+  return <I size={size} stroke={1.7} aria-hidden="true" />;
+}
+
+// A model's mark: its type's plate, the icon of its task (text to speech and speech to text differ).
+export function ModelMark({ m, size }: { m: CatalogModel; size: number }) {
+  const t = useT();
+  const type = catalogType(m);
+  return (
+    <span className={`typemark typemark-${type}`} style={{ width: size, height: size }} role="img" aria-label={t(`library.cat.type.${type}`)}
+      title={t(`library.cat.type.${type}`)}>
+      {type === "adapter" ? <TypeIcon type="adapter" size={Math.round(size * 0.54)} /> : <ModelKindIcon kind={catalogKind(m)} size={Math.round(size * 0.54)} />}
+    </span>
+  );
+}
+
+const STATE_CHIP: Record<ModelState, string> = { deployed: "chip-tone-ok", cached: "chip-tone-wait", local: "chip-tone-off", none: "" };
+
+function ModelCard({ m, machines, caches, canManage, canDeploy, reload, downloads, onDownload, onChanged, onError }: {
+  m: CatalogModel; machines: Machine[]; caches: Record<number, MachineCache | null>; canManage: boolean; canDeploy: boolean; reload: () => void;
+  downloads: ModelDownload[]; onDownload: () => void; onChanged: (text: string) => void; onError: (text: string) => void;
+}) {
+  const t = useT();
+  const [error, setError] = useState<string | null>(null);
+  const src = shortSource(m);
+  const on = cachedOn(caches, m.id);
+  const state = modelState(m, on.length);
+  const name = m.title ?? m.name;
+  const remove = async () => {
+    if (!window.confirm(t("library.removeConfirm", { name: m.name }))) return;
+    try {
+      await api(`/models/${m.id}`, { method: "DELETE" });
+      reload();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+  const stateText = state === "deployed" ? t.plural("library.cat.state.deployed", m.deployments)
+    : state === "cached" ? t.plural("library.cat.state.cached", on.length)
+    : t(`library.cat.state.${state}`);
+  const where = machines.map((x) => ({ id: x.id, name: x.name, cached: on.includes(x.id) }));
+  return (
+    <article className={`tile lib-tile model-tile model-tile-${state}`} aria-label={t("library.cat.card", { name })} data-state={state}>
+      <div className="tile-head">
+        <ModelMark m={m} size={44} />
+        <div className="tile-name">
+          <h2 className="lib-name"><Link to={modelHref(m.name)} className="tile-link">{name}</Link></h2>
+          <span className="mono lib-src" title={src.full}>{src.text}{m.mmproj ? t("library.projector") : ""}</span>
+        </div>
+      </div>
+      <div className="lib-where">
+        <span className={`chip lib-state ${STATE_CHIP[state]}`} data-testid="model-state">{stateText}</span>
+        {where.length > 0 && (
+          <span className="dp-dots lib-dots" role="img" data-testid="cache-dots"
+            aria-label={t("library.cat.dots", { yes: where.filter((x) => x.cached).map((x) => x.name).join(", ") || "—",
+              no: where.filter((x) => !x.cached).map((x) => x.name).join(", ") || "—" })}>
+            {where.map((x) => <span key={x.id} className={`dp-dot${x.cached ? " dp-dot-ok" : ""}`} data-cached={x.cached} title={`${x.name} · ${x.cached ? t("library.cat.inCache") : t("library.cat.notInCache")}`} />)}
+          </span>
+        )}
+      </div>
+      <p className="lib-line">
+        <span className="mono">{m.format}</span>{" · "}<span>{bytes(m.size_bytes)}</span>
+        {m.summary.params ? <>{" · "}<span>{t("library.cat.params", { params: params(m.summary.params) })}</span></> : null}
+        {" · "}<span className="mono" title={m.license_from ? t("library.licenceFrom", { source: m.license_from.replace("hf://", "") }) : undefined}>{m.license ?? t("library.cat.noLicence")}{m.license_from ? "*" : ""}</span>
+        {m.gated && <>{" · "}<span className="muted"><IconLock size={11} aria-hidden="true" /> {t("library.gated")}</span></>}
+      </p>
+      {(m.modalities?.length || m.vision?.zero_shot || m.vision?.labels || abilities(m).length > 0) ? (
+        <div className="chip-row lib-chips">
+          {m.modalities && m.modalities.length > 0 && (
+            <span className="chip chip-tone-run" title={t("library.takesTitle")}><IconPhoto size={11} aria-hidden="true" /> {mediaText(m.modalities)}</span>
+          )}
+          <AbilityChips m={m} />
+          {m.vision?.zero_shot ? <span className="chip" title={t("library.zeroShotTitle")}>{t("library.findsWhatYouName")}</span>
+            : m.vision?.labels ? <span className="chip" title={m.vision.label_examples?.join(", ")}>{t("library.classes", { count: String(m.vision.labels) })}</span> : null}
+        </div>
+      ) : null}
+      <div className="lib-engines small">
+        {m.base
+          // 1.7.2 (#471): a LoRA adapter runs in a deployment of its base.
+          ? <span>{t.rich("library.cat.adapterOf", { base: <Link to={modelHref(m.base.name)} className="mono lib-link">{m.base.name}</Link> })}</span>
+          : m.recipes.length
+            ? <><span className="muted">{t("library.cat.runsOn")}</span> {m.recipes.map((r) => <Link key={r} to={engineHref(r)} className="chip mono lib-tag">{r}</Link>)}</>
+            : <span className="muted">{t("library.cat.noEngine")}</span>}
+      </div>
+      {downloads.length > 0 && (
+        <div className="lib-dl"><DownloadList list={downloads} show="machine" canCancel={canDeploy} onChanged={onChanged} onError={onError} /></div>
+      )}
+      {error && <p className="field-error">{error}</p>}
+      <div className="tile-foot lib-foot">
+        <span className="lib-task">{taskLabel(m)}</span>
+        <div className="catalog-actions" role="group" aria-label={t("library.actionsFor", { name: m.name })}>
+          {canDeploy && m.recipes.length > 0 && <Link className="btn btn-small" to={`/serving/deploy?model=${encodeURIComponent(m.name)}`}>{t("library.deployShort")}</Link>}
+          {/* 1.6 (#407): Download to… and Remove are in the card's "⋯" menu, for the same people as before. */}
+          <RowMenu label={t("library.moreFor", { name: m.name })} items={[
+            ...(canDeploy && m.kind !== "local" ? [{ key: "download", label: t("library.downloadTo"), onSelect: onDownload,
+              title: t("library.downloadToTitle", { name: m.name }) }] : []),
+            ...(canManage ? [{ key: "remove", label: t("library.remove"), onSelect: () => void remove(),
+              disabledReason: m.deployments > 0 ? t("library.deployedFirst") : undefined }] : []),
+          ]} />
+        </div>
+      </div>
+    </article>
   );
 }
 
@@ -128,32 +287,35 @@ function Catalog({ data, reload }: { data: CatalogResponse; reload: () => void }
 // Admins add one (from scratch or from a copy of a built-in engine), and change or delete their own.
 type EngineFormFor = { mode: "add" } | { mode: "edit"; name: string };
 
+// Preview 2026-12-30: the engines as cards under the kind of model they serve (#686's groups). Chips on top count the
+// engines, those with a newer version and those for each kind of hardware, and filter by it (?filter=). #686's
+// temporary `?layout=cards` flag is gone: cards are the only layout.
 function Engines({ data, reload }: { data: CatalogResponse; reload: () => void }) {
   const t = useT();
   const [form, setForm] = useState<EngineFormFor | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  // #686 (preview only): `?layout=cards` shows the same facts as compact cards, for comparing the two layouts.
-  const [params] = useSearchParams();
-  const layout: EngineLayout = params.get("layout") === "cards" ? "cards" : "list";
+  const [params, setParams] = useSearchParams();
+  const filter = engineFilterParam(params.get("filter"));
   // 1.5.2 (#95): the last check for newer versions (everyone reads it; admins check again).
   const updates = useApi<EngineUpdatesResponse>("/engine-updates");
   const [checked, setChecked] = useState<EngineUpdatesResponse | null>(null);
   const upd = checked ?? updates.data;
+  const result = upd?.result;
   const done = (text: string) => { setForm(null); setNote(text); reload(); };
   const onChecked = (r: NonNullable<EngineUpdatesResponse["result"]>) => {
     setChecked({ result: r, can_check: true });
     const newer = Object.values(r.engines).filter((e) => e.candidates.length > 0).length;
     setNote(newer ? t("engineupdates.checked", { count: String(newer) }) : t("engineupdates.checkedNone"));
   };
-  // #686: one line above the list: how many engines, how many have a newer version, the last check and Check again.
-  const newer = newerCount(data.recipes, upd?.result);
-  const lead = (
-    <span className="engine-counts">
-      {t.plural("library.engines.count", data.recipes.length)}
-      {upd?.result ? <>{" · "}<strong className={newer ? "engine-newer" : undefined}>
-        {newer ? t.plural("engineupdates.summary", newer) : t("engineupdates.summaryNone")}</strong></> : null}
-    </span>
-  );
+  const pick = (next: EngineFilter | null) => {
+    const q = new URLSearchParams(params);
+    if (next) q.set("filter", next); else q.delete("filter");
+    setParams(q);
+  };
+  const newer = newerCount(data.recipes, result);
+  const hardware = (["nvidia", "amd", "cpu"] as Hardware[]).map((h) => ({ h, count: data.recipes.filter((r) => engineHardware(r).includes(h)).length }))
+    .filter((x) => x.count > 0);
+  const shown = data.recipes.filter((r) => engineMatches(r, filter, result));
   return (
     <>
       {note && <Notice tone="ok">{note}</Notice>}
@@ -166,24 +328,33 @@ function Engines({ data, reload }: { data: CatalogResponse; reload: () => void }
       )}
       {form && <EngineForm key={form.mode === "edit" ? form.name : "add"} edit={form.mode === "edit" ? form.name : null}
         recipes={data.recipes} onDone={done} onCancel={() => setForm(null)} />}
-      <section className={`panel engines-panel engines-${layout}`} aria-labelledby="engines-title" data-layout={layout}>
-        <div className="panel-head"><h2 id="engines-title">{t("library.tab.engines")}</h2><span className="muted small">{t("library.engines.lead")}</span></div>
-        <div className="engine-summary"><CheckBar data={upd} onChecked={onChecked} compact lead={lead} /></div>
-        {layout === "list" && (
-          <div className="engine-cols" aria-hidden="true">
-            <span>{t("library.engines.col.engine")}</span><span>{t("library.engines.col.serves")}</span>
-            <span>{t("library.engines.col.hardware")}</span><span>{t("library.engines.col.version")}</span>
-            <span>{t("library.engines.col.update")}</span><span />
-          </div>
-        )}
-        {groupEngines(data.recipes).map(({ group, recipes }) => (
+      <section className="engines-list" aria-labelledby="engines-title">
+        <h2 id="engines-title" className="sr-only">{t("library.tab.engines")}</h2>
+        <div className="fchips" role="group" aria-label={t("library.eng.filters")}>
+          <button type="button" className="fchip" aria-pressed={filter === null} data-filter="all" onClick={() => pick(null)}>
+            <IconEngine size={16} stroke={1.7} aria-hidden="true" /> <span>{t.plural("library.engines.count", data.recipes.length)}</span>
+          </button>
+          {result && (
+            <button type="button" className={`fchip${newer ? " fchip-heat" : ""}`} aria-pressed={filter === "newer"} data-filter="newer" onClick={() => pick("newer")}>
+              <IconArrowUpCircle size={16} stroke={1.7} aria-hidden="true" /> <span>{t.plural("library.eng.newer", newer)}</span>
+            </button>
+          )}
+          {hardware.map(({ h, count }) => (
+            <button key={h} type="button" className="fchip" aria-pressed={filter === h} data-filter={h} onClick={() => pick(h)}>
+              <span className={`vendor vendor-${h}`}>{h === "cpu" ? <IconCpu size={11} aria-hidden="true" /> : null}{HARDWARE_LABEL[h]}</span> <strong>{t.num(count)}</strong>
+            </button>
+          ))}
+        </div>
+        <div className="engine-summary"><CheckBar data={upd} onChecked={onChecked} compact lead={<span>{t("library.engines.lead")}</span>} /></div>
+        {shown.length === 0 && <p className="empty-line">{t("library.eng.noneMatch")}</p>}
+        {groupEngines(shown).map(({ group, recipes }) => (
           <section key={group} className="engine-group" aria-labelledby={`engine-group-${group}`}>
             <h3 id={`engine-group-${group}`} className="engine-group-head">
               {t(`library.engines.group.${group}`)} <span className="muted engine-group-count">{recipes.length}</span>
             </h3>
-            <ul className={layout === "cards" ? "engine-cards" : "engine-rows"}>{recipes.map((r) => (
+            <ul className="tiles lib-tiles engine-tiles">{recipes.map((r) => (
               <li key={r.name}>
-                <EngineEntry r={r} layout={layout} canManage={data.can_manage} update={r.builtin ? upd?.result?.engines[r.name] : undefined}
+                <EngineCard r={r} canManage={data.can_manage} update={r.builtin ? result?.engines[r.name] : undefined} checked={Boolean(result)}
                   onEdit={() => { setNote(null); setForm({ mode: "edit", name: r.name }); }} onDeleted={done} />
               </li>
             ))}</ul>
@@ -194,91 +365,16 @@ function Engines({ data, reload }: { data: CatalogResponse; reload: () => void }
   );
 }
 
-function ModelRow({ m, canManage, canDeploy, reload, downloads, onDownload, onChanged, onError }: {
-  m: CatalogModel; canManage: boolean; canDeploy: boolean; reload: () => void; downloads: ModelDownload[];
-  onDownload: () => void; onChanged: (text: string) => void; onError: (text: string) => void;
-}) {
-  const t = useT();
-  const [error, setError] = useState<string | null>(null);
-  const src = shortSource(m);
-  const remove = async () => {
-    if (!window.confirm(t("library.removeConfirm", { name: m.name }))) return;
-    try {
-      await api(`/models/${m.id}`, { method: "DELETE" });
-      reload();
-    } catch (e) {
-      setError(errorText(e));
-    }
-  };
-  return (
-    <>
-    <tr className={downloads.length ? "has-dl" : undefined}>
-      <td data-label={t("library.col.model")} className="cat-model">
-        <div className="cell-stack">
-        <div className="strong"><Link to={modelHref(m.name)} className="name-link">{m.title ?? m.name}</Link></div>
-        <div className="mono small muted catalog-src" title={src.full}>{src.text}{m.mmproj ? t("library.projector") : ""}</div>
-        {error && <div className="field-error">{error}</div>}
-        </div>
-      </td>
-      <td data-label={t("library.col.task")} className="cat-task">
-        <div className="chip-row">
-          <span className="chip">{taskLabel(m)}</span>
-          {m.modalities && m.modalities.length > 0 && (
-            <span className="chip chip-tone-run" title={t("library.takesTitle")}><IconPhoto size={11} aria-hidden="true" /> {mediaText(m.modalities)}</span>
-          )}
-          <AbilityChips m={m} />
-        </div>
-      </td>
-      <td data-label={t("library.col.format")} className="mono small cat-format">{m.format}</td>
-      <td data-label={t("library.col.size")} className="small cat-size">{bytes(m.size_bytes)}</td>
-      <td data-label={t("library.col.architecture")} className="small cat-arch"><div>
-        {m.summary.architecture ?? "—"}{m.summary.params ? t("library.paramsSuffix", { params: params(m.summary.params) }) : ""}
-        {m.vision?.zero_shot ? <div className="muted" title={t("library.zeroShotTitle")}>{t("library.findsWhatYouName")}</div>
-          : m.vision?.labels ? <div className="muted" title={m.vision.label_examples?.join(", ")}>{t("library.classes", { count: String(m.vision.labels) })}</div> : null}
-        {m.summary.layers ? <div className="muted">{t("library.layers", { count: String(m.summary.layers) })}{m.summary.kv_heads ? t("library.kvHeads", { count: String(m.summary.kv_heads) }) : ""}{m.summary.max_context ? t("library.ctx", { count: String(m.summary.max_context) }) : ""}</div> : null}</div>
-      </td>
-      <td data-label={t("library.col.licence")} className="small cat-licence">
-        <div className="cell-stack">
-          <span className="mono nowrap" title={m.license_from ? t("library.licenceFrom", { source: m.license_from.replace("hf://", "") }) : undefined}>{m.license ?? "—"}{m.license_from ? "*" : ""}</span>
-          {m.gated && <span className="muted"><IconLock size={11} aria-hidden="true" /> {t("library.gated")}</span>}
-        </div>
-      </td>
-      <td data-label={t("library.col.engines")} className="mono small cat-engines"><span>{m.base
-        // 1.7.2 (#471): a LoRA adapter runs in a deployment of its base.
-        ? t.rich("library.adapterOf", { base: <Link to={modelHref(m.base.name)}>{m.base.name}</Link> })
-        : m.recipes.length
-        ? m.recipes.map((r, i) => <span key={r}>{i ? ", " : ""}<Link to={engineHref(r)}>{r}</Link></span>) : t("library.noneFits")}</span></td>
-      <td className="cell-actions">
-                <div className="catalog-actions" role="group" aria-label={t("library.actionsFor", { name: m.name })}>
-        {canDeploy && m.recipes.length > 0 && <Link className="btn btn-small" to={`/serving/deploy?model=${encodeURIComponent(m.name)}`}>{t("library.deployShort")}</Link>}
-        {/* 1.6 (#407): Download to… and Remove are in the row's "⋯" menu, for the same people as before. */}
-        <RowMenu label={t("library.moreFor", { name: m.name })} items={[
-          ...(canDeploy && m.kind !== "local" ? [{ key: "download", label: t("library.downloadTo"), onSelect: onDownload,
-            title: t("library.downloadToTitle", { name: m.name }) }] : []),
-          ...(canManage ? [{ key: "remove", label: t("library.remove"), onSelect: () => void remove(),
-            disabledReason: m.deployments > 0 ? t("library.deployedFirst") : undefined }] : []),
-        ]} />
-        </div>
-      </td>
-    </tr>
-    {downloads.length > 0 && (
-      <tr className="dl-subrow">
-        <td colSpan={8}>
-          <DownloadList list={downloads} show="machine" canCancel={canDeploy} onChanged={onChanged} onError={onError} />
-        </td>
-      </tr>
-    )}
-    </>
-  );
+// A copy's title already ends with its version ("vLLM 0.34.0"): said once.
+export function baseTitle(r: Pick<Recipe, "title" | "version">): string {
+  return r.title.endsWith(` ${r.version}`) ? r.title.slice(0, -(r.version.length + 1)) : r.title;
 }
 
-// #686: one engine, as a row of the list (the default) or as a compact card (`?layout=cards`), with the same facts:
-// its name and Built-in or Custom, what it serves, the hardware it runs on, its version, and the last check's result
-// with Review when there is a newer version. Its image, description, variants and offline commands are on its page.
-type EngineLayout = "list" | "cards";
-
-function EngineEntry({ r, layout, canManage, update, onEdit, onDeleted }: {
-  r: Recipe; layout: EngineLayout; canManage: boolean; update?: EngineUpdate; onEdit: () => void; onDeleted: (text: string) => void;
+// One engine: its mark, name and version, Built-in or Custom, what it serves, the hardware it runs on, and the last
+// check's result with Review when there is a newer version. Its image, description, variants and offline commands are
+// on its page.
+function EngineCard({ r, canManage, update, checked, onEdit, onDeleted }: {
+  r: Recipe; canManage: boolean; update?: EngineUpdate; checked: boolean; onEdit: () => void; onDeleted: (text: string) => void;
 }) {
   const t = useT();
   const [error, setError] = useState<string | null>(null);
@@ -294,39 +390,42 @@ function EngineEntry({ r, layout, canManage, update, onEdit, onDeleted }: {
   };
   const review = update && update.candidates.length > 0;
   return (
-    <article className={layout === "cards" ? "engine-card" : "engine-row"} aria-label={t("library.engineLabel", { name: r.name })}>
-      <div className="engine-cell engine-name">
-        <h4 className="mono" title={r.name}><Link to={engineHref(r.name)} className="name-link">{r.name}</Link></h4>
+    <article className={`tile lib-tile engine-tile${review ? " engine-tile-newer" : ""}`} aria-label={t("library.engineLabel", { name: r.name })}>
+      <div className="tile-head">
+        <span className={`typemark typemark-engine${r.builtin ? "" : " typemark-custom"}`} style={{ width: 44, height: 44 }} aria-hidden="true">
+          <IconEngine size={24} stroke={1.6} />
+        </span>
+        <div className="tile-name">
+          <h2 className="mono lib-name" title={r.name}><Link to={engineHref(r.name)} className="tile-link">{r.name}</Link></h2>
+          <span className="engine-version" title={`${r.engine} ${r.version}`}><span className="engine-version-title">{baseTitle(r)}</span> <span className="mono engine-version-number">{r.version}</span></span>
+        </div>
         <span className={`chip engine-source ${r.builtin ? "chip-tone-off" : "chip-tone-run"}`}>{r.builtin ? t("library.builtin") : t("library.custom")}</span>
       </div>
-      <div className="engine-cell engine-serves small" title={serves}>
-        {layout === "cards" ? t("library.serves", { tasks: serves }) : serves}
-      </div>
-      <div className="engine-cell engine-facts" aria-label={t("library.runsOn", { list: hardware.map((h) => HARDWARE_LABEL[h]).join(", ") })}>
+      <p className="lib-line engine-serves" title={serves}>{t("library.serves", { tasks: serves })}</p>
+      <div className="engine-facts" aria-label={t("library.runsOn", { list: hardware.map((h) => HARDWARE_LABEL[h]).join(", ") })}>
         {hardware.map((h) => (
           <span key={h} className={`vendor vendor-${h}`}>{h === "cpu" ? <IconCpu size={11} aria-hidden="true" /> : null}{HARDWARE_LABEL[h]}</span>
         ))}
         {r.share === "vram" && <span className="engine-shares small muted" title={t("library.sharesGpuTitle")}>{t("library.sharesGpu")}</span>}
       </div>
-      <div className="engine-cell engine-version" title={`${r.engine} ${r.version}`}>
-        <span className="mono small engine-version-number">{r.version}</span>
-        <span className="small muted engine-version-of">{r.engine}</span>
-      </div>
-      <div className="engine-cell engine-update">
-        {update && update.status in UPDATE_SHOWN ? <UpdateBadge u={update} /> : <span className="muted small engine-update-none">—</span>}
-        {review && <Link to={`${engineHref(r.name)}#updates`} className="btn btn-small engine-review"
-          aria-label={t("library.engines.reviewFor", { name: r.name })}>{t("library.engines.review")}</Link>}
-        <TrialCardChip last={r.last_trial} running={r.trial_running} recipe={r.name} />
-      </div>
-      <div className="engine-cell engine-menu">
-        {canManage && !r.builtin && (
-          <RowMenu label={t("library.moreFor", { name: r.name })} items={[
-            { key: "edit", label: t("library.edit"), onSelect: onEdit },
-            { key: "delete", label: t("library.delete"), onSelect: () => void remove() },
-          ]} />
-        )}
-      </div>
       {error && <p className="field-error engine-error" role="alert">{error}</p>}
+      <div className="tile-foot lib-foot engine-update">
+        <span className="engine-update-state">
+          {update && update.status in UPDATE_SHOWN ? <UpdateBadge u={update} />
+            : <span className="muted small engine-update-none">{r.builtin && !checked ? t("library.eng.notChecked") : "—"}</span>}
+          <TrialCardChip last={r.last_trial} running={r.trial_running} recipe={r.name} />
+        </span>
+        <span className="catalog-actions">
+          {review && <Link to={`${engineHref(r.name)}#updates`} className="btn btn-small engine-review"
+            aria-label={t("library.engines.reviewFor", { name: r.name })}>{t("library.engines.review")}</Link>}
+          {canManage && !r.builtin && (
+            <RowMenu label={t("library.moreFor", { name: r.name })} items={[
+              { key: "edit", label: t("library.edit"), onSelect: onEdit },
+              { key: "delete", label: t("library.delete"), danger: true, onSelect: () => void remove() },
+            ]} />
+          )}
+        </span>
+      </div>
     </article>
   );
 }
@@ -335,7 +434,7 @@ const UPDATE_SHOWN: Record<string, true> = { newer: true, newer_build: true, up_
 
 // The commands that carry a container image to a machine that cannot reach the registry, for the
 // variant picked (one at a time: the recipe card is narrow and the commands are long).
-export function OfflineImages({ name, variants }: { name: string; variants: RecipeVariant[] }) {
+export function OfflineImages({ name, variants, open }: { name: string; variants: RecipeVariant[]; open?: boolean }) {
   const t = useT();
   const byImage = new Map<string, { names: string[]; checked: boolean }>();
   for (const v of variants) {
@@ -352,7 +451,7 @@ export function OfflineImages({ name, variants }: { name: string; variants: Reci
   const what = e.names.join(", ");
   const id = `offline-${name}`;
   return (
-    <details className="docker-advanced recipe-offline">
+    <details className="docker-advanced recipe-offline" open={open}>
       <summary className="small">{t("library.offline.summary")}</summary>
       <p className="small">
         {t.rich("library.offline.lead", { link: (text) => <HelpLink page="how-to" anchor="offline-machines">{text}</HelpLink> })}

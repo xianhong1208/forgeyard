@@ -127,7 +127,7 @@ describe("Try it out (1.5.2, #95 PR 4)", () => {
   it("FY-WEB-887 the dialog takes the model, the machine and the deployment's parameters, shows the estimate and the image to pull, and starts the trial", async () => {
     const posts: Record<string, unknown>[] = [];
     engineServer({ posts });
-    mount("/models/engines/vllm-0-34-0");
+    mount("/models/engines/vllm-0-34-0?tab=updates");
     fireEvent.click(await screen.findByRole("button", { name: "Try it out" }));
     const dlg = screen.getByRole("dialog", { name: "Try out vllm-0-34-0" });
     expect(dlg.textContent).toContain("compares it with vllm");
@@ -153,7 +153,7 @@ describe("Try it out (1.5.2, #95 PR 4)", () => {
   it("FY-WEB-888 a changed parameter is checked again; a time out of range keeps Start off; a refusal is said", async () => {
     const posts: Record<string, unknown>[] = [];
     engineServer({ posts });
-    mount("/models/engines/vllm-0-34-0");
+    mount("/models/engines/vllm-0-34-0?tab=updates");
     fireEvent.click(await screen.findByRole("button", { name: "Try it out" }));
     const dlg = screen.getByRole("dialog");
     await within(dlg).findByText(/Fits on gpu-01/);
@@ -166,7 +166,7 @@ describe("Try it out (1.5.2, #95 PR 4)", () => {
   it("FY-WEB-889 zh-TW: the dialog and the section read in Chinese (試跑, 推論引擎, 映像檔)", async () => {
     localStorage.setItem(LANG_KEY, "zh-TW");
     engineServer({ trials: [trial()] });
-    mount("/models/engines/vllm-0-34-0");
+    mount("/models/engines/vllm-0-34-0?tab=updates");
     fireEvent.click(await screen.findByRole("button", { name: "試跑" }));
     const dlg = screen.getByRole("dialog", { name: "試跑 vllm-0-34-0" });
     await within(dlg).findByText(/沿用這個模型的部署 chat 的參數/);
@@ -182,7 +182,7 @@ describe("Try it out (1.5.2, #95 PR 4)", () => {
   it("FY-WEB-890 the history opens a trial's checks and its comparison with the built-in engine", async () => {
     engineServer({ trials: [trial(), trial({ id: 6, state: "failed", summary: "Failed: it did not start: exited with code 1",
       checks: [{ id: "started", label: "Starts", value: null, expected: "ready", ok: false, note: "error: unknown argument" }] })] });
-    mount("/models/engines/vllm-0-34-0");
+    mount("/models/engines/vllm-0-34-0?tab=updates");
     const first = (await screen.findByText("Passed: ready in 95 s, 6/6 answers, p50 120 ms, +5.17 GiB of 5.54 GiB reserved.")).closest("tr")!;
     expect(screen.getByText("Failed: it did not start: exited with code 1")).toBeTruthy();
     fireEvent.click(within(first).getByRole("button", { name: /Checks/ }));
@@ -205,7 +205,7 @@ describe("Try it out (1.5.2, #95 PR 4)", () => {
     engineServer({ posts, trials: [running], page: enginePage({ trial_running: { id: 7, recipe: "vllm-0-34-0", model: "qwen3-0.6b",
       machine: "gpu-01", machine_id: 2, state: "running", phase: "asking", created_at: running.created_at, finished_at: null, summary: null,
       deployment_id: 9, task: "chat", workload: "trial-7-ab12" } }) });
-    mount("/models/engines/vllm-0-34-0");
+    mount("/models/engines/vllm-0-34-0?tab=updates");
     await screen.findByText("Trial in progress: qwen3-0.6b on gpu-01 · sending it requests");
     expect((screen.getByRole("button", { name: "Try it out" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Cancel the trial" }));
@@ -213,7 +213,7 @@ describe("Try it out (1.5.2, #95 PR 4)", () => {
     expect(posts).toContainEqual({ cancel: "/api/engine-trials/7/cancel" });
     cleanup();
     engineServer({ trials: [trial()], user: USER, page: enginePage({ can_manage: false, can_download: false }) });
-    mount("/models/engines/vllm-0-34-0");
+    mount("/models/engines/vllm-0-34-0?tab=updates");
     await screen.findByText(/Passed: ready in 95 s/);
     expect(screen.queryByRole("button", { name: "Try it out" })).toBeNull();
   });
@@ -296,7 +296,7 @@ describe("Try it out (1.5.2, #95 PR 4)", () => {
       comparison: { builtin: "vllm", deployment: null, trial: { id: 2, machine: "gpu-01", finished_at: "2026-11-23T15:00:00+00:00", start_seconds: 105,
         measured: null, memory_unmeasured: "went_down", reserved: 5 * GIB, p50_ms: 30, p95_ms: 40 } } });
     engineServer({ trials: [detail], detail });
-    mount("/models/engines/vllm-0-34-0");
+    mount("/models/engines/vllm-0-34-0?tab=updates");
     const row = (await screen.findByText(/記憶體未量測/)).closest("tr")!;
     fireEvent.click(within(row).getByRole("button", { name: /檢查項目/ }));
     const note = await screen.findByText("無法量測：試跑期間，這張卡上其他工作的用量有變化（反而下降），所以這個差值無法反映這個推論引擎的用量。");
@@ -313,7 +313,7 @@ describe("Try it out (1.5.2, #95 PR 4)", () => {
     expect(trialSummary(zh, old)).toBe("通過：95 秒就緒，p50 120 毫秒。");
     localStorage.setItem(LANG_KEY, "zh-TW");
     engineServer({ trials: [old], detail: old });
-    mount("/models/engines/vllm-0-34-0");
+    mount("/models/engines/vllm-0-34-0?tab=updates");
     const row = (await screen.findByText("通過：95 秒就緒，p50 120 毫秒。")).closest("tr")!;
     fireEvent.click(within(row).getByRole("button", { name: /檢查項目/ }));
     const memRow = (await screen.findByText("記憶體")).closest("tr")!;

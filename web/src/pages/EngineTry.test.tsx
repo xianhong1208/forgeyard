@@ -123,7 +123,7 @@ describe("Try this version (1.5.2, #95 PR 2)", () => {
       sent = { url, body };
       return { status: 201, body: { recipe: COPY, left_out: COPY.copy!.left_out, signatures: {} } };
     } });
-    mount("/models/engines/vllm");
+    mount("/models/engines/vllm?tab=updates");
     const dlg = await openDialog("vLLM 0.34.0");
     expect(within(dlg).getByRole("heading", { name: "Try vLLM 0.34.0" })).toBeTruthy();
     expect((within(dlg).getByLabelText("Name of the copy") as HTMLInputElement).value).toBe("vllm-0-34-0");
@@ -147,7 +147,7 @@ describe("Try this version (1.5.2, #95 PR 2)", () => {
   it("FY-WEB-874 a signed engine says it is verified; a refusal shows the server's reason, a 502 too", async () => {
     serve({ onTry: () => ({ status: 422, body: { detail: { code: "signature_failed", variant: "vulkan",
       message: "The signature of the image server-vulkan-v1.0.0 (sha256:cdcdcdcdcdcd…) did not verify: signed by https://github.com/someone/x. It is not taken." } } }) });
-    mount("/models/engines/llama-cpp");
+    mount("/models/engines/llama-cpp?tab=updates");
     const dlg = await openDialog("llama.cpp 1.0.0");
     expect(within(dlg).getByText(/ggml-org\/llama.cpp signs its images and release archives \(GitHub artifact attestations\)\. Forgeyard verifies each one now/)).toBeTruthy();
     fireEvent.click(within(dlg).getByRole("button", { name: "Make the copy" }));
@@ -164,14 +164,14 @@ describe("Try this version (1.5.2, #95 PR 2)", () => {
 
   it("FY-WEB-875 operators read the newer versions but have no Try button; a version with nothing to copy cannot be tried", async () => {
     serve({ admin: false });
-    mount("/models/engines/vllm");
+    mount("/models/engines/vllm?tab=updates");
     const v = await screen.findByRole("article", { name: "vLLM 0.34.0" });
     expect(within(v).queryByRole("button", { name: "Try this version" })).toBeNull();
     cleanup();
     serve();
     RESULT.engines.vllm.candidates[0].variants[0].available = false;
     try {
-      mount("/models/engines/vllm");
+      mount("/models/engines/vllm?tab=updates");
       const b = within(await screen.findByRole("article", { name: "vLLM 0.34.0" })).getByRole("button", { name: "Try this version" });
       expect((b as HTMLButtonElement).disabled).toBe(true);
       expect(b.getAttribute("title")).toBe("No variant has an image of this version, so there is nothing to copy.");
@@ -182,9 +182,9 @@ describe("Try this version (1.5.2, #95 PR 2)", () => {
 
   it("FY-WEB-876 a copy's page: where it came from, pinned digests and what was verified, what was left out", async () => {
     serve();
-    mount("/models/engines/vllm-0-34-0");
+    mount("/models/engines/vllm-0-34-0?tab=updates");
     const sec = (await screen.findByRole("heading", { name: "Copy of vllm" })).closest("section")!;
-    expect(screen.getByRole("navigation", { name: "On this page" }).textContent).toContain("Copy of vllm");
+    expect(sec.closest("[role=tabpanel]")!.getAttribute("data-panel")).toBe("updates");
     expect(within(sec).getByText(/Made from the built-in/).textContent).toMatch(/vllm \(0.32.0\) for 0.34.0 with “Try this version” on .* by owner\. Not tested by Forgeyard\. The built-in vllm stays as it is/);
     expect(within(sec).getByRole("link", { name: "vllm" }).getAttribute("href")).toBe("/models/engines/vllm");
     const rows = within(sec).getAllByRole("row");
@@ -202,7 +202,7 @@ describe("Try this version (1.5.2, #95 PR 2)", () => {
     // The built-in's page has no Copy section.
     cleanup();
     serve();
-    mount("/models/engines/vllm");
+    mount("/models/engines/vllm?tab=updates");
     await screen.findByRole("heading", { name: "vllm" });
     expect(screen.queryByRole("heading", { name: /^Copy of/ })).toBeNull();
   });
@@ -210,7 +210,7 @@ describe("Try this version (1.5.2, #95 PR 2)", () => {
   it("FY-WEB-877 in Traditional Chinese: the button, the dialog and a copy's page read as Taiwan Mandarin", async () => {
     localStorage.setItem(LANG_KEY, "zh-TW");
     serve();
-    mount("/models/engines/vllm");
+    mount("/models/engines/vllm?tab=updates");
     const v = await screen.findByRole("article", { name: "vLLM 0.34.0" });
     fireEvent.click(within(v).getByRole("button", { name: "試用這個版本" }));
     const dlg = screen.getByRole("dialog");
@@ -225,7 +225,7 @@ describe("Try this version (1.5.2, #95 PR 2)", () => {
       .toContain("再把其他部署換過去。版本說明提到這個推論引擎使用的參數或設定：--gpu-memory-utilization。閱讀版本說明");
     cleanup();
     serve();
-    mount("/models/engines/vllm-0-34-0");
+    mount("/models/engines/vllm-0-34-0?tab=updates");
     const sec = (await screen.findByRole("heading", { name: "vllm 的複本" })).closest("section")!;
     expect(within(sec).getByText("上游未簽章")).toBeTruthy();
     expect(within(sec).getByText("已驗證")).toBeTruthy();
@@ -251,7 +251,7 @@ describe("Try this version (1.5.2, #95 PR 2)", () => {
       }
       return { status: 201, body: { recipe: LLAMA_COPY, left_out: [], signatures: { vulkan: NOT_VERIFIED } } };
     } });
-    mount("/models/engines/llama-cpp");
+    mount("/models/engines/llama-cpp?tab=updates");
     const dlg = await openDialog("llama.cpp 1.0.0");
     expect(within(dlg).queryByRole("button", { name: "Create it without verification" })).toBeNull();
     fireEvent.click(within(dlg).getByRole("button", { name: "Make the copy" }));
@@ -266,14 +266,14 @@ describe("Try this version (1.5.2, #95 PR 2)", () => {
     // A policy that forbids the override (can_override false), or a signature that failed: no such button.
     cleanup();
     serve({ onTry: () => ({ status: 502, body: { detail: { code: "cannot_verify", can_override: false, message: "No network." } } }) });
-    mount("/models/engines/llama-cpp");
+    mount("/models/engines/llama-cpp?tab=updates");
     const d2 = await openDialog("llama.cpp 1.0.0");
     fireEvent.click(within(d2).getByRole("button", { name: "Make the copy" }));
     expect(await within(d2).findByText("No network.")).toBeTruthy();
     expect(within(d2).queryByRole("button", { name: "Create it without verification" })).toBeNull();
     cleanup();
     serve({ onTry: () => ({ status: 422, body: { detail: { code: "signature_failed", message: "The signature did not verify." } } }) });
-    mount("/models/engines/llama-cpp");
+    mount("/models/engines/llama-cpp?tab=updates");
     const d3 = await openDialog("llama.cpp 1.0.0");
     fireEvent.click(within(d3).getByRole("button", { name: "Make the copy" }));
     expect(await within(d3).findByText("The signature did not verify.")).toBeTruthy();
@@ -282,7 +282,7 @@ describe("Try this version (1.5.2, #95 PR 2)", () => {
 
   it("FY-WEB-880 a copy made without verification says Not verified, in both languages", async () => {
     serve();
-    mount("/models/engines/llama-cpp-1-0-0");
+    mount("/models/engines/llama-cpp-1-0-0?tab=updates");
     const sec = (await screen.findByRole("heading", { name: "Copy of llama-cpp" })).closest("section")!;
     expect(within(sec).getByText("Its signatures were not verified: they could not be checked when the copy was made, and owner made it anyway.")).toBeTruthy();
     const chip = within(sec).getByText("Not verified").closest(".chip")!;
@@ -290,7 +290,7 @@ describe("Try this version (1.5.2, #95 PR 2)", () => {
     cleanup();
     localStorage.setItem(LANG_KEY, "zh-TW");
     serve();
-    mount("/models/engines/llama-cpp-1-0-0");
+    mount("/models/engines/llama-cpp-1-0-0?tab=updates");
     const zh = (await screen.findByRole("heading", { name: "llama-cpp 的複本" })).closest("section")!;
     expect(within(zh).getByText("這個複本的簽章沒有經過驗證：建立時無法檢查簽章，owner 選擇照樣建立。")).toBeTruthy();
     expect(within(zh).getByText("未驗證")).toBeTruthy();

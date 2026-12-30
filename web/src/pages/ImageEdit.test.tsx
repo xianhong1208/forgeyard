@@ -387,7 +387,7 @@ describe("Images given to a model (1.5.5, #143)", () => {
     cleanup();
     act(() => setLang("en"));
     mount("/models");
-    const row = (name: string) => screen.getAllByRole("row").find((r) => within(r).queryByRole("link", { name }) !== null) as HTMLElement;
+    const row = (name: string) => screen.getAllByRole("article").find((r) => within(r).queryByRole("link", { name }) !== null) as HTMLElement;
     await waitFor(() => expect(row("klein")).toBeTruthy());
     expect(within(row("klein")).getByText("Edits images")).toBeTruthy();
     expect(within(row("i2v")).getByText("Image to video only")).toBeTruthy();

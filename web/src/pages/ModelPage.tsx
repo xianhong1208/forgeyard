@@ -1,15 +1,18 @@
 // 1.4.3 (#140): a catalog model's page, /models/<name>: what it is, which machines have it and where it fits, its
 // deployments, the engines that run it, and its files (folded to one line). Everyone signed in may look; operators
 // and admins deploy and download it; admins change its display name and remove it.
-import { IconAlertTriangle, IconDownload, IconExternalLink, IconLanguage, IconLock, IconPencil, IconPhoto, IconPlus, IconTrash } from "@tabler/icons-react";
+import { IconAlertTriangle, IconExternalLink, IconLanguage, IconLock, IconPhoto, IconPlus } from "@tabler/icons-react";
 import { AbilityChips } from "../components/AbilityChips";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
 import { DownloadDialog, DownloadList, useDownloads } from "../components/DownloadTo";
-import { ModelKindIcon } from "../components/Fleet";
+import {
+  type CardTone, type Figure, HeaderCard, OverviewCard, type PillTone, StatusPill, TabBar, type TabDef, TabPanel, type Tone, useTabs, Verdict,
+} from "../components/DetailPage";
+import type { RowMenuItem } from "../components/Menu";
 import { HelpLink, HelpLinks } from "../components/HelpLink";
-import { Crumb, EngineCards, FoldButton, Jump, MachineCell, Section } from "../components/LibraryPage";
+import { Crumb, EngineCards, FoldButton, MachineCell, Section } from "../components/LibraryPage";
 import { Notice } from "../components/ui";
 import { useT } from "../i18n/react";
 import { api, errorText } from "../lib/api";
@@ -18,11 +21,13 @@ import { bytes } from "../lib/machines";
 import { embedSummary, embedsImages, embedsText, englishOnly, languagesLine } from "../lib/encoders";
 import { abilities, startImage } from "../lib/imageEdit";
 import { API_LABEL, VISION_TASKS, gib, mediaText, params, shortSource, taskLabel } from "../lib/models";
-import { catalogKind, cpuMemory, engineHref, filesLine, headlineEstimate, hfRepo, machineFit, modelHref, presenceText, type MachineFit } from "../lib/pages";
+import { MODEL_VERDICT_TONE, type ModelState, modelState, modelVerdict } from "../lib/catalog";
+import { cpuMemory, engineHref, filesLine, headlineEstimate, hfRepo, machineFit, modelHref, presenceText, type MachineFit } from "../lib/pages";
 import { useDocumentTitle } from "../lib/title";
 import { methodName } from "../lib/training";
 import type { Accelerator, CatalogModel, Deployment, DeploymentsResponse, Machine, MachinesResponse, ModelPage as Page, ModelPageMachine } from "../lib/types";
 import { useApi } from "../lib/useApi";
+import { ModelMark } from "./Models";
 import { DeploymentRow } from "./Serving";
 
 export function ModelPage() {
@@ -94,87 +99,208 @@ function ModelView({ p, machines, deployments, reload }: {
     } catch (e) { setNote({ tone: "error", text: errorText(e) }); }
   };
 
+  // Preview 2026-12-30: the header card (name, status, the memory one copy needs, Deploy and "⋯", key figures), then
+  // tabs; the Overview gives a verdict and four cards (fit, cache, deployments, engines).
+  const fit = recipe ? p.fits[recipe] : undefined;
+  const fitsOn = p.machines.filter((x) => x.status === "online" && machineFit(fit, x.machine_id)?.verdict.fits).length;
+  const state = modelState(m, cachedOn);
+  const tabs: TabDef[] = [
+    { key: "overview", label: t("common.detail.overview") },
+    { key: "machines", label: t("modelpage.jump.machines") },
+    { key: "deployments", label: t("modelpage.jump.deployments") },
+    { key: "engines", label: t("modelpage.jump.engines") },
+    { key: "files", label: t("modelpage.jump.files") },
+    { key: "details", label: t("common.detail.details") },
+  ];
+  const tab = useTabs(tabs);
+  const label = (key: string) => tabs.find((x) => x.key === key)?.label ?? key;
+  const menu: RowMenuItem[] = [
+    ...(canDownload ? [{ key: "download", label: t("library.downloadTo"), onSelect: () => setDialog({}), title: t("library.downloadToTitle", { name: m.name }) }] : []),
+    ...(p.can_manage ? [{ key: "rename", label: t("modelpage.displayName"), onSelect: () => setRenaming(true) }] : []),
+    ...(p.can_manage ? [{ key: "remove", label: t("library.remove"), danger: true, onSelect: () => void remove(),
+      disabledReason: m.deployments > 0 ? t("library.deployedFirst") : undefined }] : []),
+  ];
+  const big: Figure = est && recipe
+    ? { key: "need", label: est.device === "gpu" ? t("modelpage.fig.gpuPerCopy") : t("modelpage.fig.ramPerCopy"),
+        value: gib(est.device === "gpu" ? est.per_gpu : est.ram),
+        sub: est.device === "gpu" && est.gpus > 1 ? t("modelpage.fig.withGpus", { recipe, count: String(est.gpus) }) : t("modelpage.fig.with", { recipe }) }
+    : { key: "size", label: t("modelpage.fig.size"), value: bytes(m.size_bytes), sub: m.format };
+  const licence = <span className="mono" title={m.license_from ? t("library.licenceFrom", { source: m.license_from.replace("hf://", "") }) : undefined}>
+    {m.license ?? t("modelpage.noLicence")}{m.license_from ? "*" : ""}</span>;
+  const figures: Figure[] = [
+    { key: "task", label: t("modelpage.fact.task"), value: taskLabel(m), title: taskLabel(m) },
+    { key: "format", label: t("modelpage.fig.format"), value: <span className="mono">{m.format}</span> },
+    { key: "size", label: t("modelpage.fig.size"), value: bytes(m.size_bytes) },
+    { key: "params", label: t("modelpage.fig.params"), value: m.summary.params ? params(m.summary.params) : "—" },
+    { key: "context", label: t("modelpage.fig.context"), value: m.summary.max_context ? t.num(m.summary.max_context) : "—" },
+    { key: "licence", label: t("modelpage.fact.licence"), value: licence, sub: m.gated ? <><IconLock size={11} aria-hidden="true" /> {t("modelpage.gated")}</> : undefined },
+    { key: "deployed", label: t("modelpage.fig.deployed"), value: t.num(m.deployments) },
+    { key: "cached", label: t("modelpage.fig.inCache"), value: t.num(cachedOn), sub: t.plural("modelpage.fig.ofMachines", p.machines.length) },
+  ];
+  const hasChips = Boolean((m.modalities && m.modalities.length) || (m.task === "embed" && m.embed) || m.classify?.zero_shot || abilities(m).length
+    || (m.languages && m.languages.length));
+  const chips = (
+    <>
+      {m.modalities && m.modalities.length > 0 && <span className="chip chip-tone-run"><IconPhoto size={11} aria-hidden="true" /> {mediaText(m.modalities)}</span>}
+      {m.task === "embed" && m.embed && <span className={`chip${embedsImages(m.embed) ? " chip-tone-run" : ""}`}>{embedsImages(m.embed) && <><IconPhoto size={11} aria-hidden="true" />{" "}</>}{embedSummary(m.embed)}</span>}
+      {m.classify?.zero_shot && <span className="chip chip-tone-wait">{t("modelpage.zeroShot")}</span>}
+      <AbilityChips m={m} />
+      {m.languages && m.languages.length > 0 && <LanguagesChip m={m} />}
+    </>
+  );
   return (
     <>
-      <header className="page-header lp-header">
-        <div className="mk-title">
-          <span className="kindicon lp-kindicon"><ModelKindIcon kind={catalogKind(m)} size={26} /></span>
-          <div className="lp-head-text">
-            <p className="eyebrow">{t("modelpage.eyebrow", { task: taskLabel(m) })}</p>
-            <h1>{m.title ?? m.name}</h1>
-            {/* The name under a display name (the name itself is the heading otherwise). */}
-            <p className="mono small muted lp-sub">{m.title && m.title !== m.name ? `${m.name} · ` : ""}{shortSource(m).text}</p>
-            {p.can_manage && !renaming && (
-              <button type="button" className="btn btn-quiet btn-small lp-rename" onClick={() => setRenaming(true)}>
-                <IconPencil size={14} aria-hidden="true" /> {t("modelpage.displayName")}
-              </button>
-            )}
-          </div>
-        </div>
-        <div className="page-actions">
-          {p.can_deploy && deployable && <Link className="btn btn-primary" to={deployHref}><IconPlus size={16} aria-hidden="true" /> {m.base ? t("modelpage.deployWithBase", { base: m.base.name }) : t("modelpage.deploy")}</Link>}
-          {canDownload && <button type="button" className="btn" onClick={() => setDialog({})}><IconDownload size={16} aria-hidden="true" /> {t("library.downloadTo")}</button>}
-          {p.can_manage && (
-            <button type="button" className="btn btn-quiet" disabled={m.deployments > 0} title={m.deployments ? t("library.deployedFirst") : undefined}
-              onClick={() => void remove()}><IconTrash size={15} aria-hidden="true" /> {t("library.remove")}</button>
-          )}
-        </div>
-      </header>
+      <HeaderCard eyebrow={t("modelpage.eyebrow", { task: taskLabel(m) })} mark={<ModelMark m={m} size={52} />} title={m.title ?? m.name}
+        status={<StatusPill tone={STATE_TONE[state]}>{state === "deployed" ? t.plural("library.cat.state.deployed", m.deployments)
+          : state === "cached" ? t.plural("library.cat.state.cached", cachedOn) : t(`library.cat.state.${state}`)}</StatusPill>}
+        lead={<span className="mono small lp-sub" title={shortSource(m).full}>{m.title && m.title !== m.name ? `${m.name} · ` : ""}{shortSource(m).text}</span>}
+        primary={p.can_deploy && deployable
+          ? <Link className="btn btn-primary" to={deployHref}><IconPlus size={16} aria-hidden="true" /> {m.base ? t("modelpage.deployWithBase", { base: m.base.name }) : t("modelpage.deploy")}</Link>
+          : undefined}
+        menu={menu} menuLabel={t("common.detail.more")} big={big} figures={figures} figuresLabel={t("common.detail.summary")}
+        chips={hasChips ? chips : undefined} />
       {renaming && <RenameForm m={m} onDone={(text) => { setRenaming(false); setNote({ tone: "ok", text }); reload(); }} onCancel={() => setRenaming(false)} />}
       {note && <Notice tone={note.tone}>{note.text}</Notice>}
       {dialog && <DownloadDialog model={m} machineId={dialog.machineId} onClose={() => setDialog(null)}
         onStarted={(text) => { setNote({ tone: "ok", text }); reloadAll(); }} />}
-      <p className="mk-facts">
-        <span className="chip">{taskLabel(m)}</span>
-        {m.modalities && m.modalities.length > 0 && <span className="chip chip-tone-run"><IconPhoto size={11} aria-hidden="true" /> {mediaText(m.modalities)}</span>}
-        {m.task === "embed" && m.embed && <span className={`chip${embedsImages(m.embed) ? " chip-tone-run" : ""}`}>{embedsImages(m.embed) && <><IconPhoto size={11} aria-hidden="true" />{" "}</>}{embedSummary(m.embed)}</span>}
-        {m.classify?.zero_shot && <span className="chip chip-tone-wait">{t("modelpage.zeroShot")}</span>}
-        <AbilityChips m={m} />
-        {m.languages && m.languages.length > 0 && <LanguagesChip m={m} />}
-        <span><strong>{bytes(m.size_bytes)}</strong> {m.format}</span>
-        {m.summary.params ? <span>{t.rich("modelpage.params", { params: <strong>{params(m.summary.params)}</strong> })}</span> : null}
-        <span className="mono">{m.license ?? t("modelpage.noLicence")}{m.license_from ? "*" : ""}</span>
-        {m.gated && <span><IconLock size={12} aria-hidden="true" /> {t("modelpage.gated")}</span>}
-        {est && recipe && <span>{t.rich("modelpage.needs", { amount: <strong>{est.device === "gpu" ? t("modelpage.perGpu", { size: gib(est.per_gpu) }) : t("modelpage.ram", { size: gib(est.ram) })}</strong>, recipe })}</span>}
-        <span>{m.deployments ? <strong>{t("modelpage.deployed", { count: String(m.deployments) })}</strong> : t("modelpage.notDeployed")}</span>
-      </p>
       <LanguageWarning m={m} />
       <PhotosNote m={m} />
-      <Jump links={[["overview", t("modelpage.jump.overview")], ["machines", t("modelpage.jump.machines")], ["deployments", t("modelpage.jump.deployments")],
-        ["engines", t("modelpage.jump.engines")], ["files", t("modelpage.jump.files")]]} />
+      <TabBar tabs={tabs} active={tab.active} onSelect={tab.select} label={t("common.detail.tabs")} idPrefix="md" />
 
-      <Section id="overview" title={t("modelpage.jump.overview")}><ModelAbout p={p} /></Section>
+      <TabPanel tab="overview" active={tab.active} idPrefix="md">
+        <ModelOverview p={p} recipe={recipe} fitsOn={fitsOn} cachedOn={cachedOn} mine={deployments === null ? null : mine} hrefOf={tab.hrefOf} label={label} />
+      </TabPanel>
 
-      <Section id="machines" title={t("modelpage.jump.machines")} count={t.plural("modelpage.caches", cachedOn)}
-        actions={<RecipePicker m={m} recipe={recipe} setRecipe={setRecipe} />}
-        note={t.rich("modelpage.machinesNote", { recipe: recipe ?? t("modelpage.theEngine"),
-          link: (x) => <HelpLink page="concepts" anchor="models-engines-and-estimates">{x}</HelpLink> })}>
-        {downloads.length > 0 && <DownloadList list={downloads} show="machine" canCancel={p.can_deploy}
-          onChanged={(text) => { setNote({ tone: "ok", text }); reloadAll(); }} onError={(text) => setNote({ tone: "error", text })} />}
-        <ModelMachines p={p} recipe={recipe} machines={machines} onDownload={(id) => setDialog({ machineId: id })} />
-      </Section>
+      <TabPanel tab="machines" active={tab.active} idPrefix="md">
+        <Section id="machines" title={t("modelpage.jump.machines")} count={t.plural("modelpage.caches", cachedOn)}
+          actions={<RecipePicker m={m} recipe={recipe} setRecipe={setRecipe} />}
+          note={t.rich("modelpage.machinesNote", { recipe: recipe ?? t("modelpage.theEngine"),
+            link: (x) => <HelpLink page="concepts" anchor="models-engines-and-estimates">{x}</HelpLink> })}>
+          {downloads.length > 0 && <DownloadList list={downloads} show="machine" canCancel={p.can_deploy}
+            onChanged={(text) => { setNote({ tone: "ok", text }); reloadAll(); }} onError={(text) => setNote({ tone: "error", text })} />}
+          <ModelMachines p={p} recipe={recipe} machines={machines} onDownload={(id) => setDialog({ machineId: id })} />
+        </Section>
+      </TabPanel>
 
-      <Section id="deployments" title={t("modelpage.jump.deployments")} count={m.deployments}
-        actions={p.can_deploy && deployable ? <Link className="btn btn-small" to={deployHref}><IconPlus size={14} aria-hidden="true" /> {t("modelpage.deploy")}</Link> : undefined}>
-        {m.base ? <p className="empty-line">{t("modelpage.adapterDeploy", { base: m.base.name })}</p>
-          : deployments === null ? <p className="muted small">{t("common.loading")}</p> : mine.length === 0
-          ? <p className="empty-line">{t("modelpage.notDeployedLine")}{canDownload ? t("modelpage.downloadFirst") : ""}</p>
-          : <div className="lp-deps">{mine.map((d) => <DeploymentRow key={d.id} d={d} machines={machines ?? []} cloud={[]} />)}</div>}
-      </Section>
+      <TabPanel tab="deployments" active={tab.active} idPrefix="md">
+        <Section id="deployments" title={t("modelpage.jump.deployments")} count={m.deployments}
+          actions={p.can_deploy && deployable ? <Link className="btn btn-small" to={deployHref}><IconPlus size={14} aria-hidden="true" /> {t("modelpage.deploy")}</Link> : undefined}>
+          {m.base ? <p className="empty-line">{t("modelpage.adapterDeploy", { base: m.base.name })}</p>
+            : deployments === null ? <p className="muted small">{t("common.loading")}</p> : mine.length === 0
+            ? <p className="empty-line">{t("modelpage.notDeployedLine")}{canDownload ? t("modelpage.downloadFirst") : ""}</p>
+            : <div className="lp-deps">{mine.map((d) => <DeploymentRow key={d.id} d={d} machines={machines ?? []} cloud={[]} />)}</div>}
+        </Section>
+      </TabPanel>
 
-      <Section id="engines" title={t("modelpage.enginesTitle")} count={m.base ? undefined : p.recipes.length}>
-        <EngineCards list={p.recipes} empty={m.base ? t("modelpage.adapterEngine", { base: m.base.name }) : t("modelpage.noEngine")} />
-      </Section>
+      <TabPanel tab="engines" active={tab.active} idPrefix="md">
+        <Section id="engines" title={t("modelpage.enginesTitle")} count={m.base ? undefined : p.recipes.length}>
+          <EngineCards list={p.recipes} empty={m.base ? t("modelpage.adapterEngine", { base: m.base.name }) : t("modelpage.noEngine")} />
+        </Section>
+      </TabPanel>
 
-      <Section id="files" title={t("modelpage.jump.files")} actions={p.files.files.length ? <FoldButton open={filesOpen} setOpen={setFilesOpen} what={t("modelpage.filesWhat")} controls="files-list" /> : undefined}>
-        <FilesLine p={p} />
-        {filesOpen && <div id="files-list" className="lp-fold-body"><FileTable p={p} /></div>}
-      </Section>
+      <TabPanel tab="files" active={tab.active} idPrefix="md">
+        <Section id="files" title={t("modelpage.jump.files")} actions={p.files.files.length ? <FoldButton open={filesOpen} setOpen={setFilesOpen} what={t("modelpage.filesWhat")} controls="files-list" /> : undefined}>
+          <FilesLine p={p} />
+          {filesOpen && <div id="files-list" className="lp-fold-body"><FileTable p={p} /></div>}
+        </Section>
+      </TabPanel>
+
+      <TabPanel tab="details" active={tab.active} idPrefix="md">
+        <Section id="details" title={t("common.detail.details")}><ModelAbout p={p} /></Section>
+      </TabPanel>
       <HelpLinks>
         <HelpLink page="concepts" anchor="models-engines-and-estimates">{t("library.help.concepts")}</HelpLink>
         <HelpLink page="how-to" anchor="download-a-model-before-deploying-it">{t("library.help.download")}</HelpLink>
       </HelpLinks>
     </>
+  );
+}
+
+const STATE_TONE: Record<ModelState, PillTone> = { deployed: "ok", cached: "wait", local: "off", none: "off" };
+
+// The Overview tab: the verdict, then where the model fits (with the engine picked on Machines), which caches hold it,
+// its deployments and the engines that run it.
+function ModelOverview({ p, recipe, fitsOn, cachedOn, mine, hrefOf, label }: {
+  p: Page; recipe: string | null; fitsOn: number; cachedOn: number; mine: Deployment[] | null;
+  hrefOf: (tab: string) => string; label: (tab: string) => string;
+}) {
+  const t = useT();
+  const m = p.model;
+  const adapter = !!m.base;
+  const local = m.kind === "local";
+  const fit = recipe ? p.fits[recipe] : undefined;
+  const wouldFit = p.machines.filter((x) => x.status !== "online" && machineFit(fit, x.machine_id)?.verdict.fits).length;
+  const verdict = modelVerdict({ adapter, engines: m.recipes.length, fits: fitsOn, wouldFit, cached: cachedOn, local });
+  const total = p.machines.length;
+  const text = verdict === "adapter" ? t("modelpage.ov.v.adapter", { base: m.base?.name ?? "" })
+    : verdict === "noEngine" ? t("modelpage.ov.v.noEngine", { format: m.format, task: taskLabel(m) })
+    : verdict === "offline" ? t.plural("modelpage.ov.v.offline", wouldFit)
+    : verdict === "noFit" ? t("modelpage.ov.v.noFit", { recipe: recipe ?? "" })
+    : verdict === "notDownloaded" ? t.plural("modelpage.ov.v.notDownloaded", fitsOn)
+    : local ? t.plural("modelpage.ov.v.readyLocal", fitsOn)
+    : t.plural("modelpage.ov.v.ready", fitsOn, { cached: String(cachedOn) });
+  const fitTone: Tone = adapter ? "neutral" : fitsOn > 0 ? "good" : "bad";
+  const cacheTone: Tone = cachedOn > 0 ? "good" : "neutral";
+  const depCount = mine?.length ?? m.deployments;
+  const depTone: Tone = depCount > 0 ? "good" : "neutral";
+  const engTone: Tone = adapter ? "neutral" : p.recipes.length ? "good" : "bad";
+  const cards: CardTone[] = [
+    { key: "fit", title: t("modelpage.ov.fit"), tone: fitTone },
+    { key: "cache", title: t("modelpage.ov.cache"), tone: cacheTone },
+    { key: "deployments", title: t("modelpage.jump.deployments"), tone: depTone },
+    { key: "engines", title: t("modelpage.jump.engines"), tone: engTone },
+  ];
+  const fitDots = p.machines.map((x) => {
+    const v = machineFit(fit, x.machine_id)?.verdict;
+    const tone = v?.fits ? (x.status === "online" ? "ok" : "wait") : "";
+    return { key: x.machine_id, name: x.name, tone, word: v?.fits ? (x.status === "online" ? t("modelpage.fits") : t("modelpage.wouldFit")) : t("modelpage.noFit") };
+  });
+  const fitNames = p.machines.filter((x) => x.status === "online" && machineFit(fit, x.machine_id)?.verdict.fits).map((x) => x.name);
+  const cachedBytes = p.machines.find((x) => x.cache.cached && x.cache.bytes !== null)?.cache.bytes ?? null;
+  const top = (mine ?? []).slice(0, 3);
+  return (
+    <>
+      <Verdict tone={MODEL_VERDICT_TONE[verdict]} label={t(`modelpage.ov.label.${verdict}`)} text={text} cards={cards} />
+      <div className="dp-ovgrid">
+        <OverviewCard id="fit" title={cards[0].title} tone={fitTone} tab="machines" tabLabel={label("machines")} href={hrefOf("machines")}
+          visual={total ? <Dots label={t("modelpage.ov.fitDots")} dots={fitDots} count={fitsOn} /> : undefined}>
+          <p>{adapter ? t("modelpage.ov.fit.adapter", { base: m.base?.name ?? "" })
+            : !total ? t("modelpage.ov.noMachines")
+            : !recipe ? t("modelpage.ov.fit.noEngine")
+            : fitsOn ? t.plural("modelpage.ov.fit.line", fitsOn, { total: String(total), recipe }) : t("modelpage.ov.fit.none", { recipe })}</p>
+          {fitNames.length > 0 && <p className="muted">{fitNames.join(", ")}</p>}
+        </OverviewCard>
+        <OverviewCard id="cache" title={cards[1].title} tone={cacheTone} tab="machines" tabLabel={label("machines")} href={hrefOf("machines")}
+          visual={total ? <Dots label={t("modelpage.ov.cacheDots")} count={cachedOn}
+            dots={p.machines.map((x) => ({ key: x.machine_id, name: x.name, tone: x.cache.cached ? "ok" : "", word: x.cache.cached ? t("modelpage.inCache") : x.cache.reported ? t("modelpage.notCached") : t("modelpage.noReport") }))} />
+            : undefined}>
+          <p>{local ? t("modelpage.ov.cache.local")
+            : cachedOn ? t.plural("modelpage.ov.cache.line", cachedOn, { total: String(total), size: cachedBytes !== null ? bytes(cachedBytes) : bytes(m.size_bytes) })
+            : t("modelpage.ov.cache.none")}</p>
+        </OverviewCard>
+        <OverviewCard id="deployments" title={cards[2].title} tone={depTone} tab="deployments" tabLabel={label("deployments")} href={hrefOf("deployments")}
+          visual={<div className="dp-ovcount"><strong>{mine === null ? "…" : depCount}</strong>
+            {top.length > 0 && <ul className="dp-ovtop">{top.map((d) => <li key={d.id}><Link to={`/serving/${d.id}`}>{d.name}</Link></li>)}
+              {(mine?.length ?? 0) > top.length && <li className="muted">{t("machine.ov.run.more", { count: (mine?.length ?? 0) - top.length })}</li>}</ul>}</div>}>
+          <p>{adapter ? t("modelpage.adapterDeploy", { base: m.base?.name ?? "" }) : depCount ? t.plural("modelpage.ov.dep.line", depCount) : t("modelpage.ov.dep.none")}</p>
+        </OverviewCard>
+        <OverviewCard id="engines" title={cards[3].title} tone={engTone} tab="engines" tabLabel={label("engines")} href={hrefOf("engines")}
+          visual={p.recipes.length ? <span className="chip-row">{p.recipes.map((r) => <Link key={r.name} to={engineHref(r.name)} className="chip mono lib-tag">{r.name}</Link>)}</span> : undefined}>
+          <p>{adapter ? t("modelpage.adapterEngine", { base: m.base?.name ?? "" })
+            : p.recipes.length ? t.plural("modelpage.ov.eng.line", p.recipes.length, { recipe: recipe ?? p.recipes[0].name }) : t("modelpage.noEngine")}</p>
+        </OverviewCard>
+      </div>
+    </>
+  );
+}
+
+// One dot per machine (green: yes; blue: would, once online; grey: no), and how many say yes.
+function Dots({ dots, count, label }: { dots: { key: number; name: string; tone: string; word: string }[]; count: number; label: string }) {
+  return (
+    <div className="dp-dots" role="img" aria-label={`${label}: ${dots.map((d) => `${d.name} ${d.word}`).join(", ")}`}>
+      {dots.map((d) => <span key={d.key} className={`dp-dot${d.tone ? ` dp-dot-${d.tone}` : ""}`} title={`${d.name} · ${d.word}`} />)}
+      <span className="dp-dots-n">{count}/{dots.length}</span>
+    </div>
   );
 }
 

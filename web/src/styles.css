@@ -446,10 +446,6 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
 .linklike { border: 0; background: none; padding: 0 4px; color: var(--info); font: inherit; font-family: var(--mono); font-size: 12px;
   text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .examples { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin: 0 0 6px; color: var(--muted); }
-.catalog-table td { vertical-align: top; }
-/* Columns by class, not by data-label: the labels are translated (#189). */
-.catalog-table td.cat-format, .catalog-table td.cat-size { white-space: nowrap; }
-.catalog-table .mono.small { overflow-wrap: anywhere; }
 .inspect-facts { margin: 16px 0 4px; }
 .recipes { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; align-items: start; }
 .recipe { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; background: var(--surface-2); min-width: 0; }
@@ -473,77 +469,31 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
 .engine-with-image { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; min-width: 0; }
 .engine-with-image .engine-image { max-width: min(42ch, 60vw); }
 .engine-form textarea { width: 100%; }
-/* #686: the Engines tab: a summary line, then the engines grouped by model type, as a dense list (one row per
-   engine, the columns line up across the groups) or, with ?layout=cards, as compact cards of one height. */
-.engine-summary .eu-bar { margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius);
-  background: var(--surface-2); }
+/* Preview 2026-12-30: the Engines tab as cards under the kind of model they serve; the summary line keeps Check again. */
+.engine-summary .eu-bar { margin: 0 0 14px; }
 .engine-summary .eu-last { color: var(--ink-2); }
-.engine-counts .engine-newer { color: var(--heat-ink); font-weight: 600; }
-.engine-group { margin: 0 0 16px; }
+.engine-group { margin: 0 0 18px; }
 .engine-group:last-child { margin-bottom: 0; }
-.engine-group-head { display: flex; align-items: baseline; gap: 8px; margin: 0 0 6px; font-size: 12px; font-weight: 600;
+.engine-group-head { display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px; font-size: 12px; font-weight: 600;
   letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-2); }
 .engine-group-count { font-family: var(--mono); font-weight: 500; letter-spacing: 0; }
-.engine-rows, .engine-cards { list-style: none; margin: 0; padding: 0; }
-.engine-rows, .engine-cols {
-  --engine-cols: minmax(230px, 1.5fr) minmax(140px, 1.2fr) minmax(150px, 1fr) minmax(120px, 0.8fr) minmax(250px, 1.4fr) 32px; }
-.engine-cols { display: grid; grid-template-columns: var(--engine-cols); gap: 12px; padding: 0 12px 6px; font-size: 11.5px;
-  color: var(--muted); border-bottom: 1px solid var(--line); margin-bottom: 10px; }
-.engine-rows { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
-.engine-rows > li + li { border-top: 1px solid var(--line); }
-.engine-row { display: grid; grid-template-columns: var(--engine-cols); gap: 4px 12px; align-items: center; padding: 9px 12px;
-  background: var(--surface); min-height: 52px; }
-.engine-row:hover { background: var(--surface-2); }
-.engine-cell { min-width: 0; }
-/* The name is never cut: a long one wraps (at its hyphens first), the tag goes to the next line when it must. */
-.engine-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
-.engine-name h4 { margin: 0; font-size: 14px; min-width: 0; overflow-wrap: anywhere; }
-.engine-source { flex: none; }
-.engine-serves { color: var(--ink-2); overflow-wrap: anywhere; line-height: 1.4; }
+.engine-tiles { list-style: none; margin: 0; padding: 0; }
+.engine-tiles > li { display: flex; min-width: 0; }
+.engine-tiles > li > .tile { flex: 1; }
+.engine-source { flex: none; margin-left: auto; align-self: flex-start; }
+.engine-serves { color: var(--ink-2); }
 .engine-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 .engine-facts .vendor { display: inline-flex; align-items: center; gap: 3px; flex: none; }
 .engine-shares { white-space: nowrap; }
-.engine-version { display: flex; flex-direction: column; line-height: 1.35; min-width: 0; }
-.engine-version-number { overflow-wrap: anywhere; }
-.engine-version-of { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.engine-update { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tile-name > span.engine-version { display: flex; gap: 5px; min-width: 0; white-space: nowrap; }
+.engine-version-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.engine-version-number { flex: none; color: var(--ink-2); }
+.engine-update { align-items: center; }
+.engine-update-state { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
 .engine-update .eu-badge { max-width: 100%; }
 .engine-review { flex: none; }
-.engine-menu { display: flex; justify-content: flex-end; }
-.engine-error { grid-column: 1 / -1; margin: 0; }
-/* The cards (?layout=cards): same facts; every card has one height (the update state sits top right). */
-.engine-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
-.engine-cards > li { display: flex; min-width: 0; }
-.engine-card .engine-name h4 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.engine-card .engine-name { flex-wrap: nowrap; }
-.engine-card { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "name menu" "version version" "serves serves" "facts facts" "update update"; gap: 5px 10px;
-  align-content: start; padding: 11px 12px 10px; border: 1px solid var(--line); border-radius: var(--radius);
-  background: var(--surface); min-width: 0; height: 158px; }
-.engine-card .engine-name { grid-area: name; }
-.engine-card .engine-menu { grid-area: menu; }
-.engine-card .engine-version { grid-area: version; flex-direction: row; gap: 6px; align-items: baseline; }
-.engine-card .engine-serves { grid-area: serves; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.engine-card .engine-facts { grid-area: facts; flex-wrap: nowrap; overflow: hidden; }
-.engine-card .engine-update { grid-area: update; flex-wrap: nowrap; overflow: hidden; margin-top: 2px; padding-top: 7px;
-  border-top: 1px solid var(--line); min-height: 33px; }
-.engine-card .engine-error { grid-column: 1 / -1; }
-@media (max-width: 900px) {
-  .engine-cols { display: none; }
-  /* A row becomes a stacked item, in the card's order: name, version, what it serves, hardware, update state. */
-  .engine-row { grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "name menu" "version version" "serves serves" "facts facts" "update update"; gap: 5px 10px; padding: 10px 12px; }
-  .engine-row .engine-name { grid-area: name; }
-  .engine-row .engine-menu { grid-area: menu; }
-  .engine-row .engine-update { grid-area: update; }
-  .engine-row .engine-update-none { display: none; }
-  .engine-row .engine-serves { grid-area: serves; }
-  .engine-row .engine-facts { grid-area: facts; }
-  .engine-row .engine-version { grid-area: version; flex-direction: row; gap: 6px; align-items: baseline; }
-}
-@media (max-width: 520px) {
-  .engine-cards { grid-template-columns: minmax(0, 1fr); }
-}
+.engine-error { margin: 0; }
+.engine-tile-newer { border-color: var(--heat-line); }
 .eu-badge { flex: none; align-self: center; text-decoration: none; white-space: nowrap; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
 .eu-badge:hover { text-decoration: underline; text-underline-offset: 2px; }
 /* 1.5.2 (#95): the check for newer engine versions, and an engine page's Newer versions section. */
@@ -1837,21 +1787,6 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 
 .locked { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
 
-/* The catalog's Model column kept collapsing to a few characters at desktop widths (long sources). */
-@media (min-width: 761px) {
-  .catalog-wrap { overflow-x: auto; }
-  .catalog-table td.cat-model { min-width: 220px; }
-  .catalog-table td.cat-model .mono.small { word-break: break-all; }
-  .catalog-table td.cat-arch { overflow-wrap: anywhere; min-width: 150px; }
-  .catalog-table td.cat-task .chip { white-space: normal; height: auto; min-height: 22px; }
-  .catalog-table td.cat-licence .nowrap { white-space: normal; overflow-wrap: anywhere; }
-  .catalog-table td.cat-licence { min-width: 88px; }
-  .catalog-table td.cat-engines { min-width: 110px; }
-  /* Deploy and the "⋯" menu side by side (1.6, #407: three stacked buttons made every row tall). */
-  .catalog-table td.cell-actions { width: 1%; }
-  .catalog-table .catalog-actions { flex-wrap: nowrap; align-items: center; }
-}
-
 @media (max-width: 760px) {
   .tiles { grid-template-columns: minmax(0, 1fr); }
   .mk-title h1 { font-size: 22px; }
@@ -1926,8 +1861,6 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .dlrow-main small { font-size: 11.5px; color: var(--ink-2); overflow-wrap: anywhere; }
 .dlrow-failed .dlrow-main small { color: var(--bad); }
 .dlrow .bar-dl { width: 100%; max-width: 320px; }
-.dl-subrow td { padding-top: 0 !important; }
-.catalog-table tr.has-dl td { border-bottom: 0; }
 .cache-head-side { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; }
 .cache-downloads { display: grid; gap: 6px; margin: 4px 0 12px; }
 .cache-downloads h3 { margin: 0; font-family: var(--mono); font-size: 10.5px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.05em; }
@@ -1937,9 +1870,6 @@ a.chip-update:hover { border-color: var(--heat-ink); }
   .dlg { width: 100%; max-height: calc(100vh - 12px); border-radius: var(--radius) var(--radius) 0 0; }
   .dlrow { grid-template-columns: auto minmax(0, 1fr) auto; }
   .dlrow > .btn { grid-column: 2 / -1; justify-self: start; }
-  .dl-subrow td { padding: 0 10px 10px !important; }
-  .catalog-table tr.has-dl { margin-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-  .catalog-table tr.dl-subrow { margin-top: -1px; border-top-left-radius: 0; border-top-right-radius: 0; }
   .dlg-foot .btn { flex: 1; }
   .dlg-foot .btn-primary { flex: 2; }
 }
@@ -3048,3 +2978,68 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .dp-figures .dp-tile-v { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (min-width: 1171px) { .dp-figures { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); } }
 @media (min-width: 761px) and (max-width: 1170px) { .dp-figures { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* ================================================================ Models catalog and Engines as cards (preview 2026-12-30)
+   Filter chips with counts on top (one pressed at a time), then cards like a machine's tile: a type plate, the name
+   (its link covers the card; chips, buttons and links inside stay above it), a state chip with one dot per machine, one
+   line of facts, the engines it runs on, and Deploy with "⋯" in the footer. */
+.fchips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+.fchip { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 13px; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--surface); color: var(--ink-2); font: inherit; font-size: 13.5px; cursor: pointer; white-space: nowrap; }
+.fchip strong { font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+.fchip:hover { border-color: var(--line-strong); color: var(--ink); }
+.fchip[aria-pressed="true"] { background: var(--info-soft); border-color: var(--info-line); color: var(--info-ink); font-weight: 650; }
+.fchip[aria-pressed="true"] strong { color: var(--info-ink); }
+.fchip:focus-visible { outline: 2px solid var(--heat); outline-offset: 2px; }
+.fchip-heat:not([aria-pressed="true"]) { border-color: var(--heat-line); color: var(--heat-ink); }
+.fchip .vendor { display: inline-flex; align-items: center; gap: 3px; }
+:root[data-theme="c"] .fchip { border-color: var(--line-card); }
+:root[data-theme="c"] .fchip[aria-pressed="true"] { border-color: var(--info-line); }
+
+.typemark { display: inline-grid; place-items: center; flex: none; border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2); }
+.typemark-chat { background: #eef3fb; border-color: #c9d7ee; color: #2b4f86; }
+.typemark-embed { background: #f1effa; border-color: #d6d0ef; color: #4c3f8f; }
+.typemark-classify { background: #f3f5e9; border-color: #d8ddbd; color: #56601c; }
+.typemark-speech { background: #eaf6f4; border-color: #bfe0da; color: #1d6359; }
+.typemark-image, .typemark-video { background: #fcefe9; border-color: #f0cbbb; color: #8c3b1a; }
+.typemark-vision { background: #eef6ec; border-color: #c8e1c2; color: #2f6a24; }
+.typemark-adapter { background: repeating-linear-gradient(135deg, #eef3fb 0 6px, #e3ebf7 6px 7px); border-color: #c9d7ee; color: #2b4f86; }
+.typemark-engine { background: var(--surface-2); border-color: var(--line-strong); color: var(--ink-2); }
+.typemark-custom { background: var(--heat-soft); border-color: var(--heat-line); color: var(--heat-ink); }
+:root[data-mode="dark"] .typemark { background: rgb(255 255 255 / 0.06); border-color: rgb(255 255 255 / 0.18); color: var(--ink-2); }
+:root[data-mode="dark"] .typemark-chat, :root[data-mode="dark"] .typemark-adapter { color: #9cb8e6; }
+:root[data-mode="dark"] .typemark-embed { color: #b8adf0; }
+:root[data-mode="dark"] .typemark-classify { color: #cdd68f; }
+:root[data-mode="dark"] .typemark-speech { color: #86d3c6; }
+:root[data-mode="dark"] .typemark-image, :root[data-mode="dark"] .typemark-video { color: #f0a988; }
+:root[data-mode="dark"] .typemark-vision { color: #9fd492; }
+:root[data-mode="dark"] .typemark-custom { color: var(--heat-ink); }
+
+.lib-tiles { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+.lib-tile { gap: 10px; }
+.lib-tile .tile-name h2.lib-name { font-family: var(--font); font-size: 15.5px; font-weight: 650; }
+.lib-tile .tile-name h2.lib-name.mono { font-family: var(--mono); font-size: 15px; }
+.lib-tile .tile-name h2.lib-name .tile-link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; display: block; }
+.lib-tile .tile-name h2.lib-name { flex-wrap: nowrap; min-width: 0; }
+.lib-src { font-size: 12px !important; }
+.lib-where { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; min-height: 24px; }
+.lib-dots { gap: 5px; }
+.lib-dots .dp-dot { width: 12px; height: 12px; }
+.lib-line { margin: 0; font-size: 13px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-chips { position: relative; z-index: 1; }
+.lib-engines { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; min-width: 0; color: var(--ink-2); }
+.lib-tag, .lib-link, .lib-tile .chip-row a, .lib-tile .eu-badge, .lib-tile .tr-chip, .lib-tile .catalog-actions, .lib-tile .lib-dl { position: relative; z-index: 1; }
+a.lib-tag { text-decoration: none; color: var(--ink-2); max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+a.lib-tag:hover { border-color: var(--ink-2); color: var(--ink); }
+.lib-foot { align-items: center; margin-top: auto; }
+.lib-task { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-foot .catalog-actions { flex-wrap: nowrap; align-items: center; flex: none; }
+.lib-dl { margin: 0; }
+.model-tile-none .typemark, .model-tile-local .typemark { opacity: 0.85; }
+.tile.lib-tile { display: flex; flex-direction: column; }
+.dp-ovcard .chip-row { display: flex; flex-wrap: wrap; gap: 5px; }
+@media (max-width: 760px) {
+  .fchips { flex-wrap: nowrap; overflow-x: auto; margin-left: -16px; margin-right: -16px; padding: 2px 16px; scrollbar-width: thin; }
+  .fchip { flex: none; }
+}
+.dp-fig .engine-image { display: flex; font-size: 14px; color: var(--ink); max-width: 100%; }

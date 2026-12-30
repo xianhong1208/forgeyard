@@ -62,7 +62,7 @@ describe("Models → Engines (1.4, #92)", () => {
     expect(within(card).getByRole("link", { name: "speaches-tts" }).getAttribute("href")).toBe("/models/engines/speaches-tts");
     expect(within(card).getByText("Built-in")).toBeTruthy();
     expect(within(card).getByText("0.8.3").closest("[title]")!.getAttribute("title")).toBe("speaches 0.8.3");
-    expect(within(card).getByText("Text to speech")).toBeTruthy();
+    expect(within(card).getByText("Serves Text to speech")).toBeTruthy();
     const facts = within(card).getByLabelText("Runs on: NVIDIA, CPU");
     expect(within(facts).getAllByText(/NVIDIA|CPU/).map((e) => e.textContent)).toEqual(["NVIDIA", "CPU"]);
     expect(within(facts).getByText("shares a GPU")).toBeTruthy();
@@ -74,7 +74,7 @@ describe("Models → Engines (1.4, #92)", () => {
     const llama = screen.getByRole("article", { name: "Engine llama-cpp" });
     expect(within(llama).getByLabelText("Runs on: NVIDIA, AMD, CPU")).toBeTruthy();
     expect(within(llama).queryByText("shares a GPU")).toBeNull();
-    expect(within(llama).getByText("Chat, Text to speech")).toBeTruthy();
+    expect(within(llama).getByText("Serves Chat, Text to speech")).toBeTruthy();
     // Built-in engines cannot be changed here: no row menu.
     expect(within(card).queryByRole("button", { name: "More actions for speaches-tts" })).toBeNull();
   });
