@@ -230,7 +230,7 @@ describe("team keys and usage", () => {
     const row = screen.getByText("ml-service").closest("tr")!;
     expect(within(row).getByText("Team Machine learning")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "batch" } });
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create key" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create" })));
     const [made] = sent(fetch, "POST");
     expect(made.url).toBe("/api/keys");
     expect(made.body.team).toBe("ml");
@@ -245,7 +245,7 @@ describe("team keys and usage", () => {
     const name = await screen.findByLabelText("Name");                   // the form is open (it renders after the click)
     expect(screen.queryByLabelText("Belongs to")).toBeNull();              // no team to make keys for: as before
     fireEvent.change(name, { target: { value: "laptop" } });
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create key" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create" })));
     expect("team" in sent(fetch2, "POST")[0].body).toBe(false);
   });
 

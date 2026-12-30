@@ -54,7 +54,7 @@ export default {
     "No requests in this period. This page counts every call through {v1} with {whose} API keys and every message in the Playground; new ones show up within a few seconds.",
   "usage.empty.anyone": "anyone's",
   "usage.empty.your": "your",
-  "usage.createKey": "Create an API key",
+  "usage.createKey": "New key",
   "usage.openPlayground": "Open the Playground",
   "usage.byName": "Requests by {name}",
   "usage.range": "{from} to {to}",

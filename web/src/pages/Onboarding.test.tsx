@@ -326,11 +326,11 @@ describe("empty pages say what to do", () => {
     cleanup();
     mount("/usage");
     expect(await screen.findByText(/No requests in this period/)).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Create an API key" }).getAttribute("href")).toBe("/keys");
+    expect(screen.getByRole("link", { name: "New key" }).getAttribute("href")).toBe("/keys?new");
     await waitFor(() => expect(fetch.mock.calls.some(([u, i]) => u === "/api/onboarding/seen" && i?.method === "POST")).toBe(true));
     cleanup();
     mount("/keys");
-    fireEvent.click(await screen.findByRole("button", { name: "Create a key" }));
+    fireEvent.click(await screen.findByRole("button", { name: "New key" }));
     expect(await screen.findByLabelText("Name")).toBeTruthy();
   });
 

@@ -29,7 +29,6 @@ export default {
   "keys.empty.nobody": "Nobody has an API key yet.",
   "keys.empty.you":
     "You have no API keys yet. A program needs one to call the models at the address above. Create one per program or computer, so you can revoke one without the others.",
-  "keys.empty.create": "Create a key",
   "keys.empty.noActiveAll": "No active keys: every key is revoked or expired.",
   "keys.empty.noActiveMine": "No active keys: every key of yours is revoked or expired.",
 
@@ -131,7 +130,7 @@ export default {
   "keys.create.budgetHint":
     "What this key may spend at cloud providers per calendar month (UTC). When it is used up, the key stays local. $0 blocks all cloud spend; leave it empty for no budget.",
   "keys.create.creating": "Creating…",
-  "keys.create.submit": "Create key",
+  "keys.create.submit": "Create",
 
   "keys.issued.title": "Copy your key now",
   "keys.issued.body": "{name} is shown only this once; Forgeyard keeps a hash of it and the prefix {prefix}.",

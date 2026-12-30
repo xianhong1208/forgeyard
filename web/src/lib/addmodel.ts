@@ -21,6 +21,9 @@ export type RecommendedModel = {
   components?: Record<string, string>;
   // 1.5.5 (#143): what it does with images given to it (edits; a video from a start image).
   can?: ("edit" | "image-to-video")[];
+  // #684: the machines one replica would fit on now (the server's placement check, as for a suggestion); absent
+  // when the server could not tell.
+  fits_on?: { name: string; gpus: number[] }[] | null;
 };
 
 export type RecommendedResponse = { groups: RecommendedGroup[]; models: RecommendedModel[] };
@@ -118,6 +121,34 @@ export function fitsLine(s: Suggestion): string | null {
   const sep = t("library.listSep");
   return yes.map((m) => (m.gpus.length ? t("addmodel.fit.gpu", { name: m.name, gpus: m.gpus.map((g) => `#${g}`).join(sep) })
     : t("addmodel.fit.cpu", { name: m.name }))).join(sep);
+}
+
+// #684: the types the recommended list is filtered by, in the order of the chips. A chat model that takes images is
+// both Chat and Vision.
+export const REC_TYPES = ["all", "chat", "vision", "embed", "asr", "tts", "image", "video", "detect"] as const;
+export type RecType = (typeof REC_TYPES)[number];
+const TYPE_OF_TASK: Partial<Record<Task, RecType>> = {
+  chat: "chat", embed: "embed", rerank: "embed", asr: "asr", tts: "tts", image: "image", video: "video",
+  detect: "detect", segment: "detect", depth: "detect", classify: "detect", "image-classify": "detect",
+};
+
+export function inType(m: RecommendedModel, type: RecType): boolean {
+  if (type === "all") return true;
+  if (type === "vision") return m.task === "chat" && m.inputs.includes("image");
+  return TYPE_OF_TASK[m.task] === type;
+}
+
+// How many entries each type has; the chips show the types with at least one, and All.
+export function typeCounts(models: RecommendedModel[]): Record<RecType, number> {
+  return Object.fromEntries(REC_TYPES.map((k) => [k, models.filter((m) => inType(m, k)).length])) as Record<RecType, number>;
+}
+
+// "a100 (GPU #4), cpu-box (CPU)": where an entry fits now, or null when nowhere (or the server could not tell).
+export function fitsOnLine(m: RecommendedModel): string | null {
+  if (!m.fits_on?.length) return null;
+  const sep = t("library.listSep");
+  return m.fits_on.map((f) => (f.gpus.length ? t("addmodel.fit.gpu", { name: f.name, gpus: f.gpus.map((g) => `#${g}`).join(sep) })
+    : t("addmodel.fit.cpu", { name: f.name }))).join(sep);
 }
 
 // Where to go to deploy a model just added, with the suggested recipe and device.

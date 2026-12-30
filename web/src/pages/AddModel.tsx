@@ -7,8 +7,8 @@ import { labels, t as tNow } from "../i18n/core";
 import { useT } from "../i18n/react";
 import { ApiError, api, errorText } from "../lib/api";
 import {
-  compact, deployAdapterLink, deployLink, emptyPick, fitsLine, nameFor, pickFromList, pickFromSearch, searchLicenceProblem, twoJobs, visionProblem,
-  type InspectMeta, type InspectResponse, type Pick, type RecommendedModel, type RecommendedResponse, type SearchResponse, type Suggestion,
+  compact, deployAdapterLink, deployLink, emptyPick, fitsLine, fitsOnLine, inType, nameFor, pickFromList, pickFromSearch, searchLicenceProblem, twoJobs, visionProblem,
+  REC_TYPES, typeCounts, type InspectMeta, type InspectResponse, type Pick, type RecType, type RecommendedModel, type RecommendedResponse, type SearchResponse, type Suggestion,
 } from "../lib/addmodel";
 import { embedSummary, languagesLine } from "../lib/encoders";
 import { when } from "../lib/format";
@@ -109,16 +109,40 @@ function RecommendedList({ data, error, onPick, chosen }: {
   data: RecommendedResponse | null; error: string | null; onPick: (m: RecommendedModel) => void; chosen: Pick | null;
 }) {
   const t = useT();
+  // #684: the type first (All by default, so nothing is hidden from someone who came for another type), then the
+  // groups (families) that have entries of that type; "Fits my machines" keeps the entries the server says fit now.
+  const [type, setType] = useState<RecType>("all");
+  const [fitsOnly, setFitsOnly] = useState(false);
   if (error) return <Notice tone="error">{error}</Notice>;
   if (!data) return <p className="muted small">{t("addmodel.rec.loading")}</p>;
+  const known = data.models.some((m) => m.fits_on != null);
+  const pool = fitsOnly ? data.models.filter((m) => (m.fits_on ?? []).length > 0) : data.models;
+  const counts = typeCounts(pool);
+  const all = typeCounts(data.models);
+  const shown = pool.filter((m) => inType(m, type));
   return (
+    <>
+      <div className="rec-filter">
+        <div className="rec-types" role="group" aria-label={t("addmodel.rec.type")}>
+          {REC_TYPES.filter((k) => k === "all" || all[k] > 0).map((k) => (
+            <button key={k} type="button" className={`rec-type${type === k ? " on" : ""}`} aria-pressed={type === k} onClick={() => setType(k)}>
+              {t(`addmodel.rec.type.${k}`)} <span className="rec-count">{counts[k]}</span>
+            </button>
+          ))}
+        </div>
+        <label className="check rec-fits-toggle">
+          <input type="checkbox" checked={fitsOnly} disabled={!known} onChange={(e) => setFitsOnly(e.target.checked)} />
+          {t("addmodel.rec.fitsOnly")}
+        </label>
+      </div>
+      {shown.length === 0 && <p className="muted small">{t(fitsOnly ? "addmodel.rec.noneFit" : "addmodel.rec.none")}</p>}
     <div className="rec-groups">
-      {data.groups.map((g) => (
+      {data.groups.filter((g) => shown.some((m) => m.group === g.id)).map((g) => (
         <section key={g.id} className="rec-group" aria-labelledby={`rec-${g.id}`}>
           <h3 id={`rec-${g.id}`}>{sentText(`addmodel.group.${g.id}.title`, g.title)}</h3>
           <p className="muted small">{sentText(`addmodel.group.${g.id}.description`, g.description)}</p>
           <ul className="rec-list">
-            {data.models.filter((m) => m.group === g.id).map((m) => (
+            {shown.filter((m) => m.group === g.id).map((m) => (
               <li key={m.name} className={`rec${chosen?.source === m.source && chosen.file === (m.file ?? "") ? " rec-on" : ""}`}>
                 <div className="rec-head">
                   <span className="strong">{m.title}</span>
@@ -133,6 +157,9 @@ function RecommendedList({ data, error, onPick, chosen }: {
                 <p className="rec-size small muted">
                   {t(m.device === "cpu" ? "addmodel.rec.sizeRam" : "addmodel.rec.sizeGpu", { download: String(m.download_gib), memory: String(m.memory_gib) })}
                 </p>
+                {m.fits_on != null && (fitsOnLine(m)
+                  ? <p className="rec-fit small"><IconCheck size={14} aria-hidden="true" /> {t("addmodel.rec.fitsOn", { where: fitsOnLine(m)! })}</p>
+                  : <p className="rec-nofit small"><IconAlertTriangle size={14} aria-hidden="true" /> {t(m.device === "cpu" ? "addmodel.rec.needsRam" : "addmodel.rec.needsGpu", { memory: String(m.memory_gib) })}</p>)}
                 {licenceTerms(m.license) && (
                   <p className="rec-terms small">
                     {licenceTerms(m.license)}{" "}
@@ -145,7 +172,7 @@ function RecommendedList({ data, error, onPick, chosen }: {
                 <div className="rec-foot">
                   <span className="mono small muted rec-src">{m.source.replace("hf://", "")}{m.file ? ` · ${m.file}` : ""}</span>
                   {m.in_catalog
-                    ? <span className="chip chip-tone-ok">{t("addmodel.inCatalog", { name: m.in_catalog })}</span>
+                    ? <span className="chip chip-tone-ok" title={t("addmodel.inCatalog", { name: m.in_catalog })}>{t("addmodel.inCatalog", { name: m.in_catalog })}</span>
                     : <button type="button" className="btn btn-small" onClick={() => onPick(m)}>{t("addmodel.choose")}</button>}
                 </div>
               </li>
@@ -154,6 +181,7 @@ function RecommendedList({ data, error, onPick, chosen }: {
         </section>
       ))}
     </div>
+    </>
   );
 }
 

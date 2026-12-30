@@ -1190,6 +1190,24 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
 .add-model-lead { margin: 0 0 14px; max-width: 80ch; }
 .add-model-modes { margin: 4px 0 18px; }
 .rec-groups { display: grid; gap: 22px; }
+/* #684: type chips (one row that scrolls on a phone) and the fit toggle */
+.rec-filter { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin: 0 0 16px; }
+.rec-types { display: flex; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.rec-type { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 999px;
+  background: var(--surface); color: var(--ink-2); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.rec-type:hover { border-color: var(--steel); }
+.rec-type.on { background: var(--steel); border-color: var(--steel); color: #fff; }
+.rec-type:focus-visible { outline: 2px solid var(--heat); outline-offset: 2px; }
+.rec-count { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.rec-type.on .rec-count { color: var(--heat-soft); }
+.rec-fits-toggle { font-size: 14px; white-space: nowrap; }
+.rec-fit, .rec-nofit { display: flex; align-items: flex-start; gap: 6px; margin: 0; }
+.rec-fit { color: var(--ok); }
+.rec-nofit { color: var(--heat-ink); }
+.rec-fit svg, .rec-nofit svg { flex: none; margin-top: 3px; }
+@media (max-width: 640px) {
+  .rec-types { flex-wrap: nowrap; overflow-x: auto; width: 100%; padding-bottom: 4px; scrollbar-width: thin; }
+}
 .rec-group h3 { margin: 0; font-size: 15px; }
 .rec-group > p { margin: 2px 0 10px; }
 .rec-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; }
@@ -1204,6 +1222,9 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
 .rec-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 4px; min-width: 0; }
 .rec-src { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .rec-foot .btn, .rec-foot .chip { flex: none; }
+/* A long catalog name ("In the catalog as accept-qwen3-embedding-0.6b") is cut, not wider than a phone. */
+.rec-foot .rec-src { flex: 1 1 0; }
+.rec-foot .chip { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; line-height: 21px; }
 
 .hub-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto; gap: 12px; align-items: end; }
 .hub-form .field input { min-height: 40px; }

@@ -53,7 +53,7 @@ export default {
   "usage.empty": "這段期間沒有請求。這個頁面會計算{whose} API 金鑰經由 {v1} 的每一次呼叫，以及試用區中的每一則訊息；新的請求幾秒內就會出現。",
   "usage.empty.anyone": "任何人的",
   "usage.empty.your": "你的",
-  "usage.createKey": "建立 API 金鑰",
+  "usage.createKey": "新增金鑰",
   "usage.openPlayground": "開啟試用區",
   "usage.byName": "依{name}分組的請求",
   "usage.range": "{from} 至 {to}",

@@ -172,10 +172,10 @@ describe("API keys in zh-TW", () => {
     expect(screen.getByLabelText("每月預算（美元）")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("每月預算（美元）"), { target: { value: "-1" } });
     fireEvent.change(screen.getByLabelText("名稱"), { target: { value: "ci" } });
-    fireEvent.click(screen.getByRole("button", { name: "建立金鑰" }));
+    fireEvent.click(screen.getByRole("button", { name: "建立" }));
     expect(await screen.findByText("每月預算：以美元填寫，例如 25 或 2.50（留空：沒有預算）。")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("每月預算（美元）"), { target: { value: "5" } });
-    fireEvent.click(screen.getByRole("button", { name: "建立金鑰" }));
+    fireEvent.click(screen.getByRole("button", { name: "建立" }));
     expect(await screen.findByRole("heading", { name: "現在就複製你的金鑰" })).toBeTruthy();
     expect(screen.getByText(/只會顯示這一次；Forgeyard 只保存它的雜湊值和前綴/)).toBeTruthy();
     expect(screen.getByText(/它將於.*到期。/)).toBeTruthy();

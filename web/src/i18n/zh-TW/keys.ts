@@ -28,7 +28,6 @@ export default {
   "keys.empty.nobody": "還沒有人建立 API 金鑰。",
   "keys.empty.you":
     "你還沒有 API 金鑰。程式需要金鑰才能呼叫上面位址的模型。每個程式或每台電腦各建一把，就能只撤銷其中一把而不影響其他的。",
-  "keys.empty.create": "建立金鑰",
   "keys.empty.noActiveAll": "沒有可用的金鑰：每一把都已撤銷或過期。",
   "keys.empty.noActiveMine": "沒有可用的金鑰：你的每一把金鑰都已撤銷或過期。",
 
@@ -128,7 +127,7 @@ export default {
   "keys.create.budgetHint":
     "這把金鑰每個日曆月（UTC）在雲端供應商的花費上限。用完後，這把金鑰只走本機。設為 $0 會擋下所有雲端花費；留空表示沒有預算。",
   "keys.create.creating": "建立中…",
-  "keys.create.submit": "建立金鑰",
+  "keys.create.submit": "建立",
 
   "keys.issued.title": "現在就複製你的金鑰",
   "keys.issued.body": "{name} 只會顯示這一次；Forgeyard 只保存它的雜湊值和前綴 {prefix}。",

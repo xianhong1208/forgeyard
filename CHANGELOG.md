@@ -18,6 +18,18 @@ version until 1.0.
 - Usage tiles (#682): requests, errors, tokens, latency p50 and p95 on the first row; media, speech, video, images
   and app traffic on a second row, each only with data. A tile's value no longer wraps; its detail ("390,741 in ·
   193,550 out") is a small line of its own. Console change.
+- **Models → Add a model → Recommended** is filtered by type first (#684): a row of chips (All, Chat, Vision,
+  Embeddings & rerank, Speech to text, Text to speech, Images, Video, Detect & classify), each with its count and
+  shown only when the list has entries of that type; All is chosen when the panel opens. A chat model that takes
+  images is under Chat and Vision. Inside a type the list keeps its groups (Qwen3, other chat models …). **Fits my
+  machines** keeps the entries that fit on a machine now, and each entry says "Fits now on <machine> (GPU #n)" or
+  "Needs N GiB of GPU memory; no machine has that free now". The API adds `fits_on` to each entry of
+  `GET /api/models/recommended`: the machines one replica would fit on now, `[{name, gpus}]`, checked by the same
+  per-machine placement as the suggestion of an inspection, with the entry's `memory_gib` as the amount. No
+  migration; an older console ignores the field.
+- **API keys** has one name for making a key (#683): **New key** opens the form and is hidden while the form or the
+  new key is shown; the form's button is now **Create** (zh-TW 建立), and the empty states and the Usage page's empty
+  state say **New key** too (the Usage page's button opens the form).
 
 ### Fixed
 
