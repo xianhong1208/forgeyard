@@ -18,6 +18,6 @@ describe("cloud policy (D3)", () => {
     // Custom keeps what is there, so switching to it never changes the stored values.
     expect(policyValue("custom", { default: "off", max: "on" })).toEqual({ default: "off", max: "on" });
     // Labels the admin sees.
-    expect(CLOUD_POLICIES.map((p) => p.label)).toEqual(["No cloud", "People may opt in to spill", "Spill by default", "Cloud allowed"]);
+    expect(CLOUD_POLICIES.map((p) => p.label)).toEqual(["Local only for everyone", "Local only by default; people may choose cloud when busy", "Cloud when busy by default", "Cloud when busy by default; people may add cloud models"]);
   });
 });

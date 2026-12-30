@@ -23,8 +23,8 @@ export default {
   "cloud.tab.models": "供應商模型",
   "cloud.added": "已新增 {name}。先測試連線，再加入它的模型。",
   "cloud.empty.admin":
-    "還沒有供應商。新增一個，讓本機模型忙碌時有地方可去，或透過 Forgeyard 的金鑰和限制提供供應商模型。請求能不能離開你的網路由 API 金鑰決定：在有人允許之前，每把金鑰都是「永不」。",
-  "cloud.empty.user": "還沒有供應商。供應商由管理員新增。請求能不能離開你的網路由 API 金鑰決定：在有人允許之前，每把金鑰都是「永不」。",
+    "還沒有供應商。新增一個，讓本機模型忙碌時有地方可去，或透過 Forgeyard 的金鑰和限制提供供應商模型。請求能不能離開你的網路由 API 金鑰決定：在有人改設定之前，每把金鑰都是「只用本機」。",
+  "cloud.empty.user": "還沒有供應商。供應商由管理員新增。請求能不能離開你的網路由 API 金鑰決定：在有人改設定之前，每把金鑰都是「只用本機」。",
   "cloud.col.provider": "供應商",
   "cloud.col.baseUrl": "Base URL（基本網址）",
   "cloud.col.key": "金鑰",
@@ -275,7 +275,7 @@ export default {
   "cloud.models.page.title": "供應商模型",
   "cloud.models.page.what": "在 /v1 以自己的名稱提供的供應商模型",
   "cloud.models.page.lead":
-    "這些模型在供應商那邊執行，不在你的機器上：送給它們的請求會離開你的網路。用戶端把這個名稱當作 {model} 送出；Forgeyard 的金鑰、限制、預算和用量都會套用。不含任何本機目標的供應商模型，只有雲端設定為「允許」的金鑰看得到。",
+    "這些模型在供應商那邊執行，不在你的機器上：送給它們的請求會離開你的網路。用戶端把這個名稱當作 {model} 送出；Forgeyard 的金鑰、限制、預算和用量都會套用。不含任何本機目標的供應商模型，只有雲端設定為「本機優先，也能直接用雲端模型」的金鑰看得到。",
   "cloud.models.page.emptyAdmin": "還沒有供應商模型。先新增供應商和它的模型，再<link>建立供應商模型</link>。",
   "cloud.models.page.emptyUser": "還沒有供應商模型。供應商模型由管理員建立。",
   "cloud.models.other.title": "部署的其他名稱",
@@ -321,7 +321,7 @@ export default {
   "cloud.route.addTier": "新增一層",
   "cloud.route.noProviderModels": "還沒有供應商模型：請先<link>新增供應商</link>和它的模型。",
   "cloud.route.rules": "什麼時候改送下一層",
-  "cloud.route.localOnly": "<strong>只用本機。</strong>送到這個名稱的請求一律留在你的網路裡，雲端的層會被跳過；就算金鑰允許用雲端也一樣。",
+  "cloud.route.localOnly": "<strong>只用本機。</strong>送到這個名稱的請求一律留在你的網路裡，雲端的層會被跳過；就算金鑰可以用雲端也一樣。",
   "cloud.route.longPrompt": "<strong>提示詞太長時溢出</strong>：超過本機部署的上下文長度（依提示詞大小加上 max_tokens 估算）。",
   "cloud.route.wait": "等待空出本機位置（毫秒）",
   "cloud.route.waitHint": "以毫秒計。0：每個本機副本都達到並行上限時立刻溢出。最多 10,000（10 秒）。",

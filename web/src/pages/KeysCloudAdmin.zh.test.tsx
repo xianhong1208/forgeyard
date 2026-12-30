@@ -132,7 +132,7 @@ describe("API keys in zh-TW", () => {
     expect(within(row).getByText("所有部署")).toBeTruthy();
     expect(within(row).getByText("每分鐘 60 次請求")).toBeTruthy();
     expect(within(row).getByText("每分鐘 1.5 萬個 token")).toBeTruthy();
-    expect(within(row).getByText("永不").getAttribute("title")).toBe("只用你自己機器上的模型，資料不會離開公司網路。本機忙不過來時會排隊或回『太忙』，不會改送雲端；只在雲端供應商那邊的模型，這把金鑰用不了。");
+    expect(within(row).getByText("只用本機").getAttribute("title")).toBe("只用本機：只用你自己機器上的模型，資料不會離開公司網路。本機忙不過來時會排隊或回『太忙』，不會改送雲端；只在雲端供應商那邊的模型，這把金鑰用不了。");
     expect(within(row).getByText("啟用中")).toBeTruthy();
     expect(within(row).getAllByText("從未").length).toBe(2);
     expect(row.querySelector("td")?.getAttribute("data-label")).toBe("金鑰");
@@ -144,9 +144,9 @@ describe("API keys in zh-TW", () => {
     expect(screen.getByRole("heading", { name: "金鑰的限制" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "雲端政策" })).toBeTruthy();
     const policy = screen.getByLabelText("政策") as HTMLSelectElement;
-    expect([...policy.options].map((o) => o.textContent)).toEqual(["不使用雲端", "個人可自行選擇溢出", "預設溢出", "允許雲端", "自訂"]);
+    expect([...policy.options].map((o) => o.textContent)).toEqual(["全部只用本機", "預設只用本機，個人可改成忙時送雲端", "預設忙時送雲端", "預設忙時送雲端，個人可開放雲端模型", "自訂"]);
     expect(policy.value).toBe("opt-in");
-    expect(screen.getByText("新金鑰預設為「永不」；個人可以把自己的金鑰設為「本機不夠用時」。")).toBeTruthy();
+    expect(screen.getByText("新金鑰為「只用本機」；個人最多可把自己的金鑰設為「本機優先，忙時改送雲端」。")).toBeTruthy();
     headingsInChinese();
   });
 
@@ -167,8 +167,8 @@ describe("API keys in zh-TW", () => {
     expect(screen.getByLabelText(/所有部署，包含之後新增的/)).toBeTruthy();
     expect(screen.getByText("留空：使用預設值；最多 120。")).toBeTruthy();
     const picks = screen.getByRole("radiogroup", { name: "這把金鑰可以使用雲端供應商嗎？" });
-    expect(within(picks).getByText("允許").closest("label")?.getAttribute("title")).toBe("管理員尚未允許個人金鑰這樣設定");
-    fireEvent.click(within(picks).getByText("本機不夠用時"));
+    expect(within(picks).getByText("本機優先，也能直接用雲端模型").closest("label")?.getAttribute("title")).toBe("管理員尚未允許個人金鑰這樣設定");
+    fireEvent.click(within(picks).getByText("本機優先，忙時改送雲端"));
     expect(screen.getByLabelText("每月預算（美元）")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("每月預算（美元）"), { target: { value: "-1" } });
     fireEvent.change(screen.getByLabelText("名稱"), { target: { value: "ci" } });
@@ -227,8 +227,8 @@ describe("API keys in zh-TW", () => {
     expect(keyModels(k)).toBe("chat, embed");
     expect(foldLabel(revoked, false)).toBe("顯示 2 把已撤銷或已過期的金鑰");
     expect(foldLabel([revoked[1]], true)).toBe("隱藏已過期的金鑰");
-    expect(CLOUD_LABEL.fallback).toBe("本機不夠用時");
-    expect(CLOUD_POLICIES.map((p) => p.label)).toEqual(["不使用雲端", "個人可自行選擇溢出", "預設溢出", "允許雲端"]);
+    expect(CLOUD_LABEL.fallback).toBe("本機優先，忙時改送雲端");
+    expect(CLOUD_POLICIES.map((p) => p.label)).toEqual(["全部只用本機", "預設只用本機，個人可改成忙時送雲端", "預設忙時送雲端", "預設忙時送雲端，個人可開放雲端模型"]);
     expect(policyLabel("custom")).toBe("自訂");
   });
 });

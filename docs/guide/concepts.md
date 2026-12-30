@@ -243,7 +243,7 @@ embeddings, rerank, text classification (texts in, each one's labels as bars out
 depth map out). The address keeps the model (`/playground?model=<name>`); 1.3's Vision tab address
 (`/playground?tab=vision`) opens the first ready vision model, or the picker when there is none. With no
 model ready, the page says so and points to **Models → Catalog** to deploy one. Its requests count as
-`console` in Usage, and its cloud setting is **Allowed** for admins and, for everyone else, the most they
+`console` in Usage, and its cloud setting is **Local first, plus cloud models** for admins and, for everyone else, the most they
 may give their own keys.
 
 ## Sleep when idle
@@ -613,13 +613,13 @@ the batch downloads them. See [Send a batch](how-to.md#send-a-batch) and [Batche
 - **Local first.** A request goes to the next tier only before its answer starts, and only when the
   local tier is unavailable, **busy** (every replica at its deployment's *Concurrent requests*), or
   answers 429 or 503. A prompt too long for the local context spills only if the route says so.
-- Each API key's **cloud** setting decides whether its requests may leave your network: **Never**
-  (the default, and every key from before 1.2), **Only to spill**, or **Allowed** (cloud-only models
+- Each API key's **cloud** setting decides whether its requests may leave your network: **Local only**
+  (the default, and every key from before 1.2), **Local first, cloud when busy**, or **Local first, plus cloud models** (cloud-only models
   too). A route marked **Local only**, and a request with `X-Forgeyard-Local-Only: 1`, never leave
   either.
 - The **cloud policy** (an admin's choice on **API keys**) is two values in one: what new keys get,
-  and the most people may give their own keys. *No cloud*, *People may opt in to spill*, *Spill by
-  default* and *Cloud allowed* name the usual pairs; *Custom* shows both.
+  and the most people may give their own keys. *Local only for everyone*, *Local only by default; people may choose cloud when busy*, *Cloud when busy by
+  default* and *Cloud when busy by default; people may add cloud models* name the usual pairs; *Custom* shows both.
 - A provider is **outside your network** (it costs money, and only keys allowed to use the cloud
   reach it) or **inside** it (every key reaches it and no budget applies). A new provider gets the
   tick its kind and its address suggest; an admin confirms it.
@@ -677,8 +677,9 @@ machines in teams and set a team's cloud budget.
 
 - **Team machines (1.7.1).** A machine may be in several teams. A team's operators and managers see its machines,
   and its deployments place only on them once it has any; a team with none, and a deployment without a team, place
-  anywhere. A machine in no team is in the **shared pool**: every operator (of any team, or an operator of the shared
-  pool, `pool_operator`, which every install-wide operator from before 1.7.1 became) sees it and deploys on it, and
+  anywhere. A machine in no team is in the **shared pool**: every operator (of any team, or a person an admin ticked
+  **May deploy on shared machines** for on **Users**, `pool_operator`, which every install-wide operator from before
+  1.7.1 became) sees it and deploys on it, and
   any operator manages the deployments without a team. Plain members and users see no machine: a deployment on a
   machine they do not see shows no machine and no events. Only admins see machine addresses, host names and network
   settings.

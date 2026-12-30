@@ -24,9 +24,9 @@ export default {
   "cloud.tab.models": "Provider models",
   "cloud.added": "{name} added. Test it, then add its models.",
   "cloud.empty.admin":
-    "No providers yet. Add one to give a local model somewhere to go when it is busy, or to serve a provider model through Forgeyard's keys and limits. API keys decide whether their requests may leave your network: every key is “never” until someone allows it.",
+    "No providers yet. Add one to give a local model somewhere to go when it is busy, or to serve a provider model through Forgeyard's keys and limits. API keys decide whether their requests may leave your network: every key is “Local only” until someone changes it.",
   "cloud.empty.user":
-    "No providers yet. Admins add providers. API keys decide whether their requests may leave your network: every key is “never” until someone allows it.",
+    "No providers yet. Admins add providers. API keys decide whether their requests may leave your network: every key is “Local only” until someone changes it.",
   "cloud.col.provider": "Provider",
   "cloud.col.baseUrl": "Base URL",
   "cloud.col.key": "Key",
@@ -278,7 +278,7 @@ export default {
   "cloud.models.page.title": "Provider models",
   "cloud.models.page.what": "a provider's model under a name of its own at /v1",
   "cloud.models.page.lead":
-    "These models run at the provider, not on your machines: requests to them leave your network. Clients send the name as {model}; Forgeyard's keys, limits, budgets and usage apply. Only keys whose cloud setting is Allowed see a provider model that has nothing local in it.",
+    "These models run at the provider, not on your machines: requests to them leave your network. Clients send the name as {model}; Forgeyard's keys, limits, budgets and usage apply. Only keys whose cloud setting is Local first, plus cloud models see a provider model that has nothing local in it.",
   "cloud.models.page.emptyAdmin": "No provider models yet. Add a provider and its models, then <link>make a provider model</link>.",
   "cloud.models.page.emptyUser": "No provider models yet. Admins make them.",
   "cloud.models.other.title": "Other names for deployments",

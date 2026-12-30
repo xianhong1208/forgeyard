@@ -79,7 +79,7 @@ CERT_ERROR_DAYS = 14
 RESOLVE_TIMEOUT = 2.0
 RESOLVE_TTL = 300.0
 
-LEVEL_LABEL = {"off": "Never", "fallback": "Only to spill", "on": "Allowed"}
+LEVEL_LABEL = {"off": "Local only", "fallback": "Local first, cloud when busy", "on": "Local first, plus cloud models"}
 REFERENCE = settings_check.REFERENCE
 
 
@@ -1451,7 +1451,7 @@ def key_cloud_without_budget(ctx: Context) -> Iterator[Finding]:
         providers = sorted({p for m in models for p in reach[m]})
         owner = k.user.username if k.user else "?"
         yield Finding("key-cloud-without-budget", "warning", f"The key {k.name} may spend with no limit",
-                      f"{owner}'s key {k.name} is set to {LEVEL_LABEL[level]} for cloud providers and reaches "
+                      f"{owner}'s key {k.name} has the cloud setting “{LEVEL_LABEL[level]}” and reaches "
                       f"{_names(models)} through {_names(providers)}, but no budget applies: none on the key, on "
                       f"{owner}, or on {'that provider' if len(providers) == 1 else 'those providers'}. Set a monthly "
                       "budget on one of them.", "/keys", "Open API keys", scope=f"key:{k.id}", pages=("keys",))
@@ -1533,9 +1533,9 @@ def cloud_defaults(ctx: Context) -> Iterator[Finding]:
     if c["default"] != "off" or c["max"] == "on":
         parts = []
         if c["default"] != "off":
-            parts.append(f"New keys get {LEVEL_LABEL[c['default']]} for cloud providers.")
+            parts.append(f"New keys get the cloud setting “{LEVEL_LABEL[c['default']]}”.")
         if c["max"] == "on":
-            parts.append("Anyone may set their own keys to Allowed, which sends requests to the cloud tier whenever "
+            parts.append("Anyone may set their own keys to Local first, plus cloud models, which sends requests to the cloud tier whenever "
                          "a route has one.")
         yield Finding("cloud-default-open", "info", "Keys may use cloud providers by default",
                       " ".join(parts) + " Check that this is what you want: it costs money and sends prompts outside "
@@ -1544,8 +1544,8 @@ def cloud_defaults(ctx: Context) -> Iterator[Finding]:
         names = sorted({r.served_name for r in ctx.routes if ctx.usable_cloud_targets(r)})
         yield Finding("cloud-unreachable", "info", "Cloud routes exist, but no key may use them",
                       f"{_names(names)} {'has' if len(names) == 1 else 'have'} cloud targets, but every key's cloud "
-                      "setting is Never and new keys get Never too, so only the playground reaches them. Give a key "
-                      "Only to spill or Allowed, or change the cloud policy.", "/keys", "Open API keys", pages=("keys",))
+                      "setting is Local only and new keys get Local only too, so only the playground reaches them. Give a key "
+                      "another cloud setting, or change the cloud policy.", "/keys", "Open API keys", pages=("keys",))
 
 
 def route_place(r: GatewayRoute) -> tuple[str, tuple[str, ...], str]:
@@ -1574,8 +1574,8 @@ def routes_setup(ctx: Context) -> Iterator[Finding]:
         cloud = [t for t in usable if is_cloud(t)]
         if local and cloud and min(t.tier for t in cloud) < min(t.tier for t in local):
             yield Finding("route-cloud-before-local", "warning", f"{r.served_name} tries the cloud before local",
-                          f"A cloud tier of {r.served_name} comes before its first local tier: keys set to Allowed go "
-                          "to the cloud first even when the local replicas are idle, and keys set to Only to spill "
+                          f"A cloud tier of {r.served_name} comes before its first local tier: keys set to Local first, plus cloud models go "
+                          "to the cloud first even when the local replicas are idle, and keys set to Local first, cloud when busy "
                           "skip that tier. Move the local tier first unless that is what you want.", url, label,
                           scope=f"route:{r.id}", pages=pages)
         if r.local_only and cloud:

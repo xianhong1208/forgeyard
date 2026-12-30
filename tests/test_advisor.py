@@ -502,7 +502,7 @@ def _cloud_world():
 def test_fy_adv_016_a_key_that_may_spend_with_no_budget(owner):
     """FY-ADV-016 (V35): a key whose effective cloud setting is not Never, that reaches an unbudgeted
     provider: a warning per key. Not with a key budget, a person budget, a provider budget, a key
-    limited to other models, or a key set to Never (or capped to it)."""
+    limited to other models, or a key set to Local only (or capped to it)."""
     pid, *_ = _cloud_world()
     spill = key("spill", cloud="fallback")
     key("never", cloud="off")
@@ -517,7 +517,7 @@ def test_fy_adv_016_a_key_that_may_spend_with_no_budget(owner):
     capped = key("capped", user_id=uid, cloud="on")   # a user's own key, cap off: effectively Never
     key("expired", cloud="on", expires_at=utcnow() - timedelta(days=1))
     f = findings()["key-cloud-without-budget"]
-    assert [x.scope for x in f] == [f"key:{spill}"] and "Only to spill" in f[0].detail and "cloudy" in f[0].detail
+    assert [x.scope for x in f] == [f"key:{spill}"] and "Local first, cloud when busy" in f[0].detail and "cloudy" in f[0].detail
     owner.put("/api/keys/cloud", json={"max": "on"})
     assert {x.scope for x in findings()["key-cloud-without-budget"]} == {f"key:{spill}", f"key:{capped}"}
     edit(User, uid, budget_micros=1_000_000)

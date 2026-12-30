@@ -155,7 +155,7 @@ export default {
 
   "keys.policy.title": "Cloud policy",
   "keys.policy.lead":
-    "Whether requests with a key may reach cloud providers: what new keys get, and the most people may give their own keys. Keys made before 1.2 are “Never”, and changing the policy changes no key's own setting; a lower maximum applies at once to people's keys set higher (not to values an admin set, nor to admins' own keys). Admins may set any key, which locks it for its owner.",
+    "Whether requests with a key may reach cloud providers: what new keys get, and the most people may give their own keys. Keys made before 1.2 are “Local only”, and changing the policy changes no key's own setting; a lower maximum applies at once to people's keys set higher (not to values an admin set, nor to admins' own keys). Admins may set any key, which locks it for its owner.",
   "keys.policy.label": "Policy",
   "keys.policy.custom": "Custom",
   "keys.policy.customHelp": "Choose what new keys get and the most people may give their own keys.",
@@ -163,15 +163,15 @@ export default {
   "keys.policy.max": "The most people may give their own keys",
   "keys.policy.atMost": "New keys get at most this: {level}.",
   "keys.policy.save": "Save cloud policy",
-  "keys.policy.none": "No cloud",
-  "keys.policy.none.help": "New keys get Never, and people may not open their own keys to the cloud; only an admin can, key by key.",
-  "keys.policy.opt-in": "People may opt in to spill",
-  "keys.policy.opt-in.help": "New keys get Never; people may set their own keys to When local is busy.",
-  "keys.policy.spill": "Spill by default",
+  "keys.policy.none": "Local only for everyone",
+  "keys.policy.none.help": "New keys get Local only, and people may not raise it; only an admin can open a key, one by one.",
+  "keys.policy.opt-in": "Local only by default; people may choose cloud when busy",
+  "keys.policy.opt-in.help": "New keys get Local only; people may set their own keys at most to Local first, cloud when busy.",
+  "keys.policy.spill": "Cloud when busy by default",
   "keys.policy.spill.help":
-    "New keys get When local is busy (a request may go to the cloud when local is busy or down); people may not set their own keys to Allowed.",
-  "keys.policy.allowed": "Cloud allowed",
-  "keys.policy.allowed.help": "New keys get When local is busy; people may set their own keys to Allowed, provider models with nothing local too.",
+    "New keys get Local first, cloud when busy; people may not set their own keys to Local first, plus cloud models.",
+  "keys.policy.allowed": "Cloud when busy by default; people may add cloud models",
+  "keys.policy.allowed.help": "New keys get Local first, cloud when busy; people may set their own keys to Local first, plus cloud models.",
 
   "keys.combine.title": "How these settings combine",
   "keys.combine.1":
@@ -180,13 +180,17 @@ export default {
     "Lowering the most people may give their keys applies at once to keys set higher, but their own setting is kept; raising it gives it back. The keys table shows the key's own setting next to \"now … (server maximum)\".",
   "keys.combine.3": "Not capped: a setting an admin put on someone's key (locked for its owner), and admins' own keys.",
   "keys.combine.4":
-    "Changing the policy rewrites no key's own setting; what new keys get applies to keys made from now on. Keys from before 1.2 are Never.",
+    "Changing the policy rewrites no key's own setting; what new keys get applies to keys made from now on. Keys from before 1.2 are Local only.",
   "keys.combine.5": "The Playground does not use your keys: admins may always use the cloud there; everyone else gets the most people may give their own keys.",
-  "keys.combine.6": "Local only on a model beats a key's Allowed; a key set to Never skips a model's cloud tiers.",
+  "keys.combine.6": "Local only on a model's routing beats a key's Local first, plus cloud models; a key set to Local only skips a model's cloud tiers.",
   "keys.combine.7": "What new keys get is never above the most people may give their keys: it is lowered to that.",
-  "keys.cloud.off": "Never",
-  "keys.cloud.fallback": "When local is busy",
-  "keys.cloud.on": "Allowed",
+  "keys.cloud.off": "Local only",
+  "keys.cloud.fallback": "Local first, cloud when busy",
+  "keys.cloud.on": "Local first, plus cloud models",
+  "keys.cloud.off.short": "Local only",
+  "keys.cloud.fallback.short": "Cloud when busy",
+  "keys.cloud.on.short": "Plus cloud models",
+  "keys.cloud.chipTitle": "{name}: {help}",
   "keys.cloud.off.help":
     "Only models on your own machines; data never leaves your network. When local is busy a request waits or gets 'too busy'; it is never sent to the cloud. Models that exist only at a cloud provider cannot be used with this key.",
   "keys.cloud.fallback.help":
@@ -197,13 +201,14 @@ export default {
   "keys.flow.cloud": "Cloud provider",
   "keys.flow.network": "Company network",
   "keys.flow.cloudOnly": "Cloud-only model",
+  "keys.flow.direct": "direct",
   "keys.flow.queue": "Queued",
   "keys.flow.off":
     "Diagram: requests from this key go to your machines. When both replicas are busy, the next request waits in a queue; the path to the cloud provider is blocked, and the cloud-only model cannot be used.",
   "keys.flow.fallback":
     "Diagram: requests from this key go to your machines. When both replicas are busy, the next request crosses the company network boundary to the cloud provider; the cloud-only model cannot be used.",
   "keys.flow.on":
-    "Diagram: requests from this key go to your machines, and to the cloud provider when both replicas are busy; some requests also go straight to a model that exists only at the cloud provider.",
+    "Diagram: requests from this key go to your machines, and to the cloud provider when both replicas are busy; the cloud-only model is marked direct, and some requests go straight to it.",
 
   "keys.limits.title": "Limits for keys",
   "keys.limits.lead":

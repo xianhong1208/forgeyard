@@ -620,7 +620,7 @@ Qwen3 的思考內容會放在 `text` 區塊前面的 `thinking` 區塊，所以
 
 和 Anthropic 官方 API 不同的地方：
 
-- **供應商只有 Anthropic：** 路由裡的 Anthropic 供應商會在 Anthropic 自己的 `/v1/messages` 收到請求，帶著你的 `anthropic-version` 和 `anthropic-beta`，提示快取和 thinking 都保留；雲端政策為 **備援** 的金鑰和聊天一樣，只在本機層級之後才會送到它。其他供應商一律略過：只有它們提供的模型回 400 `endpoint_local_only`，這些模型請改用 `/v1/chat/completions`。帶圖片的請求只送本機部署。
+- **供應商只有 Anthropic：** 路由裡的 Anthropic 供應商會在 Anthropic 自己的 `/v1/messages` 收到請求，帶著你的 `anthropic-version` 和 `anthropic-beta`，提示快取和 thinking 都保留；雲端設定為 **本機優先，忙時改送雲端** 的金鑰和聊天一樣，只在本機層級之後才會送到它。其他供應商一律略過：只有它們提供的模型回 400 `endpoint_local_only`，這些模型請改用 `/v1/chat/completions`。帶圖片的請求只送本機部署。
 - **錯誤** 採用 Anthropic 的格式，`error.type` 旁邊另有 Forgeyard 自己的 `error.code`（例如 `model_not_found`、`tools_not_supported`）。
 - **不提供：** Message Batches、在 `/v1/batches` 使用這兩個端點，以及試用區。引擎沒有實作的功能（提示快取、vLLM 上的 `document` 區塊）以引擎的回應為準。
 
@@ -682,7 +682,7 @@ print(client.responses.create(model="qwen3-4b", input=history, tools=tools).outp
 
 ### 透過 OpenAI 或 Azure 供應商
 
-路由裡有 OpenAI 或 Azure OpenAI 供應商的模型（見[雲端供應商](cloud-providers.md)），也接受同樣的請求：閘道用供應商的金鑰把請求送到供應商自己的 `/v1/responses`，絕不會送出你的金鑰。由哪個目標回答，和聊天一樣看金鑰的雲端設定：**僅溢出時**（`fallback`）只有在前面的本機層級無法回答時才由供應商回答（`X-Forgeyard-Target` 會寫出是誰），**允許**（`on`）可以讓供應商回答只有它提供的模型，**永不**（`off`）或帶 `X-Forgeyard-Local-Only: 1` 則一律不送供應商。上面的程式碼不用改。
+路由裡有 OpenAI 或 Azure OpenAI 供應商的模型（見[雲端供應商](cloud-providers.md)），也接受同樣的請求：閘道用供應商的金鑰把請求送到供應商自己的 `/v1/responses`，絕不會送出你的金鑰。由哪個目標回答，和聊天一樣看金鑰的雲端設定：**本機優先，忙時改送雲端**（`fallback`）只有在前面的本機層級無法回答時才由供應商回答（`X-Forgeyard-Target` 會寫出是誰），**本機優先，也能直接用雲端模型**（`on`）可以讓供應商回答只有它提供的模型，**只用本機**（`off`）或帶 `X-Forgeyard-Local-Only: 1` 則一律不送供應商。上面的程式碼不用改。
 
 - Forgeyard 仍然什麼都不儲存，供應商也不會：`store` 一律送 `false`。請和上面一樣每次送出完整對話；OpenAI 回應的 `id` 不能拿來當 `previous_response_id`。
 - 內建工具仍然拒絕（400 `tool_type_not_supported`）：OpenAI 會在 Forgeyard 的預算之外執行並計費。請用 `function` 工具。
@@ -1026,7 +1026,7 @@ curl https://forgeyard.example/v1/chat/completions -H "Authorization: Bearer $KE
 
 ## 加入雲端供應商
 
-管理員：打開 **雲端 → 供應商**，選 **新增供應商**，挑選 OpenAI、Anthropic、Google Gemini、Azure OpenAI、OpenRouter 或 *OpenAI-compatible server*，貼上金鑰，再按 **測試連線**。加入你要的模型，然後使用其中一個：打開一個部署，在 **分流與備援** 按 **新增一層**，放入供應商模型，再按 **儲存分流與備援**；或用 **雲端 → 供應商模型 → 新增供應商模型** 以自己的名稱提供它。在 **API 金鑰** 把可以使用它的金鑰的雲端設定改成 **永不** 以外的值，或選一個[雲端政策](#choose-the-cloud-policy-for-keys)。各供應商的步驟，以及各自端點做不到的事，請見[雲端供應商](cloud-providers.md#add-a-provider)。
+管理員：打開 **雲端 → 供應商**，選 **新增供應商**，挑選 OpenAI、Anthropic、Google Gemini、Azure OpenAI、OpenRouter 或 *OpenAI-compatible server*，貼上金鑰，再按 **測試連線**。加入你要的模型，然後使用其中一個：打開一個部署，在 **分流與備援** 按 **新增一層**，放入供應商模型，再按 **儲存分流與備援**；或用 **雲端 → 供應商模型 → 新增供應商模型** 以自己的名稱提供它。在 **API 金鑰** 把可以使用它的金鑰的雲端設定改成 **只用本機** 以外的值，或選一個[雲端政策](#choose-the-cloud-policy-for-keys)。各供應商的步驟，以及各自端點做不到的事，請見[雲端供應商](cloud-providers.md#add-a-provider)。
 
 **Outside your network (cloud)** 會自動幫你勾好：OpenAI、Anthropic、Gemini、Azure 和 OpenRouter 一律勾選；*OpenAI-compatible server* 則在它的 base URL 是公開位址（或解析成公開位址的名稱）時勾選。私有位址（`10.x`、`172.16–31.x`、`192.168.x`、`100.64–127.x`、loopback、link-local、IPv6 `fc00::/7`），或像 `gpu-box`、`*.local`、`*.lan`、`*.internal` 這樣的名稱則不勾選。表單會說明原因；判斷錯了就自己改。名稱在伺服器上解析不出來時，維持不勾選，並說明無法判斷。
 
@@ -1036,13 +1036,13 @@ curl https://forgeyard.example/v1/chat/completions -H "Authorization: Bearer $KE
 
 | 政策 | 新金鑰拿到 | 大家能把自己的金鑰設成 |
 |---|---|---|
-| **不使用雲端**（預設） | 永不 | 永不 |
-| **個人可自行選擇溢出** | 永不 | 僅溢出時 |
-| **預設溢出** | 僅溢出時 | 僅溢出時 |
-| **允許雲端** | 僅溢出時 | 允許 |
+| **全部只用本機**（預設） | 只用本機 | 只用本機 |
+| **預設只用本機，個人可改成忙時送雲端** | 只用本機 | 本機優先，忙時改送雲端 |
+| **預設忙時送雲端** | 本機優先，忙時改送雲端 | 本機優先，忙時改送雲端 |
+| **預設忙時送雲端，個人可開放雲端模型** | 本機優先，忙時改送雲端 | 本機優先，也能直接用雲端模型 |
 | **自訂** | 自己選 | 自己選 |
 
-*僅溢出時* 只在本機部署無法使用、忙碌，或回應 429 或 503 時，才把請求送到雲端層；*允許* 也會使用排在本機之前的雲端層。改變政策不會改動既有金鑰自己的設定，但調低上限會立刻套用到大家設得比較高的金鑰。管理員可以把任何金鑰設成任何值，並對擁有者鎖定。預算仍然有效：[追蹤並限制雲端花費](#track-and-limit-cloud-spend)。
+*本機優先，忙時改送雲端* 只在本機部署無法使用、忙碌，或回應 429 或 503 時，才把請求送到雲端層；*本機優先，也能直接用雲端模型* 也會使用排在本機之前的雲端層。改變政策不會改動既有金鑰自己的設定，但調低上限會立刻套用到大家設得比較高的金鑰。管理員可以把任何金鑰設成任何值，並對擁有者鎖定。預算仍然有效：[追蹤並限制雲端花費](#track-and-limit-cloud-spend)。
 
 設了 `GATEWAY_CLOUD_DEFAULT` 或 `GATEWAY_CLOUD_MAX`、而還沒有人儲存過政策時，面板會把這些值標示為 *from .env*。儲存之後就永久取代它們。
 
@@ -1840,7 +1840,7 @@ FORGEYARD_PASSWORD='…' python3 scripts/accept_all.py --server https://192.168.
 | `machines` | 每台機器都在線上、硬體正確；GPU 允許清單確實生效；加入指令會釘選 CA |
 | `models` | 部署小模型並等它們就緒：每台 CPU 機器上的 Qwen3-1.7B GGUF；GPU 機器上的對話、embedding、rerank 和語音模型（估算放不下的會跳過）；部署頁面上的估算；**試試看** |
 | `gateway` | `/v1`：對話、串流、embedding、rerank、語音轉文字；金鑰的模型允許清單、限制和撤銷；每個副本連接埠上的金鑰守門員；兩台 CPU 機器之間的負載平衡；試用區；用量 |
-| `cloud` | 給了 `--cloud-provider` 才會執行：溢出到雲端、設為 **永不** 的金鑰、只用本機、雲端上限、費用，以及預算和它的警示 |
+| `cloud` | 給了 `--cloud-provider` 才會執行：溢出到雲端、設為 **只用本機** 的金鑰、只用本機、雲端上限、費用，以及預算和它的警示 |
 | `requests` | [請求紀錄](concepts.md#the-request-log)：一般聊天、串流聊天、不存在的模型（404）、超過限制的金鑰（429）、不存在的金鑰（401）、試用區、個人金鑰、團隊金鑰，以及 `cloud` 組溢出到雲端的請求，各自的 `X-Request-Id` 都要找得到一列，內容和用戶端看到的一致（狀態、錯誤代碼、token 數、部署、機器、目標、層級、溢出原因、是否串流、金鑰、團隊、使用者）；放在提示、`user` 欄位和一個標頭裡的隨機字串，不會出現在任何一列、兩種下載檔，以及 `--canary-files` 指定的檔案裡（在伺服器所在的電腦上執行時，給 SQLite 資料庫、它的 `-wal` 檔和伺服器的記錄檔）；誰看得到哪些列；CSV 和 JSON Lines 下載檔的每個欄位都一致，而且記入稽核紀錄；紀錄會關閉大約 10 秒再開啟（這幾秒內任何人的請求都不會有紀錄），最後設定會改回原值 |
 | `teams` | [團隊](concepts.md#teams)和 [GPU 時數](concepts.md#gpu-hours)（`scripts/accept_teams.py`）：建立兩個團隊，一個有一位管理者和一位成員，另一個有自己的管理者。誰可以加人、誰可以建立團隊金鑰（成員會拿到 `403 not_team_manager`，別的團隊的管理者會拿到 `404 team_not_found`）；屬於這個團隊的部署（GPU 機器上共用一張卡的 vLLM Qwen3-0.6B；沒有 GPU 機器時，改用 CPU 機器上 `models` 組的 CPU 模型）會回應團隊金鑰的請求，請求紀錄和用量都記在這個團隊名下；團隊的 GPU 時數在一段 90 秒的量測期間內，會依副本占用那張卡的比例增加（誤差在兩次 5 秒的用量寫入以內），部署停止後就不再增加，而且只有團隊的管理者看得到；管理者可以變更設定、停止和啟動部署，但不能改推論引擎的額外參數或它所屬的團隊（`403 operators_only`），成員和別的團隊的管理者會拿到 `403 forbidden`；有 `--cloud-provider` 時，送一個請求到雲端供應商，費用算在團隊的預算、不算在任何人身上，接著把預算設成略高於這筆花費，下一個請求就會被拒絕（`402 budget_exhausted`、`X-Forgeyard-Budget-Exhausted: team`），並在 80% 和 100% 各警示一次；以管理員和團隊管理者身分，在 1440、1100、900 和 390 px 寬度下打開 **團隊** 頁面；團隊金鑰的建立者離開團隊、甚至被刪除後，金鑰照樣能用，撤銷後就拿到 `401`；團隊還有金鑰或部署時無法刪除（`409`） |
 | `batch` | [Batch API](reference.md#batches)（`scripts/accept_batch.py`），用 GPU 機器上共用一張卡的 vLLM Qwen3-0.6B（沒有 GPU 機器時，改用 `models` 組的 CPU 模型）：用官方 SDK 上傳、列出、讀回輸入檔，並確認不是 JSON 的行、呼叫其他端點的行和其他 purpose 都會被拒絕並回傳對應的錯誤碼；用 SDK 建立 20 行的聊天批次，在真實副本上跑完，答案正確、每個 `custom_id` 各有一行結果、`request_counts` 和結果檔一致；指定不存在的模型或第二個模型的批次會以 `failed` 結束，問題寫在 `errors`；每一行都有一筆來源為 `batch`、帶著批次 id 的請求紀錄，用量會顯示批次這個來源，金鑰的 rpm 設成 1 也不影響它的 20 行；一個長行批次執行時，送到同一個部署的即時請求照常回應，同時在跑的批次行不會超過 `concurrency` 扣掉保留量（從 `/metrics` 和副本的進行中請求數讀取；有批次和沒有批次時的即時延遲寫在報告的備註）；取消這個批次後，已完成的會保留，也不會再開始新的行；執行時段關閉時不跑任何一行，開放後就會跑；別人的金鑰查這個批次和它的檔案都會拿到 `404`；團隊金鑰的結果在 console 不能下載（`403 not_batch_owner`，團隊管理者和管理員也一樣），只能用那把金鑰透過 `/v1/files` 讀取；`output_expires_after` 在保留天數以內照用；CPU 機器放得下嵌入模型時，跑一個嵌入批次；以管理員和批次擁有者身分，在 1440、1100、900 和 390 px 寬度下打開 **批次** 頁面 |

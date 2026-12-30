@@ -1,6 +1,7 @@
 // What a key's cloud setting does, drawn: requests (dots) leave the key for your machines (two replica slots);
-// when both are busy the next one waits (Never) or crosses the company network to a cloud provider (When local is
-// busy, Allowed); with Allowed some go straight to a model that exists only at the provider. A 4 s loop in CSS
+// when both are busy the next one waits (Local only) or crosses the company network to a cloud provider (Local first,
+// cloud when busy; Local first, plus cloud models); with the last some go straight to a model that exists only at the
+// provider, which is lit and marked "direct" so the difference from the middle level shows. A 4 s loop in CSS
 // (styles.css, .cloud-flow); with reduced motion the same picture stands still, dots at rest.
 import { useId, useSyncExternalStore } from "react";
 
@@ -56,12 +57,19 @@ export function CloudFlow({ level, className = "" }: { level: CloudLevel; classN
         <text className="cf-label" x="218" y="82">{t("keys.flow.cloud")}</text>
         {/* the cloud-only model: struck through when this key cannot use it; no cross here, so the provider itself never
             looks blocked when the key may spill to it (Tony 2026-12-30) */}
-        <g className={`cf-chip${level === "on" ? " cf-chip-on" : " cf-chip-off"}`}>
+        <g className={`cf-chip${level === "on" ? " cf-chip-on" : " cf-chip-off"}`} data-cloud-only={level === "on" ? "direct" : "blocked"}>
           <rect x="185" y="114" width="66" height="20" rx="10" />
           <text x="218" y="127.5">{t("keys.flow.cloudOnly")}</text>
         </g>
+        {level === "on" && (
+          <g className="cf-mark">
+            <rect x="211" y="100" width="42" height="11" rx="5.5" />
+            <path d="M 215.5 105.6 L 217.6 107.6 L 221 103.6" />
+            <text x="236.5" y="108.4">{t("keys.flow.direct")}</text>
+          </g>
+        )}
 
-        {/* requests: two fill the slots, the third waits or spills, the fourth (Allowed) goes to the cloud-only model */}
+        {/* requests: two fill the slots, the third waits or spills, the fourth (plus cloud models) goes to the cloud-only model */}
         <circle className="cf-dot cf-dot-a" cx="111.5" cy="59" r="4.5" />
         <circle className="cf-dot cf-dot-b" cx="140.5" cy="59" r="4.5" />
         {level === "off" && (

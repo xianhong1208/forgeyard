@@ -23,7 +23,7 @@ local models come first. [繁體中文版](zh-TW/cloud-providers.md)
 - Forgeyard talks to every provider through that provider's **own OpenAI-compatible endpoint**.
   It has no translators to the providers' native APIs, and it does not use LiteLLM. What each
   endpoint cannot do is listed [below](#what-each-providers-endpoint-cannot-do).
-- Each API key has a **cloud** setting, and it is **Never** unless someone changes it. See
+- Each API key has a **cloud** setting, and it is **Local only** unless someone changes it. See
   [who may use the cloud](#who-may-use-the-cloud).
 
 Only chat, completions and embeddings go to providers. Rerank, score and speech to text stay local.
@@ -105,7 +105,7 @@ provider, such as *→ Gemini*.
 
 Open **Cloud**, then **Provider models**, and choose **New provider model**. Give it the name clients will
 send as `model`, add the provider's model, and **Create**. Only keys whose cloud setting is
-**Allowed** see a provider model that has nothing local in it.
+**Local first, plus cloud models** see a provider model that has nothing local in it.
 
 A name of your own can also point at deployments only: several deployments behind one name, or one
 under a second name. Make it the same way. **Provider models** lists those under *Other names for
@@ -187,14 +187,14 @@ Each API key has a **cloud** setting:
 
 | Setting | Mixed routes (local, then cloud) | Cloud-only routes |
 |---|---|---|
-| **Never** (`off`) | local only: the request gets the local error instead of spilling | do not exist: 404 and not in `/v1/models` |
-| **Only to spill** (`fallback`) | spill as described above | do not exist |
-| **Allowed** (`on`) | spill as described above | listed and usable |
+| **Local only** (`off`) | local only: the request gets the local error instead of spilling | do not exist: 404 and not in `/v1/models` |
+| **Local first, cloud when busy** (`fallback`) | spill as described above | do not exist |
+| **Local first, plus cloud models** (`on`) | spill as described above | listed and usable |
 
-- Every key made before 1.2 is **Never**. A new key gets the server's default, which is **Never**
+- Every key made before 1.2 is **Local only**. A new key gets the server's default, which is **Local only**
   unless an admin changes it.
 - People may give their own keys at most the setting **The most people may give their own keys**, which is
-  **Never** unless an admin raises it. Both are under **API keys**, then **Cloud policy**: pick a
+  **Local only** unless an admin raises it. Both are under **API keys**, then **Cloud policy**: pick a
   policy, or *Custom* to set the two apart ([Choose the cloud policy for keys](how-to.md#choose-the-cloud-policy-for-keys)).
 - Lowering **The most people may give their own keys** applies at once: a person's key set higher works
   at the new maximum from the next request (the API keys table shows "now … (server maximum)" next to
@@ -473,12 +473,12 @@ which.
 
 ### A model is not found, but it is on Provider models
 
-It is a provider model with nothing local in it, and the key's cloud setting is not **Allowed**. Such models are "not
+It is a provider model with nothing local in it, and the key's cloud setting is not **Local first, plus cloud models**. Such models are "not
 found" for such keys, exactly like a name that does not exist.
 
 ### A request did not spill
 
-Check, in this order: the key's cloud setting (**Never** never spills); the route's **Local only**;
+Check, in this order: the key's cloud setting (**Local only** never spills); the route's **Local only**;
 the request's `X-Forgeyard-Local-Only`; and the reason. A 400, a timeout after sending, or an answer
 that had started do not spill. "Busy" counts only requests through this server against the
 deployment's *Concurrent requests*.

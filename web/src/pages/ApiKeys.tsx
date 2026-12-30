@@ -17,7 +17,7 @@ import { exact, when } from "../lib/format";
 import { foldLabel, keyLimits, keyModels, num, snippets, splitKeys } from "../lib/gateway";
 import { CLOUD_POLICIES, customHelp, policyOf, policyValue, type CloudPolicy } from "../lib/cloudPolicy";
 import { requestsLink } from "../lib/requests";
-import { CLOUD_HELP, CLOUD_LABEL, CLOUD_LEVELS, cloudAbove } from "../lib/routing";
+import { CLOUD_HELP, CLOUD_LABEL, CLOUD_LEVELS, CLOUD_SHORT, cloudAbove } from "../lib/routing";
 import type { ApiKey, CloudLevel, CloudSettings, KeyLimits, KeysResponse, NewKeyResponse, RoutesResponse } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { ExampleEmpty } from "../components/ExampleEmpty";
@@ -47,8 +47,14 @@ type LimitName = "rpm" | "tpm";
 const CLOUD_TONE: Record<CloudLevel, string> = { off: "off", fallback: "run", on: "wait" };
 const NO_CLOUD: CloudSettings = { default: "off", max: "off" };
 
+// The short form in the table; the full name and what it does in the title.
 function CloudChip({ level }: { level: CloudLevel }) {
-  return <span className={`chip chip-tone-${CLOUD_TONE[level]}`} title={CLOUD_HELP[level]}>{CLOUD_LABEL[level]}</span>;
+  const t = useT();
+  return (
+    <span className={`chip chip-tone-${CLOUD_TONE[level]}`} title={t("keys.cloud.chipTitle", { name: CLOUD_LABEL[level], help: CLOUD_HELP[level] })}>
+      {CLOUD_SHORT[level]}
+    </span>
+  );
 }
 
 // A limit an admin set on someone else's key: its owner cannot change it.
@@ -345,7 +351,7 @@ function KeyRow({ k, everyone, isAdmin, limits, cloud, editing, onEdit, onSaved,
           <div><CloudChip level={level} />{cloudLock && <> <LockChip by={cloudLock} /></>}
             {k.effective_cloud && k.effective_cloud !== level && (
               <> <span className="chip chip-tone-off" title={t("keys.effectiveTitle")}>
-                {t("keys.effective", { level: CLOUD_LABEL[k.effective_cloud] })}
+                {t("keys.effective", { level: CLOUD_SHORT[k.effective_cloud] })}
               </span></>
             )}</div>
         </td>
@@ -547,7 +553,7 @@ function CreateKey({ data, team: forTeam, onCancel, onCreated }: { data: KeysRes
                    >
                     <input type="radio" name="key-cloud" checked={cloud === c} disabled={over} onChange={() => setCloud(c)}
                       />
-                    <span className="strong">{CLOUD_LABEL[c]}</span> <span className="muted small">{CLOUD_HELP[c]}</span>
+                    <span className="card-pick-text"><span className="strong">{CLOUD_LABEL[c]}</span> <span className="muted small">{CLOUD_HELP[c]}</span></span>
                   </label>
                 );
               })}

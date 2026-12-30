@@ -950,7 +950,7 @@ What is different from Anthropic's own API:
 
 - **Providers: Anthropic only.** A route's Anthropic provider gets the request at Anthropic's own `/v1/messages`,
   with your `anthropic-version` and `anthropic-beta`, and keeps prompt caching and thinking; a key with cloud
-  **Fallback** reaches it only after a local tier, as for chat. Other providers are skipped: a model that only they
+  **Local first, cloud when busy** reaches it only after a local tier, as for chat. Other providers are skipped: a model that only they
   serve answers 400 `endpoint_local_only`; use `/v1/chat/completions` for those. A request with images stays on local
   deployments.
 - **Errors** have Anthropic's shape, with Forgeyard's own `error.code` (for example `model_not_found`,
@@ -1032,9 +1032,9 @@ What is different from OpenAI's own API:
 
 A model whose route has an OpenAI or Azure OpenAI provider (see [Cloud providers](cloud-providers.md)) takes the same
 requests: the gateway sends them to the provider's own `/v1/responses` with the provider's key, never yours. Which
-target answers follows the key's cloud setting, as for chat: with **Only to spill** (`fallback`) the provider answers only when the
-local tiers before it cannot (`X-Forgeyard-Target` names it), with **Allowed** (`on`) it may answer a model only the provider
-serves, and with **Never** (`off`) or `X-Forgeyard-Local-Only: 1` it never does. The code above does not change.
+target answers follows the key's cloud setting, as for chat: with **Local first, cloud when busy** (`fallback`) the provider answers only when the
+local tiers before it cannot (`X-Forgeyard-Target` names it), with **Local first, plus cloud models** (`on`) it may answer a model only the provider
+serves, and with **Local only** (`off`) or `X-Forgeyard-Local-Only: 1` it never does. The code above does not change.
 
 - Forgeyard still stores nothing, and the provider does not either: `store` is always sent as `false`. Send the whole
   conversation each time, as above; the response's `id` from OpenAI cannot be used with `previous_response_id`.
@@ -1605,7 +1605,7 @@ Gemini, Azure OpenAI, OpenRouter or *OpenAI-compatible server*, paste the key, a
 connection**. Add the models you want, then use one: open a deployment, and in **Routing and
 fallback** choose **Add a tier**, put the provider model in it and **Save routing**; or serve it under a
 name of its own with **Cloud → Provider models → New provider model**. Give the keys that may use it a cloud setting other than
-**Never** on **API keys**, or choose a [cloud policy](#choose-the-cloud-policy-for-keys).
+**Local only** on **API keys**, or choose a [cloud policy](#choose-the-cloud-policy-for-keys).
 [Cloud providers](cloud-providers.md#add-a-provider) has the steps for each provider, and what each
 one's endpoint cannot do.
 
@@ -1623,14 +1623,14 @@ keys to cloud providers. Pick one and choose **Save cloud policy**:
 
 | Policy | New keys get | People may set their own keys to |
 |---|---|---|
-| **No cloud** (the default) | Never | Never |
-| **People may opt in to spill** | Never | Only to spill |
-| **Spill by default** | Only to spill | Only to spill |
-| **Cloud allowed** | Only to spill | Allowed |
+| **Local only for everyone** (the default) | Local only | Local only |
+| **Local only by default; people may choose cloud when busy** | Local only | Local first, cloud when busy |
+| **Cloud when busy by default** | Local first, cloud when busy | Local first, cloud when busy |
+| **Cloud when busy by default; people may add cloud models** | Local first, cloud when busy | Local first, plus cloud models |
 | **Custom** | your choice | your choice |
 
-*Only to spill* sends a request to a cloud tier only when the local deployment is unavailable, busy or
-answers 429 or 503; *Allowed* also uses cloud tiers placed before local ones. Changing the policy
+*Local first, cloud when busy* sends a request to a cloud tier only when the local deployment is unavailable, busy or
+answers 429 or 503; *Local first, plus cloud models* also uses cloud tiers placed before local ones. Changing the policy
 changes no existing key's own setting, but a lower maximum applies at once to keys people set
 higher. Admins may give any key any setting, which locks it for its owner. Budgets still apply:
 [Track and limit cloud spend](#track-and-limit-cloud-spend).
@@ -2932,7 +2932,7 @@ saying so. The groups, in the order they run:
 | `machines` | each machine is online with its hardware; its GPU allowlist is enforced; join commands pin the CA |
 | `models` | deploys small models and waits for them: Qwen3-1.7B GGUF on each CPU machine; a chat, an embedding, a rerank and a speech model on the GPU machine (each skipped if its estimate does not fit); the estimate on the deployment page; **Try it** |
 | `gateway` | `/v1`: chat, streaming, embeddings, rerank, transcription; key allowlists, limits and revoking; the key guard on every replica port; balancing between the two CPU machines; the Playground; usage |
-| `cloud` | with `--cloud-provider`: spilling, keys set to **Never**, local only, the cloud maximum, cost, and budgets with their alerts |
+| `cloud` | with `--cloud-provider`: spilling, keys set to **Local only**, local only, the cloud maximum, cost, and budgets with their alerts |
 | `requests` | the [request log](concepts.md#the-request-log): the `X-Request-Id` of a chat, a streamed chat, an unknown model (404), a key over its limit (429), a key that does not exist (401), the Playground, a person's key, a team key and the `cloud` group's spill each leads to a row with what the client saw (status, error code, tokens, deployment, machine, target, tier, spill reason, stream, key, team, person); a random string sent in the prompts, the `user` field and a header appears in no row and neither download, nor in the files given with `--canary-files` (the SQLite database, its `-wal` file and the server's log, when you run the script on the server's computer); who sees which rows; the CSV and JSON-lines downloads agree field for field and are in the audit log; the log is turned off for about 10 seconds and on again (requests from anyone in those seconds have no row), and its settings are put back |
 | `teams` | [teams](concepts.md#teams) and [GPU hours](concepts.md#gpu-hours) (`scripts/accept_teams.py`): two teams, one with a manager and a member, the other with a manager of its own. Who adds people and who makes team keys (a member gets `403 not_team_manager`, another team's manager `404 team_not_found`); a deployment that belongs to the team (Qwen3-0.6B on vLLM, on a share of a card on the GPU machine; without one, the `models` group's CPU model on the CPU machine) answers the team key, and the request log row and the usage name the team; the team's GPU hours grow like a measured 90-second window times the replica's share of the card (within two 5-second usage writes) and stop growing when it is stopped, and only the team's manager sees them; the manager changes a setting, stops and starts it, but not its engine arguments or its team (`403 operators_only`), and a member or another team's manager gets `403 forbidden`; with `--cloud-provider`, one request to the provider counts to the team's budget and no person's, then a budget just above that spend refuses the next request (`402 budget_exhausted`, `X-Forgeyard-Budget-Exhausted: team`) and alerts at 80 % and 100 % once each; the **Teams** pages as an admin and as the manager at 1440, 1100, 900 and 390 px; the team key still works after its maker leaves the team and is deleted, and gets `401` once revoked; a team is not deleted while a key or a deployment is its (`409`) |
 | `batch` | the [Batch API](reference.md#batches) (`scripts/accept_batch.py`) on Qwen3-0.6B on vLLM on a share of a card of the GPU machine (without one, the `models` group's CPU model): an input file uploaded, listed and read back with the official SDK, and refused with its code for a line that is not JSON, a line for another endpoint and another purpose; a 20-line chat batch made with the SDK completes on the real replica with the right answers, one result line per `custom_id` and `request_counts` that match its files, while batches that name an unknown model or a second model end `failed` with the problem in `errors`; each line has a request log row with source `batch` and the batch id, Usage shows the batch source, and the key's rpm of 1 does not stop its 20 lines; while a batch of long lines runs, live requests to the same deployment are answered and the batch lines in flight never exceed `concurrency` less the reserve (read from `/metrics` and the replica's in-flight count; the live latency with and without the batch goes into the report's notes); that batch cancelled keeps what it finished and starts no new line; a closed run window runs no line and an open one does; another person's key gets `404` for the batch and its files; a team key's results are not downloadable in the console (`403 not_batch_owner`, also for its manager and admins), only with that key through `/v1/files`; `output_expires_after` within the retention; an embeddings batch on the CPU machine when an embedding model can be placed there; the **Batches** pages as an admin and as the owner at 1440, 1100, 900 and 390 px |
