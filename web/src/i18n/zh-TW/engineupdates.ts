@@ -11,6 +11,9 @@ export default {
   "engineupdates.neverAsk": "還沒有檢查過新版本，管理員可以執行檢查。",
   "engineupdates.checked": "檢查完成：{count} 個推論引擎有新版本。",
   "engineupdates.checkedNone": "檢查完成：每個內建推論引擎都已是最新版本。",
+  "engineupdates.summary.one": "{count} 個有新版本",
+  "engineupdates.summary.other": "{count} 個有新版本",
+  "engineupdates.summaryNone": "都沒有新版本",
   "engineupdates.help": "推論引擎的新版本",
 
   "engineupdates.badge.newer": "有新版 {version}",

@@ -441,23 +441,9 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
 .recipe header .chip + .chip { margin-left: 0; }
 .recipe h3 { margin: 0 4px 0 0; font-size: 14px; }
 .recipe p { margin: 6px 0; }
-/* 1.4 (#92): an engine card at a glance; the variants are behind Details. */
-.engine-card { display: flex; flex-direction: column; }
-/* 1.6.2: the name and the version chip are never cut. When they do not fit side by side the chip goes to a second
-   line; a chip wider than the card wraps inside itself. */
-.recipe header.engine-head { flex-wrap: wrap; min-width: 0; row-gap: 4px; }
-.engine-head h3 { flex: 0 1 auto; max-width: 100%; min-width: 0; line-height: 21px; overflow-wrap: anywhere; }
-.engine-head .engine-version { flex: 0 1 auto; min-width: 0; }
 /* A chip whose text may be longer than its box (an engine's version): it wraps instead of running out of the card. */
 .chip.chip-wraps { max-width: 100%; height: auto; min-height: 21px; padding-block: 1px; white-space: normal; overflow-wrap: anywhere;
   line-height: 17px; }
-.engine-head .engine-custom { flex: none; }
-.recipe .engine-desc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
-  line-height: 1.45; height: 2.9em; margin: 6px 0; }
-.engine-facts { display: flex; flex-wrap: nowrap; overflow: hidden; align-items: center; gap: 6px; height: 22px; margin: 0; }
-.engine-facts .vendor { display: inline-flex; align-items: center; gap: 3px; flex: none; }
-.engine-facts .chip { flex: none; }
-.recipe .engine-serves { margin: 6px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* 1.5.2 (#189): the image (or program) an engine runs, beside its name: one line, never the "+N" cut. 1.6.2: one
    ellipsis at most, at the start, so the tag stays (right-to-left box, the reference itself isolated left-to-right). */
 .engine-image { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; max-width: 100%; vertical-align: bottom; font-size: 11.5px; }
@@ -465,24 +451,83 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
   text-align: left; }
 .engine-image-more { flex: none; }
 .engine-image-line { display: flex; min-width: 0; height: 18px; line-height: 18px; margin: 4px 0 0; }
-.recipe p.engine-image-line { margin: 4px 0 0; }
 .lp-image { margin: 2px 0 0; }
 .lp-header .mk-title { max-width: 100%; }
 .field-hint.engine-image-line { height: auto; margin-top: 4px; }
 .engine-with-image { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; min-width: 0; }
 .engine-with-image .engine-image { max-width: min(42ch, 60vw); }
-.engine-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: flex-start; gap: 4px 8px; margin-top: auto;
-  padding-top: 6px; min-height: 36px; }
-.engine-details { flex: 1; min-width: 0; }
-/* 1.6.2: a closed Details keeps its width; badges that do not fit beside it go to the next line, on the right. An
-   open one takes the whole width (beside two badges it was squeezed to a few characters), the badges below it. */
-.engine-details:not([open]) { flex: 1 0 auto; }
-.engine-details[open] { flex-basis: 100%; }
-.engine-details > summary { cursor: pointer; color: var(--ink-2); width: max-content; line-height: 30px; }
-.engine-actions .btn { height: 30px; }
-.engine-details[open] > summary { margin-bottom: 4px; }
-.engine-actions { display: flex; gap: 2px; flex: none; }
 .engine-form textarea { width: 100%; }
+/* #686: the Engines tab: a summary line, then the engines grouped by model type, as a dense list (one row per
+   engine, the columns line up across the groups) or, with ?layout=cards, as compact cards of one height. */
+.engine-summary .eu-bar { margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface-2); }
+.engine-summary .eu-last { color: var(--ink-2); }
+.engine-counts .engine-newer { color: var(--heat-ink); font-weight: 600; }
+.engine-group { margin: 0 0 16px; }
+.engine-group:last-child { margin-bottom: 0; }
+.engine-group-head { display: flex; align-items: baseline; gap: 8px; margin: 0 0 6px; font-size: 12px; font-weight: 600;
+  letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-2); }
+.engine-group-count { font-family: var(--mono); font-weight: 500; letter-spacing: 0; }
+.engine-rows, .engine-cards { list-style: none; margin: 0; padding: 0; }
+.engine-rows, .engine-cols {
+  --engine-cols: minmax(230px, 1.5fr) minmax(140px, 1.2fr) minmax(150px, 1fr) minmax(120px, 0.8fr) minmax(250px, 1.4fr) 32px; }
+.engine-cols { display: grid; grid-template-columns: var(--engine-cols); gap: 12px; padding: 0 12px 6px; font-size: 11.5px;
+  color: var(--muted); border-bottom: 1px solid var(--line); margin-bottom: 10px; }
+.engine-rows { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.engine-rows > li + li { border-top: 1px solid var(--line); }
+.engine-row { display: grid; grid-template-columns: var(--engine-cols); gap: 4px 12px; align-items: center; padding: 9px 12px;
+  background: var(--surface); min-height: 52px; }
+.engine-row:hover { background: var(--surface-2); }
+.engine-cell { min-width: 0; }
+/* The name is never cut: a long one wraps (at its hyphens first), the tag goes to the next line when it must. */
+.engine-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.engine-name h4 { margin: 0; font-size: 14px; min-width: 0; overflow-wrap: anywhere; }
+.engine-source { flex: none; }
+.engine-serves { color: var(--ink-2); overflow-wrap: anywhere; line-height: 1.4; }
+.engine-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.engine-facts .vendor { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.engine-shares { white-space: nowrap; }
+.engine-version { display: flex; flex-direction: column; line-height: 1.35; min-width: 0; }
+.engine-version-number { overflow-wrap: anywhere; }
+.engine-version-of { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.engine-update { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.engine-update .eu-badge { max-width: 100%; }
+.engine-review { flex: none; }
+.engine-menu { display: flex; justify-content: flex-end; }
+.engine-error { grid-column: 1 / -1; margin: 0; }
+/* The cards (?layout=cards): same facts; every card has one height (the update state sits top right). */
+.engine-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
+.engine-cards > li { display: flex; min-width: 0; }
+.engine-card .engine-name h4 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.engine-card .engine-name { flex-wrap: nowrap; }
+.engine-card { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "name menu" "version version" "serves serves" "facts facts" "update update"; gap: 5px 10px;
+  align-content: start; padding: 11px 12px 10px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); min-width: 0; height: 158px; }
+.engine-card .engine-name { grid-area: name; }
+.engine-card .engine-menu { grid-area: menu; }
+.engine-card .engine-version { grid-area: version; flex-direction: row; gap: 6px; align-items: baseline; }
+.engine-card .engine-serves { grid-area: serves; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.engine-card .engine-facts { grid-area: facts; flex-wrap: nowrap; overflow: hidden; }
+.engine-card .engine-update { grid-area: update; flex-wrap: nowrap; overflow: hidden; margin-top: 2px; padding-top: 7px;
+  border-top: 1px solid var(--line); min-height: 33px; }
+.engine-card .engine-error { grid-column: 1 / -1; }
+@media (max-width: 900px) {
+  .engine-cols { display: none; }
+  /* A row becomes a stacked item, in the card's order: name, version, what it serves, hardware, update state. */
+  .engine-row { grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "name menu" "version version" "serves serves" "facts facts" "update update"; gap: 5px 10px; padding: 10px 12px; }
+  .engine-row .engine-name { grid-area: name; }
+  .engine-row .engine-menu { grid-area: menu; }
+  .engine-row .engine-update { grid-area: update; }
+  .engine-row .engine-update-none { display: none; }
+  .engine-row .engine-serves { grid-area: serves; }
+  .engine-row .engine-facts { grid-area: facts; }
+  .engine-row .engine-version { grid-area: version; flex-direction: row; gap: 6px; align-items: baseline; }
+}
+@media (max-width: 520px) {
+  .engine-cards { grid-template-columns: minmax(0, 1fr); }
+}
 .eu-badge { flex: none; align-self: center; text-decoration: none; white-space: nowrap; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
 .eu-badge:hover { text-decoration: underline; text-underline-offset: 2px; }
 /* 1.5.2 (#95): the check for newer engine versions, and an engine page's Newer versions section. */

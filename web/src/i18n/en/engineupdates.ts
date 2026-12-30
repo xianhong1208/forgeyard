@@ -12,6 +12,10 @@ export default {
   "engineupdates.neverAsk": "Not checked for newer versions yet: an admin can check.",
   "engineupdates.checked": "Checked: {count} with a newer version.",
   "engineupdates.checkedNone": "Checked: every built-in engine is up to date.",
+  // #686: the Engines tab's summary line
+  "engineupdates.summary.one": "{count} has a newer version",
+  "engineupdates.summary.other": "{count} have a newer version",
+  "engineupdates.summaryNone": "none has a newer version",
   "engineupdates.help": "Newer engine versions",
 
   // The badge on an engine card

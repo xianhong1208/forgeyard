@@ -184,18 +184,22 @@ describe("the model library in Traditional Chinese", () => {
   it("FY-WEB-741 Engines: a built-in engine's description is translated while the server sends the English it was made from", async () => {
     server();
     mount("/models?tab=engines");
+    // #686: the list says what it serves, Built-in or Custom; the description and variants are on the engine's page.
     const card = await screen.findByRole("article", { name: "推論引擎 llama-cpp" });
-    expect(within(card).getByText(lookup("zh-TW", "library.engineDesc.llama-cpp"))).toBeTruthy();
-    expect(within(card).getByText("提供對話、文字轉語音")).toBeTruthy();
-    expect(within(card).getByText("詳細資訊")).toBeTruthy();
-    expect(within(card).getByText("運算能力 7.0")).toBeTruthy();
-    expect(within(card).getByText("無法連到映像檔 registry 的機器：載入映像檔")).toBeTruthy();
-    // A custom engine's description is its author's, shown as written.
+    expect(within(card).getByText("對話、文字轉語音")).toBeTruthy();
+    expect(within(card).getByText("內建")).toBeTruthy();
+    expect(within(card).queryByText(lookup("zh-TW", "library.engineDesc.llama-cpp"))).toBeNull();
     const mine = screen.getByRole("article", { name: "推論引擎 llama-cpp-mine" });
-    expect(within(mine).getByText("My own build of llama.cpp.")).toBeTruthy();
     expect(within(mine).getByText("自訂")).toBeTruthy();
-    expect(within(mine).getByRole("button", { name: "編輯" })).toBeTruthy();
+    fireEvent.click(within(mine).getByRole("button", { name: "llama-cpp-mine 的更多操作" }));
+    expect(screen.getByRole("menuitem", { name: "編輯" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     expect(screen.getByRole("button", { name: /加入自訂推論引擎/ })).toBeTruthy();
+    cleanup();
+    mount("/models/engines/llama-cpp");
+    expect(await screen.findByText(lookup("zh-TW", "library.engineDesc.llama-cpp"))).toBeTruthy();
+    expect(screen.getByText("運算能力 7.0")).toBeTruthy();
+    expect(screen.getByText("無法連到映像檔 registry 的機器：載入映像檔")).toBeTruthy();
     // The rule itself: English as sent; a text the server changed is shown as sent, not covered by the old translation.
     expect(engineDescription({ name: "llama-cpp", builtin: true, description: "A newer description." })).toBe("A newer description.");
     expect(engineDescription({ name: "llama-cpp", builtin: false, description: LLAMA_DESC })).toBe(LLAMA_DESC);
@@ -358,17 +362,11 @@ describe("the model library in Traditional Chinese", () => {
     expect(englishIn([...page().querySelectorAll("h1, h2, th, dt, nav a")], /llama-cpp|GPU/g)).toEqual([]);
   });
 
-  it("FY-WEB-872 the image an engine runs beside its name: on each card (the first by its tag, +N, all in the tooltip) and the engine's page", async () => {
+  it("FY-WEB-872 the image an engine runs beside its name: on the engine's page, not in the Engines list (#686)", async () => {
     server();
     mount("/models?tab=engines");
-    const card = await screen.findByRole("article", { name: "推論引擎 llama-cpp" });
-    const img = within(card).getByTestId("engine-image");
-    expect(img.textContent).toBe("ghcr.io/ggml-org/llama.cpp:server-cuda+1");
-    expect(img.getAttribute("title")).toBe(`NVIDIA: ${LLAMA.variants[0].image}\nCPU: ${LLAMA.variants[1].engine}`);
-    // Before Details: the card shows it closed.
-    expect(img.closest("details")).toBeNull();
-    const mine = within(screen.getByRole("article", { name: "推論引擎 llama-cpp-mine" })).getByTestId("engine-image");
-    expect(mine.textContent).toBe("forgeyard-local/llama.cpp:server-vulkan-b11977");
+    await screen.findByRole("article", { name: "推論引擎 llama-cpp" });
+    expect(screen.queryByTestId("engine-image")).toBeNull();
     cleanup();
     mount("/models/engines/llama-cpp");
     await screen.findByRole("heading", { level: 1, name: "llama-cpp" });

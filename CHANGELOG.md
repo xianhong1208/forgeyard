@@ -6,6 +6,17 @@ version until 1.0.
 
 ## [Unreleased]
 
+### Changed
+
+- Models → Engines is a list grouped by the kind of model each engine serves (chat and text; embeddings, rerank and
+  classification; speech; images and video; vision), one row per engine: its name with *Built-in* or *Custom*, what
+  it serves, the hardware it runs on, its version, and the last check for newer versions in its own column, with
+  **Review** when there is a newer version or build (#686). A line above the list counts the engines and those with
+  a newer version, with the last check and **Check again**. The image, the description, the variants and the
+  offline commands are on the engine's page (the row's name opens it); a custom engine's **Edit** and **Delete**
+  are in the row's **⋯** menu. On a phone each row stacks. Preview only: `?layout=cards` shows the same facts as
+  compact cards of one height.
+
 ### Fixed
 
 - Console at phone width (#673, #675). The open menu at 390x844 was about 900 px tall and did not scroll, so **Sign
