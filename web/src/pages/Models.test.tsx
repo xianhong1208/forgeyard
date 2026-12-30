@@ -240,10 +240,13 @@ describe("models", () => {
         engine: "https://example.org/x.tar.gz" },
     ] };
     server((url) => url === "/api/deployments" ? { status: 200, body: { deployments: [], server_time: "", can_manage: true } }
-      : url === "/api/models" ? { status: 200, body: { ...catalog, recipes: [recipe] } } : undefined);
-    mount("/models?tab=engines");
-    const card = await screen.findByRole("article", { name: "Engine vllm" });
-    fireEvent.click(within(card).getByText("Details"));  // 1.4 (#92): the variants are behind Details
+      : url === "/api/models" ? { status: 200, body: { ...catalog, recipes: [recipe] } }
+        : url === "/api/recipes/vllm" ? { status: 200, body: { recipe: { ...recipe, yaml: "name: vllm\n" }, can_manage: true, machines: [], deployments: [], models: [] } }
+          : undefined);
+    // #686: the commands are on the engine's page (the Engines list no longer has Details).
+    mount("/models/engines/vllm");
+    await screen.findByRole("heading", { level: 1, name: "vllm" });
+    const card = document.body;
     fireEvent.click(within(card).getByText("Machine without registry access: load the image"));
     const save = within(card).getByLabelText("Save command for cuda, pooling");
     expect(save.textContent).toBe(`sudo docker pull vllm/vllm-openai@${digest} && \\\n` +
@@ -261,7 +264,8 @@ describe("models", () => {
       "sudo docker save registry.example/team/vllm-rocm:7 | gzip > vllm-rocm-7.tar.gz");
     expect(within(card).getByText(/No ids are recorded for this image/)).toBeTruthy();
     expect(within(card).queryByText(/so this engine works offline as it is/)).toBeNull();
-    expect(within(card).getByRole("link", { name: "Offline machines" }).getAttribute("href")).toBe("/guide/en/how-to#offline-machines");
+    const offline = card.querySelector("details.recipe-offline") as HTMLElement;
+    expect(within(offline).getByRole("link", { name: "Offline machines" }).getAttribute("href")).toBe("/guide/en/how-to#offline-machines");
   });
 
   it("FY-WEB-226 the library's tabs are Catalog (the default), Engines and, for admins, Sources (1.4, #92)", async () => {

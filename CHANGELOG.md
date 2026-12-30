@@ -30,6 +30,14 @@ version until 1.0.
 - **API keys** has one name for making a key (#683): **New key** opens the form and is hidden while the form or the
   new key is shown; the form's button is now **Create** (zh-TW 建立), and the empty states and the Usage page's empty
   state say **New key** too (the Usage page's button opens the form).
+- Models → Engines is a list grouped by the kind of model each engine serves (chat and text; embeddings, rerank and
+  classification; speech; images and video; vision), one row per engine: its name with *Built-in* or *Custom*, what
+  it serves, the hardware it runs on, its version, and the last check for newer versions in its own column, with
+  **Review** when there is a newer version or build (#686). A line above the list counts the engines and those with
+  a newer version, with the last check and **Check again**. The image, the description, the variants and the
+  offline commands are on the engine's page (the row's name opens it); a custom engine's **Edit** and **Delete**
+  are in the row's **⋯** menu. On a phone each row stacks. Preview only: `?layout=cards` shows the same facts as
+  compact cards of one height.
 
 ### Fixed
 

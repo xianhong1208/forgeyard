@@ -1,7 +1,7 @@
 // The Engines tab (1.4, #92): what a card says at a glance, and the YAML helpers of "Add a custom engine".
 import { imageTag } from "./format";
 import { sentText } from "./models";
-import type { Recipe, RecipeVariant } from "./types";
+import type { EngineUpdatesResult, Recipe, RecipeVariant, Task } from "./types";
 
 export type Hardware = "nvidia" | "amd" | "cpu";
 export const HARDWARE_LABEL: Record<Hardware, string> = { nvidia: "NVIDIA", amd: "AMD", cpu: "CPU" };
@@ -65,3 +65,28 @@ export function deploymentRuns(replicaImages: (string | null | undefined)[], rec
   return recipe ? engineRuns(recipe.variants, device) : [];
 }
 
+
+// #686: the Engines tab groups engines by the kind of model they serve, so a reader who asks "what runs my
+// embedding model" finds it under one heading. An engine sits once, under its first task's group; the groups keep
+// this order and an empty one is left out.
+export type EngineGroup = "chat" | "embed" | "speech" | "media" | "vision" | "other";
+export const ENGINE_GROUPS: EngineGroup[] = ["chat", "embed", "speech", "media", "vision", "other"];
+const GROUP_OF: Partial<Record<Task, EngineGroup>> = {
+  chat: "chat", embed: "embed", rerank: "embed", classify: "embed", asr: "speech", tts: "speech", image: "media",
+  video: "media", detect: "vision", segment: "vision", depth: "vision", "image-classify": "vision",
+};
+
+export function engineGroup(r: Pick<Recipe, "tasks">): EngineGroup {
+  return (r.tasks[0] && GROUP_OF[r.tasks[0]]) || "other";
+}
+
+export function groupEngines<R extends Pick<Recipe, "tasks">>(recipes: R[]): { group: EngineGroup; recipes: R[] }[] {
+  return ENGINE_GROUPS.map((group) => ({ group, recipes: recipes.filter((r) => engineGroup(r) === group) }))
+    .filter((g) => g.recipes.length > 0);
+}
+
+// How many of the listed built-in engines the last check found a newer version (or build) of.
+export function newerCount(recipes: Pick<Recipe, "name" | "builtin">[], result: EngineUpdatesResult | null | undefined): number {
+  if (!result) return 0;
+  return recipes.filter((r) => r.builtin && (result.engines[r.name]?.candidates.length ?? 0) > 0).length;
+}

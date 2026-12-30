@@ -66,8 +66,8 @@ of the carve-out and GTT. The deployment's events say which variant it got (`…
 
 A deployment cannot choose the variant itself. To run a card with the other one, add a custom
 engine (**Models → Engines → Add a custom engine**, *Start from a built-in engine*: `llama-cpp`): the copy
-gets another name; keep only the variant you want under `variants` and save. A custom engine's card
-has **Edit** and **Delete** (refused while a deployment uses it).
+gets another name; keep only the variant you want under `variants` and save. A custom engine's row
+has **Edit** and **Delete** in its **⋯** menu (Delete is refused while a deployment uses it).
 
 **From a custom `llama-cpp-vulkan` recipe.** Before 1.3, Vulkan needed a custom recipe; the built-in
 one replaces it. A deployment keeps the recipe it was made with, so deploy the model again with
@@ -635,7 +635,7 @@ and any image file can be **uploaded** from the machine's page
 ([Upload an engine image to a machine](#upload-an-engine-image-to-a-machine)). The steps below still
 work, for an older agent or without the server.
 
-1. **Find the image.** On **Models → Engines**, open **Machine without registry access:
+1. **Find the image.** On **Models → Engines**, open the engine's page and then **Machine without registry access:
    load the image** on the recipe: it lists the image of each container variant with the commands
    below filled in. A machine gets the first variant whose `when` matches its card
    ([Built-in recipes](reference.md#built-in-recipes)): llama.cpp runs an AMD APU (gfx1151, gfx1150,
@@ -3318,9 +3318,11 @@ on Docker Hub or GHCR for its tags, and GitHub for the release notes of what it 
 minute (at most a minute and a half). The result is kept until the next check, with when it ran and who ran
 it, and everyone signed in sees it; the check is in the audit log.
 
-- **The cards** get a badge: *0.36.0 available*, *Newer build*, *Up to date* or *Could not check* (when a
-  registry or GitHub could not be reached; the badge's tooltip says why, and the other engines are still
-  checked). The badge opens the engine's page.
+- **The Engines list** shows the result in its own column: *0.36.0 available*, *Newer build*, *Up to date* or
+  *Could not check* (when a registry or GitHub could not be reached; the badge's tooltip says why, and the other
+  engines are still checked). An engine with a newer version or build also gets **Review**, which opens its
+  page's Newer versions section. The line above the list counts them: *11 engines · 6 have a newer version ·
+  Last checked … · Check again*.
 - **An engine's page** has a **Newer versions** section, one block per newer version, newest first:
   - which variants have an image of that version, with its tag and the digest it has now, and why the others
     do not (for example *No v0.36.0-cu129 image in docker.io/vllm/vllm-openai; this variant's images stop at
@@ -3421,7 +3423,7 @@ removed. A trial is in the audit log as `engine_trial.started`, then `engine_tri
 The engine's page keeps every trial under **Trials**, newest first: the model, the machine, who ran it and the
 result. **Checks** opens a trial's table (measured, against what, a note) with how it compares with the built-in
 engine: a deployment of the same model there (its last start and what it reserves) and the built-in's own latest
-passed trial (its start, its memory and its latency). An engine's card in **Engines** shows its last result, and
+passed trial (its start, its memory and its latency). An engine's row in **Engines** shows its last result, and
 **Edit** on a deployment says how the chosen version's last trial went (*Last tried out on gpu-01 with qwen3-0.6b:
 Passed*) or that it was never tried. That is information only: you can move a deployment to a version that was never
 tried.

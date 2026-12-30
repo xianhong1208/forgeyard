@@ -55,34 +55,28 @@ const catalog = (recipes: Recipe[], admin = true): CatalogResponse => ({ models:
 const LLAMA_YAML = "# llama.cpp\nname: llama-cpp\ntitle: llama.cpp\nengine: llama.cpp\nvariants: []\n";
 
 describe("Models → Engines (1.4, #92)", () => {
-  it("FY-WEB-340 a card says the name, version, what it is, the hardware and what it serves; the variants are behind Details", async () => {
+  it("FY-WEB-340 a row says the name, Built-in, what it serves, the hardware and the version; the image, description and variants are on its page (#686)", async () => {
     server((url) => url === "/api/models" ? { status: 200, body: catalog(BUILTIN) } : undefined);
     mount("/models?tab=engines");
     const card = await screen.findByRole("article", { name: "Engine speaches-tts" });
-    // One line each, the full text in a tooltip (the cards are all one size).
-    expect(within(card).getByText("speaches 0.8.3").getAttribute("title")).toBe("speaches 0.8.3");
-    expect(within(card).getByText("Serves Text to speech").getAttribute("title")).toBe("Serves Text to speech");
-    expect(within(card).getByText(/Small English voices/).getAttribute("title")).toMatch(/^Small English voices/);
+    expect(within(card).getByRole("link", { name: "speaches-tts" }).getAttribute("href")).toBe("/models/engines/speaches-tts");
+    expect(within(card).getByText("Built-in")).toBeTruthy();
+    expect(within(card).getByText("0.8.3").closest("[title]")!.getAttribute("title")).toBe("speaches 0.8.3");
+    expect(within(card).getByText("Text to speech")).toBeTruthy();
     const facts = within(card).getByLabelText("Runs on: NVIDIA, CPU");
     expect(within(facts).getAllByText(/NVIDIA|CPU/).map((e) => e.textContent)).toEqual(["NVIDIA", "CPU"]);
     expect(within(facts).getByText("shares a GPU")).toBeTruthy();
-    expect(within(card).getByText("Serves Text to speech")).toBeTruthy();
-    const details = card.querySelector("details.engine-details") as HTMLDetailsElement;
-    expect(details.open).toBe(false);
-    const variants = within(card).getByRole("list", { name: "Variants of speaches-tts" });
-    expect(details.contains(variants)).toBe(true);
-    expect(within(variants).getByText("ghcr.io/speaches-ai/speaches:0.8.3-cuda")).toBeTruthy();
-    expect(within(variants).getByText("cc >=5.0 · driver >=575")).toBeTruthy();
-    fireEvent.click(within(card).getByText("Details"));
-    await waitFor(() => expect(details.open).toBe(true));
+    // Not on the list: the description, the image and the variants (Details) — they are on the engine's page.
+    expect(within(card).queryByText(/Small English voices/)).toBeNull();
+    expect(within(card).queryByText("Details")).toBeNull();
+    expect(within(card).queryByText(/ghcr\.io\/speaches-ai/)).toBeNull();
     // AMD from a ROCm variant; an engine that does not share a GPU says nothing about it.
     const llama = screen.getByRole("article", { name: "Engine llama-cpp" });
     expect(within(llama).getByLabelText("Runs on: NVIDIA, AMD, CPU")).toBeTruthy();
     expect(within(llama).queryByText("shares a GPU")).toBeNull();
-    expect(within(llama).getByText("Serves Chat, Text to speech")).toBeTruthy();
-    // Built-in engines cannot be changed here.
-    expect(within(card).queryByRole("button", { name: "Edit" })).toBeNull();
-    expect(within(card).queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(within(llama).getByText("Chat, Text to speech")).toBeTruthy();
+    // Built-in engines cannot be changed here: no row menu.
+    expect(within(card).queryByRole("button", { name: "More actions for speaches-tts" })).toBeNull();
   });
 
   it("FY-WEB-341 Add a custom engine starts from a copy of a built-in one under a free name, shows the server's refusal and adds it", async () => {
@@ -127,8 +121,10 @@ describe("Models → Engines (1.4, #92)", () => {
     vi.stubGlobal("confirm", vi.fn(() => true));
     const view = mount("/models?tab=engines");
     const card = await screen.findByRole("article", { name: "Engine llama-cpp-custom" });
-    expect(within(card).getByText("custom")).toBeTruthy();
-    fireEvent.click(within(card).getByRole("button", { name: "Edit" }));
+    expect(within(card).getByText("Custom")).toBeTruthy();
+    // #686: Edit and Delete are in the row's "⋯" menu.
+    fireEvent.click(within(card).getByRole("button", { name: "More actions for llama-cpp-custom" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
     const form = screen.getByRole("region", { name: "Change llama-cpp-custom" });
     expect(within(form).queryByLabelText("Start from a built-in engine")).toBeNull();
     const yaml = within(form).getByLabelText("Engine recipe (YAML)") as HTMLTextAreaElement;
@@ -138,11 +134,8 @@ describe("Models → Engines (1.4, #92)", () => {
     expect(await screen.findByText("Engine llama-cpp-custom saved.")).toBeTruthy();
     expect(puts).toEqual([{ yaml: "name: llama-cpp-custom\nversion: \"1.0.1\"\n" }]);
     const again = screen.getByRole("article", { name: "Engine llama-cpp-custom" });
-    // Edit and Delete share the bottom row with Details, so a custom card is no taller than the others.
-    const foot = again.querySelector(".engine-foot") as HTMLElement;
-    expect(within(foot).getByText("Details")).toBeTruthy();
-    expect(within(foot).getByRole("button", { name: "Delete" })).toBeTruthy();
-    await act(async () => fireEvent.click(within(again).getByRole("button", { name: "Delete" })));
+    fireEvent.click(within(again).getByRole("button", { name: "More actions for llama-cpp-custom" }));
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Delete" })));
     expect((await within(again).findByRole("alert")).textContent).toContain("is used by chat");
     view.unmount();
     cleanup();
@@ -151,8 +144,7 @@ describe("Models → Engines (1.4, #92)", () => {
     mount("/models?tab=engines");
     const theirs = await screen.findByRole("article", { name: "Engine llama-cpp-custom" });
     expect(screen.queryByRole("button", { name: "Add a custom engine" })).toBeNull();
-    expect(within(theirs).queryByRole("button", { name: "Edit" })).toBeNull();
-    expect(within(theirs).queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(within(theirs).queryByRole("button", { name: "More actions for llama-cpp-custom" })).toBeNull();
   });
 
   it("FY-WEB-343 helpers: hardware from the variants, a copy's new name, a free name", () => {

@@ -7,7 +7,6 @@ import { AbilityChips } from "../components/AbilityChips";
 import { TrialCardChip } from "../components/EngineTrials";
 import { DownloadDialog, DownloadList, useDownloads } from "../components/DownloadTo";
 import { CheckBar, UpdateBadge } from "../components/EngineUpdates";
-import { EngineImage } from "../components/EngineImage";
 import { HelpLink, HelpLinks } from "../components/HelpLink";
 import { RowMenu } from "../components/Menu";
 import { CopyBlock, CopyBox, Notice, PageHeader } from "../components/ui";
@@ -18,7 +17,7 @@ import { catalogDownloads } from "../lib/downloads";
 import { engineCarry } from "../lib/engineImages";
 import { imageTag, when } from "../lib/format";
 import { bytes } from "../lib/machines";
-import { HARDWARE_LABEL, engineDescription, engineHardware, engineRuns, freeName, renameRecipe } from "../lib/engines";
+import { HARDWARE_LABEL, engineHardware, freeName, groupEngines, newerCount, renameRecipe } from "../lib/engines";
 import { engineHref, modelHref } from "../lib/pages";
 import { TASK_LABEL, mediaText, params, shortSource, taskLabel } from "../lib/models";
 import type { CatalogModel, CatalogResponse, EngineUpdate, EngineUpdatesResponse, ModelDownload, ModelSources, Recipe,
@@ -133,6 +132,9 @@ function Engines({ data, reload }: { data: CatalogResponse; reload: () => void }
   const t = useT();
   const [form, setForm] = useState<EngineFormFor | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  // #686 (preview only): `?layout=cards` shows the same facts as compact cards, for comparing the two layouts.
+  const [params] = useSearchParams();
+  const layout: EngineLayout = params.get("layout") === "cards" ? "cards" : "list";
   // 1.5.2 (#95): the last check for newer versions (everyone reads it; admins check again).
   const updates = useApi<EngineUpdatesResponse>("/engine-updates");
   const [checked, setChecked] = useState<EngineUpdatesResponse | null>(null);
@@ -143,6 +145,15 @@ function Engines({ data, reload }: { data: CatalogResponse; reload: () => void }
     const newer = Object.values(r.engines).filter((e) => e.candidates.length > 0).length;
     setNote(newer ? t("engineupdates.checked", { count: String(newer) }) : t("engineupdates.checkedNone"));
   };
+  // #686: one line above the list: how many engines, how many have a newer version, the last check and Check again.
+  const newer = newerCount(data.recipes, upd?.result);
+  const lead = (
+    <span className="engine-counts">
+      {t.plural("library.engines.count", data.recipes.length)}
+      {upd?.result ? <>{" · "}<strong className={newer ? "engine-newer" : undefined}>
+        {newer ? t.plural("engineupdates.summary", newer) : t("engineupdates.summaryNone")}</strong></> : null}
+    </span>
+  );
   return (
     <>
       {note && <Notice tone="ok">{note}</Notice>}
@@ -155,13 +166,29 @@ function Engines({ data, reload }: { data: CatalogResponse; reload: () => void }
       )}
       {form && <EngineForm key={form.mode === "edit" ? form.name : "add"} edit={form.mode === "edit" ? form.name : null}
         recipes={data.recipes} onDone={done} onCancel={() => setForm(null)} />}
-      <section className="panel" aria-labelledby="engines-title">
+      <section className={`panel engines-panel engines-${layout}`} aria-labelledby="engines-title" data-layout={layout}>
         <div className="panel-head"><h2 id="engines-title">{t("library.tab.engines")}</h2><span className="muted small">{t("library.engines.lead")}</span></div>
-        <CheckBar data={upd} onChecked={onChecked} />
-        <div className="recipes">{data.recipes.map((r) => (
-          <EngineCard key={r.name} r={r} canManage={data.can_manage} update={r.builtin ? upd?.result?.engines[r.name] : undefined}
-            onEdit={() => { setNote(null); setForm({ mode: "edit", name: r.name }); }} onDeleted={done} />
-        ))}</div>
+        <div className="engine-summary"><CheckBar data={upd} onChecked={onChecked} compact lead={lead} /></div>
+        {layout === "list" && (
+          <div className="engine-cols" aria-hidden="true">
+            <span>{t("library.engines.col.engine")}</span><span>{t("library.engines.col.serves")}</span>
+            <span>{t("library.engines.col.hardware")}</span><span>{t("library.engines.col.version")}</span>
+            <span>{t("library.engines.col.update")}</span><span />
+          </div>
+        )}
+        {groupEngines(data.recipes).map(({ group, recipes }) => (
+          <section key={group} className="engine-group" aria-labelledby={`engine-group-${group}`}>
+            <h3 id={`engine-group-${group}`} className="engine-group-head">
+              {t(`library.engines.group.${group}`)} <span className="muted engine-group-count">{recipes.length}</span>
+            </h3>
+            <ul className={layout === "cards" ? "engine-cards" : "engine-rows"}>{recipes.map((r) => (
+              <li key={r.name}>
+                <EngineEntry r={r} layout={layout} canManage={data.can_manage} update={r.builtin ? upd?.result?.engines[r.name] : undefined}
+                  onEdit={() => { setNote(null); setForm({ mode: "edit", name: r.name }); }} onDeleted={done} />
+              </li>
+            ))}</ul>
+          </section>
+        ))}
       </section>
     </>
   );
@@ -245,15 +272,18 @@ function ModelRow({ m, canManage, canDeploy, reload, downloads, onDownload, onCh
   );
 }
 
-// 1.4 (#92): a short card (name, version, what it is, the hardware it runs on, what it serves); the
-// variants, their images and requirements, and the offline commands are behind Details.
-function EngineCard({ r, canManage, update, onEdit, onDeleted }: {
-  r: Recipe; canManage: boolean; update?: EngineUpdate; onEdit: () => void; onDeleted: (text: string) => void;
+// #686: one engine, as a row of the list (the default) or as a compact card (`?layout=cards`), with the same facts:
+// its name and Built-in or Custom, what it serves, the hardware it runs on, its version, and the last check's result
+// with Review when there is a newer version. Its image, description, variants and offline commands are on its page.
+type EngineLayout = "list" | "cards";
+
+function EngineEntry({ r, layout, canManage, update, onEdit, onDeleted }: {
+  r: Recipe; layout: EngineLayout; canManage: boolean; update?: EngineUpdate; onEdit: () => void; onDeleted: (text: string) => void;
 }) {
   const t = useT();
   const [error, setError] = useState<string | null>(null);
-  const desc = engineDescription(r);
-  const serves = t("library.serves", { tasks: r.tasks.map((x) => TASK_LABEL[x]).join(t("library.listSep")) });
+  const serves = r.tasks.map((x) => TASK_LABEL[x]).join(t("library.listSep"));
+  const hardware = engineHardware(r);
   const remove = async () => {
     if (!window.confirm(t("library.deleteEngineConfirm", { name: r.name }))) return;
     setError(null);
@@ -262,53 +292,46 @@ function EngineCard({ r, canManage, update, onEdit, onDeleted }: {
       onDeleted(t("library.engineDeleted", { name: r.name }));
     } catch (e) { setError(errorText(e)); }
   };
+  const review = update && update.candidates.length > 0;
   return (
-    <article className="recipe engine-card" aria-label={t("library.engineLabel", { name: r.name })}>
-      {/* Every closed card has the same height (1.4, #92): one header row, two lines of description, one
-          row of chips, one line of tasks, and the Details row at the bottom. Only an open card grows. */}
-      <header className="engine-head">
-        <h3 className="mono" title={r.name}><Link to={engineHref(r.name)} className="name-link">{r.name}</Link></h3>
-        <span className="chip chip-wraps engine-version" title={`${r.engine} ${r.version}`}>{r.engine} {r.version}</span>
-        {!r.builtin && <span className="chip chip-tone-run engine-custom">{t("library.custom")}</span>}
-      </header>
-      {/* 1.5.2 (#189): the image it runs (or its program), one line on every card so they keep one height. */}
-      <p className="engine-image-line"><EngineImage runs={engineRuns(r.variants)} /></p>
-      <p className="small engine-desc" title={desc}>{desc}</p>
-      <div className="engine-facts" aria-label={t("library.runsOn", { list: engineHardware(r).map((h) => HARDWARE_LABEL[h]).join(", ") })}>
-        {engineHardware(r).map((h) => (
+    <article className={layout === "cards" ? "engine-card" : "engine-row"} aria-label={t("library.engineLabel", { name: r.name })}>
+      <div className="engine-cell engine-name">
+        <h4 className="mono" title={r.name}><Link to={engineHref(r.name)} className="name-link">{r.name}</Link></h4>
+        <span className={`chip engine-source ${r.builtin ? "chip-tone-off" : "chip-tone-run"}`}>{r.builtin ? t("library.builtin") : t("library.custom")}</span>
+      </div>
+      <div className="engine-cell engine-serves small" title={serves}>
+        {layout === "cards" ? t("library.serves", { tasks: serves }) : serves}
+      </div>
+      <div className="engine-cell engine-facts" aria-label={t("library.runsOn", { list: hardware.map((h) => HARDWARE_LABEL[h]).join(", ") })}>
+        {hardware.map((h) => (
           <span key={h} className={`vendor vendor-${h}`}>{h === "cpu" ? <IconCpu size={11} aria-hidden="true" /> : null}{HARDWARE_LABEL[h]}</span>
         ))}
-        {r.share === "vram" && <span className="chip chip-tone-wait">{t("library.sharesGpu")}</span>}
+        {r.share === "vram" && <span className="engine-shares small muted" title={t("library.sharesGpuTitle")}>{t("library.sharesGpu")}</span>}
       </div>
-      <p className="small muted engine-serves" title={serves}>{serves}</p>
-      <div className="engine-foot">
-        <details className="engine-details">
-          <summary className="small">{t("library.details")}</summary>
-          <p className="small muted">{t("library.formatsEstimate", { formats: r.formats.join(", "), estimate: r.estimate })}</p>
-          <ul className="variants" aria-label={t("library.variantsOf", { name: r.name })}>
-            {r.variants.map((v) => (
-              <li key={v.name}>
-                <span className={`vendor vendor-${v.vendor}`}>{v.vendor === "cpu" ? <IconCpu size={11} aria-hidden="true" /> : null}{v.vendor.toUpperCase()}</span>
-                <span className="mono small variant-what" title={v.runtime === "container" ? v.image ?? undefined : undefined}>{v.runtime === "container" ? imageTag(v.image) : t("library.process", { engine: v.engine?.split("/").pop() ?? "" })}</span>
-                <span className="muted small">{[v.compute_capability && t("library.cc", { value: v.compute_capability }), v.driver && t("library.driver", { value: v.driver }), v.arch && v.arch.join(" ")].filter(Boolean).join(" · ")}</span>
-              </li>
-            ))}
-          </ul>
-          <OfflineImages name={r.name} variants={r.variants} />
-        </details>
-        <UpdateBadge u={update} />
+      <div className="engine-cell engine-version" title={`${r.engine} ${r.version}`}>
+        <span className="mono small engine-version-number">{r.version}</span>
+        <span className="small muted engine-version-of">{r.engine}</span>
+      </div>
+      <div className="engine-cell engine-update">
+        {update && update.status in UPDATE_SHOWN ? <UpdateBadge u={update} /> : <span className="muted small engine-update-none">—</span>}
+        {review && <Link to={`${engineHref(r.name)}#updates`} className="btn btn-small engine-review"
+          aria-label={t("library.engines.reviewFor", { name: r.name })}>{t("library.engines.review")}</Link>}
         <TrialCardChip last={r.last_trial} running={r.trial_running} recipe={r.name} />
+      </div>
+      <div className="engine-cell engine-menu">
         {canManage && !r.builtin && (
-          <div className="engine-actions">
-            <button type="button" className="btn btn-quiet btn-small" onClick={onEdit}>{t("library.edit")}</button>
-            <button type="button" className="btn btn-quiet btn-small" onClick={() => void remove()}>{t("library.delete")}</button>
-          </div>
+          <RowMenu label={t("library.moreFor", { name: r.name })} items={[
+            { key: "edit", label: t("library.edit"), onSelect: onEdit },
+            { key: "delete", label: t("library.delete"), onSelect: () => void remove() },
+          ]} />
         )}
       </div>
-      {error && <p className="field-error" role="alert">{error}</p>}
+      {error && <p className="field-error engine-error" role="alert">{error}</p>}
     </article>
   );
 }
+
+const UPDATE_SHOWN: Record<string, true> = { newer: true, newer_build: true, up_to_date: true, partly_checked: true, could_not_check: true };
 
 // The commands that carry a container image to a machine that cannot reach the registry, for the
 // variant picked (one at a time: the recipe card is narrow and the commands are long).
