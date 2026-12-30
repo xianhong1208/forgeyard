@@ -2672,3 +2672,15 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .theme-switch button { min-width: 28px; height: 26px; padding: 0 8px; border: 0; border-radius: 999px; background: none; color: var(--steel-ink);
   font: inherit; font-weight: 600; cursor: pointer; }
 .theme-switch button.on { background: var(--heat); color: var(--steel); }
+
+/* Preview, theme C (Tony 2026-12-30: card edges too faint on the warm background): a visible thin edge and a
+   slightly firmer shadow, still lighter than the current look's borders. */
+:root[data-theme="c"] { --line-card: #d6cab4; --shadow-card: 0 1px 2px rgb(60 44 20 / 0.06), 0 6px 18px rgb(60 44 20 / 0.07); }
+:root[data-theme="c"] .panel,
+:root[data-theme="c"] .panel-link,
+:root[data-theme="c"] .table-wrap,
+:root[data-theme="c"] .tile,
+:root[data-theme="c"] .kindsec,
+:root[data-theme="c"] .empty { border: 1px solid var(--line-card); box-shadow: var(--shadow-card); }
+:root[data-theme="c"] .panel-link { background: var(--surface); }
+:root[data-theme="c"] .panel-link:hover { border-color: #bfb19a; }
