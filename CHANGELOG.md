@@ -6,6 +6,52 @@ version until 1.0.
 
 ## [Unreleased]
 
+## [1.8.1] — 2026-12-30
+
+Fine-tuning (#41): LoRA and QLoRA fine-tuning of chat models from the console and `/api/training/*`, on NVIDIA and AMD
+GPUs and on CPU machines, with a training window, preemption by serving (the job saves a checkpoint and resumes),
+retry from a checkpoint, charts in the style of Weights & Biases, job comparison, and adapters deployed with vLLM in
+one click. The enterprise edition adds approval before a job runs and scheduled jobs. Also the high-availability
+follow-ups (#571, #572, #573). 1.8.1 is 1.8.1rc3 plus the console fixes below; it was verified on real machines before
+this release (`docs/verified-hardware.md`, #583). What is new since 1.8.0 and how to upgrade: the release candidates'
+notes below.
+
+**Upgrade notes from 1.8.0.** Back up the data folder: the server migrates the database at start (the 1.8.1rc1
+notes). **Update the agents to 1.8.1** on every machine that trains or serves next to a training job; a 1.8.1rc3 agent
+runs the same agent code. The first training job on each machine pulls `forgeyard-train:1.8.1-cuda` (NVIDIA) or
+`forgeyard-train:1.8.1-rocm` (AMD); pull it beforehand to skip that wait. Fine-tuned adapters are served by vLLM only
+for now; llama.cpp machines can train, and their adapters are served on a vLLM machine (#680). An extension must be its
+build for 1.8.1. From 1.8.1rc3: no migration and no agent change besides the version; `run_seconds` restarts at zero
+after Start over (#674).
+
+### Changed
+
+- Acceptance scripts: the two-cats test image (COCO val2017 000000039769) now comes from the same file on Hugging Face
+  (`huggingface/cats-image`, pinned to a revision) instead of `images.cocodataset.org`. On 2026-12-30 that host served
+  it at about 600 bytes a second from the lab, so the regression refused to start for over an hour; the Hugging Face
+  copy is byte for byte the same file and loads in under a second. Tests only; no server or agent change.
+
+### Fixed
+
+- Console at phone width (#673, #675). The open menu at 390x844 was about 900 px tall and did not scroll, so **Sign
+  out** showed 3 px and the language buttons could not be reached (at 390x667 Notifications, Backups, Guide and My
+  account were cut off too); the menu now scrolls within the screen below the 56 px bar. The guide's **繁體中文**
+  button wrapped one character per line (32 px wide, 80 px tall) at 390 px; it now stays on one line. Console change.
+- The compare page's loss rows took the last loss of every stored point, so a job started over showed the dropped
+  attempt's loss (0.107 where its own page said "Latest training loss —"), and a running or waiting job's newest loss
+  was listed under **Final training loss** (#674). The rows, now **Training loss** and **Validation loss**, use the
+  current attempt only, as the job page does since #663, and mark the value of a job that has not finished
+  "(latest)". **Start over now resets the training time too** (Tony's call on #674): the API field `run_seconds`, and
+  with it **Trained so far** / **Training time** on the job page and the compare page, counts only the attempts after
+  the last Start over (0 until the new attempt reaches a step; before, the dropped attempt's 1 min 02 s stayed). A
+  retry or a resume after a stop still adds the attempts it continues from. Server and console change; no agent
+  update.
+- A job stopped by the training window got the event "Stopping: the training window closed at 01:00 (UTC) …" when an
+  admin changed the window at 22:57 so that it was no longer open: 01:00 was the window's end, not the time it closed
+  (#676). The event now names the window and says it is closed now ("Stopping: the training window (23:30 to 01:00,
+  UTC) is closed now; …"); the event's own time is when the job was stopped. Its code and data are unchanged. Server
+  and console change; no agent update.
+
 ## [1.8.1rc3] — 2026-12-30
 
 Third release candidate of 1.8.1. It fixes a race in the agent (#662): a trainer stopped for a serving replica could

@@ -557,7 +557,7 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
                     "speech-to-text deployment, else skipped), a served model, local:<faster-whisper model>, or none")
     ap.add_argument("--img-vision", default="auto", help="the img group's check of what an image shows: auto (a "
                     "ready chat model that reads images, else skipped), a served model, or none")
-    ap.add_argument("--img-edit-url", default="http://images.cocodataset.org/val2017/000000039769.jpg",
+    ap.add_argument("--img-edit-url", default="https://huggingface.co/datasets/huggingface/cats-image/resolve/4613f5f1d3642cc2d56ffdf1b58c9d0f912cdc1f/cats_image.jpeg",
                     help="the img group's edit by an http(s) image address the server fetches (default: a COCO photo); "
                     "none skips it")
     ap.add_argument("--video-steps", type=int, help="the video group's num_inference_steps (default: the model's "

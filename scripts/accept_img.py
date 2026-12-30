@@ -125,7 +125,7 @@ MODELS = {
 }
 EDIT = "Make the square blue and keep the white background"
 EDIT_TWO = "Put the blue circle from the second image next to the red square"
-COCO = "http://images.cocodataset.org/val2017/000000039769.jpg"   # CC BY 4.0, two cats on a sofa (640x480 JPEG)
+COCO = "https://huggingface.co/datasets/huggingface/cats-image/resolve/4613f5f1d3642cc2d56ffdf1b58c9d0f912cdc1f/cats_image.jpeg"   # CC BY 4.0, COCO val2017 000000039769 (same bytes, pinned revision), two cats on a sofa (640x480 JPEG)
 
 
 # ------------------------------------------------------------------ images, decoded here (no Pillow)

@@ -1565,6 +1565,7 @@ See [LoRA adapters through the API](reference.md#lora-adapters-through-the-api).
 
 The time on the job page (**Trained so far** while it runs or waits, **Training time** once it is finished) counts
 from each attempt's first step, not the time it sat failed or queued nor the time it spent downloading the base model.
+After **Start over** it counts only the attempts after it, like the loss; a **Retry** keeps the time before it.
 The loss next to it is the **Latest training loss** of the current attempt while the job runs or waits (none yet
 right after **Start over**), and the **Final training loss** once it is finished. A queued job's page names what it
 waits for; when it holds a checkpoint and the training window is closed, the window notice comes first and the
@@ -1590,7 +1591,8 @@ compare page overlays the jobs' training loss, validation loss, learning rate, g
 and training perplexity, one colour per job
 and the baseline bolder, with the same smoothing, zoom and axis controls as a job's page; a click on a job in the
 legend hides or shows it in every chart. **Settings side by side** puts each job's model, data, method,
-hyperparameters, duration and final losses in a column: a row whose values differ is marked, a value that differs
+hyperparameters, training time and the losses of its current attempt (marked "(latest)" for a job that has not
+finished) in a column: a row whose values differ is marked, a value that differs
 from the baseline is highlighted, and **Only differences** hides the rest. The jobs are in the page's address, so the
 link opens the same comparison for anyone who may see those jobs; a job they may not see is named in a notice
 instead.

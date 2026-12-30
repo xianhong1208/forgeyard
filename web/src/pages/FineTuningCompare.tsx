@@ -11,7 +11,7 @@ import { Notice, PageHeader } from "../components/ui";
 import { useT, type Translator } from "../i18n/react";
 import { api, errorText } from "../lib/api";
 import {
-  COMPARE_MAX, COMPARE_MIN, canCompare, compareIds, differs, finalLosses, HP_NAMES, jobName, latestMetrics, lossPoints,
+  attemptLosses, COMPARE_MAX, COMPARE_MIN, canCompare, compareIds, differs, HP_NAMES, isFinished, jobName, latestMetrics, lossPoints,
   type DatasetsResponse, type JobEvent, type TrainingJob,
 } from "../lib/training";
 import { useApi } from "../lib/useApi";
@@ -80,7 +80,7 @@ function CompareView({ t, jobs, names }: { t: Translator; jobs: { id: string; jo
     id: job.id, name: jobName(job), points: lossPoints(events), totalSteps: latestMetrics(events)?.total_steps ?? null,
   }));
   const anyPoints = runs.some((r) => r.points.length > 0);
-  const groups = compareGroups(t, jobs.map((x) => x.job), runs, names);
+  const groups = compareGroups(t, jobs.map((x) => x.job), jobs.map((x) => x.events), names);
   const shownGroups = groups.map((g) => ({ ...g, rows: g.rows.filter((r) => !onlyDiff || differs(r.values)) })).filter((g) => g.rows.length > 0);
   // #648: on a narrow screen the table scrolls inside its box; say so while it is wider than the box.
   const box = useRef<HTMLDivElement>(null);
@@ -145,11 +145,13 @@ function CompareView({ t, jobs, names }: { t: Translator; jobs: { id: string; jo
 }
 
 // The table's rows in the job page's groups, each value as it is shown (so "differs" means a reader sees a difference).
-function compareGroups(t: Translator, jobs: TrainingJob[], runs: ChartRun[], names: Map<string, string>): Group[] {
+function compareGroups(t: Translator, jobs: TrainingJob[], events: JobEvent[][], names: Map<string, string>): Group[] {
   const row = (key: string, label: string, get: (j: TrainingJob, i: number) => string): Row => ({ key, label, values: jobs.map(get) });
   const dataset = (ref: string | null) => (ref ? (names.get(ref) ?? ref) : "—");
-  const loss = (v: number | null) => (v === null ? "—" : v.toFixed(3));
-  const finals = runs.map((r) => finalLosses(r.points));
+  // #674: the current attempt's loss, as on the job page (#663); a job not finished yet marks its value "latest".
+  const losses = events.map((e) => attemptLosses(e));
+  const loss = (j: TrainingJob, v: number | null) => (v === null ? "—"
+    : isFinished(j.status) ? v.toFixed(3) : t("training.compare.latestValue", { value: v.toFixed(3) }));
   return [
     { key: "model", title: t("training.group.model"), rows: [
       row("base", t("training.field.base"), (j) => j.model),
@@ -174,8 +176,8 @@ function compareGroups(t: Translator, jobs: TrainingJob[], runs: ChartRun[], nam
         const took = jobDuration(j);
         return took.seconds === null ? "—" : durationText(t, took.seconds);
       }),
-      row("train-loss", t("training.compare.finalTrain"), (_, i) => loss(finals[i].train)),
-      row("valid-loss", t("training.compare.finalValid"), (_, i) => loss(finals[i].valid)),
+      row("train-loss", t("training.compare.trainLoss"), (j, i) => loss(j, losses[i].train)),
+      row("valid-loss", t("training.compare.validLoss"), (j, i) => loss(j, losses[i].valid)),
     ] },
   ];
 }

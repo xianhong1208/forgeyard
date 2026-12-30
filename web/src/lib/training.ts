@@ -219,15 +219,10 @@ export function lossPoints(events: JobEvent[]): LossPoint[] {
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
-// The last training and validation loss a job reported (the job page's key number, the compare table's last rows).
-export function finalLosses(points: LossPoint[]): { train: number | null; valid: number | null } {
-  const last = (pick: (p: LossPoint) => number | null) => [...points].reverse().map(pick).find((v) => v !== null) ?? null;
-  return { train: last((p) => p.train), valid: last((p) => p.valid) };
-}
-
-// The newest training and validation loss of the job's current attempt (#663: the job page's key number). An attempt
-// begins with its "started" event; a start over ("restarted") or a retry with no checkpoint drops what came before,
-// so a job started over shows no loss until its new attempt logs one, never the dropped attempt's.
+// The newest training and validation loss of the job's current attempt (#663: the job page's key number; #674: the
+// compare table's loss rows). An attempt begins with its "started" event; a start over ("restarted") or a retry with
+// no checkpoint drops what came before, so a job started over shows no loss until its new attempt logs one, never the
+// dropped attempt's.
 export function attemptLosses(events: JobEvent[]): { train: number | null; valid: number | null } {
   const sorted = [...events].sort((a, b) => seqOf(a) - seqOf(b));
   let train: number | null = null;
