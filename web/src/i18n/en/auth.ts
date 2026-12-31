@@ -8,6 +8,11 @@ export default {
   "auth.passwordHint": "At least 12 characters; common passwords are refused.",
   "auth.mismatch": "The passwords do not match.",
   "auth.backToSignIn": "Back to sign in",
+  // Sign-in screens (components/AuthFrame.tsx): the three points beside the form, and the picture's state.
+  "auth.frame.value1": "Every GPU and CPU machine on one page.",
+  "auth.frame.value2": "Deploy a model in a few clicks and call it through an OpenAI-compatible API.",
+  "auth.frame.value3": "API keys and usage for each person and team.",
+  "auth.frame.running": "Running",
   "auth.login.title": "Sign in",
   "auth.login.lead": "You'll go back to {next} afterwards.",
   "auth.login.wrong": "Wrong username or password.",

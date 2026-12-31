@@ -19,6 +19,9 @@ shared-machines checkbox). The stored values and the values in the API do not ch
 
 ### Added
 
+- The sign-in screens (sign in, the code step, Register, Set password, Setup, the SSO callback) have the day/night
+  button and the language switch at the top right (#698), the same ones as the top bar and the account menu, so the
+  look and the language can be chosen before signing in.
 - **Night mode** (#698). A sun/moon button in the top bar (on phones next to the menu button) switches between day and
   night. The new look spreads out as a circle from the button in about half a second; it switches at once in browsers
   without view transitions, or when the system asks for less motion. The choice is kept in this browser. Until one is
@@ -47,6 +50,12 @@ shared-machines checkbox). The stored values and the values in the API do not ch
 
 ### Changed
 
+- **Sign-in screens in the new look** (#698). Two columns: on the left a light, warm panel with a small picture of
+  three machines (GPU bars, a model shown as *Running*), the tagline and three short points about what Forgeyard does;
+  on the right the form on the page's surface colour. At night both columns follow the night palette. The bars move a
+  little, and stand still when the system asks for less motion. On phones the panel is a thin band with the mark above
+  the form. The dark panel with the grid of machine plates is gone. The forms, their fields and the lines under them
+  do not change.
 - **A new look** (#698). Traditional Chinese text reads in a CJK system font first (no web font); page titles are
   larger; line height is 1.7 for Chinese and 1.6 for English. The page is a warm off-white, groups are set apart by
   soft tints, cards and panels have a thin visible edge and a light shadow, and Forgeyard's orange is kept for the

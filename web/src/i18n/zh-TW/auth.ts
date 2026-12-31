@@ -9,6 +9,11 @@ export default {
   "auth.passwordHint": "至少 12 個字元；常見的密碼會被拒絕。",
   "auth.mismatch": "兩次輸入的密碼不一樣。",
   "auth.backToSignIn": "回到登入",
+  // Sign-in screens (components/AuthFrame.tsx): the three points beside the form, and the picture's state.
+  "auth.frame.value1": "所有 GPU 和 CPU 機器，一頁看完。",
+  "auth.frame.value2": "點幾下就能部署模型，用 OpenAI 相容的 API 呼叫。",
+  "auth.frame.value3": "每個人、每個團隊的 API 金鑰和用量。",
+  "auth.frame.running": "執行中",
   "auth.login.title": "登入",
   "auth.login.lead": "登入後會回到 {next}。",
   "auth.login.wrong": "使用者名稱或密碼錯誤。",
