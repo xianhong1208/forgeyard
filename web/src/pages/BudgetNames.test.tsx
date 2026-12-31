@@ -159,7 +159,8 @@ describe("a team's and a provider's cloud budget", () => {
     const panel = (await screen.findByRole("heading", { level: 2, name: lang === "en" ? "Team cloud budget" : "團隊雲端預算" })).closest("section") as HTMLElement;
     const meter = lang === "en" ? "Team Machine learning's cloud budget" : "團隊 Machine learning 的雲端預算";
     expect(within(panel).getByRole("meter", { name: new RegExp(`^${meter}[:：]`) })).toBeTruthy();
-    expect(panel.textContent).toContain(NOTE_RESET[lang]);
+    // Chinese sentences join with no space between them.
+    expect(panel.textContent).toContain(lang === "en" ? `${NOTE_RESET.en} An admin sets it.` : `${NOTE_RESET["zh-TW"]}由管理員設定。`);
   });
 
   const PROVIDER: Provider = {
