@@ -16,14 +16,14 @@ local models come first. [繁體中文版](zh-TW/cloud-providers.md)
 - A deployment answers at `/v1` under its model name. On its page, **Routing and fallback** holds
   later tiers that an admin adds: a provider's model, used when the local replicas are busy or down,
   or another local deployment.
-- An admin can also make a **cloud model**: a provider's model under a name of its own, on
-  **Cloud → Cloud models**.
+- An admin can also make a **provider model**: a provider's model under a name of its own, on
+  **Cloud → Provider models**.
 - Both are **routes** in the API (`/api/routes`): a model name with **targets** in **tiers**. Every
   deployment has its route, with the deployment as its first target.
 - Forgeyard talks to every provider through that provider's **own OpenAI-compatible endpoint**.
   It has no translators to the providers' native APIs, and it does not use LiteLLM. What each
   endpoint cannot do is listed [below](#what-each-providers-endpoint-cannot-do).
-- Each API key has a **cloud** setting, and it is **Never** unless someone changes it. See
+- Each API key has a **cloud** setting, and it is **Local only** unless someone changes it. See
   [who may use the cloud](#who-may-use-the-cloud).
 
 Only chat, completions and embeddings go to providers. Rerank, score and speech to text stay local.
@@ -36,8 +36,8 @@ On **Cloud → Providers**, choose **Add a provider**, pick the kind and paste t
    provider listed, or why it refused.
 2. Open the provider and add its models: by name, or with **Import from /models** (not for Azure,
    whose list does not show your deployments).
-3. Use a model: in a later tier of a deployment's [routing and fallback](#let-a-deployment-spill-to-a-cloud-model),
-   or as a [cloud model of its own](#serve-a-cloud-model-under-a-name-of-its-own).
+3. Use a model: in a later tier of a deployment's [routing and fallback](#let-a-deployment-spill-to-a-provider-model),
+   or as a [provider model of its own](#serve-a-provider-model-under-a-name-of-its-own).
 
 **Outside your network** is ticked for every kind except *OpenAI-compatible server*, which is ticked
 when its base URL is a public address (or a name that resolves to one) and left unticked for a
@@ -87,9 +87,9 @@ need no cloud permission to use it. A public address ticks it (Together, Groq an
 parties); untick it only if the server really is yours. Over a VPN with a private address, you may tick **Allow plain HTTP**.
 Forgeyard drops nothing from requests to it.
 
-## Let a deployment spill to a cloud model
+## Let a deployment spill to a provider model
 
-To let a deployment spill to a cloud model when it is busy or down:
+To let a deployment spill to a provider model when it is busy or down:
 
 1. Open the deployment from **Serving**. Its page has a **Routing and fallback** section (called
    *Cloud fallback* before 1.5.4).
@@ -98,17 +98,17 @@ To let a deployment spill to a cloud model when it is busy or down:
 
 The same section takes other local deployments too, in the same tier or a later one: see
 [Share requests between two local deployments](how-to.md#share-requests-between-two-local-deployments).
-In the **Serving** list, a deployment with a cloud model in a later tier shows a small mark with its
+In the **Serving** list, a deployment with a provider model in a later tier shows a small mark with its
 provider, such as *→ Gemini*.
 
-## Serve a cloud model under a name of its own
+## Serve a provider model under a name of its own
 
-Open **Cloud**, then **Cloud models**, and choose **New cloud model**. Give it the name clients will
+Open **Cloud**, then **Provider models**, and choose **New provider model**. Give it the name clients will
 send as `model`, add the provider's model, and **Create**. Only keys whose cloud setting is
-**Allowed** see a cloud model that has nothing local in it.
+**Local first, plus cloud models** see a provider model that has nothing local in it.
 
 A name of your own can also point at deployments only: several deployments behind one name, or one
-under a second name. Make it the same way. **Cloud models** lists those under *Other names for
+under a second name. Make it the same way. **Provider models** lists those under *Other names for
 deployments*, and each deployment's page lists the names it also answers as.
 
 Every answer says who served it, in the header `X-Forgeyard-Target`: `local:<deployment>#<replica>`
@@ -160,7 +160,7 @@ of getting an unconstrained answer back:
 
 With nothing else to take it, the request gets what it would have got without the cloud: busy, it
 goes to a local replica anyway; unavailable, 503 with the reason, which also names the providers
-skipped and the parameter. A cloud model that only such providers serve answers 400
+skipped and the parameter. A provider model that only such providers serve answers 400
 `structured_output_not_supported`.
 
 Within a cloud tier, a target that answers 429 or 5xx, or cannot be reached, is skipped and tried
@@ -187,14 +187,14 @@ Each API key has a **cloud** setting:
 
 | Setting | Mixed routes (local, then cloud) | Cloud-only routes |
 |---|---|---|
-| **Never** (`off`) | local only: the request gets the local error instead of spilling | do not exist: 404 and not in `/v1/models` |
-| **Only to spill** (`fallback`) | spill as described above | do not exist |
-| **Allowed** (`on`) | spill as described above | listed and usable |
+| **Local only** (`off`) | local only: the request gets the local error instead of spilling | do not exist: 404 and not in `/v1/models` |
+| **Local first, cloud when busy** (`fallback`) | spill as described above | do not exist |
+| **Local first, plus cloud models** (`on`) | spill as described above | listed and usable |
 
-- Every key made before 1.2 is **Never**. A new key gets the server's default, which is **Never**
+- Every key made before 1.2 is **Local only**. A new key gets the server's default, which is **Local only**
   unless an admin changes it.
 - People may give their own keys at most the setting **The most people may give their own keys**, which is
-  **Never** unless an admin raises it. Both are under **API keys**, then **Cloud policy**: pick a
+  **Local only** unless an admin raises it. Both are under **API keys**, then **Cloud policy**: pick a
   policy, or *Custom* to set the two apart ([Choose the cloud policy for keys](how-to.md#choose-the-cloud-policy-for-keys)).
 - Lowering **The most people may give their own keys** applies at once: a person's key set higher works
   at the new maximum from the next request (the API keys table shows "now … (server maximum)" next to
@@ -276,7 +276,7 @@ structured output would be dropped is not sent there at all ([When a request spi
 
 **Usage → Cost** shows what requests cost, in US dollars, per day, key, person (admins), model or
 provider, with the share served locally and the requests that have no price, and **Cost over time**
-charts it per day, week or month, in total or per key, model, provider or person. It is Forgeyard's
+charts it per day over the same range, one line per group of the grouping at the top. It is Forgeyard's
 estimate of what the providers charge, not their invoice.
 
 ### How a request's cost is worked out
@@ -348,16 +348,18 @@ by hand* or *from OpenRouter*) and when. Admins set them:
 
 ## Budgets
 
-A **budget** is what cloud requests may cost in a **calendar month (UTC)**, in US dollars. Budgets
-apply only to providers outside your network: local replicas and providers inside your network
-cost nothing and are never limited. Without a budget, nothing changes.
+A **cloud budget** is what cloud requests may cost in a **calendar month (UTC)**, in US dollars. There are
+four, named by whose they are: the **personal cloud budget**, the **key cloud budget**, the **team cloud
+budget** and a provider's cloud budget. They count cloud spend only: local replicas and providers inside
+your network cost nothing and are never limited. Each resets on the 1st of each month at 00:00 (UTC).
+Without a cloud budget, nothing changes.
 
-| Budget on | Who sets it | When it is used up |
+| Cloud budget | Who sets it | When it is used up |
 |---|---|---|
-| **An API key** | its owner, on **API keys** (**Limits**, *Monthly budget (USD)*); an admin on any key, which locks it for the owner | that key's requests no longer spill or go to the cloud |
-| **A person** | admins, on **Usage → Cost** (*Budgets this month*) | none of that person's keys, nor their Playground, can |
-| **A provider** | admins, on the provider's page | that provider is skipped; other providers in the tier, or local replicas, still serve |
-| **A team** (1.6.1) | admins, on the team's page (**Change team**) | none of the team's keys can; a team key counts to its team, never to a person |
+| **Key cloud budget** | its owner, on **API keys** (**Limits**, *Monthly cloud budget (USD)*); an admin on any key, which locks it for the owner | that key's requests no longer spill or go to the cloud |
+| **Personal cloud budget** | admins, on **Usage → Cost** (*Cloud budgets*); the person sees it on **API keys** | none of that person's keys, nor their Playground, can |
+| **{provider}'s cloud budget** | admins, on the provider's page | that provider is skipped; other providers in the tier, or local replicas, still serve |
+| **Team cloud budget** (1.6.1) | admins, on the team's page (**Change team**) | none of the team's keys can; a team key counts to its team, never to a person |
 
 ### Reserved before sending
 
@@ -391,7 +393,7 @@ Only when **nothing else can serve** the request (the local replicas are down, o
 cloud-only) does it fail, with **402**:
 
 ```json
-{"error": {"message": "The monthly budget of this API key (laptop) is used up: $4.98 spent of $5.00, and this request may cost up to $0.04. It resets on 2026-12-01 00:00 UTC. Models served locally still work.",
+{"error": {"message": "The monthly cloud budget of this API key (laptop) is used up: $4.98 spent of $5.00, and this request may cost up to $0.04. It resets on 2026-12-01 00:00 UTC. Models served locally still work.",
            "type": "insufficient_quota", "param": null, "code": "budget_exhausted",
            "budget": {"scope": "key", "name": "laptop", "budget_micros": 5000000, "spent_micros": 4980000,
                       "reserved_micros": 0, "request_micros": 41330, "month": "2026-11",
@@ -417,10 +419,10 @@ counts as reaching 100% (a single oversized request refused below that does not 
 show it too:
 
 - **API keys**: a meter per key (spent of budget, and what is reserved by requests in flight), your
-  own budget, and a warning past 80%;
-- **Usage → Cost**: *Budgets this month*, with every budget that applies to you (admins: everyone's,
-  and the providers');
-- a provider's page: its budget, and the list on **Cloud → Providers** flags one past 80%.
+  *Personal cloud budget* with where it is set, and a warning past 80%;
+- **Usage → Cost**: *Cloud budgets*, with every cloud budget that applies to you (admins: everyone's,
+  the teams' and the providers');
+- a provider's page: *{provider}'s cloud budget*, and the list on **Cloud → Providers** flags one past 80%.
 
 A **revoked key** leaves these lists and warnings, and gets no alert after it was revoked; what it
 spent this month still counts in its person's and its provider's budgets. `GET /api/budgets` leaves it
@@ -471,14 +473,14 @@ The egress rules refused the request before it was sent. The base URL is http, i
 `EGRESS_ALLOWED_HOSTS`, or resolves to a private, link-local or metadata address. The message says
 which.
 
-### A model is not found, but it is on Cloud models
+### A model is not found, but it is on Provider models
 
-It is a cloud model with nothing local in it, and the key's cloud setting is not **Allowed**. Such models are "not
+It is a provider model with nothing local in it, and the key's cloud setting is not **Local first, plus cloud models**. Such models are "not
 found" for such keys, exactly like a name that does not exist.
 
 ### A request did not spill
 
-Check, in this order: the key's cloud setting (**Never** never spills); the route's **Local only**;
+Check, in this order: the key's cloud setting (**Local only** never spills); the route's **Local only**;
 the request's `X-Forgeyard-Local-Only`; and the reason. A 400, a timeout after sending, or an answer
 that had started do not spill. "Busy" counts only requests through this server against the
 deployment's *Concurrent requests*.

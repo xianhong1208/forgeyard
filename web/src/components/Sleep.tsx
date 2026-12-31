@@ -75,7 +75,7 @@ export function AsleepHereLine({ list, compact }: { list: AsleepHere[]; compact?
         {list.map((a, i) => (
           <span key={a.deployment.id}>
             {i > 0 ? "; " : ""}
-            {t.rich("fleet.sleep.here", { name: <Link to={`/serving/${a.deployment.id}`} className="mono">{a.deployment.name}</Link> })}
+            {t.rich("fleet.sleep.here", { name: <Link to={`/serving/${a.deployment.id}`}>{a.deployment.name}</Link> })}
             {a.bytes ? (a.gpus.length ? t("fleet.sleep.hereSizeGpu", { size: bytes(a.bytes), gpus: a.gpus.join(", ") })
               : a.deployment.estimate.device === "cpu" ? t("fleet.sleep.hereSizeRam", { size: bytes(a.bytes) })
                 : t("fleet.sleep.hereSize", { size: bytes(a.bytes) })) : ""}

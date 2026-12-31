@@ -57,15 +57,15 @@ describe("budgets on API keys", () => {
       if (url.startsWith("/api/keys")) return { status: 200, body: keys() };
     }, USER);
     mount("/keys");
-    const meter = await screen.findByRole("meter", { name: /Budget of laptop/ });
+    const meter = await screen.findByRole("meter", { name: /Key laptop's cloud budget/ });
     expect(meter.getAttribute("aria-valuenow")).toBe("85");
     const row = meter.closest("tr") as HTMLElement;
     expect(within(row).getByText("$4.25 of $5.00")).toBeTruthy();
     expect(within(row).getByText("past 80%")).toBeTruthy();
     expect(within(row).getByText(/\$0.00013 reserved/)).toBeTruthy();
-    expect(screen.getByText(/laptop \(fyk_AbCdEfGh…\): budget past 80%/)).toBeTruthy();
+    expect(screen.getByText(/laptop \(fyk_AbCdEfGh…\): key cloud budget past 80%/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Limits" }));
-    const field = screen.getByLabelText("Monthly budget (USD)") as HTMLInputElement;
+    const field = screen.getByLabelText("Monthly cloud budget (USD)") as HTMLInputElement;
     expect(field.value).toBe("5");
     fireEvent.change(field, { target: { value: "12.5" } });
     fireEvent.click(screen.getByRole("button", { name: "Save limits" }));
@@ -77,11 +77,11 @@ describe("budgets on API keys", () => {
     server((url) => (url.startsWith("/api/keys") ? { status: 200, body: keys({ keys: [locked],
       person_budget: B(20_000_000, 20_100_000, "exhausted") }) } : undefined), USER);
     mount("/keys");
-    expect(await screen.findByText(/Your monthly cloud budget is used up: until December 1, 00:00 UTC/)).toBeTruthy();
-    expect(screen.getByRole("meter", { name: /Your monthly budget/ }).getAttribute("aria-valuenow")).toBe("100");
+    expect(await screen.findByText(/Your personal cloud budget is used up for this month: until December 1, 00:00 UTC/)).toBeTruthy();
+    expect(screen.getByRole("meter", { name: /Personal cloud budget/ }).getAttribute("aria-valuenow")).toBe("100");
     fireEvent.click(screen.getByRole("button", { name: "Limits" }));
-    expect((screen.getByLabelText("Monthly budget (USD)") as HTMLInputElement).disabled).toBe(true);
-    expect(screen.queryByRole("button", { name: /Unlock budget/ })).toBeNull();
+    expect((screen.getByLabelText("Monthly cloud budget (USD)") as HTMLInputElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: /Unlock cloud budget/ })).toBeNull();
     cleanup();
 
     const patches: unknown[] = [];
@@ -94,7 +94,7 @@ describe("budgets on API keys", () => {
     });
     mount("/keys");
     fireEvent.click(await screen.findByRole("button", { name: "Limits" }));
-    fireEvent.click(screen.getByRole("button", { name: /Unlock budget/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Unlock cloud budget/ }));
     await waitFor(() => expect(patches).toEqual([{ budget_micros: null }]));
   });
 
@@ -102,9 +102,9 @@ describe("budgets on API keys", () => {
     const fetch = server((url) => (url.startsWith("/api/keys") ? { status: 200, body: keys() } : undefined), USER);
     mount("/keys");
     fireEvent.click(await screen.findByRole("button", { name: "Limits" }));
-    fireEvent.change(screen.getByLabelText("Monthly budget (USD)"), { target: { value: "ten" } });
+    fireEvent.change(screen.getByLabelText("Monthly cloud budget (USD)"), { target: { value: "ten" } });
     fireEvent.click(screen.getByRole("button", { name: "Save limits" }));
-    expect(await screen.findByText(/Monthly budget: US dollars/)).toBeTruthy();
+    expect(await screen.findByText(/Monthly cloud budget: US dollars/)).toBeTruthy();
     expect(fetch.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "PATCH")).toBe(false);
   });
 });
@@ -135,13 +135,13 @@ describe("budgets on Usage → Cost", () => {
     });
     mount("/usage");
     fireEvent.click(await screen.findByRole("tab", { name: "Cost" }));
-    const panel = (await screen.findByRole("heading", { name: "Budgets this month" })).closest("section") as HTMLElement;
-    expect(within(panel).getByText(/ursula's budget is used up: it keeps requests local until December 1/)).toBeTruthy();
-    expect(within(panel).getByText(/The budget of the key laptop \(ursula\) is past 80%/)).toBeTruthy();
-    expect(within(panel).getByRole("meter", { name: /Budget of the provider openai/ }).getAttribute("aria-valuenow")).toBe("12");
+    const panel = (await screen.findByRole("heading", { name: "Cloud budgets" })).closest("section") as HTMLElement;
+    expect(within(panel).getByText(/ursula's personal cloud budget is used up: it keeps requests local until December 1/)).toBeTruthy();
+    expect(within(panel).getByText(/Key laptop's cloud budget \(ursula\) is past 80%/)).toBeTruthy();
+    expect(within(panel).getByRole("meter", { name: /openai's cloud budget/ }).getAttribute("aria-valuenow")).toBe("12");
     expect(within(panel).getByRole("link", { name: "openai" }).getAttribute("href")).toBe("/cloud/providers/3");
-    fireEvent.click(within(panel).getByRole("button", { name: "Set budget" }));
-    fireEvent.change(within(panel).getByLabelText("Monthly budget of owner (USD)"), { target: { value: "50" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Set cloud budget" }));
+    fireEvent.change(within(panel).getByLabelText("Monthly cloud budget (USD)"), { target: { value: "50" } });
     fireEvent.click(within(panel).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(puts).toEqual([["/api/budgets/people/1", { budget_micros: 50_000_000 }]]));
     expect(fetch.mock.calls.some(([u]) => u === "/api/budgets")).toBe(true);
@@ -156,18 +156,18 @@ describe("budgets on Usage → Cost", () => {
     });
     mount("/usage");
     fireEvent.click(await screen.findByRole("tab", { name: "Cost" }));
-    const panel = (await screen.findByRole("heading", { name: "Budgets this month" })).closest("section") as HTMLElement;
-    expect(within(panel).getByRole("meter", { name: /Budget of the key laptop/ })).toBeTruthy();
+    const panel = (await screen.findByRole("heading", { name: "Cloud budgets" })).closest("section") as HTMLElement;
+    expect(within(panel).getByRole("meter", { name: /Key laptop's cloud budget/ })).toBeTruthy();
     expect(within(panel).queryByText(/old-laptop/)).toBeNull();
-    expect(within(panel).queryByRole("meter", { name: /Budget of the key old-laptop/ })).toBeNull();
+    expect(within(panel).queryByRole("meter", { name: /Key old-laptop's cloud budget/ })).toBeNull();
     cleanup();
     const gone = key({ id: "k2", name: "old-laptop", status: "revoked", revoked_at: "2026-11-12T00:00:00Z", revoked_by: "owner",
       budget: B(1_000_000, 1_000_000, "exhausted") });
     server((url) => (url.startsWith("/api/keys") ? { status: 200, body: keys({ keys: [key(), gone] }) } : undefined), USER);
     mount("/keys");
-    expect(await screen.findByRole("meter", { name: /Budget of laptop/ })).toBeTruthy();
-    expect(screen.queryByRole("meter", { name: /Budget of old-laptop/ })).toBeNull();
-    expect(screen.queryByText(/old-laptop \(fyk_AbCdEfGh…\): budget/)).toBeNull();
+    expect(await screen.findByRole("meter", { name: /Key laptop's cloud budget/ })).toBeTruthy();
+    expect(screen.queryByRole("meter", { name: /Key old-laptop's cloud budget/ })).toBeNull();
+    expect(screen.queryByText(/old-laptop \(fyk_AbCdEfGh…\): key cloud budget/)).toBeNull();
   });
 
   it("people who are not admins see their own budgets and cannot set them", async () => {
@@ -180,9 +180,9 @@ describe("budgets on Usage → Cost", () => {
     }, USER);
     mount("/usage");
     fireEvent.click(await screen.findByRole("tab", { name: "Cost" }));
-    const panel = (await screen.findByRole("heading", { name: "Budgets this month" })).closest("section") as HTMLElement;
+    const panel = (await screen.findByRole("heading", { name: "Cloud budgets" })).closest("section") as HTMLElement;
     expect(within(panel).getByText("$2.00 of $10.00")).toBeTruthy();
-    expect(within(panel).queryByRole("button", { name: /Set budget|Change/ })).toBeNull();
+    expect(within(panel).queryByRole("button", { name: /Set cloud budget|Change/ })).toBeNull();
     expect(within(panel).getByRole("link", { name: "API keys" })).toBeTruthy();
   });
 });
@@ -208,15 +208,15 @@ describe("budgets on a provider", () => {
       if (url === "/api/providers") return { status: 200, body: { providers: [PROVIDER], kinds: KINDS, egress: EGRESS, is_admin: true } };
     });
     mount("/cloud/providers/3");
-    const panel = (await screen.findByRole("heading", { name: "Monthly budget" })).closest("section") as HTMLElement;
-    expect(within(panel).getByText(/budget is used up: openai is skipped/)).toBeTruthy();
+    const panel = (await screen.findByRole("heading", { name: "openai's cloud budget" })).closest("section") as HTMLElement;
+    expect(within(panel).getByText(/openai's cloud budget is used up for this month: openai is skipped/)).toBeTruthy();
     expect(within(panel).getByText("$20.00 of $20.00")).toBeTruthy();
-    fireEvent.change(within(panel).getByLabelText("Monthly budget (USD)"), { target: { value: "" } });
-    fireEvent.click(within(panel).getByRole("button", { name: "Save budget" }));
+    fireEvent.change(within(panel).getByLabelText("Monthly cloud budget (USD)"), { target: { value: "" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Save cloud budget" }));
     await waitFor(() => expect(puts).toEqual([["/api/budgets/providers/3", { budget_micros: null }]]));
     cleanup();
     mount("/cloud");
     const row = (await screen.findByRole("link", { name: "openai" })).closest("tr") as HTMLElement;
-    expect(within(row).getByText("budget used up")).toBeTruthy();
+    expect(within(row).getByText("cloud budget used up")).toBeTruthy();
   });
 });

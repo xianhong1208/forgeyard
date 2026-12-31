@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 // 1.7.3 (#533): removing a machine unpins the deployments pinned to it, and the question names them first.
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router";
 import App from "../App";
 import { AuthProvider } from "../auth";
+import { openMore } from "../test/detail";
 import machinesFixture from "../test/machines.json";
 import { LANG_KEY } from "../i18n/lang";
 
@@ -44,7 +45,7 @@ describe("removing a machine with pinned deployments", () => {
     ]);
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    fireEvent.click(within(await openMore()).getByRole("menuitem", { name: "Remove" }));
     await waitFor(() => expect(confirm).toHaveBeenCalled());
     const question = confirm.mock.calls[0][0] as string;
     expect(question).toContain("placed automatically on another machine: chat-a.");
@@ -58,7 +59,7 @@ describe("removing a machine with pinned deployments", () => {
     server([{ name: "chat-c", workload: { id: 13 }, pinned: null }]);
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    fireEvent.click(within(await openMore()).getByRole("menuitem", { name: "Remove" }));
     await waitFor(() => expect(confirm).toHaveBeenCalled());
     expect(confirm.mock.calls[0][0]).not.toContain("placed automatically");
   });

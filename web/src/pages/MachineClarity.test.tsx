@@ -139,7 +139,7 @@ describe("engine images as current state (1.5.6, #282)", () => {
 
   it("FY-WEB-987 the model page: fits on the CPU with the system memory it uses, Deploy here (CPU), and how a missing image comes", async () => {
     server((url) => url === "/api/models/faster-whisper-small" ? { status: 200, body: page() } : undefined);
-    mount("/models/faster-whisper-small");
+    mount("/models/faster-whisper-small?tab=machines");
     await screen.findByRole("heading", { level: 1, name: "faster-whisper-small" });
     const table = screen.getByRole("table");
     const strix = within(table).getByText("strix").closest("tr")!;
@@ -157,7 +157,7 @@ describe("engine images as current state (1.5.6, #282)", () => {
     expect(within(a100).getByText("image not here: pulled on deploy (3.2 GiB)")).toBeTruthy();
     cleanup();
     localStorage.setItem(LANG_KEY, "zh-TW");
-    mount("/models/faster-whisper-small");
+    mount("/models/faster-whisper-small?tab=machines");
     const zh = await screen.findByRole("table");
     const row = (await within(zh).findByText("strix")).closest("tr")!;
     await waitFor(() => expect(within(row).getByText("放得下（用 CPU）")).toBeTruthy());
@@ -222,7 +222,7 @@ describe("where the commands run, and Windows (WSL2) (1.5.6, #282)", () => {
     server((url, init) => url === "/api/machines/join-tokens" && init?.method === "POST" ? { status: 201, body: created }
       : url === "/api/machines/join-tokens" ? { status: 200, body: { tokens: [] } }
         : url === "/api/tls" ? { status: 200, body: { mode: "forgeyard-ca", https: true } } : undefined);
-    mount("/machines");
+    mount("/machines?add=classic");   // #685: the inline card, kept behind this flag on the preview
     await screen.findByRole("article", { name: "Machine a100-box" });
     fireEvent.click(screen.getByRole("button", { name: "Add a machine" }));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create join command" })));

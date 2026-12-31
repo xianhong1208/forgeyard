@@ -14,13 +14,15 @@ import { useT, type Translator } from "../i18n/react";
 import { api, errorText } from "../lib/api";
 import { alerting, budgetInput, LEVEL_LABEL, parseBudget, resetText, type BudgetPerson, type BudgetsResponse } from "../lib/budgets";
 import { ms, num } from "../lib/gateway";
-import { STEP_WORD, assignSlots, isSeries, metricChoices, metricKind, METRICS, rowName, SPLITS, VIEWS, type SeriesResponse, type Split, type Step } from "../lib/charts";
+import { STEP_WORD, assignSlots, chartSplit, isSeries, metricChoices, metricKind, METRICS, rowName, SPLITS, type SeriesResponse } from "../lib/charts";
 import { bytes } from "../lib/machines";
 import { share, usd } from "../lib/prices";
 import type { UsageResponse, UsageRow } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { usePoll } from "../lib/poll";
 import { UsageGpu } from "./UsageGpu";
+import { ExampleEmpty } from "../components/ExampleEmpty";
+import { useTheme } from "../lib/theme";
 
 const DAYS = [1, 7, 30];
 // The words are read when shown, so they follow the language (#189).
@@ -45,6 +47,7 @@ function named<R extends { id: string; name: string }>(rows: R[]): R[] {
 
 export function UsagePage() {
   const t = useT();
+  const theme = useTheme();
   // #407: the tab is in the address (`?tab=cost`, `gpu` or an extension's id; none: Overview), as the tabs are links.
   const [search] = useSearchParams();
   const tab = search.get("tab") ?? "overview";
@@ -95,9 +98,10 @@ export function UsagePage() {
   // An address with a tab this person does not have (GPU hours, an extension's): Overview.
   const current = more || tab === "cost" || (tab === "gpu" && gpuTab) ? tab : "overview";
   const setBy = tab === "cost" ? setCostGroup : setGroup;
-  // The chart's view stays when switching tabs.
-  const [chartView, setChartView] = useState<ChartView>({ step: "day", split: "none", metric: "requests" });
-  const chart = <UsageChart cost={tab === "cost"} everyone={everyone && !team} team={team} admin={!!data?.is_admin} view={chartView} onChange={setChartView} />;
+  // #681: the chart follows the page's range and grouping; only what it shows (Overview) is its own, and stays when
+  // switching tabs.
+  const [metric, setMetric] = useState("requests");
+  const chart = <UsageChart cost={tab === "cost"} days={days} by={by} everyone={everyone && !team} team={team} metric={metric} onMetric={setMetric} />;
   // The last step of the users' Get started list is opening this page.
   useEffect(() => {
     api("/onboarding/seen", { method: "POST", body: { step: "usage" } }).catch(() => undefined);
@@ -111,7 +115,7 @@ export function UsagePage() {
       <UsageTabs current={current} teams={teams.length} />
       {more ? <div id="usage-panel" role="tabpanel" aria-labelledby={`usage-tab-${more.id}`}>{more.render()}</div>
         : tab === "gpu" && gpuTab ? <div id="usage-panel" role="tabpanel" aria-labelledby="usage-tab-gpu"><UsageGpu days={days} onDays={setDays} teams={teams} everything={allGpu} /></div> : <>
-      <div className="usage-controls">
+      <div className="usage-controls usage-controls-sticky">
         <div className="segmented" role="group" aria-label={t("usage.period")}>
           {DAYS.map((d) => (
             <button key={d} type="button" className={days === d ? "on" : ""} aria-pressed={days === d} onClick={() => setDays(d)}>
@@ -142,31 +146,46 @@ export function UsagePage() {
         )}
       </div>
       <div id="usage-panel" role="tabpanel" aria-labelledby={`usage-tab-${current}`}>
-      {tab === "cost" && <Budgets everyone={everyone} />}
       {tab === "cost" && data && <CostView data={data} chart={chart} />}
+      {/* #681: this month's budgets do not follow the range or grouping: after what does, so a change at the top
+          shows right below it. */}
+      {tab === "cost" && <Budgets everyone={everyone} />}
       {tab !== "cost" && sum && (
-        <dl className="fleet usage-totals" aria-label={t("usage.totals")}>
-          <div><dt>{t("usage.requests")}</dt><dd>{num(sum.requests)}</dd></div>
-          <div><dt>{t("usage.errors")}</dt><dd className={sum.errors ? "usage-bad" : ""}>{num(sum.errors)}{sum.limited > 0 && <span className="muted small">{t("usage.limited", { count: num(sum.limited) })}</span>}</dd></div>
-          <div><dt>{t("usage.tokens")}</dt><dd>{num(sum.tokens)} <span className="muted small">{t("usage.inOut", { in: num(sum.prompt_tokens), out: num(sum.completion_tokens) })}</span></dd></div>
-          {media && <div><dt>{t("usage.mediaItems")}</dt><dd>{num(sum.media_items)} <span className="muted small">{t("usage.mediaKinds")}</span></dd></div>}
-          {speech && <div><dt>{t("usage.speech")}</dt><dd>{num(sum.characters)} <span className="muted small">{t("usage.speechDetail", { length: audioLength(sum.media_ms) })}</span></dd></div>}
-          {video && <div><dt>{t("usage.video")}</dt><dd>{audioLength(sum.media_ms)} <span className="muted small">{t(speech ? "usage.videoDetailSpeech" : "usage.videoDetail", { busy: busyTime(sum.busy_ms) })}</span></dd></div>}
-          {images && <div><dt>{t("usage.images")}</dt><dd>{num(sum.images)} <span className="muted small">{t("usage.busyDetail", { amount: megapixels(sum.kilopixels), busy: busyTime(sum.busy_ms) })}</span></dd></div>}
-          {traffic && <div><dt>{t("usage.appTraffic")}</dt><dd>{bytes(sum.bytes_in)} <span className="muted small">{t("usage.trafficDetail", { out: bytes(sum.bytes_out) })}</span></dd></div>}
-          <div><dt>{t("usage.latencyP50")}</dt><dd>{ms(sum.latency_p50_ms)}</dd></div>
-          <div><dt>{t("usage.latencyP95")}</dt><dd>{ms(sum.latency_p95_ms)}</dd></div>
-        </dl>
+        <>
+          {/* #682: the five every period has on the first row; a value never wraps, its detail is a line of its own. */}
+          <dl className="fleet usage-totals" aria-label={t("usage.totals")}>
+            <div><dt>{t("usage.requests")}</dt><dd>{num(sum.requests)}</dd></div>
+            <div><dt>{t("usage.errors")}</dt><dd className={sum.errors ? "usage-bad" : ""}>{num(sum.errors)}{sum.limited > 0 && <Detail>{t("usage.limited", { count: num(sum.limited) })}</Detail>}</dd></div>
+            <div><dt>{t("usage.tokens")}</dt><dd>{num(sum.tokens)}<Detail>{t("usage.inOut", { in: num(sum.prompt_tokens), out: num(sum.completion_tokens) })}</Detail></dd></div>
+            <div><dt>{t("usage.latencyP50")}</dt><dd>{ms(sum.latency_p50_ms)}</dd></div>
+            <div><dt>{t("usage.latencyP95")}</dt><dd>{ms(sum.latency_p95_ms)}</dd></div>
+          </dl>
+          {/* The units of 1.3 on a second row, each only once the period has some. */}
+          {(media || speech || video || images || traffic) && (
+            <dl className="fleet usage-totals usage-totals-more" aria-label={t("usage.totalsMore")}>
+              {media && <div><dt>{t("usage.mediaItems")}</dt><dd>{num(sum.media_items)}<Detail>{t("usage.mediaKinds")}</Detail></dd></div>}
+              {speech && <div><dt>{t("usage.speech")}</dt><dd>{num(sum.characters)}<Detail>{t("usage.speechDetail", { length: audioLength(sum.media_ms) })}</Detail></dd></div>}
+              {video && <div><dt>{t("usage.video")}</dt><dd>{audioLength(sum.media_ms)}<Detail>{t(speech ? "usage.videoDetailSpeech" : "usage.videoDetail", { busy: busyTime(sum.busy_ms) })}</Detail></dd></div>}
+              {images && <div><dt>{t("usage.images")}</dt><dd>{num(sum.images)}<Detail>{t("usage.busyDetail", { amount: megapixels(sum.kilopixels), busy: busyTime(sum.busy_ms) })}</Detail></dd></div>}
+              {traffic && <div><dt>{t("usage.appTraffic")}</dt><dd>{bytes(sum.bytes_in)}<Detail>{t("usage.trafficDetail", { out: bytes(sum.bytes_out) })}</Detail></dd></div>}
+            </dl>
+          )}
+        </>
       )}
       {tab !== "cost" && data && chart}
       {tab !== "cost" && data && (
-        data.rows.length === 0 ? (
+        data.rows.length === 0 && theme === "c" ? (
+          <ExampleEmpty title={t("usage.example.title")}
+            body={t.rich("usage.example.body", { v1: <code>/v1</code>, whose: data.everyone ? t("usage.empty.anyone") : t("usage.empty.your") })}
+            rows={[{ name: "qwen3-8b", detail: t("usage.example.detail") }]}
+            action={<Link to="/keys?new" className="btn btn-primary">{t("usage.createKey")}</Link>} />
+        ) : data.rows.length === 0 ? (
           <div className="panel usage-empty">
             <p className="muted">
               {t.rich("usage.empty", { v1: <code>/v1</code>, whose: data.everyone ? t("usage.empty.anyone") : t("usage.empty.your") })}
             </p>
             <p className="row-gap">
-              <Link to="/keys" className="btn">{t("usage.createKey")}</Link>
+              <Link to="/keys?new" className="btn">{t("usage.createKey")}</Link>
               <Link to="/playground" className="btn btn-quiet">{t("usage.openPlayground")}</Link>
             </p>
           </div>
@@ -182,6 +201,11 @@ export function UsagePage() {
       </>}
     </>
   );
+}
+
+// A tile's detail ("390,741 in · 193,550 out"): a small line under the value (#682).
+function Detail({ children }: { children: ReactNode }) {
+  return <span className="muted small usage-detail">{children}</span>;
 }
 
 // "2026-11-17" or "2026-11-11 to 2026-11-17": the period, as the server's UTC days.
@@ -201,10 +225,10 @@ function CostView({ data, chart }: { data: UsageResponse; chart: ReactNode }) {
     <>
       <dl className="fleet usage-totals" aria-label={t("usage.costTotals")}>
         <div><dt>{t("usage.cost")}</dt><dd>{usd(sum.cost_micros)}</dd></div>
-        <div><dt>{t("usage.cloud")}</dt><dd>{usd(cloud?.cost_micros)} <span className="muted small">{t("usage.nRequests", { count: num(cloud?.requests ?? 0) })}</span></dd></div>
-        <div><dt>{t("usage.local")}</dt><dd>{usd(local?.cost_micros)} <span className="muted small">{t("usage.nRequests", { count: num(local?.requests ?? 0) })}</span></dd></div>
-        <div><dt>{t("usage.servedLocally")}</dt><dd>{share(local?.requests ?? 0, sum.requests)} <span className="muted small">{t("usage.ofRequests")}</span></dd></div>
-        <div><dt>{t("usage.withoutPrice")}</dt><dd className={unpriced ? "usage-bad" : ""}>{num(unpriced)} <span className="muted small">{t("usage.requestsWord")}</span></dd></div>
+        <div><dt>{t("usage.cloud")}</dt><dd>{usd(cloud?.cost_micros)}<Detail>{t("usage.nRequests", { count: num(cloud?.requests ?? 0) })}</Detail></dd></div>
+        <div><dt>{t("usage.local")}</dt><dd>{usd(local?.cost_micros)}<Detail>{t("usage.nRequests", { count: num(local?.requests ?? 0) })}</Detail></dd></div>
+        <div><dt>{t("usage.servedLocally")}</dt><dd>{share(local?.requests ?? 0, sum.requests)}<Detail>{t("usage.ofRequests")}</Detail></dd></div>
+        <div><dt>{t("usage.withoutPrice")}</dt><dd className={unpriced ? "usage-bad" : ""}>{num(unpriced)}<Detail>{t("usage.requestsWord")}</Detail></dd></div>
       </dl>
       {unpriced > 0 && (
         <Notice tone="error">
@@ -284,25 +308,21 @@ export function addUp(rows: UsageRow[]): UsageRow {
   return out as UsageRow;
 }
 
-// Usage over time (1.4): one metric per day, week or month as a line chart, in total or per key, model, provider
-// or person (admins, Everyone). The Cost tab charts cost; the Requests tab chooses what to chart.
-type ChartView = { step: Step; split: Split; metric: string };
-
-function UsageChart({ cost, everyone, team, admin, view: { step, split, metric: chosen }, onChange }: {
-  cost: boolean; everyone: boolean; team: string | null; admin: boolean; view: ChartView; onChange: (v: ChartView) => void;
+// Usage over time (1.4): one metric per day as a line chart. #681: the page's range sets the days drawn (Today, 7
+// or 30 days) and its grouping the lines (chartSplit); the Cost tab charts cost, Overview chooses what to chart.
+// Hourly figures are not kept (usage is counted per UTC day), so Today is one point, said so in the caption.
+function UsageChart({ cost, days, by: group, everyone, team, metric: chosen, onMetric }: {
+  cost: boolean; days: number; by: string; everyone: boolean; team: string | null; metric: string; onMetric: (m: string) => void;
 }) {
   const t = useT();
-  const set = (v: Partial<ChartView>) => onChange({ step, split, metric: chosen, ...v });
   const metric = cost ? "cost_micros" : chosen;
-  const span = VIEWS.find((v) => v.step === step)!;
-  const people = admin && everyone;
-  const by = (split === "user" || split === "team") && !people ? "none" : split;
+  const split = chartSplit(group);
   const whose = team ? `&team=${encodeURIComponent(team)}` : everyone ? "&everyone=true" : "";
   const { data: raw, error, reload } = useApi<SeriesResponse>(
-    `/usage/series?step=${step}&periods=${span.periods}&split=${by}&metric=${metric}${whose}`);
+    `/usage/series?step=day&periods=${days}&split=${split}&metric=${metric}${whose}`);
   usePoll(reload, 10000);
   const data = isSeries(raw) ? raw : null;
-  // Colours follow each line while it stays on the chart (another metric or view re-ranks them): worked out
+  // Colours follow each line while it stays on the chart (another metric or range re-ranks them): worked out
   // once per answer, from the slots of the answer before when the split is the same.
   const [colours, setColours] = useState<{ data: SeriesResponse | null; slots: Map<string, number> }>({ data: null, slots: new Map() });
   let slots = colours.slots;
@@ -313,41 +333,32 @@ function UsageChart({ cost, everyone, team, admin, view: { step, split, metric: 
   }
   const lines = (data?.series ?? []).map((l) => ({ ...l, name: rowName(l.id, l.name), slot: slots.get(l.id) ?? 0 }));
   const label = METRICS.find((m) => m.id === metric)?.label ?? metric;
+  const range = days === 1 ? t("usage.chart.today") : t("usage.chart.range", { count: days });
   // The title names what is drawn: until the next answer arrives, the one before stays, dimmed.
   const drawn = data ? METRICS.find((m) => m.id === data.metric) : undefined;
   const what = data?.metric === "cost_micros" ? t("usage.cost") : drawn?.label ?? data?.metric ?? "";
   const title = !data ? "" : data.split === "none" ? t("usage.chart.per", { metric: what, step: STEP_WORD[data.step] })
     : t("usage.chart.perBy", { metric: what, step: STEP_WORD[data.step], split: (SPLITS.find((s) => s.id === data.split)?.label ?? data.split).toLowerCase() });
-  const shown = data && data.metric === metric && data.step === step && data.split === by;
+  const shown = data && data.metric === metric && data.split === split && data.periods.length === days;
   return (
     <section className="panel usage-chart" aria-labelledby="usage-chart-title">
       <div className="usage-chart-head">
         <h2 id="usage-chart-title">{cost ? t("usage.chart.costTitle") : t("usage.chart.title")}</h2>
-        <div className="usage-chart-controls">
-          {!cost && (
+        {!cost && (
+          <div className="usage-chart-controls">
             <label className="field-inline small">{t("usage.chart.show")}
-              <select value={metric} onChange={(e) => set({ metric: e.target.value })} aria-label={t("usage.chart.show")}>
+              <select value={metric} onChange={(e) => onMetric(e.target.value)} aria-label={t("usage.chart.show")}>
                 {metricChoices(data?.totals, metric).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
               </select>
             </label>
-          )}
-          <label className="field-inline small">{t("usage.chart.splitBy")}
-            <select value={by} onChange={(e) => set({ split: e.target.value as Split })} aria-label={t("usage.chart.splitBy")}>
-              {SPLITS.filter((s) => !s.admin || people).map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-            </select>
-          </label>
-          <div className="segmented" role="group" aria-label={t("usage.chart.view")}>
-            {VIEWS.map((v) => (
-              <button key={v.step} type="button" className={step === v.step ? "on" : ""} aria-pressed={step === v.step} onClick={() => set({ step: v.step })}>{v.label}</button>
-            ))}
           </div>
-        </div>
+        )}
       </div>
       {error && <Notice tone="error">{error}</Notice>}
       {data && lines.length === 0 && (
         <p className="muted usage-chart-empty">
-          {cost ? t("usage.chart.noCost", { range: span.range })
-            : t(data.everyone ? "usage.chart.none" : "usage.chart.noneMine", { metric: label.toLowerCase(), range: span.range })} {t("usage.chart.fills")}
+          {cost ? t("usage.chart.noCost", { range })
+            : t(data.everyone ? "usage.chart.none" : "usage.chart.noneMine", { metric: label.toLowerCase(), range })} {t("usage.chart.fills")}
         </p>
       )}
       {data && lines.length > 0 && (
@@ -358,8 +369,8 @@ function UsageChart({ cost, everyone, team, admin, view: { step, split, metric: 
       )}
       {data && lines.length > 0 && (
         <p className="muted small usage-foot">
-          {t("usage.chart.foot", { range: span.range[0].toUpperCase() + span.range.slice(1), from: data.from, to: data.to,
-            weeks: step === "week" ? t("usage.chart.weeks") : "", step: STEP_WORD[step] })}
+          {data.periods.length === 1 ? t("usage.chart.footToday", { day: data.to })
+            : t("usage.chart.foot", { count: data.periods.length, from: data.from, to: data.to })}
           {data.series.some((l) => l.other) && <>{" "}{t("usage.chart.other")}</>}
           {data.omitted > 0 && <>{" "}{t.plural("usage.chart.omitted", data.omitted)}</>}
         </p>
@@ -485,7 +496,7 @@ function PersonBudget({ p, admin, onSaved }: { p: BudgetPerson; admin: boolean; 
       <BudgetMeter b={p} label={t("usage.budgets.of", { name: p.username })} />
       {editing && (
         <form onSubmit={save} aria-label={t("usage.budgets.of", { name: p.username })}>
-          <label className="sr-only" htmlFor={`pb-${p.id}`}>{t("usage.budgets.monthly", { name: p.username })}</label>
+          <label className="sr-only" htmlFor={`pb-${p.id}`}>{t("usage.budgets.monthly")}</label>
           <input id={`pb-${p.id}`} inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} placeholder={t("usage.budgets.noBudget")} />
           <button type="submit" className="btn btn-small">{t("usage.budgets.save")}</button>
           <button type="button" className="btn btn-quiet btn-small" onClick={() => { setEditing(false); setError(null); }}>{t("common.cancel")}</button>

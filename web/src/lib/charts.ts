@@ -18,19 +18,18 @@ export type SeriesResponse = {
   total: number[]; totals: Record<string, number>; omitted: number; everyone: boolean; is_admin: boolean;
 };
 
-// How far back each view looks: 30 days, 13 weeks (a quarter), 12 months.
-// The words are read when used, so they follow the language (#189).
-const VIEW_LABEL = labels({ day: "usage.view.day", week: "usage.view.week", month: "usage.view.month" });
-const VIEW_RANGE = labels({ day: "usage.viewRange.day", week: "usage.viewRange.week", month: "usage.viewRange.month" });
-const view = (step: Step, periods: number) => ({
-  step, periods, get label() { return VIEW_LABEL[step]; }, get range() { return VIEW_RANGE[step]; },
-});
-export const VIEWS: { step: Step; label: string; periods: number; range: string }[] = [view("day", 30), view("week", 13), view("month", 12)];
-
 const SPLIT_LABEL = labels({ none: "usage.split.none", key: "usage.split.key", model: "usage.split.model", provider: "usage.split.provider",
   user: "usage.split.user", team: "usage.split.team", source: "usage.split.source" });
 const split = (id: Split, admin?: boolean) => ({ id, ...(admin ? { admin } : {}), get label() { return SPLIT_LABEL[id]; } });
 export const SPLITS: { id: Split; label: string; admin?: boolean }[] = [split("none"), split("key"), split("model"), split("provider"), split("user", true), split("team", true), split("source")];
+
+// #681: the chart's lines follow the Usage page's grouping, so one set of controls drives the tiles, the chart and the
+// table. Grouped by day it is one line (the chart is per day already); "Local or cloud" (target) draws per provider,
+// the nearest split the series has.
+export function chartSplit(group: string): Split {
+  if (group === "target") return "provider";
+  return SPLITS.some((s) => s.id === group) ? (group as Split) : "none";
+}
 
 // One step as a word in a sentence ("per day") and as a column heading ("Day").
 export const STEP_WORD: Record<Step, string> = labels({ day: "usage.step.day", week: "usage.step.week", month: "usage.step.month" });

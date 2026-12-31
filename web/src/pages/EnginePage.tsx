@@ -2,31 +2,35 @@
 // hardware, and how each is pinned), which machines have that image or program, its parameters (folded to one line),
 // and the deployments and catalog models that use it. Admins edit and delete a custom engine, and copy a built-in one
 // as a custom engine. 1.5.2 (#95): operators and admins download the engine alone to machines ahead of time.
-import { IconCopy, IconCpu, IconDownload, IconEngine, IconPencil, IconRefresh, IconTrash } from "@tabler/icons-react";
+import { IconCpu, IconEngine, IconRefresh } from "@tabler/icons-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
 import { DownloadList, EngineDownloadDialog } from "../components/DownloadTo";
 import { isActive } from "../lib/downloads";
 import { CopySection, TryButton } from "../components/EngineTry";
-import { TrialButton, TrialsSection } from "../components/EngineTrials";
+import { TrialButton, TrialDialog, TrialsSection } from "../components/EngineTrials";
 import { CheckBar, EngineUpdates } from "../components/EngineUpdates";
-import { EngineImage } from "../components/EngineImage";
+import {
+  type CardTone, type Figure, HeaderCard, OverviewCard, StatusPill, TabBar, type TabDef, TabPanel, type Tone, useTabs, Verdict,
+} from "../components/DetailPage";
 import { HelpLink, HelpLinks } from "../components/HelpLink";
-import { Crumb, FoldButton, HardwareChips, Jump, MachineCell, ModelCards, Section } from "../components/LibraryPage";
+import { EngineImage } from "../components/EngineImage";
+import type { RowMenuItem } from "../components/Menu";
+import { Crumb, FoldButton, MachineCell, ModelCards, Section } from "../components/LibraryPage";
 import { Notice } from "../components/ui";
-import { pluralForm } from "../i18n/format";
 import { useT } from "../i18n/react";
 import { api, errorText } from "../lib/api";
-import { imageTag, when } from "../lib/format";
-import { engineDescription, engineRuns } from "../lib/engines";
+import { exact, imageTag, when } from "../lib/format";
+import { ENGINE_VERDICT_TONE, engineVerdict, hasNewer } from "../lib/catalog";
+import { HARDWARE_LABEL, engineDescription, engineHardware, engineRuns } from "../lib/engines";
 import { API_LABEL, TASK_LABEL, mediaText } from "../lib/models";
-import { digestOf, engineHref, pinned, stale, whereText } from "../lib/pages";
+import { digestOf, engineHref, modelHref, pinned, stale, whereText } from "../lib/pages";
 import { useDocumentTitle } from "../lib/title";
-import type { CatalogResponse, Deployment, DeploymentsResponse, EnginePage as Page, EngineUpdatesResponse, Machine, MachinesResponse, Recipe,
+import type { CatalogResponse, Deployment, DeploymentsResponse, EnginePage as Page, EngineUpdate, EngineUpdatesResponse, Machine, MachinesResponse, Recipe,
   RecipeParam } from "../lib/types";
 import { useApi } from "../lib/useApi";
-import { EngineForm, OfflineImages } from "./Models";
+import { EngineForm, OfflineImages, baseTitle } from "./Models";
 import { DeploymentRow } from "./Serving";
 
 const DOWNLOAD_POLL_MS = 3000;
@@ -83,17 +87,7 @@ function EngineView({ p, recipes, catalog, machines, deployments, listing, relis
   const updates = useApi<EngineUpdatesResponse>(r.builtin ? "/engine-updates" : null);
   const [checked, setChecked] = useState<EngineUpdatesResponse | null>(null);
   const upd = checked ?? updates.data;
-  // A card's badge links here (#updates): once the result is in, the section is where it should be.
-  const scrolled = useRef(false);
-  // 1.5.2 (#95, PR 4): a link to its trials (Serving, a card's chip, Edit) lands on them.
-  useEffect(() => {
-    if (window.location.hash === "#trials") document.getElementById("trials")?.scrollIntoView?.({ block: "start" });
-  }, []);
-  useEffect(() => {
-    if (!upd || scrolled.current || window.location.hash !== "#updates") return;
-    scrolled.current = true;
-    document.getElementById("updates")?.scrollIntoView?.({ block: "start" });
-  }, [upd]);
+  // A link to a section (#updates from a card's badge, #trials from Serving or a chip) opens its tab (useTabs).
   const [form, setForm] = useState<"edit" | "copy" | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [paramsOpen, setParamsOpen] = useState(false);
@@ -120,36 +114,63 @@ function EngineView({ p, recipes, catalog, machines, deployments, listing, relis
     } catch (e) { setNote({ tone: "error", text: errorText(e) }); }
   };
 
+  // Preview 2026-12-30: the header card (name, update state, version, Review when newer, "⋯", key figures), then tabs;
+  // the Overview gives a verdict and four cards (variants, machines, models, updates).
+  const u = r.builtin ? upd?.result?.engines[r.name] : undefined;
+  const newer = hasNewer(r, upd?.result);
+  const runs = engineRuns(r.variants);
+  const canTrial = p.models.length > 0 && p.machines.some((x) => x.variant) && !p.trial_running;
+  const [trial, setTrial] = useState(false);
+  const tabs: TabDef[] = [
+    { key: "overview", label: t("common.detail.overview") },
+    { key: "variants", label: t("enginepage.jump.variants"), anchors: ["machines"] },
+    { key: "models", label: t("enginepage.tab.models"), anchors: ["deployments"] },
+    { key: "updates", label: r.builtin ? t("enginepage.tab.updates") : t("enginetrial.title"), anchors: ["trials", "copy"] },
+    { key: "offline", label: t("enginepage.tab.offline") },
+    { key: "details", label: t("common.detail.details"), anchors: ["params"] },
+  ];
+  const tab = useTabs(tabs);
+  const label = (key: string) => tabs.find((x) => x.key === key)?.label ?? key;
+  const menu: RowMenuItem[] = [
+    ...(p.can_download ? [{ key: "trial", label: t("enginetrial.button"), onSelect: () => setTrial(true), title: t("enginetrial.buttonTitle"),
+      disabledReason: canTrial ? undefined : p.trial_running ? t("enginetrial.runningLine", { model: p.trial_running.model, machine: p.trial_running.machine,
+        phase: t.maybe(`enginetrial.phase.${p.trial_running.phase}`, String(p.trial_running.phase)) }) : t("enginepage.trialWhyNot") }] : []),
+    ...(p.can_download && p.machines.length > 0 ? [{ key: "download", label: t("enginepage.dl.button"), title: t("enginepage.dl.buttonTitle"),
+      onSelect: () => { setNote(null); setDownloading(true); } }] : []),
+    ...(p.can_manage && !r.builtin ? [{ key: "edit", label: t("library.edit"), onSelect: () => { setNote(null); setForm("edit"); } }] : []),
+    ...(p.can_manage && r.builtin ? [{ key: "copy", label: t("enginepage.copy"), title: t("enginepage.copyTitle"), onSelect: () => { setNote(null); setForm("copy"); } }] : []),
+    ...(p.can_manage && !r.builtin ? [{ key: "delete", label: t("library.delete"), danger: true, onSelect: () => void remove(),
+      disabledReason: p.deployments.length ? t("enginepage.inUse") : undefined }] : []),
+  ];
+  const pill = !r.builtin ? <StatusPill tone="run">{t("library.custom")}</StatusPill>
+    : newer ? <StatusPill tone="warn">{t("enginepage.pill.newer")}</StatusPill>
+    : u?.status === "up_to_date" ? <StatusPill tone="ok">{t("engineupdates.badge.up_to_date")}</StatusPill>
+    : <StatusPill tone="off">{t("library.builtin")}</StatusPill>;
+  const big: Figure = { key: "version", label: t("enginepage.fig.version"), value: <span className="mono">{r.version}</span>, title: `${r.engine} ${r.version}`,
+    sub: u?.status === "newer" && u.candidates[0] ? <span className="dp-tile-warn">{t("engineupdates.badge.newer", { version: u.candidates[0].version })}</span>
+      : u && u.status in UPDATE_WORD ? t(UPDATE_WORD[u.status]) : r.builtin ? (upd?.result ? "—" : t("library.eng.notChecked")) : baseTitle(r) };
+  const hardware = engineHardware(r);
+  const serves = r.tasks.map((x) => TASK_LABEL[x]).join(t("library.listSep"));
+  const figures: Figure[] = [
+    { key: "serves", label: t("enginepage.fact.serves"), value: serves, title: serves },
+    { key: "hardware", label: t("enginepage.fig.hardware"), value: hardware.map((h) => HARDWARE_LABEL[h]).join(" · ") || "—",
+      sub: r.share === "vram" ? t("library.sharesGpu") : t("enginepage.ownCard") },
+    { key: "image", label: t("enginepage.fig.image"), value: runs.length ? <EngineImage runs={runs} /> : "—" },
+    { key: "variants", label: t("enginepage.jump.variants"), value: t.num(r.variants.length),
+      sub: t("enginepage.fig.present", { count: String(here), total: String(p.machines.length) }) },
+    ...(r.builtin ? [{ key: "checked", label: t("enginepage.fig.checked"), value: upd?.result ? t.relative(upd.result.checked_at) : t("enginepage.fig.never"),
+      title: upd?.result ? exact(upd.result.checked_at) : undefined, sub: upd?.result?.checked_by }] : []),
+  ];
   return (
     <>
-      <header className="page-header lp-header">
-        <div className="mk-title">
-          <span className="kindicon lp-kindicon"><IconEngine size={26} stroke={1.6} aria-hidden="true" /></span>
-          <div className="lp-head-text">
-            <p className="eyebrow">{t("enginepage.eyebrow", { kind: r.builtin ? t("enginepage.builtin") : t("enginepage.custom") })}</p>
-            <h1 className="mono">{r.name}</h1>
-            <p className="small muted lp-sub">{baseTitle(r)} {r.version}</p>
-            <p className="engine-image-line lp-image"><EngineImage runs={engineRuns(r.variants)} /></p>
-          </div>
-        </div>
-        {(p.can_manage || p.can_download) && (
-          <div className="page-actions">
-            {p.can_download && <TrialButton r={r} page={p} onStarted={(text) => { setNote({ tone: "ok", text }); reload(); }} />}
-            {p.can_download && p.machines.length > 0 && (
-              <button type="button" className="btn" onClick={() => { setNote(null); setDownloading(true); }} title={t("enginepage.dl.buttonTitle")}>
-                <IconDownload size={15} aria-hidden="true" /> {t("enginepage.dl.button")}</button>
-            )}
-            {p.can_manage && !r.builtin && <button type="button" className="btn" onClick={() => { setNote(null); setForm("edit"); }}><IconPencil size={15} aria-hidden="true" /> {t("library.edit")}</button>}
-            {p.can_manage && !r.builtin && (
-              <button type="button" className="btn btn-quiet" disabled={p.deployments.length > 0} title={p.deployments.length ? t("enginepage.inUse") : undefined}
-                onClick={() => void remove()}><IconTrash size={15} aria-hidden="true" /> {t("library.delete")}</button>
-            )}
-            {p.can_manage && r.builtin && <button type="button" className="btn btn-quiet" onClick={() => { setNote(null); setForm("copy"); }}
-              title={t("enginepage.copyTitle")}><IconCopy size={15} aria-hidden="true" /> {t("enginepage.copy")}</button>}
-          </div>
-        )}
-      </header>
+      <HeaderCard eyebrow={t("enginepage.eyebrow", { kind: r.builtin ? t("enginepage.builtin") : t("enginepage.custom") })}
+        mark={<span className={`typemark typemark-engine${r.builtin ? "" : " typemark-custom"}`} style={{ width: 52, height: 52 }} aria-hidden="true"><IconEngine size={28} stroke={1.6} /></span>}
+        title={r.name} status={pill} lead={<span className="lp-sub">{`${baseTitle(r)} ${r.version}`}</span>}
+        primary={newer ? <Link to={tab.hrefOf("updates")} className="btn btn-primary">{t("enginepage.review")}</Link> : undefined}
+        menu={menu} menuLabel={t("common.detail.more")} big={big} figures={figures} figuresLabel={t("common.detail.summary")} />
       {note && <Notice tone={note.tone}>{note.text}</Notice>}
+      {trial && <TrialDialog r={r} page={p} onClose={() => setTrial(false)}
+        onStarted={() => { setTrial(false); setNote({ tone: "ok", text: t("enginetrial.started", { name: r.name }) }); reload(); }} />}
       {downloading && <EngineDownloadDialog recipe={r.name} onClose={() => setDownloading(false)}
         onStarted={(text) => { setNote({ tone: "ok", text }); reload(); }} />}
       {form && (
@@ -161,82 +182,86 @@ function EngineView({ p, recipes, catalog, machines, deployments, listing, relis
             else { setNote({ tone: "ok", text }); reload(); }
           }} />
       )}
-      <p className="mk-facts">
-        <HardwareChips r={r} />
-        <span>{t.rich("enginepage.serves", { tasks: <strong>{r.tasks.map((x) => TASK_LABEL[x]).join(t("library.listSep"))}</strong> })}</span>
-        <span>{t.rich("enginepage.formats", { formats: <strong>{r.formats.join(", ")}</strong> })}</span>
-        <span>{t.rich(pluralForm(r.variants.length, t.lang) === "one" ? "enginepage.variants.one" : "enginepage.variants.other", { count: <strong>{r.variants.length}</strong> })}</span>
-        {r.share === "vram" ? <span className="chip chip-tone-wait">{t("library.sharesGpu")}</span> : <span className="muted">{t("enginepage.ownCard")}</span>}
-        {!r.builtin && <span className="chip chip-tone-run">{t("library.custom")}</span>}
-      </p>
-      <Jump links={[["overview", t("enginepage.jump.overview")],
-        ...(r.based_on ? [["copy", t("enginetry.copyTitle", { name: r.based_on })] as [string, string]] : []),
-        ["trials", t("enginetrial.title")],
-        ["variants", t("enginepage.jump.variants")],
-        ...(r.builtin ? [["updates", t("engineupdates.title")] as [string, string]] : []), ["machines", t("enginepage.jump.machines")],
-        ["params", t("enginepage.jump.params")], ["deployments", t("enginepage.jump.deployments")]]} />
+      <TabBar tabs={tabs} active={tab.active} onSelect={tab.select} label={t("common.detail.tabs")} idPrefix="ed" />
 
-      <Section id="overview" title={t("enginepage.jump.overview")}><EngineAbout r={r} /></Section>
+      <TabPanel tab="overview" active={tab.active} idPrefix="ed">
+        <EngineOverview p={p} u={u} newer={newer} mine={deployments === null ? null : mine} hrefOf={tab.hrefOf} label={label} />
+      </TabPanel>
 
-      {r.based_on && (
-        <Section id="copy" title={t("enginetry.copyTitle", { name: r.based_on })}>
-          {p.caught_up && (
-            <Notice tone="info">{t.rich(p.caught_up.same ? "enginepage.caughtUp.same" : "enginepage.caughtUp.newer", {
-              builtin: <Link to={engineHref(p.caught_up.builtin)} className="mono">{p.caught_up.builtin}</Link>, version: p.caught_up.version })}</Notice>
+      <TabPanel tab="variants" active={tab.active} idPrefix="ed">
+        <Section id="variants" title={t("enginepage.jump.variants")} count={r.variants.length} note={t("enginepage.variantsNote")}>
+          <EngineVariants r={r} />
+        </Section>
+        <Section id="machines" title={t("enginepage.jump.machines")} count={t("enginepage.thereOn", { count: String(here) })}
+          actions={canList ? <button type="button" className="btn btn-quiet btn-small" onClick={relist} disabled={listing}
+            title={t("enginepage.listTitle")}>
+            <IconRefresh size={14} aria-hidden="true" /> {listing ? t("enginepage.listing") : t("enginepage.listAgain")}</button> : undefined}
+          note={t("enginepage.machinesNote")}>
+          <EngineMachines p={p} machines={machines} />
+          {(p.downloads ?? []).length > 0 && (
+            <div className="et-block">
+              <h3 className="small">{t("enginepage.dl.listTitle")}</h3>
+              <DownloadList list={p.downloads ?? []} show="machine" canCancel={Boolean(p.can_download)}
+                onChanged={(text) => { setNote({ tone: "ok", text }); reload(); }} onError={(text) => setNote({ tone: "error", text })} />
+            </div>
           )}
-          <CopySection r={r} pins={p.pins} />
         </Section>
-      )}
+      </TabPanel>
 
-      {/* 1.5.2 (#95, PR 4): trial runs of this engine: the one running now, and the history with each trial's checks. */}
-      <Section id="trials" title={t("enginetrial.title")} note={t("enginetrial.note")}>
-        <TrialsSection r={r} page={p} canRun={Boolean(p.can_download)} onChanged={reload} />
-      </Section>
-
-      <Section id="variants" title={t("enginepage.jump.variants")} count={r.variants.length} note={t("enginepage.variantsNote")}>
-        <EngineVariants r={r} />
-      </Section>
-
-      {r.builtin && (
-        <Section id="updates" title={t("engineupdates.title")}
-          count={upd?.result?.engines[r.name]?.candidates.length || undefined}
-          actions={<CheckBar compact data={upd} onChecked={(res) => setChecked({ result: res, can_check: true })} />}>
-          <EngineUpdates u={upd?.result?.engines[r.name]} version={r.version}
-            action={upd?.can_check ? (c) => <TryButton recipe={r} candidate={c} signed={upd.signatures?.[r.name]} /> : undefined} />
+      <TabPanel tab="models" active={tab.active} idPrefix="ed">
+        <Section id="models" title={t("enginepage.modelsTitle")} count={p.models.length}>
+          <ModelCards list={models} empty={t("enginepage.noModel")} />
         </Section>
-      )}
+        <Section id="deployments" title={t("enginepage.deployments")} count={p.deployments.length}>
+          {deployments === null ? <p className="muted small">{t("common.loading")}</p> : mine.length === 0
+            ? <p className="empty-line">{t("enginepage.noDeployment")}</p>
+            : <div className="lp-deps">{mine.map((d) => <DeploymentRow key={d.id} d={d} machines={machines ?? []} cloud={[]} />)}</div>}
+        </Section>
+      </TabPanel>
 
-      <Section id="machines" title={t("enginepage.jump.machines")} count={t("enginepage.thereOn", { count: String(here) })}
-        actions={canList ? <button type="button" className="btn btn-quiet btn-small" onClick={relist} disabled={listing}
-          title={t("enginepage.listTitle")}>
-          <IconRefresh size={14} aria-hidden="true" /> {listing ? t("enginepage.listing") : t("enginepage.listAgain")}</button> : undefined}
-        note={t("enginepage.machinesNote")}>
-        <EngineMachines p={p} machines={machines} />
-        {(p.downloads ?? []).length > 0 && (
-          <div className="et-block">
-            <h3 className="small">{t("enginepage.dl.listTitle")}</h3>
-            <DownloadList list={p.downloads ?? []} show="machine" canCancel={Boolean(p.can_download)}
-              onChanged={(text) => { setNote({ tone: "ok", text }); reload(); }} onError={(text) => setNote({ tone: "error", text })} />
-          </div>
+      <TabPanel tab="updates" active={tab.active} idPrefix="ed">
+        {r.builtin && (
+          <Section id="updates" title={t("engineupdates.title")}
+            count={upd?.result?.engines[r.name]?.candidates.length || undefined}
+            actions={<CheckBar compact data={upd} onChecked={(res) => setChecked({ result: res, can_check: true })} />}>
+            <EngineUpdates u={upd?.result?.engines[r.name]} version={r.version}
+              action={upd?.can_check ? (c) => <TryButton recipe={r} candidate={c} signed={upd.signatures?.[r.name]} /> : undefined} />
+          </Section>
         )}
-      </Section>
+        {r.based_on && (
+          <Section id="copy" title={t("enginetry.copyTitle", { name: r.based_on })}>
+            {p.caught_up && (
+              <Notice tone="info">{t.rich(p.caught_up.same ? "enginepage.caughtUp.same" : "enginepage.caughtUp.newer", {
+                builtin: <Link to={engineHref(p.caught_up.builtin)} className="mono">{p.caught_up.builtin}</Link>, version: p.caught_up.version })}</Notice>
+            )}
+            <CopySection r={r} pins={p.pins} />
+          </Section>
+        )}
+        {/* 1.5.2 (#95, PR 4): trial runs of this engine: the one running now, and the history with each trial's checks. */}
+        <Section id="trials" title={t("enginetrial.title")} note={t("enginetrial.note")}
+          actions={p.can_download ? <TrialButton r={r} page={p} onStarted={(text) => { setNote({ tone: "ok", text }); reload(); }} /> : undefined}>
+          <TrialsSection r={r} page={p} canRun={Boolean(p.can_download)} onChanged={reload} />
+        </Section>
+      </TabPanel>
 
-      <Section id="params" title={t("enginepage.jump.params")} actions={paramList.length ? <FoldButton open={paramsOpen} setOpen={setParamsOpen} what={t("enginepage.paramsWhat")} controls="params-list" /> : undefined}>
-        <p className="lp-fold-line">
-          <strong>{t.plural("enginepage.params", paramList.length)}</strong>{advanced ? <span className="muted">{t("enginepage.advanced", { count: String(advanced) })}</span> : null}
-          {paramList.length ? <span className="muted">{t("enginepage.paramsWhere")}</span> : <span className="muted">{t("enginepage.runsAsIs")}</span>}
-        </p>
-        {paramsOpen && <div id="params-list" className="lp-fold-body"><EngineParams r={r} /></div>}
-      </Section>
+      <TabPanel tab="offline" active={tab.active} idPrefix="ed">
+        <Section id="offline" title={t("enginepage.tab.offline")}>
+          {r.variants.some((v) => v.runtime === "container" && v.image)
+            ? <OfflineImages name={r.name} variants={r.variants} open />
+            : <p className="empty-line">{t("enginepage.offlineNone")}</p>}
+        </Section>
+      </TabPanel>
 
-      <Section id="deployments" title={t("enginepage.deployments")} count={p.deployments.length}>
-        {deployments === null ? <p className="muted small">{t("common.loading")}</p> : mine.length === 0
-          ? <p className="empty-line">{t("enginepage.noDeployment")}</p>
-          : <div className="lp-deps">{mine.map((d) => <DeploymentRow key={d.id} d={d} machines={machines ?? []} cloud={[]} />)}</div>}
-      </Section>
-      <Section id="models" title={t("enginepage.modelsTitle")} count={p.models.length}>
-        <ModelCards list={models} empty={t("enginepage.noModel")} />
-      </Section>
+      <TabPanel tab="details" active={tab.active} idPrefix="ed">
+        <Section id="about" title={t("common.detail.details")}><EngineAbout r={r} /></Section>
+        <Section id="params" title={t("enginepage.jump.params")} actions={paramList.length ? <FoldButton open={paramsOpen} setOpen={setParamsOpen} what={t("enginepage.paramsWhat")} controls="params-list" /> : undefined}>
+          <p className="lp-fold-line">
+            <strong>{t.plural("enginepage.params", paramList.length)}</strong>{advanced ? <span className="muted">{t("enginepage.advanced", { count: String(advanced) })}</span> : null}
+            {paramList.length ? <span className="muted">{t("enginepage.paramsWhere")}</span> : <span className="muted">{t("enginepage.runsAsIs")}</span>}
+          </p>
+          {paramsOpen && <div id="params-list" className="lp-fold-body"><EngineParams r={r} /></div>}
+        </Section>
+      </TabPanel>
       <HelpLinks>
         <HelpLink page="concepts" anchor="models-engines-and-estimates">{t("library.help.concepts")}</HelpLink>
         <HelpLink page="how-to" anchor="offline-machines">{t("library.help.offline")}</HelpLink>
@@ -248,9 +273,75 @@ function EngineView({ p, recipes, catalog, machines, deployments, listing, relis
   );
 }
 
-// A copy's title already ends with its version ("vLLM 0.34.0"): said once.
-function baseTitle(r: Recipe): string {
-  return r.title.endsWith(` ${r.version}`) ? r.title.slice(0, -(r.version.length + 1)) : r.title;
+const UPDATE_WORD: Record<string, "engineupdates.badge.newer_build" | "engineupdates.badge.up_to_date" | "engineupdates.badge.partly_checked" | "engineupdates.badge.could_not_check"> = {
+  newer_build: "engineupdates.badge.newer_build", up_to_date: "engineupdates.badge.up_to_date", partly_checked: "engineupdates.badge.partly_checked",
+  could_not_check: "engineupdates.badge.could_not_check",
+};
+
+// The Overview tab: the verdict, then its variants, the machines that have its image or program, the models and
+// deployments it runs, and the last check for a newer version (a custom engine: its trials).
+function EngineOverview({ p, u, newer, mine, hrefOf, label }: {
+  p: Page; u: EngineUpdate | undefined; newer: boolean; mine: Deployment[] | null; hrefOf: (tab: string) => string; label: (tab: string) => string;
+}) {
+  const t = useT();
+  const r = p.recipe;
+  const runnable = p.machines.filter((x) => x.variant).length;
+  const present = p.machines.filter((x) => x.present === true).length;
+  const verdict = engineVerdict({ newer, runnable, present });
+  const text = verdict === "newer" ? t("enginepage.ov.v.newer", { version: r.version, newer: u?.candidates[0]?.version ?? "" })
+    : verdict === "noHardware" ? t("enginepage.ov.v.noHardware")
+    : verdict === "notThere" ? t.plural("enginepage.ov.v.notThere", runnable)
+    : t("enginepage.ov.v.ready", { present: String(present), total: String(p.machines.length), models: String(p.models.length) });
+  const pinnedAll = r.variants.every((v) => pinned(v) !== "tag");
+  const varTone: Tone = pinnedAll ? "good" : "neutral";
+  const macTone: Tone = runnable === 0 ? "bad" : present > 0 ? "good" : "neutral";
+  const depCount = mine?.length ?? p.deployments.length;
+  const modTone: Tone = depCount > 0 ? "good" : "neutral";
+  const last = p.last_trial ?? null;
+  const updTone: Tone = r.builtin ? (newer ? "bad" : u?.status === "up_to_date" ? "good" : "neutral")
+    : last?.state === "failed" ? "bad" : last?.state === "passed" ? "good" : "neutral";
+  const cards: CardTone[] = [
+    { key: "variants", title: t("enginepage.jump.variants"), tone: varTone },
+    { key: "machines", title: t("enginepage.jump.machines"), tone: macTone },
+    { key: "models", title: t("enginepage.tab.models"), tone: modTone },
+    { key: "updates", title: r.builtin ? t("enginepage.tab.updates") : t("enginetrial.title"), tone: updTone },
+  ];
+  const topModels = p.models.slice(0, 3);
+  return (
+    <>
+      <Verdict tone={ENGINE_VERDICT_TONE[verdict]} label={t(`enginepage.ov.label.${verdict}`)} text={text} cards={cards} />
+      <div className="dp-ovgrid">
+        <OverviewCard id="variants" title={cards[0].title} tone={varTone} tab="variants" tabLabel={label("variants")} href={hrefOf("variants")}
+          visual={<span className="chip-row">{r.variants.map((v) => <span key={v.name} className={`vendor vendor-${v.vendor}`} title={v.name}>{v.vendor === "cpu" ? <IconCpu size={11} aria-hidden="true" /> : null}{v.name}</span>)}</span>}>
+          <p>{t.plural("enginepage.ov.var.line", r.variants.length)}</p>
+          <p className="muted">{pinnedAll ? t("enginepage.ov.var.pinned") : t("enginepage.ov.var.tag")}</p>
+        </OverviewCard>
+        <OverviewCard id="machines" title={cards[1].title} tone={macTone} tab="variants" tabLabel={label("variants")} href={`${hrefOf("variants")}#machines`}
+          visual={p.machines.length ? (
+            <div className="dp-dots" role="img" aria-label={t("enginepage.ov.mac.dots", { names: p.machines.filter((x) => x.present === true).map((x) => x.name).join(", ") || "—" })}>
+              {p.machines.map((x) => <span key={x.machine_id} className={`dp-dot${x.present === true ? " dp-dot-ok" : x.variant && x.present === null ? " dp-dot-wait" : ""}`}
+                title={`${x.name} · ${!x.variant ? t("enginepage.noneForHardware") : x.present === true ? t("enginepage.here") : x.present === false ? t("enginepage.notHere") : t("enginepage.notKnown")}`} />)}
+              <span className="dp-dots-n">{present}/{p.machines.length}</span>
+            </div>) : undefined}>
+          <p>{!p.machines.length ? t("modelpage.ov.noMachines") : t("enginepage.ov.mac.line", { present: String(present), runnable: String(runnable), total: String(p.machines.length) })}</p>
+        </OverviewCard>
+        <OverviewCard id="models" title={cards[2].title} tone={modTone} tab="models" tabLabel={label("models")} href={hrefOf("models")}
+          visual={<div className="dp-ovcount"><strong>{p.models.length}</strong>
+            {topModels.length > 0 && <ul className="dp-ovtop">{topModels.map((x) => <li key={x.id}><Link to={modelHref(x.name)}>{x.title ?? x.name}</Link></li>)}
+              {p.models.length > topModels.length && <li className="muted">{t("machine.ov.run.more", { count: p.models.length - topModels.length })}</li>}</ul>}</div>}>
+          <p>{t.plural("enginepage.ov.mod.line", p.models.length, { deployments: String(depCount) })}</p>
+        </OverviewCard>
+        <OverviewCard id="updates" title={cards[3].title} tone={updTone} tab="updates" tabLabel={label("updates")} href={hrefOf("updates")}
+          visual={<p className="dp-ovver"><span className="mono">{r.version}</span>{newer && u?.candidates[0] && <span className="muted"> → <span className="mono">{u.candidates[0].version}</span></span>}</p>}>
+          <p>{r.builtin
+            ? (newer ? t("enginepage.ov.upd.newer", { list: (u?.candidates ?? []).map((c) => c.version).join(", ") })
+              : u?.status === "up_to_date" ? t("enginepage.ov.upd.ok") : u ? t(UPDATE_WORD[u.status] ?? "engineupdates.badge.partly_checked") : t("engineupdates.never"))
+            : last ? t("enginepage.ov.upd.trial", { state: t.maybe(`enginetrial.state.${last.state}`, last.state), model: last.model })
+            : t("enginepage.ov.upd.noTrial")}</p>
+        </OverviewCard>
+      </div>
+    </>
+  );
 }
 
 function EngineAbout({ r }: { r: Recipe }) {
@@ -297,7 +388,6 @@ function EngineVariants({ r }: { r: Recipe }) {
           })}</tbody>
         </table>
       </div>
-      <OfflineImages name={r.name} variants={r.variants} />
     </>
   );
 }

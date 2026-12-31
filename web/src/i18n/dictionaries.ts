@@ -2,6 +2,7 @@
 // pages can be translated in parallel without touching one big file. Every key starts with its module's name.
 // To add an area: write en/<area>.ts and zh-TW/<area>.ts, and add both here; the parity test (i18n.test.ts)
 // finds every module file on its own and fails until the pair is complete and registered.
+import enAddmachine from "./en/addmachine";
 import enAddmodel from "./en/addmodel";
 import enAdmin from "./en/admin";
 import enAdvisor from "./en/advisor";
@@ -35,6 +36,7 @@ import enSso from "./en/sso";
 import enTeams from "./en/teams";
 import enStart from "./en/start";
 import enUsage from "./en/usage";
+import zhAddmachine from "./zh-TW/addmachine";
 import zhAddmodel from "./zh-TW/addmodel";
 import zhAdmin from "./zh-TW/admin";
 import zhAdvisor from "./zh-TW/advisor";
@@ -71,7 +73,7 @@ import zhUsage from "./zh-TW/usage";
 
 export const EN_MODULES = {
   admin: enAdmin, cloud: enCloud, keys: enKeys,
-  addmodel: enAddmodel, advisor: enAdvisor, auth: enAuth, common: enCommon, enginepage: enEnginepage, engineupdates: enEngineupdates, enginetry: enEnginetry, enginetrial: enEnginetrial, fleet: enFleet, guide: enGuide, library: enLibrary, machines: enMachines, modelpage: enModelpage, server: enServer,
+  addmachine: enAddmachine, addmodel: enAddmodel, advisor: enAdvisor, auth: enAuth, common: enCommon, enginepage: enEnginepage, engineupdates: enEngineupdates, enginetry: enEnginetry, enginetrial: enEnginetrial, fleet: enFleet, guide: enGuide, library: enLibrary, machines: enMachines, modelpage: enModelpage, server: enServer,
   serving: enServing, shell: enShell, start: enStart,
   // Machines and deployments (#189, group 1)
   deploy: enDeploy, deployment: enDeployment, machine: enMachine,
@@ -93,7 +95,7 @@ export const EN_MODULES = {
 };
 export const ZH_TW_MODULES: Record<keyof typeof EN_MODULES, Record<string, string>> = {
   admin: zhAdmin, cloud: zhCloud, keys: zhKeys,
-  addmodel: zhAddmodel, advisor: zhAdvisor, auth: zhAuth, common: zhCommon, enginepage: zhEnginepage, engineupdates: zhEngineupdates, enginetry: zhEnginetry, enginetrial: zhEnginetrial, fleet: zhFleet, guide: zhGuide, library: zhLibrary, machines: zhMachines, modelpage: zhModelpage, server: zhServer,
+  addmachine: zhAddmachine, addmodel: zhAddmodel, advisor: zhAdvisor, auth: zhAuth, common: zhCommon, enginepage: zhEnginepage, engineupdates: zhEngineupdates, enginetry: zhEnginetry, enginetrial: zhEnginetrial, fleet: zhFleet, guide: zhGuide, library: zhLibrary, machines: zhMachines, modelpage: zhModelpage, server: zhServer,
   serving: zhServing, shell: zhShell, start: zhStart,
   deploy: zhDeploy, deployment: zhDeployment, machine: zhMachine,
   playground: zhPlayground, usage: zhUsage,
@@ -108,7 +110,7 @@ export const ZH_TW_MODULES: Record<keyof typeof EN_MODULES, Record<string, strin
 
 export const en = {
   ...enAdmin, ...enCloud, ...enKeys,
-  ...enAddmodel, ...enAdvisor, ...enAuth, ...enCommon, ...enEnginepage, ...enEngineupdates, ...enEnginetry, ...enEnginetrial, ...enFleet, ...enGuide, ...enLibrary, ...enMachines, ...enModelpage, ...enServer, ...enServing, ...enShell, ...enStart,
+  ...enAddmachine, ...enAddmodel, ...enAdvisor, ...enAuth, ...enCommon, ...enEnginepage, ...enEngineupdates, ...enEnginetry, ...enEnginetrial, ...enFleet, ...enGuide, ...enLibrary, ...enMachines, ...enModelpage, ...enServer, ...enServing, ...enShell, ...enStart,
   ...enDeploy, ...enDeployment, ...enMachine,
   ...enPlayground, ...enUsage,
   ...enMfa, ...enSso,
@@ -124,7 +126,7 @@ export type Key = keyof typeof en;
 // TypeScript already holds each zh-TW module to its English one (`satisfies`); this keeps the merge complete.
 export const zhTW: Record<Key, string> = {
   ...zhAdmin, ...zhCloud, ...zhKeys,
-  ...zhAddmodel, ...zhAdvisor, ...zhAuth, ...zhCommon, ...zhEnginepage, ...zhEngineupdates, ...zhEnginetry, ...zhEnginetrial, ...zhFleet, ...zhGuide, ...zhLibrary, ...zhMachines, ...zhModelpage, ...zhServer, ...zhServing, ...zhShell, ...zhStart,
+  ...zhAddmachine, ...zhAddmodel, ...zhAdvisor, ...zhAuth, ...zhCommon, ...zhEnginepage, ...zhEngineupdates, ...zhEnginetry, ...zhEnginetrial, ...zhFleet, ...zhGuide, ...zhLibrary, ...zhMachines, ...zhModelpage, ...zhServer, ...zhServing, ...zhShell, ...zhStart,
   ...zhDeploy, ...zhDeployment, ...zhMachine,
   ...zhPlayground, ...zhUsage,
   ...zhMfa, ...zhSso,

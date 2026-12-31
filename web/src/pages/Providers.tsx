@@ -130,8 +130,8 @@ export function CloudPage() {
           </>
         ) : (
           <>
-            <HelpLink page="cloud-providers" anchor="serve-a-cloud-model-under-a-name-of-its-own">{t("cloud.help.ownName")}</HelpLink>
-            <HelpLink page="cloud-providers" anchor="let-a-deployment-spill-to-a-cloud-model">{t("cloud.help.fallback")}</HelpLink>
+            <HelpLink page="cloud-providers" anchor="serve-a-provider-model-under-a-name-of-its-own">{t("cloud.help.ownName")}</HelpLink>
+            <HelpLink page="cloud-providers" anchor="let-a-deployment-spill-to-a-provider-model">{t("cloud.help.fallback")}</HelpLink>
             <HelpLink page="cloud-providers" anchor="who-may-use-the-cloud">{t("cloud.help.keys")}</HelpLink>
           </>
         )}
@@ -388,13 +388,13 @@ function ProviderBudget({ p, budget, admin, onSaved }: { p: Provider; budget: Bu
   };
   return (
     <section className="panel budget-panel" aria-labelledby="budget-title">
-      <h2 id="budget-title">{t("cloud.budget.title")}</h2>
+      <h2 id="budget-title">{t("cloud.budget.title", { name: p.name })}</h2>
       <p className="muted small">{t("cloud.budget.lead", { name: p.name })}</p>
       {budget.level === "exhausted" && <Notice tone="error">{t("cloud.budget.exhausted", { name: p.name })}</Notice>}
       {budget.level === "warning" && <Notice tone="info">{t("cloud.budget.warning")}</Notice>}
       <BudgetMeter b={budget} label={t("cloud.budget.of", { name: p.name })} />
       {admin && (
-        <form onSubmit={(e) => void save(e)} className="row-gap" style={{ marginTop: 12, alignItems: "flex-end" }}>
+        <form onSubmit={(e) => void save(e)} className="inline-field-form" style={{ marginTop: 12 }}>
           <Field label={t("cloud.budget.field")} name="pb-budget" inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)}
             placeholder={t("cloud.budget.noBudget")} error={error} hint={t("cloud.budget.hint")} />
           <button type="submit" className="btn">{t("cloud.budget.save")}</button>
@@ -518,7 +518,7 @@ function Models({ p, admin, kinds, onChanged }: { p: Provider; admin: boolean; k
         onApplied={(text) => { setRefreshing(false); setNote(text); onChanged(); }} />}
       {p.models.length === 0 ? <p className="muted small">{admin ? t("cloud.models.noneAdmin") : t("cloud.models.none")}</p> : (
         <div className="table-wrap">
-          <table className="table">
+          <table className="table pm-table">
             <thead>
               <tr>
                 <th>{t("cloud.models.col.model")}</th><th>{t("cloud.models.col.serves")}</th>{p.external && <th>{t("cloud.models.col.price")}</th>}

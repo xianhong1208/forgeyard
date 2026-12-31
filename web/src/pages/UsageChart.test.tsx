@@ -54,14 +54,16 @@ function series(url: string, lines: [string, string, number[]][], over: Partial<
 const called = (fetch: ReturnType<typeof server>, part: string) => fetch.mock.calls.some(([u]) => String(u).startsWith("/api/usage/series") && String(u).includes(part));
 
 describe("Usage over time (1.4)", () => {
-  it("FY-WEB-236 charts requests per day, with the numbers as a table; the view and what is shown change the request", async () => {
+  it("FY-WEB-236 charts requests per day, with the numbers as a table; what is shown changes the request", async () => {
     const fetch = server((url) => {
       if (url.startsWith("/api/usage/series")) return { status: 200, body: series(url, [["total", "Total", [3, 0, 5, 2]]], { totals: { requests: 10, images: 4 } }) };
       if (url.startsWith("/api/usage")) return { status: 200, body: usage() };
     });
     mount();
-    const chart = await screen.findByRole("group", { name: /Requests per day/ });
-    expect(called(fetch, "step=day&periods=30&split=none&metric=requests")).toBe(true);
+    await screen.findByRole("group", { name: /Requests per day, by model/ });
+    fireEvent.click(screen.getByRole("button", { name: "Day" }));              // #681: grouped by day, one line
+    const chart = await screen.findByRole("group", { name: /^Requests per day\./ });
+    expect(called(fetch, "step=day&periods=7&split=none&metric=requests")).toBe(true);
     expect(chart.querySelectorAll("path").length).toBe(2);                     // the days so far, and today dashed
     expect(screen.queryByRole("list", { name: /series and their totals/ })).toBeNull();   // one line: no legend
     fireEvent.click(screen.getByText("Show the numbers"));
@@ -76,10 +78,6 @@ describe("Usage over time (1.4)", () => {
     fireEvent.change(show, { target: { value: "completion_tokens" } });
     await waitFor(() => expect(called(fetch, "metric=completion_tokens")).toBe(true));
     expect(await screen.findByRole("group", { name: /Tokens out per day/ })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Weekly" }));
-    await waitFor(() => expect(called(fetch, "step=week&periods=13&split=none&metric=completion_tokens")).toBe(true));
-    fireEvent.click(screen.getByRole("button", { name: "Monthly" }));
-    await waitFor(() => expect(called(fetch, "step=month&periods=12")).toBe(true));
   });
 
   it("FY-WEB-237 the arrow keys read each day's values aloud, the tooltip shows them", async () => {
@@ -106,7 +104,7 @@ describe("Usage over time (1.4)", () => {
     expect(chart.querySelector(".lc-tip")).toBeNull();
   });
 
-  it("FY-WEB-238 split by model: a legend with each line's total and Other; Person only for admins looking at everyone's", async () => {
+  it("FY-WEB-238 lines by the page's grouping: a legend with each line's total and Other; Person only for admins looking at everyone's", async () => {
     const fetch = server((url) => {
       if (url.startsWith("/api/usage/series")) {
         const split = new URLSearchParams(url.split("?")[1]).get("split");
@@ -117,32 +115,29 @@ describe("Usage over time (1.4)", () => {
       if (url.startsWith("/api/usage")) return { status: 200, body: usage({ everyone: url.includes("everyone=true") }) };
     });
     mount();
-    const split = (await screen.findByLabelText("Split by")) as HTMLSelectElement;
-    expect([...split.options].map((o) => o.textContent)).toEqual(["Total", "Key", "Model", "Provider", "Source"]);
-    fireEvent.change(split, { target: { value: "key" } });                   // one line, but split: it is named
-    const one = await screen.findByRole("list", { name: /Requests per day, by key: series and their totals/ });
-    expect(within(one).getByRole("listitem").textContent).toBe("laptop (fyk_AbCd…)3");
-    fireEvent.change(split, { target: { value: "model" } });
     const legend = await screen.findByRole("list", { name: /Requests per day, by model: series and their totals/ });
     const items = within(legend).getAllByRole("listitem").map((li) => li.textContent);
     expect(items).toEqual(["chat10", "embed6", "Other (3)3"]);
     expect(screen.getByText(/the rest are added up as Other/)).toBeTruthy();
     expect(screen.getByText(/2 with none are left out/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Key" }));             // one line, but split: it is named
+    const one = await screen.findByRole("list", { name: /Requests per day, by key: series and their totals/ });
+    expect(within(one).getByRole("listitem").textContent).toBe("laptop (fyk_AbCd…)3");
+    expect(screen.queryByRole("button", { name: "Person" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Everyone" }));
-    await waitFor(() => expect(called(fetch, "split=model&metric=requests&everyone=true")).toBe(true));
-    await waitFor(() => expect([...(screen.getByLabelText("Split by") as HTMLSelectElement).options].map((o) => o.textContent)).toContain("Person"));
-    fireEvent.change(screen.getByLabelText("Split by"), { target: { value: "user" } });
+    await waitFor(() => expect(called(fetch, "split=key&metric=requests&everyone=true")).toBe(true));
+    fireEvent.click(await screen.findByRole("button", { name: "Person" }));
     await waitFor(() => expect(called(fetch, "split=user&metric=requests&everyone=true")).toBe(true));
     fireEvent.click(screen.getByRole("button", { name: "Mine" }));            // a person split needs everyone's
     await waitFor(() => expect(fetch.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith("/api/usage/series")).at(-1))
-      .toMatch(/split=none&metric=requests$/));
+      .toMatch(/split=model&metric=requests$/));
   });
 
   it("FY-WEB-239 the Cost tab charts cost in dollars; with nothing to chart it says why; people see only theirs", async () => {
     const fetch = server((url) => {
       if (url.startsWith("/api/usage/series")) {
         const cost = url.includes("metric=cost_micros");
-        return { status: 200, body: cost && url.includes("step=day") ? series(url, [["total", "Total", [0, 1_850, 250_000, 0]]], { is_admin: false })
+        return { status: 200, body: cost && url.includes("periods=7&") ? series(url, [["total", "Total", [0, 1_850, 250_000, 0]]], { is_admin: false })
           : series(url, cost ? [] : [["total", "Total", [1, 2, 3, 4]]], { is_admin: false }) };
       }
       if (url.startsWith("/api/budgets")) return { status: 200, body: { month: "2026-11", resets_at: "2026-12-01T00:00:00Z", is_admin: false, everyone: false, people: [], keys: [], providers: [] } };
@@ -159,11 +154,11 @@ describe("Usage over time (1.4)", () => {
     fireEvent.keyDown(chart, { key: "ArrowLeft" });
     fireEvent.keyDown(chart, { key: "ArrowLeft" });
     expect(document.getElementById(chart.getAttribute("aria-describedby")!)?.textContent).toBe("Fri, Nov 13, 2026: Total $0.00185");
-    fireEvent.click(screen.getByRole("button", { name: "Weekly" }));
-    expect(await screen.findByText(/No cost in the last 13 weeks: local replicas cost nothing/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+    expect(await screen.findByText(/No cost in the last 30 days: local replicas cost nothing/)).toBeTruthy();
     expect(fetch.mock.calls.every(([u]) => !String(u).includes("everyone"))).toBe(true);
-    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));            // the view stays
-    expect(await screen.findByRole("group", { name: /Requests per week/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));            // the range stays
+    await waitFor(() => expect(called(fetch, "step=day&periods=30&split=model&metric=requests")).toBe(true));
   });
 
   it("FY-WEB-240 a line keeps its colour when another metric re-ranks the lines", async () => {
@@ -176,7 +171,6 @@ describe("Usage over time (1.4)", () => {
       if (url.startsWith("/api/usage")) return { status: 200, body: usage() };
     });
     mount();
-    fireEvent.change(await screen.findByLabelText("Split by"), { target: { value: "model" } });
     const colourOf = (name: string) => {
       const legend = screen.getByRole("list", { name: /series and their totals/ });
       const li = within(legend).getByText(name).closest("li") as HTMLElement;

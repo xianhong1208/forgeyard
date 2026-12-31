@@ -6,6 +6,7 @@ import { AdvisorBanner } from "../components/Advisor";
 import { useAuth } from "../auth";
 import { HelpLink, HelpLinks } from "../components/HelpLink";
 import { BudgetMeter } from "../components/BudgetMeter";
+import { CloudFlow } from "../components/CloudFlow";
 import { ConnectTool } from "../components/ConnectTool";
 import { CopyBox, Field, Notice, PageHeader, TrustHint } from "../components/ui";
 import type { Key } from "../i18n/core";
@@ -16,9 +17,11 @@ import { exact, when } from "../lib/format";
 import { foldLabel, keyLimits, keyModels, num, snippets, splitKeys } from "../lib/gateway";
 import { CLOUD_POLICIES, customHelp, policyOf, policyValue, type CloudPolicy } from "../lib/cloudPolicy";
 import { requestsLink } from "../lib/requests";
-import { CLOUD_HELP, CLOUD_LABEL, CLOUD_LEVELS, cloudAbove } from "../lib/routing";
+import { CLOUD_HELP, CLOUD_LABEL, CLOUD_LEVELS, CLOUD_SHORT, cloudAbove } from "../lib/routing";
 import type { ApiKey, CloudLevel, CloudSettings, KeyLimits, KeysResponse, NewKeyResponse, RoutesResponse } from "../lib/types";
 import { useApi } from "../lib/useApi";
+import { ExampleEmpty } from "../components/ExampleEmpty";
+import { useTheme } from "../lib/theme";
 
 const EXPIRY: { value: string; label: Key }[] = [
   { value: "", label: "keys.expiry.never" },
@@ -44,8 +47,14 @@ type LimitName = "rpm" | "tpm";
 const CLOUD_TONE: Record<CloudLevel, string> = { off: "off", fallback: "run", on: "wait" };
 const NO_CLOUD: CloudSettings = { default: "off", max: "off" };
 
+// The short form in the table; the full name and what it does in the title.
 function CloudChip({ level }: { level: CloudLevel }) {
-  return <span className={`chip chip-tone-${CLOUD_TONE[level]}`} title={CLOUD_HELP[level]}>{CLOUD_LABEL[level]}</span>;
+  const t = useT();
+  return (
+    <span className={`chip chip-tone-${CLOUD_TONE[level]}`} title={t("keys.cloud.chipTitle", { name: CLOUD_LABEL[level], help: CLOUD_HELP[level] })}>
+      {CLOUD_SHORT[level]}
+    </span>
+  );
 }
 
 // A limit an admin set on someone else's key: its owner cannot change it.
@@ -73,7 +82,9 @@ export function ApiKeysPage() {
   // 1.6.1 (#190): "Make a team key" on a team's page opens the form with that team chosen.
   const [search] = useSearchParams();
   const forTeam = search.get("team");
-  const [creating, setCreating] = useState(forTeam !== null);
+  // #683: ?new (the Usage page's "New key") opens the form too.
+  const [creating, setCreating] = useState(forTeam !== null || search.has("new"));
+  const theme = useTheme();
   const [issued, setIssued] = useState<NewKeyResponse | null>(null);
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -111,11 +122,13 @@ export function ApiKeysPage() {
         index={t("keys.index")}
         title={t("keys.title")}
         lead={t("keys.lead")}
-        actions={
-          <button type="button" className="btn btn-primary" aria-expanded={creating} onClick={() => (creating ? close() : setCreating(true))}>
+        // #683: one button for one action: hidden while the form (or the new key) is open, which has its own
+        // Create and Cancel.
+        actions={creating ? undefined : (
+          <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
             <IconPlus size={16} aria-hidden="true" /> {t("keys.new")}
           </button>
-        }
+        )}
       />
       <AdvisorBanner pages={["keys"]} />
       <HelpLinks>
@@ -163,7 +176,14 @@ export function ApiKeysPage() {
               </div>
             )}
           </div>
-          {data.keys.length === 0 ? (
+          {data.keys.length === 0 && theme === "c" ? (
+            <ExampleEmpty title={t("keys.example.title")}
+              body={everyone ? t("keys.example.bodyAll") : t("keys.example.body")}
+              rows={[{ name: "my-app", detail: t("keys.example.detail"), status: t("keys.example.active") }]}
+              action={!everyone && !creating
+                ? <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}><IconPlus size={16} aria-hidden="true" /> {t("keys.new")}</button>
+                : undefined} />
+          ) : data.keys.length === 0 ? (
             <div className="panel empty-keys">
               <IconKey size={22} aria-hidden="true" />
               {everyone ? (
@@ -173,7 +193,7 @@ export function ApiKeysPage() {
                   <p className="muted">{t("keys.empty.you")}</p>
                   {!creating && (
                     <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
-                      <IconPlus size={16} aria-hidden="true" /> {t("keys.empty.create")}
+                      <IconPlus size={16} aria-hidden="true" /> {t("keys.new")}
                     </button>
                   )}
                 </>
@@ -188,7 +208,7 @@ export function ApiKeysPage() {
                 </p>
                 {!everyone && !creating && (
                   <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
-                    <IconPlus size={16} aria-hidden="true" /> {t("keys.empty.create")}
+                    <IconPlus size={16} aria-hidden="true" /> {t("keys.new")}
                   </button>
                 )}
               </div>
@@ -331,7 +351,7 @@ function KeyRow({ k, everyone, isAdmin, limits, cloud, editing, onEdit, onSaved,
           <div><CloudChip level={level} />{cloudLock && <> <LockChip by={cloudLock} /></>}
             {k.effective_cloud && k.effective_cloud !== level && (
               <> <span className="chip chip-tone-off" title={t("keys.effectiveTitle")}>
-                {t("keys.effective", { level: CLOUD_LABEL[k.effective_cloud] })}
+                {t("keys.effective", { level: CLOUD_SHORT[k.effective_cloud] })}
               </span></>
             )}</div>
         </td>
@@ -386,6 +406,7 @@ function KeyRow({ k, everyone, isAdmin, limits, cloud, editing, onEdit, onSaved,
                   : budgetLock ? t("keys.lock.lockedClear", { owner, by: budgetLock })
                     : isAdmin && !own ? t("keys.form.budgetAdmin", { owner })
                       : t("keys.form.budgetHint")} />
+              <CloudFlow level={cloudLevel} className="cloud-flow-row" />
               <div className="row-gap limits-actions">
                 <button type="submit" className="btn btn-primary btn-small"
                   disabled={!isAdmin && !!lockedBy.rpm && !!lockedBy.tpm && !!cloudLock && !!budgetLock}>{t("keys.form.save")}</button>
@@ -523,16 +544,22 @@ function CreateKey({ data, team: forTeam, onCancel, onCreated }: { data: KeysRes
         </div>
         <fieldset className="allowlist key-cloud">
           <legend>{t("keys.form.cloud")}</legend>
-          <div className="cloud-picks" role="radiogroup" aria-label={t("keys.create.cloudAria")}>
-            {CLOUD_LEVELS.map((c) => {
-              const over = !admin && cloudAbove(c, cloudSettings.max);
-              return (
-                <label key={c} className={`card-pick${over ? " row-off" : ""}`} title={over ? t("keys.create.notAllowed") : undefined}>
-                  <input type="radio" name="key-cloud" checked={cloud === c} disabled={over} onChange={() => setCloud(c)} />
-                  <span className="strong">{CLOUD_LABEL[c]}</span> <span className="muted small">{CLOUD_HELP[c]}</span>
-                </label>
-              );
-            })}
+          <div className="cloud-pick-row">
+            <div className="cloud-picks" role="radiogroup" aria-label={t("keys.create.cloudAria")}>
+              {CLOUD_LEVELS.map((c) => {
+                const over = !admin && cloudAbove(c, cloudSettings.max);
+                return (
+                  <label key={c} className={`card-pick${over ? " row-off" : ""}`} title={over ? t("keys.create.notAllowed") : undefined}
+                   >
+                    <input type="radio" name="key-cloud" checked={cloud === c} disabled={over} onChange={() => setCloud(c)}
+                      />
+                    <span className="card-pick-text"><span className="strong">{CLOUD_LABEL[c]}</span> <span className="muted small">{CLOUD_HELP[c]}</span></span>
+                  </label>
+                );
+              })}
+            </div>
+            {/* The picture follows the choice, or the one under the pointer or focus while it is there. */}
+            <CloudFlow level={cloud} />
           </div>
         </fieldset>
         {cloud !== "off" && (
@@ -593,7 +620,8 @@ function BudgetWarnings({ data }: { data: KeysResponse }) {
       {mine && mine.budget_micros !== null && (
         <section className="panel budget-panel" aria-labelledby="my-budget-title">
           <h2 id="my-budget-title">{t("keys.budget.mine")}</h2>
-          <p className="muted small">{t("keys.budget.mineNote", { reset })}</p>
+          <p className="muted small">{t("keys.budget.mineNote", { reset })}{t.lang === "en" ? " " : ""}{data.is_admin
+            ? t.rich("keys.budget.setByLink", { link: (text) => <Link to="/usage?tab=cost">{text}</Link> }) : t("keys.budget.setBy")}</p>
           <BudgetMeter b={mine} label={t("keys.budget.mine")} />
         </section>
       )}
@@ -636,6 +664,8 @@ function FromEnv({ names }: { names?: string[] }) {
     </p>
   );
 }
+
+const COMBINE = ["keys.combine.1", "keys.combine.2", "keys.combine.3", "keys.combine.4", "keys.combine.5", "keys.combine.6", "keys.combine.7"] as const;
 
 function CloudPanel({ cloud, envSeeds, onSaved }: { cloud: CloudSettings; envSeeds?: string[]; onSaved: () => void }) {
   const t = useT();
@@ -693,6 +723,12 @@ function CloudPanel({ cloud, envSeeds, onSaved }: { cloud: CloudSettings; envSee
         {error && <div style={{ marginTop: 12 }}><Notice tone="error">{error}</Notice></div>}
         <button type="submit" className="btn" style={{ marginTop: 14 }}>{t("keys.policy.save")}</button>
       </form>
+      {/* Folded: how the policy, a key's setting, Local only and budgets work together (forgeyard/gateway/keys.py
+          effective_cloud and get_cloud, gateway/route.py allowed_tiers, gateway/budgets.py). */}
+      <details className="policy-combine">
+        <summary>{t("keys.combine.title")}</summary>
+        <ol>{COMBINE.map((k) => <li key={k}>{t(k)}</li>)}</ol>
+      </details>
     </section>
   );
 }

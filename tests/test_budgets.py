@@ -525,7 +525,7 @@ def test_fy_bdg_014_who_may_set_budgets(priced):
     r = m.owner.patch(f"/api/keys/{kb['id']}", json={"budget_micros": 2_000_000})
     assert r.status_code == 200 and r.json()["api_key"]["budget_locked_by"] == "owner"
     r = bob.patch(f"/api/keys/{kb['id']}", json={"budget_micros": 9_000_000})
-    assert r.status_code == 403 and r.json()["detail"]["code"] == "limit_locked" and "monthly budget" in r.text
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "limit_locked" and "monthly cloud budget" in r.text
     assert bob.patch(f"/api/keys/{kb['id']}", json={"budget_micros": 2_000_000, "name": "same"}).status_code == 200
     r = m.owner.patch(f"/api/keys/{kb['id']}", json={"budget_micros": None})
     assert r.json()["api_key"]["budget_locked_by"] is None and r.json()["api_key"]["budget"]["budget_micros"] is None

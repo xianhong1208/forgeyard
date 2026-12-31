@@ -40,7 +40,7 @@ export default {
   "machines.empty.body":
     "Forgeyard 在你加入的機器上執行模型：GPU 伺服器、工作站，或只有 CPU 的電腦。每台都執行 Forgeyard agent，它會回報硬體並和這台伺服器保持連線。",
   "machines.empty.admin": "要加入一台，就在這裡建立加入指令，貼到那台機器上：一行就能把 agent 安裝成服務（或用 Docker 執行）。",
-  "machines.empty.user": "你看得到自己擔任操作員的團隊的機器；成為操作員後也看得到共用機器（不屬於任何團隊的機器）。請洽管理員。",
+  "machines.empty.user": "你看得到自己擔任操作員的團隊的機器；管理員幫你勾選「可部署到共用機器」後，也看得到共用機器（不屬於任何團隊的機器）。請洽管理員。",
   "machines.kind.nvidia": "CUDA 顯示卡，透過 NVML 讀取",
   "machines.kind.amd": "ROCm 顯示卡和 APU，透過 AMD SMI 讀取",
   "machines.kind.cpu": "沒有 GPU 的機器",
@@ -162,4 +162,9 @@ export default {
   "machines.check.serverPort": "連接埠必須是 1 到 65535。",
   "machines.check.rangeShape": "格式是「下限-上限」，例如 33000-33002。",
   "machines.check.rangeBounds": "必須在 1024 到 65535 之間，下限在前。",
+  "machines.example.bodyAdmin": "加入一台機器，就能在上面跑模型。加入後會像範例這樣，列出它的 GPU 和剩餘記憶體。",
+  "machines.example.bodyUser": "機器由管理員加入。你成為團隊的操作員後，那個團隊的機器就會像範例這樣出現在這裡。",
+  "machines.example.gpu": "2 × NVIDIA A100 80GB · 160 GB 中剩 112 GB",
+  "machines.example.cpu": "只有 CPU · 64 GB 記憶體",
+  "machines.example.online": "在線",
 } satisfies Record<keyof typeof en, string>;

@@ -46,9 +46,11 @@ The **Machines** page shows one tile per machine, with a mark for its kind: **NV
 other use (other programs on the card), then free.
 The tile also says how much memory is free, how many models run there, and their
 names. Above the tiles, a summary counts the machines of each kind and the offline ones: *1 NVIDIA
-machine*, *2 CPU-only machines* (a machine, however many cards it has). Choose a machine for its own page: a **memory map** that splits each card by what holds it
-(named, with what it reserved), what runs there, its GPU access and runtimes, and its agent. Admins
-revoke or remove a machine there.
+machine*, *2 CPU-only machines* (a machine, however many cards it has). Choose a machine for its own page. A card at the top keeps its status, free memory and key
+figures in view; tabs below it hold one thing each: **Overview** (how the machine is doing and why, in one line, and
+four short cards), **Memory** (a **memory map** that splits each card by what holds it, named, with what it reserved),
+**Running**, **Model cache**, **Settings** (GPU access and runtimes, teams, engine images, the agent update) and
+**Details** (the agent's facts). Admins revoke or remove a machine there.
 
 ## GPU access
 
@@ -115,12 +117,12 @@ multimodal chat, embeddings, rerank, text classification, speech to text, text t
 vision), each
 with the path it answers at under `/v1`, and one line per deployment: where it runs (machine and
 cards), its memory and its state. **Deploy a model** is there too, and each deployment has its page
-at `/serving/<id>`. A deployment with a cloud model in a later tier of its
+at `/serving/<id>`. A deployment with a provider model in a later tier of its
 [routing and fallback](#routing-tiers-and-cloud-providers) shows its provider, such as *→ Gemini*;
 the tiers themselves are on the deployment's page.
 
 **Models** is the library, what you can deploy, in three tabs: **Catalog** (the default), **Engines**
-and, for admins, **Sources**. Cloud models and providers are on the **Cloud** page (admins). Links
+and, for admins, **Sources**. Provider models and providers are on the **Cloud** page (admins). Links
 from 1.3 (`/models/deployments/<id>`, `/models/deploy`, `/models?tab=routes`, `/models/routes/<id>`,
 `/providers`) open the new places.
 
@@ -139,7 +141,7 @@ from 1.3 (`/models/deployments/<id>`, `/models/deploy`, `/models?tab=routes`, `/
   **Engines** tab. Built in: `vllm` (chat on
   NVIDIA and AMD), `vllm-pooling` (embeddings, rerank and text classification), `llama-cpp` (GGUF on NVIDIA, on AMD with ROCm or Vulkan, or on the CPU) and
   `faster-whisper` (speech to text). The image an engine runs (or, for a process variant, its program) is shown
-  beside its name: on its card, on its page, in the deploy form and on a deployment's page (the image its replicas
+  beside its name: on its page, in the deploy form and on a deployment's page (the image its replicas
   run); with several, the first one and "+N", every one in the tooltip (1.5.2).
 - Each catalog model has **its own page** (1.4.3), opened from its name: `/models/<name>`. It shows
   what the model is (source and revision, licence, task, architecture), **which machines have it** in
@@ -241,7 +243,7 @@ embeddings, rerank, text classification (texts in, each one's labels as bars out
 depth map out). The address keeps the model (`/playground?model=<name>`); 1.3's Vision tab address
 (`/playground?tab=vision`) opens the first ready vision model, or the picker when there is none. With no
 model ready, the page says so and points to **Models → Catalog** to deploy one. Its requests count as
-`console` in Usage, and its cloud setting is **Allowed** for admins and, for everyone else, the most they
+`console` in Usage, and its cloud setting is **Local first, plus cloud models** for admins and, for everyone else, the most they
 may give their own keys.
 
 ## Sleep when idle
@@ -547,11 +549,13 @@ and on a GPU it shares the card by default.
   heading to sort by it, and again for the other way round. On a phone each row is one line, the
   name and the number it is sorted by; tap it for the other columns, and choose the order with
   **Sort by**. A long name is cut short: hover it, or open the row, for the whole name.
-- **Over time**, on both tabs, draws one of those numbers as a line chart: per day (the last 30
-  days), week (13 weeks, from Monday) or month (12 months), in total or one line per key, model,
-  provider or person (admins, with **Everyone**). The five largest get a line each and the rest are
-  added up as *Other*. Hover a point or use the arrow keys to read a period's values; **Show the
-  numbers** lists them as a table. Days are UTC, and the latest period is still going on (dashed).
+- The bar at the top (**Today**, **7 days** or **30 days**; the grouping; **Mine** or **Everyone**) sets the whole
+  tab: the totals, the chart and the table. It stays in view while the page scrolls.
+- **Over time**, on both tabs, draws one of those numbers per day over the range at the top, one line per group
+  of the grouping at the top (one line when grouped by day; per provider when grouped by local or cloud). Usage is
+  counted per UTC day, not per hour, so **Today** is one point. The five largest get a line each and the rest are
+  added up as *Other*. Hover a point or use the arrow keys to read a day's values; **Show the numbers** lists them
+  as a table. Today is still going on (dashed).
 
 ## The request log
 
@@ -601,21 +605,21 @@ the batch downloads them. See [Send a batch](how-to.md#send-a-batch) and [Batche
 - Each model name at `/v1` is a **route** (in the API). A route has **targets** in **tiers**: local
   deployments and providers' models. A deployment's own route starts with one tier, the deployment.
   An admin changes it in the deployment's **Routing and fallback**, on its page: targets in **one
-  tier share** the requests (local deployments by load, cloud models by weight), and a **later tier**
+  tier share** the requests (local deployments by load, provider models by weight), and a **later tier**
   is used only when the earlier ones cannot serve. A later tier may hold another local deployment
   ([Share requests between two local deployments](how-to.md#share-requests-between-two-local-deployments))
-  or a cloud model. An admin can also make a **cloud model**, a name of its own for a provider's model, on
-  **Cloud → Cloud models**.
+  or a provider model. An admin can also make a **provider model**, a name of its own for a provider's model, on
+  **Cloud → Provider models**.
 - **Local first.** A request goes to the next tier only before its answer starts, and only when the
   local tier is unavailable, **busy** (every replica at its deployment's *Concurrent requests*), or
   answers 429 or 503. A prompt too long for the local context spills only if the route says so.
-- Each API key's **cloud** setting decides whether its requests may leave your network: **Never**
-  (the default, and every key from before 1.2), **Only to spill**, or **Allowed** (cloud-only models
+- Each API key's **cloud** setting decides whether its requests may leave your network: **Local only**
+  (the default, and every key from before 1.2), **Local first, cloud when busy**, or **Local first, plus cloud models** (cloud-only models
   too). A route marked **Local only**, and a request with `X-Forgeyard-Local-Only: 1`, never leave
   either.
 - The **cloud policy** (an admin's choice on **API keys**) is two values in one: what new keys get,
-  and the most people may give their own keys. *No cloud*, *People may opt in to spill*, *Spill by
-  default* and *Cloud allowed* name the usual pairs; *Custom* shows both.
+  and the most people may give their own keys. *Local only for everyone*, *Local only by default; people may choose cloud when busy*, *Cloud when busy by
+  default* and *Cloud when busy by default; people may add cloud models* name the usual pairs; *Custom* shows both.
 - A provider is **outside your network** (it costs money, and only keys allowed to use the cloud
   reach it) or **inside** it (every key reaches it and no budget applies). A new provider gets the
   tick its kind and its address suggest; an admin confirms it.
@@ -631,16 +635,17 @@ the batch downloads them. See [Send a batch](how-to.md#send-a-batch) and [Batche
   or refreshes from OpenRouter's public list. A cloud request whose model has no price is counted as
   *without a price*, not as 0. **Usage** → **Cost** shows the cost per day, key, person, model or
   provider. It is Forgeyard's estimate of what the providers charge, not their invoice.
-- **Budgets.** A budget is what cloud requests may cost per calendar month (UTC), in US dollars, set
-  on an API key (by its owner, or by an admin, which locks it), on a person (by an admin) or on a
-  provider (by an admin). Before a request goes to a cloud provider, its largest possible cost is
+- **Cloud budgets.** A cloud budget is what cloud requests may cost per calendar month (UTC), in US dollars:
+  a key cloud budget (set by the key's owner, or by an admin, which locks it), a personal cloud budget
+  (by an admin), a team cloud budget (by an admin) or a provider's cloud budget (by an admin). They count
+  cloud spend only and reset on the 1st of each month at 00:00 (UTC). Before a request goes to a cloud provider, its largest possible cost is
   **reserved** against every budget that applies; a budget that cannot cover it keeps the request
   from that provider. The request then stays local if it can, and fails with **402** only when
   nothing else can serve it.
-- **Alerts.** At 80% and at 100% of a budget, Forgeyard writes one event to the **Audit log** and
+- **Alerts.** At 80% and at 100% of a cloud budget, Forgeyard writes one event to the **Audit log** and
   shows a warning on **API keys**, **Usage** → **Cost** and the provider's page.
 
-[Cost and prices](cloud-providers.md#cost-and-prices) and [Budgets](cloud-providers.md#budgets)
+[Cost and prices](cloud-providers.md#cost-and-prices) and [Cloud budgets](cloud-providers.md#budgets)
 have the details.
 
 ## Roles
@@ -673,8 +678,9 @@ machines in teams and set a team's cloud budget.
 
 - **Team machines (1.7.1).** A machine may be in several teams. A team's operators and managers see its machines,
   and its deployments place only on them once it has any; a team with none, and a deployment without a team, place
-  anywhere. A machine in no team is in the **shared pool**: every operator (of any team, or an operator of the shared
-  pool, `pool_operator`, which every install-wide operator from before 1.7.1 became) sees it and deploys on it, and
+  anywhere. A machine in no team is in the **shared pool**: every operator (of any team, or a person an admin ticked
+  **May deploy on shared machines** for on **Users**, `pool_operator`, which every install-wide operator from before
+  1.7.1 became) sees it and deploys on it, and
   any operator manages the deployments without a team. Plain members and users see no machine: a deployment on a
   machine they do not see shows no machine and no events. Only admins see machine addresses, host names and network
   settings.

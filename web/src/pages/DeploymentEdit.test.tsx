@@ -7,6 +7,7 @@ import App from "../App";
 import { AuthProvider } from "../auth";
 import { deployBody, editBody, editForm, emptyDeploy, takesFirstAnswer } from "../lib/models";
 import type { CatalogResponse, Deployment, EditResponse, EstimateResponse, Placement, Replica, Workload } from "../lib/types";
+import { openMore } from "../test/detail";
 
 const OWNER = { id: 1, username: "owner", email: null, role: "admin", status: "active", is_owner: true, has_password: true, created_at: "2026-11-09T00:00:00Z", last_login_at: null };
 type Reply = { status: number; body: unknown };
@@ -196,7 +197,7 @@ describe("changing a deployment (1.3.1)", () => {
     expect(within(banner).getByText(`#0: ${text}.`)).toBeTruthy();
     expect(within(banner).getByRole("link", { name: "Why a replica stays pending" })).toBeTruthy();
     expect(screen.getByText(text, { selector: ".cell-stuck" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Edit" }).getAttribute("href")).toBe("/serving/3/edit");
+    expect(within(await openMore()).getByRole("menuitem", { name: "Edit" }).getAttribute("href")).toBe("/serving/3/edit");
     expect(screen.getByText("updating: 1 of 2 on the new settings")).toBeTruthy();
     expect(screen.getByText(/Pinned to/).textContent).toBe("Pinned to gpu-01");
     cleanup();
@@ -221,9 +222,10 @@ describe("changing a deployment (1.3.1)", () => {
     vi.stubGlobal("confirm", vi.fn(() => true));
     mount("/serving/3");
     expect(await screen.findByText(/Asleep: nobody used it for 30 min/)).toBeTruthy();
-    expect(screen.getByText("Asleep", { selector: ".chip" })).toBeTruthy();
+    expect(screen.getByTestId("dp-status").textContent).toBe(" Asleep");
     expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    // Wake now is the header's action; Stop is in its "⋯" menu.
+    expect(within(await openMore()).getByRole("menuitem", { name: "Stop" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Wake now" }));
     await waitFor(() => expect(posts).toEqual(["/api/deployments/3/start"]));
     expect(await screen.findByText("Waking chat.")).toBeTruthy();

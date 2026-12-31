@@ -42,7 +42,7 @@ function world(d: Deployment) {
   }));
 }
 
-const mount = () => render(<MemoryRouter initialEntries={["/serving/1"]}><AuthProvider><App /></AuthProvider></MemoryRouter>);
+const mount = () => render(<MemoryRouter initialEntries={["/serving/1?tab=replicas"]}><AuthProvider><App /></AuthProvider></MemoryRouter>);
 const refused = { healthy: 1, ready: 0, unused: [{ replica: 0, machine: "far-box", reason: "address_refused" as const }] };
 const unreachable = { healthy: 1, ready: 0, unused: [{ replica: 0, machine: "far-box", reason: "unreachable" as const }] };
 

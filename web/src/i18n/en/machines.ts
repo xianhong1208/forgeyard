@@ -40,7 +40,7 @@ export default {
     "Forgeyard runs models on machines you add: GPU servers, workstations, or computers with only a CPU. Each one runs the Forgeyard agent, which reports its hardware and keeps a connection to this server.",
   "machines.empty.admin":
     "To add one, create a join command here and paste it on the machine: one line installs the agent as a service (or run it in Docker).",
-  "machines.empty.user": "You see the machines of the teams where you are an operator, and the shared pool (machines in no team) once you are an operator. Ask an admin.",
+  "machines.empty.user": "You see the machines of the teams where you are an operator, and shared machines (machines that belong to no team) once an admin ticks “May deploy on shared machines” for you. Ask an admin.",
   "machines.kind.nvidia": "CUDA cards, read through NVML",
   "machines.kind.amd": "ROCm cards and APUs, read through AMD SMI",
   "machines.kind.cpu": "Machines without a GPU",
@@ -172,4 +172,9 @@ export default {
   "machines.check.serverPort": "The port must be 1-65535.",
   "machines.check.rangeShape": "LOW-HIGH, e.g. 33000-33002.",
   "machines.check.rangeBounds": "Within 1024-65535, low before high.",
+  "machines.example.bodyAdmin": "Add a machine to run models on it. It shows up here with its GPUs and free memory, like the example.",
+  "machines.example.bodyUser": "An admin adds machines. Once you are an operator in a team, its machines show up here, like the example.",
+  "machines.example.gpu": "2 × NVIDIA A100 80GB · 112 of 160 GB free",
+  "machines.example.cpu": "CPU only · 64 GB RAM",
+  "machines.example.online": "online",
 } as const;

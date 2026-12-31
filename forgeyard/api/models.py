@@ -406,9 +406,46 @@ def recommended_models(_: Caller = Depends(require_admin), db: DbSession = Depen
     have = _catalog_names(db)
     # 1.5.4 (Q5): one repository can be two entries (image classification and image embeddings): matched by task too.
     tasks = {(m.source, m.file, m.task): m.name for m in db.scalars(select(CatalogModel)).all()}
+    fits = _fits_now(db, data.models)
     return {"groups": [g.model_dump() for g in data.groups],
             "models": [e.model_dump() | {"in_catalog": tasks.get((e.source, e.file, e.task))
-                                         if _twice(data, e) else have.get((e.source, e.file))} for e in data.models]}
+                                         if _twice(data, e) else have.get((e.source, e.file)),
+                                         "fits_on": fits.get(e.name)} for e in data.models]}
+
+
+def _fits_now(db: DbSession, entries) -> dict[str, list[dict]]:
+    """#684: {entry name: the machines one replica would fit on now, [{name, gpus}]}, for "Fits my machines" on the
+    list. The amount is the entry's memory_gib (what Forgeyard's estimate gives with the recipe's defaults:
+    scripts/check_recommended.py), checked by the same per-machine placement as the suggestion of an inspection
+    (scheduler.evaluate, whose verdicts are the suggestion's `machines`). An entry whose recipe is unknown or whose
+    defaults do not validate is left out (no answer, not "fits nowhere")."""
+    from forgeyard.api.deployments import normalise_params  # deployments imports this module's neighbours
+    from forgeyard.models.estimate import Estimate
+
+    all_r = catalog.all_recipes(db)
+    out: dict[str, list[dict]] = {}
+    for e in entries:
+        if e.recipe not in all_r:
+            continue
+        recipe = all_r[e.recipe][0]
+        dev = "cpu" if e.device == "cpu" else "gpu"
+        try:
+            params = normalise_params(recipe, {"gpus": 1 if dev == "gpu" else 0})
+        except HTTPException:
+            continue
+        need = int(e.memory_gib * 1024**3)
+        est = Estimate(method="recommended", device=dev, gpus=params["gpus"],
+                       per_gpu=need if dev == "gpu" else 0, ram=0 if dev == "gpu" else need)
+        model = CatalogModel(name="new-model", source=e.source, kind="hf", revision=e.revision, file=e.file,
+                             format=e.format, task=e.task, meta={"repo": e.source.removeprefix("hf://")}, engine_args={})
+
+        class _Dep:  # what rendering needs before the deployment exists
+            served_name = "new-model"
+
+        ctx = Context(_Dep(), model, recipe, params, est, dev, params["share"], params["gpus"], None, 1)  # type: ignore[arg-type]
+        out[e.name] = [{"name": v.name, "gpus": [a.index for a in v.option.cards] if v.option else []}
+                       for v in scheduler.evaluate(db, ctx) if v.fits]
+    return out
 
 
 def _twice(data, e) -> bool:

@@ -21,8 +21,11 @@ type Removed = { ok: boolean; freed_bytes: number };
 // How often the downloads under way are read again (faster than the machine's page while one runs).
 const DOWNLOADS_POLL_MS = 2000;
 
-export function ModelCacheSection({ m, poll, canManage = false, onChanged, onError }: {
-  m: Machine; poll: number; canManage?: boolean; onChanged: (text: string) => void; onError: (text: string) => void;
+// The machine's page folds its Internet access setting at the bottom (FetchViaField), shown once the cache has been
+// reported: onReported says when.
+export function ModelCacheSection({ m, poll, onChanged, onError, onReported, onCache }: {
+  m: Machine; poll: number; onChanged: (text: string) => void; onError: (text: string) => void;
+  onReported?: (reported: boolean) => void; onCache?: (c: MachineCache | null) => void;
 }) {
   const t = useT();
   const { data, error, reload } = useApi<MachineCache>(`/machines/${m.id}/cache`);
@@ -47,6 +50,10 @@ export function ModelCacheSection({ m, poll, canManage = false, onChanged, onErr
 
   const c = data;
   const rows = c ? cacheRows(c) : [];
+  const reported = !!c?.reported;
+  useEffect(() => { onReported?.(reported); }, [reported, onReported]);
+  // The page's header and Overview read the same report (no second request).
+  useEffect(() => { onCache?.(c ?? null); }, [c, onCache]);
   const count = c ? c.models.length + c.engines.length : 0;
 
   const remove = async (row: CacheRow) => {
@@ -78,7 +85,7 @@ export function ModelCacheSection({ m, poll, canManage = false, onChanged, onErr
 
   const shares = c && c.sizes ? diskShares(c) : null;
   return (
-    <section className="panel mk-section" aria-labelledby="mk-cache">
+    <section className="panel mk-section" id="cache" aria-labelledby="mk-cache">
       <div className="panel-head">
         <h2 id="mk-cache">{t("machine.cache.title")} {c && c.reported && <span className="muted small">· {count}</span>}</h2>
         <span className="cache-head-side">
@@ -123,7 +130,7 @@ export function ModelCacheSection({ m, poll, canManage = false, onChanged, onErr
           {rows.length === 0 ? (
             <p className="empty-line">{t("machine.cache.empty")}</p>
           ) : (
-            <ul className="cachelist">
+            <ul className="cachelist" id={`cache-list-${m.id}`}>
               {rows.map((row) => <CacheItem key={row.key} row={row} c={c} busy={busy} onRemove={(r) => void remove(r)} />)}
             </ul>
           )}
@@ -143,13 +150,12 @@ export function ModelCacheSection({ m, poll, canManage = false, onChanged, onErr
           )}
         </>
       )}
-      {canManage && c && c.reported && <FetchViaField m={m} onChanged={onChanged} onError={onError} />}
     </section>
   );
 }
 
 // Admins only (D9): how this machine reaches the internet for models, engines and images.
-function FetchViaField({ m, onChanged, onError }: { m: Machine; onChanged: (text: string) => void; onError: (text: string) => void }) {
+export function FetchViaField({ m, onChanged, onError }: { m: Machine; onChanged: (text: string) => void; onError: (text: string) => void }) {
   const t = useT();
   const [saving, setSaving] = useState(false);
   const value: FetchVia = m.fetch_via ?? "auto";

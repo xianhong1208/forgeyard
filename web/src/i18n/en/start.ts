@@ -10,7 +10,7 @@ export default {
   "start.help.concepts": "How Forgeyard fits together",
   "start.help.troubleshooting": "Troubleshooting",
   "start.alerts.title": "Get alerts",
-  "start.alerts.why": "Send a message to chat, e-mail, a webhook or PagerDuty when something needs you: a machine offline, a deployment failing, a budget used up.",
+  "start.alerts.why": "Send a message to chat, e-mail, a webhook or PagerDuty when something needs you: a machine offline, a deployment failing, a cloud budget used up.",
   "start.alerts.open": "Notifications",
   "start.hidden": "Hidden. Forgeyard now opens on Machines; Get started stays in your account menu.",
   "start.shown": "Forgeyard will open on this list again until every step is done.",

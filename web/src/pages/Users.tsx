@@ -189,15 +189,17 @@ export function UsersPage() {
                       <option value="admin">{t("common.role.admin")}</option>
                       <option value="user">{t("common.role.user")}</option>
                     </select>
-                    {/* 1.7.1 (#465): operator is a team role; this one is of the shared pool (machines in no team). */}
-                    {u.role !== "admin" && (
-                      <label className="check small">
-                        <input type="checkbox" checked={!!u.pool_operator}
+                    {/* 1.7.1 (#465): operator is a team role; this one is of the shared pool (machines in no team). The
+                        help is the label's title (a table cell has no room) and its accessible description. */}
+                    {u.role !== "admin" && (<>
+                      <label className="check small has-help" title={t("admin.users.poolHelp")}>
+                        <input type="checkbox" checked={!!u.pool_operator} aria-describedby={`pool-help-${u.id}`}
                           onChange={(e) => void run(() => api(`/users/${u.id}`, { method: "PATCH", body: { pool_operator: e.target.checked } }),
                             t(e.target.checked ? "admin.users.poolOn" : "admin.users.poolOff", { name: u.username }))} />
-                        {" "}{t("admin.users.pool")}
+                        {" "}<span className="help-text">{t("admin.users.pool")}</span>
                       </label>
-                    )}
+                      <span id={`pool-help-${u.id}`} className="sr-only">{t("admin.users.poolHelp")}</span>
+                    </>)}
                   </td>
                   <td data-label={t("admin.users.col.status")}><StatusChip status={u.status} /></td>
                   <td data-label={t("admin.users.col.lastSignIn")} title={exact(u.last_login_at)}>{when(u.last_login_at)}</td>

@@ -92,7 +92,7 @@ provider on **Users → Sign-in** (`GET` / `PUT` / `DELETE /api/identity-provide
 removes it, and answers only say `has_client_secret`. Left out of a `PUT` that moves the issuer to another origin
 (scheme, host or port), it is removed instead (1.6.5): the answer's `dropped_secrets` is then `["client_secret"]`. `new_accounts` is `approve` (default) or `automatic`, which
 needs `allowed_domains`; `role_claim` with `role_mapping` (`{"<claim value>": "admin" | "operator" | "user"}`) sets
-roles at each sign-in (since 1.7.1 `operator` means a user with the shared machine pool, `pool_operator`). Since 1.6.8 every provider has an id: `GET /api/identity-provider` also lists `providers` and
+roles at each sign-in (since 1.7.1 `operator` means a user who may deploy on shared machines, `pool_operator`). Since 1.6.8 every provider has an id: `GET /api/identity-provider` also lists `providers` and
 `max_providers` (1 in the community edition, an extension may allow more), `POST /api/identity-provider` adds one
 (`409 provider_limit` past the limit), and `PUT` / `DELETE /api/identity-provider/<id>` change and remove one; the
 routes without an id work on the first provider, as before. The sign-in itself is `POST /api/auth/sso/start`
@@ -323,7 +323,7 @@ takes no cookies and sends no CORS headers, so a web page cannot use a signed-in
 
 | Endpoint | What it serves | Cloud providers |
 |---|---|---|
-| `GET /v1/models` | The models this key may use. Leaves out a model that does not exist for the key (cloud-only, and the key's cloud setting is not **Allowed**), a model outside the key's model list, and a model whose deployments are all stopped (unless a provider the key may use can still serve it) | — |
+| `GET /v1/models` | The models this key may use. Leaves out a model that does not exist for the key (cloud-only, and the key's cloud setting is not **Local first, plus cloud models**), a model outside the key's model list, and a model whose deployments are all stopped (unless a provider the key may use can still serve it) | — |
 | `GET /v1/models/{model}` | One model, in the same shape. 404 `model_not_found` for a model that is missing, hidden from this key, outside the key's model list (1.7.1) or stopped | — |
 | `POST /v1/chat/completions` | Chat models (vLLM, llama.cpp, provider chat models). `stream: true` streams server-sent events | yes |
 | `POST /v1/completions` | The same models, with a plain `prompt` | yes |
@@ -1059,7 +1059,7 @@ shows the Anthropic Python SDK.
   header, if it has one); nothing else of yours. The body goes as you sent it: only `model` is replaced and the
   provider model's own drop list left out (named in `X-Forgeyard-Dropped-Params`); engine parameters are not removed,
   since `top_k` is Anthropic's own. The same rules as a chat request to a provider apply: the key's cloud setting
-  (**Off**: never; **Fallback**: only after a local tier; **Allowed**: also models only providers serve),
+  (**Local only**: never; **Local first, cloud when busy**: only after a local tier; **Local first, plus cloud models**: also models only providers serve),
   `X-Forgeyard-Local-Only`, **Local only** routes, the order of the tiers and spilling between them, budgets,
   cooldowns, and no images to providers (a request with an `image` block keeps to local deployments; 400
   `media_local_only` for a model only providers serve). Other kinds of provider (OpenAI, Azure, Gemini, OpenRouter,
@@ -1127,7 +1127,7 @@ SDK.
   provider apply: the key's cloud setting (`off`, `fallback` after a local tier, `on`),
   `X-Forgeyard-Local-Only` and local-only routes, no images or files to providers (400 `media_local_only` for a model
   only providers serve), budgets, cooldowns and spilling between tiers. Providers of other kinds (Anthropic, Gemini,
-  OpenRouter, another OpenAI-compatible server) are skipped: a key's **Only to spill** (`fallback`) never spills to
+  OpenRouter, another OpenAI-compatible server) are skipped: a key's **Local first, cloud when busy** (`fallback`) never spills to
   them for this endpoint, a provider inside your network of another kind does not count as a local tier for it, and a model only
   they serve answers 400 `endpoint_local_only`; use `/v1/chat/completions` for it.
 - **Tools:** `function` tools only. Built-in tools (`web_search`, `file_search`, `code_interpreter`,
@@ -1262,7 +1262,7 @@ Errors have OpenAI's shape, so every OpenAI client library reads them (on `/v1/m
 | 401 | `account_disabled` | The key's owner is disabled or waiting for approval (never for a team key: it belongs to its team) | Ask an admin |
 | 402 | `budget_exhausted` | A monthly budget kept the request from every provider that could serve it, and nothing local could. The `budget` object says which and when it resets | Wait for the month to end, raise the budget, or use a local model. Do not retry |
 | 402 | `budget_unpriced` | A budget applies, and the provider's model has no price, so its cost cannot be reserved | An admin sets its prices |
-| 404 | `model_not_found` | No such model for this key: it does not exist, the key is limited to other models (1.7.1: the same answer, so a key cannot learn which other models are deployed; the request log keeps `model_not_allowed`), or it is cloud-only and the key's cloud setting is not **Allowed**. From `GET /v1/models/{model}`, also a stopped model | Check `GET /v1/models` |
+| 404 | `model_not_found` | No such model for this key: it does not exist, the key is limited to other models (1.7.1: the same answer, so a key cannot learn which other models are deployed; the request log keeps `model_not_allowed`), or it is cloud-only and the key's cloud setting is not **Local first, plus cloud models**. From `GET /v1/models/{model}`, also a stopped model | Check `GET /v1/models` |
 | 404 | `unknown_endpoint` | The gateway has no such path | Use an endpoint above |
 | 404 | `response_not_stored` | 1.6.7: `GET`/`DELETE /v1/responses/{id}`, `…/cancel`, `…/input_items`: Forgeyard stores no response | Use the answer of `POST /v1/responses` as it comes |
 | 404 | `endpoint_not_supported` | `/v1/images/variations`, `/v1/videos/sync` or `/v1/videos/{id}/remix`: not offered | Use `/v1/images/edits` with `n` and a prompt, or a job at `/v1/videos` |
@@ -2112,7 +2112,7 @@ Elsewhere:
   keys of the teams you manage, and `teams`: the teams you may make keys for.
 - `POST /api/deployments` and `PATCH /api/deployments/{id}` take `team` (a name; `null` on a change: none). Since
   1.7.1 the caller must be an operator or manager of that team (`403 not_team_operator`; `404 team_not_found`
-  outside it); a deployment in no team needs an operator of any team or a shared-pool operator. A machine the caller
+  outside it); a deployment in no team needs an operator of any team or a person who may deploy on shared machines (`pool_operator`). A machine the caller
   cannot see is `404 machine_not_found`. A deployment answers `team` and `can_manage`; its team's operators and
   managers stop, start, change (engine version and extra args included) and delete it; others get `403 forbidden`.
 - `PUT /api/machines/{id}/teams` with `{"teams": ["<name>", …]}` (admins, 1.7.1): the teams the machine belongs to
@@ -2136,7 +2136,7 @@ GPU hours (1.6.1, [GPU hours](concepts.md#gpu-hours)):
   `team=<name>`): `{from, to, days, group_by, total, rows, team, teams, everything, counting_since}`. Each row and the
   total have `gpu_ms` (GPU-milliseconds, weighted by share), `busy_ms` (the busy part of it), `busy_share` (`busy_ms` ÷
   `gpu_ms`, `null` without GPU time), `ram_mib_ms` and `cpu_busy_ms` (CPU replicas); rows by GPU model also `vendor`.
-  Admins and shared-pool operators see every deployment's, or one team's with `team=`; a team's managers only their team's, with
+  Admins and people who may deploy on shared machines (`pool_operator`) see every deployment's, or one team's with `team=`; a team's managers only their team's, with
   `team=` (`403 not_team_manager` for a member, `404 team_not_found` outside the team, `403 forbidden` without
   `team=`). `422 bad_group`. `counting_since`: when this server started counting (time before it is not counted).
 - `GET /api/deployments/{id}` has `usage.gpu`: this UTC month's `gpu_ms`, `busy_ms`, `busy_share`, `ram_mib_ms`,
@@ -2620,12 +2620,12 @@ to use it: [Check the setup health](how-to.md#check-the-setup-health).
 | `extra-args-override` | warning | A deployment's extra engine arguments repeat a flag Forgeyard sets (memory, context, address, key) |
 | `gated-model-no-token` | note | A deployment of a gated Hugging Face model has no token of its own, and the server has none. An error once its download was refused |
 | `key-cloud-without-budget` | warning | A key may use the cloud (also through the server's default) and reaches a provider, but no budget applies: none on the key, its person or the provider |
-| `cloud-model-unpriced` | error | A route's cloud model has no input or output price while any budget exists: its requests answer 402 `budget_unpriced` |
+| `cloud-model-unpriced` | error | A route's provider model has no input or output price while any budget exists: its requests answer 402 `budget_unpriced` |
 | `cloud-model-cost-unknown` | note | The same without budgets: its cost is unknown |
 | `provider-no-key` | error | An enabled provider whose kind needs an API key has none |
 | `provider-blocked-by-egress` | error | A provider's host is not in `EGRESS_ALLOWED_HOSTS` |
 | `provider-inside-public-address` | warning | A provider marked as inside your network resolves only to public addresses |
-| `cloud-default-open` | note | New keys get more than **Never**, or people may set their own keys to **Allowed**. A warning when a key also has no budget |
+| `cloud-default-open` | note | New keys get more than **Local only**, or people may set their own keys to **Local first, plus cloud models**. A warning when a key also has no budget |
 | `cloud-unreachable` | note | Routes have cloud targets, but no key may use the cloud |
 | `route-cloud-before-local` | warning | A route's cloud tier comes before its first local tier |
 | `route-cloud-never-used` | note | A **Local only** route has cloud targets, or a spill rule has no tier after the local one |

@@ -39,4 +39,10 @@ export default {
   "serving.holdsNothing": "Holds nothing",
   "serving.asleepSince": ", asleep since {when}",
   "serving.wakesOn": " · wakes on {machine}",
+  "serving.example.body": "Deploy a model and it shows up here, ready to call at {v1}, like the example.",
+  "serving.example.bodyNoCatalog": "Add a model to the catalog first; once deployed it shows up here, like the example.",
+  "serving.example.bodyCannot": "Admins and operators deploy models. Ready ones show up here, like the example.",
+  "serving.example.chat": "Chat · vLLM on gpu-01 · 1 replica",
+  "serving.example.embed": "Embeddings · vLLM on gpu-01",
+  "serving.example.ready": "ready",
 } as const;

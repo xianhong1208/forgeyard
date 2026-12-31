@@ -14,6 +14,13 @@ export const CLOUD_LABEL: Record<CloudLevel, string> = labels({
   on: "keys.cloud.on",
 });
 
+// Short forms for chips in tight places (the keys table); the full name goes in the chip's title.
+export const CLOUD_SHORT: Record<CloudLevel, string> = labels({
+  off: "keys.cloud.off.short",
+  fallback: "keys.cloud.fallback.short",
+  on: "keys.cloud.on.short",
+});
+
 export const CLOUD_HELP: Record<CloudLevel, string> = labels({
   off: "keys.cloud.off.help",
   fallback: "keys.cloud.fallback.help",

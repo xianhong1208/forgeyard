@@ -43,34 +43,15 @@ export function AddMachineWays({ issued, tls }: { issued: NewJoinToken; tls?: Tl
   const [way, setWay] = useState<Way>(canInstall ? "install" : "manual");
   const [kind, setKind] = useState<DockerKind>("nvidia");
   // One form for the three GPU kinds, kept here so it survives switching tabs.
-  const [docker, setDocker] = useState<DockerForm>(() => loadForm(issued.server_url));
-  const changeDocker = (next: DockerForm) => {
-    setDocker(next);
-    saveForm(next, issued.server_url);
-  };
-  const version = issued.version ?? "latest";
-  const image = agentImage(issued.agent_image, version);
-  const dockerErrors = validate(docker);
-  const run = runCommand(kind, docker, {
-    server: issued.server_url, fingerprint: issued.ca_fingerprint ?? null, token: issued.token, image: image.reference,
-  });
+  const [docker, changeDocker] = useDockerForm(issued.server_url);
   const tabs: { id: Way; label: string; badge?: string }[] = [
     { id: "install", label: t("machines.way.install"), badge: canInstall ? t("machines.way.recommended") : undefined },
     { id: "docker", label: t("machines.way.docker") },
     { id: "manual", label: t("machines.way.manual") },
   ];
-  const proxy = issued.proxy_certificate;
   return (
     <>
-      {proxy && (
-        <Notice tone={proxy.publicly_trusted ? undefined : "warn"}>
-          {t.rich(proxy.publicly_trusted ? "machines.proxyCert.public" : "machines.proxyCert.private", {
-            url: <code>{proxy.url}</code>,
-            issuer: proxy.issuer ?? t("machines.proxyCert.unknownIssuer"),
-          })}{" "}
-          <HelpLink page="how-to" anchor="use-your-own-certificate-or-a-reverse-proxy">{t("machines.proxyCert.help")}</HelpLink>
-        </Notice>
-      )}
+      <ProxyNotice issued={issued} />
       <div className="tabs" role="tablist" aria-label={t("machines.way.tabs")}>
         {tabs.map((tab) => (
           <button
@@ -91,29 +72,7 @@ export function AddMachineWays({ issued, tls }: { issued: NewJoinToken; tls?: Tl
 
       {way === "install" && (
         <div role="tabpanel" id="way-panel-install" aria-labelledby="way-install">
-          <p className="where-line">{t("machines.where.add")}</p>
-          {canInstall ? (
-            <ol className="steps">
-              <li>
-                {t.rich("machines.install.paste", { sudo: <code>sudo</code> })}
-                <CopyBlock value={issued.install_command!} label={t("machines.install.command")} />
-              </li>
-              <li>
-                {issued.ca_fingerprint ? t("machines.install.checks", { inCommand: t("machines.install.inCommand") })
-                  : t("machines.install.checksSystem")}
-                <ul className="what-it-does">
-                  <li>{t.rich("machines.install.does1", { version: issued.version ?? "", dir: <code>/opt/forgeyard</code> })}</li>
-                  <li>{t.rich("machines.install.does2", { account: <code>forgeyard-run</code> })}</li>
-                  <li>{t.rich("machines.install.does3", { file: <code>/etc/forgeyard/agent.toml</code> })}</li>
-                  <li>{t.rich("machines.install.does4", { service: <code>forgeyard-agent</code> })}</li>
-                </ul>
-              </li>
-              <li>{t.rich("machines.install.again", { flag: <code>--uninstall</code> })}</li>
-            </ol>
-          ) : (
-            <Notice>{t.rich("machines.install.httpsOnly", { https: <code>https://</code> })}</Notice>
-          )}
-          <HelpLink page="quick-start" anchor="3-add-a-machine">{t("machines.install.help")}</HelpLink>
+          <InstallWay issued={issued} />
         </div>
       )}
 
@@ -126,72 +85,158 @@ export function AddMachineWays({ issued, tls }: { issued: NewJoinToken; tls?: Tl
               </button>
             ))}
           </div>
-          <p className="where-line">{kind === "wsl" ? t("machines.where.wsl") : t("machines.where.add")}</p>
-          {kind === "wsl" && (
-            <Notice>{t.rich("machines.wsl.needs", { strong: (text) => <strong>{text}</strong> })}{" "}
-              <HelpLink page="how-to" anchor="add-a-windows-machine-wsl2">{t("machines.wsl.help")}</HelpLink></Notice>
-          )}
-          <DockerFields form={docker} errors={dockerErrors} serverUrl={issued.server_url} tls={tls} onChange={changeDocker} />
-          {kind === "wsl" && windowsDriveDir(docker.modelDir) && !dockerErrors.modelDir && (
-            <Notice tone="warn">{t.rich("machines.wsl.slowDir", { dir: <code>{docker.modelDir.trim()}</code> })}</Notice>
-          )}
-          <p className="muted small">{t.rich("machines.docker.sudo", { sudo: <code>sudo</code>, group: <code>docker</code> })}</p>
-          <ol className="steps">
-            {!image.published && (
-              <li>
-                {t("machines.docker.build", { version })}
-                <CopyBox value={buildCommand(image.local_tag)} label={t("machines.docker.buildCommand")} />
-              </li>
-            )}
-            <li>
-              {image.published ? (
-                t.rich("machines.docker.startPublished", { image: <code>{image.reference}</code> })
-              ) : (
-                t("machines.docker.start")
-              )}
-              {run !== null ? (
-                <CopyBlock value={run} label={t("machines.docker.command")} />
-              ) : (
-                <Notice tone="error">{t("machines.docker.fix")}</Notice>
-              )}
-            </li>
-            <li>{t.rich("machines.docker.volume", { volume: <code>forgeyard-agent</code> })}</li>
-          </ol>
-          {image.published && <OfflineImage image={image} version={version} />}
-          <p className="muted small">
-            {t.rich("machines.docker.why", { strong: (text) => <strong>{text}</strong> })}
-            {kind === "nvidia" ? t("machines.docker.whyNvidia") : kind === "amd" ? t("machines.docker.whyAmd") : kind === "wsl" ? t("machines.docker.whyWsl") : ""}
-          </p>
-          <HelpLink page="how-to" anchor="run-the-agent-in-docker">{t("machines.docker.help")}</HelpLink>
+          <DockerWay issued={issued} tls={tls} kind={kind} form={docker} onChange={changeDocker} />
         </div>
       )}
 
       {way === "manual" && (
         <div role="tabpanel" id="way-panel-manual" aria-labelledby="way-manual">
-          <p className="where-line">{t("machines.where.add")}</p>
-          <ol className="steps">
-            <li>
-              {t.rich("machines.manual.get", { version: issued.version ?? "", sync: <code>uv sync</code>, extra: <code>--extra nvidia</code> })}
-            </li>
-            <li>
-              {t.rich("machines.manual.save", { file: <code>/etc/forgeyard/agent.toml</code>, init: <code>uv run --no-sync python -m forgeyard agent init</code> })}
-              <CopyBlock value={issued.config_file ?? ""} label={t("machines.manual.config")} />
-            </li>
-            <li>
-              {t("machines.manual.join")}
-              {(issued.manual_commands ?? []).map((c, i) => (
-                <CopyBox key={c} value={c} label={i === 0 ? t("machines.manual.joinCommand") : t("machines.manual.startCommand")} />
-              ))}
-            </li>
-          </ol>
-          <details className="trust-upgrade">
-            <summary className="small">{t("machines.manual.noConfig")}</summary>
-            <p className="small">{t("machines.manual.flags")}</p>
-            <CopyBox value={issued.command} label={t("machines.manual.flagsCommand")} />
-          </details>
-          <HelpLink page="reference" anchor="agent-settings">{t("machines.manual.help")}</HelpLink>
+          <ManualWay issued={issued} />
         </div>
       )}
+    </>
+  );
+}
+
+// The Docker form's values, remembered in this browser for the next machine.
+export function useDockerForm(serverUrl: string): [DockerForm, (next: DockerForm) => void] {
+  const [docker, setDocker] = useState<DockerForm>(() => loadForm(serverUrl));
+  const change = (next: DockerForm) => {
+    setDocker(next);
+    saveForm(next, serverUrl);
+  };
+  return [docker, change];
+}
+
+// The address is served by another certificate (a proxy in front): the commands carry no fingerprint.
+export function ProxyNotice({ issued }: { issued: NewJoinToken }) {
+  const t = useT();
+  const proxy = issued.proxy_certificate;
+  if (!proxy) return null;
+  return (
+    <Notice tone={proxy.publicly_trusted ? undefined : "warn"}>
+      {t.rich(proxy.publicly_trusted ? "machines.proxyCert.public" : "machines.proxyCert.private", {
+        url: <code>{proxy.url}</code>,
+        issuer: proxy.issuer ?? t("machines.proxyCert.unknownIssuer"),
+      })}{" "}
+      <HelpLink page="how-to" anchor="use-your-own-certificate-or-a-reverse-proxy">{t("machines.proxyCert.help")}</HelpLink>
+    </Notice>
+  );
+}
+
+// The one-line install: the agent as a service (HTTPS servers only).
+export function InstallWay({ issued }: { issued: NewJoinToken }) {
+  const t = useT();
+  return (
+    <>
+      <p className="where-line">{t("machines.where.add")}</p>
+      {issued.install_command ? (
+        <ol className="steps">
+          <li>
+            {t.rich("machines.install.paste", { sudo: <code>sudo</code> })}
+            <CopyBlock value={issued.install_command} label={t("machines.install.command")} />
+          </li>
+          <li>
+            {issued.ca_fingerprint ? t("machines.install.checks", { inCommand: t("machines.install.inCommand") })
+              : t("machines.install.checksSystem")}
+            <ul className="what-it-does">
+              <li>{t.rich("machines.install.does1", { version: issued.version ?? "", dir: <code>/opt/forgeyard</code> })}</li>
+              <li>{t.rich("machines.install.does2", { account: <code>forgeyard-run</code> })}</li>
+              <li>{t.rich("machines.install.does3", { file: <code>/etc/forgeyard/agent.toml</code> })}</li>
+              <li>{t.rich("machines.install.does4", { service: <code>forgeyard-agent</code> })}</li>
+            </ul>
+          </li>
+          <li>{t.rich("machines.install.again", { flag: <code>--uninstall</code> })}</li>
+        </ol>
+      ) : (
+        <Notice>{t.rich("machines.install.httpsOnly", { https: <code>https://</code> })}</Notice>
+      )}
+      <HelpLink page="quick-start" anchor="3-add-a-machine">{t("machines.install.help")}</HelpLink>
+    </>
+  );
+}
+
+// The agent as a container, for one kind of GPU: the form, then the command it builds.
+export function DockerWay({ issued, tls, kind, form, onChange }: {
+  issued: NewJoinToken; tls?: TlsInfo | null; kind: DockerKind; form: DockerForm; onChange: (form: DockerForm) => void;
+}) {
+  const t = useT();
+  const version = issued.version ?? "latest";
+  const image = agentImage(issued.agent_image, version);
+  const dockerErrors = validate(form);
+  const run = runCommand(kind, form, {
+    server: issued.server_url, fingerprint: issued.ca_fingerprint ?? null, token: issued.token, image: image.reference,
+  });
+  return (
+    <>
+      <p className="where-line">{kind === "wsl" ? t("machines.where.wsl") : t("machines.where.add")}</p>
+      {kind === "wsl" && (
+        <Notice>{t.rich("machines.wsl.needs", { strong: (text) => <strong>{text}</strong> })}{" "}
+          <HelpLink page="how-to" anchor="add-a-windows-machine-wsl2">{t("machines.wsl.help")}</HelpLink></Notice>
+      )}
+      <DockerFields form={form} errors={dockerErrors} serverUrl={issued.server_url} tls={tls} onChange={onChange} />
+      {kind === "wsl" && windowsDriveDir(form.modelDir) && !dockerErrors.modelDir && (
+        <Notice tone="warn">{t.rich("machines.wsl.slowDir", { dir: <code>{form.modelDir.trim()}</code> })}</Notice>
+      )}
+      <p className="muted small">{t.rich("machines.docker.sudo", { sudo: <code>sudo</code>, group: <code>docker</code> })}</p>
+      <ol className="steps">
+        {!image.published && (
+          <li>
+            {t("machines.docker.build", { version })}
+            <CopyBox value={buildCommand(image.local_tag)} label={t("machines.docker.buildCommand")} />
+          </li>
+        )}
+        <li>
+          {image.published ? (
+            t.rich("machines.docker.startPublished", { image: <code>{image.reference}</code> })
+          ) : (
+            t("machines.docker.start")
+          )}
+          {run !== null ? (
+            <CopyBlock value={run} label={t("machines.docker.command")} />
+          ) : (
+            <Notice tone="error">{t("machines.docker.fix")}</Notice>
+          )}
+        </li>
+        <li>{t.rich("machines.docker.volume", { volume: <code>forgeyard-agent</code> })}</li>
+      </ol>
+      {image.published && <OfflineImage image={image} version={version} />}
+      <p className="muted small">
+        {t.rich("machines.docker.why", { strong: (text) => <strong>{text}</strong> })}
+        {kind === "nvidia" ? t("machines.docker.whyNvidia") : kind === "amd" ? t("machines.docker.whyAmd") : kind === "wsl" ? t("machines.docker.whyWsl") : ""}
+      </p>
+      <HelpLink page="how-to" anchor="run-the-agent-in-docker">{t("machines.docker.help")}</HelpLink>
+    </>
+  );
+}
+
+// From a Forgeyard checkout: a config file and the join and start commands.
+export function ManualWay({ issued }: { issued: NewJoinToken }) {
+  const t = useT();
+  return (
+    <>
+      <p className="where-line">{t("machines.where.add")}</p>
+      <ol className="steps">
+        <li>
+          {t.rich("machines.manual.get", { version: issued.version ?? "", sync: <code>uv sync</code>, extra: <code>--extra nvidia</code> })}
+        </li>
+        <li>
+          {t.rich("machines.manual.save", { file: <code>/etc/forgeyard/agent.toml</code>, init: <code>uv run --no-sync python -m forgeyard agent init</code> })}
+          <CopyBlock value={issued.config_file ?? ""} label={t("machines.manual.config")} />
+        </li>
+        <li>
+          {t("machines.manual.join")}
+          {(issued.manual_commands ?? []).map((c, i) => (
+            <CopyBox key={c} value={c} label={i === 0 ? t("machines.manual.joinCommand") : t("machines.manual.startCommand")} />
+          ))}
+        </li>
+      </ol>
+      <details className="trust-upgrade">
+        <summary className="small">{t("machines.manual.noConfig")}</summary>
+        <p className="small">{t("machines.manual.flags")}</p>
+        <CopyBox value={issued.command} label={t("machines.manual.flagsCommand")} />
+      </details>
+      <HelpLink page="reference" anchor="agent-settings">{t("machines.manual.help")}</HelpLink>
     </>
   );
 }

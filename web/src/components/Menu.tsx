@@ -3,6 +3,7 @@
 // with the arrow keys and gives focus back to its button.
 import { IconDots } from "@tabler/icons-react";
 import { type KeyboardEvent as ReactKeyboardEvent, type RefObject, useEffect, useId, useRef, useState } from "react";
+import { Link } from "react-router";
 
 export function useDismiss(open: boolean, ref: RefObject<HTMLElement | null>, close: (byKey: boolean) => void) {
   useEffect(() => {
@@ -23,15 +24,19 @@ export function useDismiss(open: boolean, ref: RefObject<HTMLElement | null>, cl
 export type RowMenuItem = {
   key: string;
   label: string;
-  onSelect: () => void;
+  // A menu item either acts (onSelect) or goes somewhere (to: a link, so it opens in a new tab too).
+  onSelect?: () => void;
+  to?: string;
   // Greyed out, with the reason shown under the label and read with it (aria-describedby).
   disabledReason?: string;
   title?: string;
+  // Destructive (Remove, Delete): shown in the danger colour; the action keeps its own confirmation.
+  danger?: boolean;
 };
 
 // The panel is position: fixed at the button, so a table that scrolls sideways never clips it; it opens
 // upwards when there is no room below, and closes when the page scrolls or resizes.
-export function RowMenu({ label, items }: { label: string; items: RowMenuItem[] }) {
+export function RowMenu({ label, items, buttonClass = "btn btn-quiet btn-small" }: { label: string; items: RowMenuItem[]; buttonClass?: string }) {
   const [open, setOpen] = useState(false);
   const [place, setPlace] = useState<{ top?: number; bottom?: number; left?: number; right?: number }>({ right: 8 });
   const wrap = useRef<HTMLDivElement>(null);
@@ -82,18 +87,23 @@ export function RowMenu({ label, items }: { label: string; items: RowMenuItem[] 
   if (items.length === 0) return null;
   return (
     <div className="rowmenu" ref={wrap}>
-      <button ref={button} type="button" className="btn btn-quiet btn-small rowmenu-button" aria-label={label} title={label}
+      <button ref={button} type="button" className={`${buttonClass} rowmenu-button`} aria-label={label} title={label}
         aria-haspopup="menu" aria-expanded={open} aria-controls={open ? `${id}-menu` : undefined} onClick={toggle}>
         <IconDots size={16} aria-hidden="true" />
       </button>
       {open && (
         <div ref={panel} id={`${id}-menu`} className="usermenu-panel rowmenu-panel" role="menu" aria-label={label} onKeyDown={onKey}
           style={place}>
-          {items.map((it) => (
-            <button key={it.key} type="button" role="menuitem" title={it.disabledReason ?? it.title}
+          {items.map((it) => it.to && !it.disabledReason ? (
+            <Link key={it.key} to={it.to} role="menuitem" className={it.danger ? "rowmenu-danger" : undefined} title={it.title}
+              onClick={() => setOpen(false)}>
+              <span className="rowmenu-item"><span>{it.label}</span></span>
+            </Link>
+          ) : (
+            <button key={it.key} type="button" role="menuitem" className={it.danger ? "rowmenu-danger" : undefined} title={it.disabledReason ?? it.title}
               aria-disabled={it.disabledReason ? true : undefined}
               aria-describedby={it.disabledReason ? `${id}-${it.key}-why` : undefined}
-              onClick={() => { if (it.disabledReason) return; setOpen(false); it.onSelect(); }}>
+              onClick={() => { if (it.disabledReason) return; setOpen(false); it.onSelect?.(); }}>
               <span className="rowmenu-item">
                 <span>{it.label}</span>
                 {it.disabledReason && <span id={`${id}-${it.key}-why`} className="rowmenu-why">{it.disabledReason}</span>}

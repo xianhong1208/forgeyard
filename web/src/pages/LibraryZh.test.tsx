@@ -143,7 +143,6 @@ function englishIn(els: Element[], allowed: RegExp): string[] {
   return els.map((e) => (e.textContent ?? "").replace(allowed, "").trim()).filter((s) => /[A-Za-z]{3,}/.test(s));
 }
 const page = () => document.querySelector("main") ?? document.body;
-const headings = () => screen.getAllByRole("heading").map((h) => h.textContent);
 
 beforeEach(() => setLang("zh-TW"));
 afterEach(() => {
@@ -155,26 +154,22 @@ afterEach(() => {
 });
 
 describe("the model library in Traditional Chinese", () => {
-  it("FY-WEB-740 the Catalog: title, tabs, table, chips and actions in Chinese; names and codes as they are", async () => {
+  it("FY-WEB-740 the Catalog: title, tabs, type chips, cards and actions in Chinese; names and codes as they are", async () => {
     server();
     mount("/models");
     expect(await screen.findByRole("heading", { level: 1, name: "模型" })).toBeTruthy();
-    const table = await screen.findByRole("table");
+    const row = await screen.findByRole("article", { name: `模型 ${MODEL.title ?? MODEL.name}` });
     const tabs = screen.getByRole("tablist", { name: "模型" });
     expect(within(tabs).getAllByRole("tab").map((x) => x.textContent)).toEqual(["目錄（1）", "推論引擎", "來源"]);
-    expect(within(table).getAllByRole("columnheader").map((x) => x.textContent).filter(Boolean))
-      .toEqual(["模型", "用途", "格式", "大小", "架構", "授權", "推論引擎"]);
-    const row = within(table).getAllByRole("row")[1];
+    expect(within(screen.getByRole("group", { name: "模型類型" })).getAllByRole("button").map((x) => x.textContent?.trim())).toEqual(["全部 1", "對話 1"]);
     expect(within(row).getByText("對話")).toBeTruthy();       // the task by its code, not the server's "Chat"
     expect(within(row).getByText("圖片")).toBeTruthy();        // what it takes besides text
     expect(within(row).getByText("受限")).toBeTruthy();
-    expect(row.textContent).toContain("qwen3 · 20.3 億參數");
-    expect(row.textContent).toContain("28 層");
+    expect(row.textContent).toContain("20.3 億參數");
     fireEvent.click(within(row).getByRole("button", { name: /的更多操作$/ }));
     expect(screen.getByRole("menuitem", { name: "下載到…" })).toBeTruthy();
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     expect(within(row).getByRole("link", { name: "部署" })).toBeTruthy();
-    expect(screen.getByText("1 個模型")).toBeTruthy();
     expect(screen.getByRole("button", { name: /加入模型/ })).toBeTruthy();
     expect(screen.getByRole("link", { name: "怎麼部署第一個模型？" })).toBeTruthy();
     expect(englishIn([...page().querySelectorAll("h1, h2, h3, th, button, [role=tab]")], /qwen3[-.\w]*|GGUF|Hugging Face/gi)).toEqual([]);
@@ -184,18 +179,22 @@ describe("the model library in Traditional Chinese", () => {
   it("FY-WEB-741 Engines: a built-in engine's description is translated while the server sends the English it was made from", async () => {
     server();
     mount("/models?tab=engines");
+    // #686: the list says what it serves, Built-in or Custom; the description and variants are on the engine's page.
     const card = await screen.findByRole("article", { name: "推論引擎 llama-cpp" });
-    expect(within(card).getByText(lookup("zh-TW", "library.engineDesc.llama-cpp"))).toBeTruthy();
     expect(within(card).getByText("提供對話、文字轉語音")).toBeTruthy();
-    expect(within(card).getByText("詳細資訊")).toBeTruthy();
-    expect(within(card).getByText("運算能力 7.0")).toBeTruthy();
-    expect(within(card).getByText("無法連到映像檔 registry 的機器：載入映像檔")).toBeTruthy();
-    // A custom engine's description is its author's, shown as written.
+    expect(within(card).getByText("內建")).toBeTruthy();
+    expect(within(card).queryByText(lookup("zh-TW", "library.engineDesc.llama-cpp"))).toBeNull();
     const mine = screen.getByRole("article", { name: "推論引擎 llama-cpp-mine" });
-    expect(within(mine).getByText("My own build of llama.cpp.")).toBeTruthy();
     expect(within(mine).getByText("自訂")).toBeTruthy();
-    expect(within(mine).getByRole("button", { name: "編輯" })).toBeTruthy();
+    fireEvent.click(within(mine).getByRole("button", { name: "llama-cpp-mine 的更多操作" }));
+    expect(screen.getByRole("menuitem", { name: "編輯" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     expect(screen.getByRole("button", { name: /加入自訂推論引擎/ })).toBeTruthy();
+    cleanup();
+    mount("/models/engines/llama-cpp?tab=details");
+    expect(await screen.findByText(lookup("zh-TW", "library.engineDesc.llama-cpp"))).toBeTruthy();
+    expect(screen.getByText("運算能力 7.0")).toBeTruthy();
+    expect(screen.getByText("無法連到映像檔 registry 的機器：載入映像檔")).toBeTruthy();
     // The rule itself: English as sent; a text the server changed is shown as sent, not covered by the old translation.
     expect(engineDescription({ name: "llama-cpp", builtin: true, description: "A newer description." })).toBe("A newer description.");
     expect(engineDescription({ name: "llama-cpp", builtin: false, description: LLAMA_DESC })).toBe(LLAMA_DESC);
@@ -295,21 +294,23 @@ describe("the model library in Traditional Chinese", () => {
     expect(screen.getByRole("option", { name: "GGUF（CPU 或 GPU）" })).toBeTruthy();
   });
 
-  it("FY-WEB-746 a model's page in Chinese: header, facts, jump links, sections, machines and files", async () => {
+  it("FY-WEB-746 a model's page in Chinese: header card, figures, tabs, overview, machines and files", async () => {
     server();
     mount(`/models/${MODEL.name}`);
     expect(await screen.findByRole("heading", { level: 1, name: MODEL.name })).toBeTruthy();
     expect(screen.getByText("模型 · 對話")).toBeTruthy();
     expect(screen.getByRole("link", { name: /目錄/ }).getAttribute("href")).toBe("/models");
-    const facts = document.querySelector(".mk-facts")!;
-    expect(facts.textContent).toContain("20.3 億參數");
-    expect(facts.textContent).toContain("用 llama-cpp 的預設值需要每張 GPU 3.00 GiB");
-    expect(facts.textContent).toContain("尚未部署");
-    const jump = screen.getByRole("navigation", { name: "本頁內容" });
-    expect(within(jump).getAllByRole("link").map((a) => a.textContent)).toEqual(["概覽", "機器", "部署", "推論引擎", "檔案"]);
-    expect(headings()).toEqual([MODEL.name, "概覽", "機器 · 1 台的快取中有它", "部署 · 0", "可以執行它的推論引擎 · 2", "檔案"]);
+    const card = document.querySelector(".dp-card")!;
+    expect(card.querySelector('[data-tile="need"]')!.textContent).toBe("每份需要的 GPU 記憶體3.00 GiBllama-cpp 預設值");
+    expect(card.querySelector('[data-tile="params"]')!.textContent).toBe("參數量20.3 億");
+    expect(card.querySelector('[data-tile="deployed"]')!.textContent).toBe("部署0");
+    expect(screen.getAllByRole("tab").map((x) => x.textContent)).toEqual(["重點", "機器", "部署", "推論引擎", "檔案", "詳細資料"]);
+    expect(screen.getByTestId("ov-verdict-text").textContent).toBe("可以部署：1 台機器放得下，1 台有快取。");
+    fireEvent.click(screen.getByRole("tab", { name: "詳細資料" }));
     expect(screen.getByText("加入時間").nextElementSibling!.textContent).toBe("由 owner 加入 · 2026年11月10日");
     expect(screen.getByText("結構").nextElementSibling!.textContent).toBe("28 層 · 上下文 40,960 個 token");
+    fireEvent.click(screen.getByRole("tab", { name: "機器" }));
+    expect(document.getElementById("machines-h")!.textContent).toBe("機器 · 1 台的快取中有它");
     const table = await screen.findByRole("table");
     expect(within(table).getAllByRole("columnheader").map((x) => x.textContent)).toEqual(["機器", "快取", "放得下？", "那裡的推論引擎", "操作"]);
     const [, gpu, cpu] = within(table).getAllByRole("row");
@@ -320,11 +321,12 @@ describe("the model library in Traditional Chinese", () => {
     expect(within(gpu).getByText("線上")).toBeTruthy();
     expect(within(cpu).getByText("沒有回報")).toBeTruthy();
     expect(within(cpu).getByText("離線")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "檔案" }));
     expect(document.querySelector(".lp-fold-line")!.textContent).toContain("已下載 1 個檔案");
     fireEvent.click(screen.getByRole("button", { name: "顯示檔案" }));
     expect(screen.getByRole("button", { name: "隱藏檔案" })).toBeTruthy();
     expect(screen.getByText("other quantisation，沒有下載")).toBeTruthy();
-    expect(englishIn([...page().querySelectorAll("h1, h2, th, dt, nav a, button")], /qwen3[-.\w]*|llama-cpp[-\w]*|GPU|Hugging Face/gi)).toEqual([]);
+    expect(englishIn([...page().querySelectorAll("h1, h2, th, dt, [role=tab], button")], /qwen3[-.\w]*|llama-cpp[-\w]*|GPU|Hugging Face/gi)).toEqual([]);
   });
 
   it("FY-WEB-747 an engine's page in Chinese: header, facts, variants, machines and parameters", async () => {
@@ -332,10 +334,13 @@ describe("the model library in Traditional Chinese", () => {
     mount("/models/engines/llama-cpp");
     expect(await screen.findByRole("heading", { level: 1, name: "llama-cpp" })).toBeTruthy();
     expect(screen.getByText("推論引擎 · 內建")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /複製成自訂推論引擎/ })).toBeTruthy();
-    expect(document.querySelector(".mk-facts")!.textContent).toContain("2 個變體");
+    fireEvent.click(screen.getByRole("button", { name: "更多動作" }));
+    expect(screen.getByRole("menuitem", { name: /複製成自訂推論引擎/ })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(document.querySelector('[data-tile="variants"]')!.textContent).toContain("變體2");
     expect(screen.getByText(lookup("zh-TW", "library.engineDesc.llama-cpp"))).toBeTruthy();
     expect(screen.getByText("GPU 用法").nextElementSibling!.textContent).toBe("獨占一張卡，除非部署設定為共用 · 也能在 CPU 上執行");
+    fireEvent.click(screen.getByRole("tab", { name: "變體" }));
     const [variants, machines] = screen.getAllByRole("table");
     expect(within(variants).getAllByRole("columnheader").map((x) => x.textContent)).toEqual(["變體", "執行", "映像檔或程式", "釘選", "需求"]);
     expect(within(variants).getByText("以 digest 釘選")).toBeTruthy();
@@ -349,30 +354,25 @@ describe("the model library in Traditional Chinese", () => {
     expect(gpu.textContent).toContain("· 容器");
     expect(within(cpu).getByText("不在這裡")).toBeTruthy();
     expect(within(cpu).getByText("部署在那裡啟動時下載")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "詳細資料" }));
     expect(screen.getByText("2 個參數")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "顯示參數" }));
-    const params = screen.getAllByRole("table")[2];
+    const params = screen.getAllByRole("table")[0];
     expect(within(params).getAllByRole("columnheader").map((x) => x.textContent)).toEqual(["參數", "預設值", "範圍", "作用"]);
     expect(params.textContent).toContain("kv_cache · 進階");
-    expect(headings()).toEqual(["llama-cpp", "概覽", "試跑紀錄", "變體 · 2", "新版本", "機器 · 1 台已有", "參數", "部署 · 0", "它能執行的目錄模型 · 1"]);
-    expect(englishIn([...page().querySelectorAll("h1, h2, th, dt, nav a")], /llama-cpp|GPU/g)).toEqual([]);
+    expect(screen.getAllByRole("tab").map((x) => x.textContent)).toEqual(["重點", "變體", "能跑的模型", "更新", "離線", "詳細資料"]);
+    expect(englishIn([...page().querySelectorAll("h1, h2, th, dt, [role=tab]")], /llama-cpp|GPU|CPU|NVIDIA|AMD/g)).toEqual([]);
   });
 
-  it("FY-WEB-872 the image an engine runs beside its name: on each card (the first by its tag, +N, all in the tooltip) and the engine's page", async () => {
+  it("FY-WEB-872 the image an engine runs beside its name: on the engine's page, not in the Engines list (#686)", async () => {
     server();
     mount("/models?tab=engines");
-    const card = await screen.findByRole("article", { name: "推論引擎 llama-cpp" });
-    const img = within(card).getByTestId("engine-image");
-    expect(img.textContent).toBe("ghcr.io/ggml-org/llama.cpp:server-cuda+1");
-    expect(img.getAttribute("title")).toBe(`NVIDIA: ${LLAMA.variants[0].image}\nCPU: ${LLAMA.variants[1].engine}`);
-    // Before Details: the card shows it closed.
-    expect(img.closest("details")).toBeNull();
-    const mine = within(screen.getByRole("article", { name: "推論引擎 llama-cpp-mine" })).getByTestId("engine-image");
-    expect(mine.textContent).toBe("forgeyard-local/llama.cpp:server-vulkan-b11977");
+    await screen.findByRole("article", { name: "推論引擎 llama-cpp" });
+    expect(screen.queryByTestId("engine-image")).toBeNull();
     cleanup();
     mount("/models/engines/llama-cpp");
     await screen.findByRole("heading", { level: 1, name: "llama-cpp" });
-    const head = document.querySelector(".lp-header")!;
+    const head = document.querySelector(".dp-card")!;
     expect(within(head as HTMLElement).getByTestId("engine-image").textContent).toBe("ghcr.io/ggml-org/llama.cpp:server-cuda+1");
   });
 
@@ -413,15 +413,14 @@ describe("the model library in Traditional Chinese", () => {
     server();
     mount("/models");
     expect(await screen.findByRole("heading", { level: 1, name: "Models" })).toBeTruthy();
-    await screen.findByRole("table");
+    const row = (await screen.findAllByRole("article"))[0];
     expect(screen.getAllByRole("tab").map((x) => x.textContent)).toEqual(["Catalog (1)", "Engines", "Sources"]);
-    const row = (await screen.findAllByRole("row"))[1];
-    expect(row.textContent).toContain("qwen3 · 2.03 B params");
+    expect(row.textContent).toContain("2.03 B params");
     expect(within(row).getByText("Chat")).toBeTruthy();
     act(() => setLang("zh-TW"));
     await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "模型" })).toBeTruthy());
     expect(screen.getAllByRole("tab").map((x) => x.textContent)).toEqual(["目錄（1）", "推論引擎", "來源"]);
-    expect(within(screen.getAllByRole("row")[1]).getByText("對話")).toBeTruthy();
+    expect(within(screen.getAllByRole("article")[0]).getByText("對話")).toBeTruthy();
   });
 
   it("FY-WEB-750 the console's copies of the server's English match the recipe files and the recommended list, so none is left untranslated", async () => {
@@ -455,9 +454,9 @@ describe("the model library in Traditional Chinese", () => {
     setLang("en");
     mount("/models/engines/llama-cpp");
     await screen.findByRole("heading", { level: 1, name: "llama-cpp" });
-    expect(document.querySelector(".mk-facts")!.textContent).toContain("1 variant");
-    expect(document.querySelector(".mk-facts")!.textContent).not.toContain("1 variants");
+    const line = () => document.querySelector('[data-card="variants"] .dp-ovcard-text')!.textContent;
+    expect(line()).toContain("1 variant, one per kind of hardware");
     act(() => setLang("zh-TW"));
-    await waitFor(() => expect(document.querySelector(".mk-facts")!.textContent).toContain("1 個變體"));
+    await waitFor(() => expect(line()).toContain("1 個變體"));
   });
 });

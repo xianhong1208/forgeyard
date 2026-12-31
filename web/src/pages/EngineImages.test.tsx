@@ -62,7 +62,7 @@ function machinePage(list: Machine[], { role = "admin", view = VIEW as EngineIma
     return new Response(JSON.stringify(r.body), { status: r.status });
   });
   vi.stubGlobal("fetch", fetch);
-  render(<MemoryRouter initialEntries={["/machines/1"]}><AuthProvider><App /></AuthProvider></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/machines/1?tab=settings"]}><AuthProvider><App /></AuthProvider></MemoryRouter>);
   return fetch;
 }
 

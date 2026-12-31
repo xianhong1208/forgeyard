@@ -161,16 +161,17 @@ describe("models", () => {
       if (url.startsWith("/api/workloads/11/replicas/0/logs")) return { status: 200, body: { source: "live", text: "INFO: Uvicorn running", truncated: false, state: "healthy" } };
       return undefined;
     });
-    mount("/serving/3");
+    mount("/serving/3?tab=routing");
     expect(await screen.findByRole("heading", { name: "chat" })).toBeTruthy();
     const gw = screen.getByRole("region", { name: "Through the gateway" });
     expect(within(gw).getByText("qwen3-4b").tagName).toBe("CODE");
     expect(within(gw).getByText(`${window.location.origin}/v1/chat/completions`)).toBeTruthy();
-    expect(within(gw).getByText("#0 on a100")).toBeTruthy();
+    expect(within(gw).getByText((_, el) => el?.tagName === "SPAN" && el.textContent === "#0 on a100")).toBeTruthy();
     expect(within(gw).getByText("http://10.0.0.5:31800/")).toBeTruthy();
     expect(screen.getByText(/this replica reserves 14.38 GiB/)).toBeTruthy();
     expect(screen.getByText(/50 GiB used of 80 GiB/)).toBeTruthy();
     expect(screen.getByText(/gpu_memory_utilization 0.174/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Replicas" }));
     fireEvent.change(screen.getByLabelText("Input"), { target: { value: "Hi" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send" })));
     expect((await screen.findByLabelText("Answer")).textContent).toBe("A GPU is a processor.");
@@ -182,7 +183,7 @@ describe("models", () => {
     const note = "cpu-01 could not reach huggingface.co; placed on cpu-02 instead";
     server((url) => url === "/api/deployments/3" ? { status: 200, body: { deployment: dep(rep({ state: "healthy", reason: null, download: null,
       placement_note: note })), events: [], server_time: "", can_manage: true } } : undefined);
-    mount("/serving/3");
+    mount("/serving/3?tab=replicas");
     expect(await screen.findByRole("heading", { name: "chat" })).toBeTruthy();
     // 1.4 (#81): a model is seen under Models only; its page no longer sends you to a workload.
     expect(screen.queryByText(/Runs as workload/)).toBeNull();
@@ -195,7 +196,7 @@ describe("models", () => {
     server((url) => url === "/api/deployments/3" ? { status: 200, body: { deployment: dep(rep({ state: "healthy", reason: null, download: null })), events: [], server_time: "", can_manage: false } }
       : url === "/api/models" ? { status: 200, body: { ...catalog, can_manage: false, can_deploy: false, sources: undefined } } : undefined,
     { ...OWNER, role: "user", is_owner: false });
-    mount("/serving/3");
+    mount("/serving/3?tab=replicas");
     expect(await screen.findByRole("heading", { name: "chat" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
@@ -240,10 +241,13 @@ describe("models", () => {
         engine: "https://example.org/x.tar.gz" },
     ] };
     server((url) => url === "/api/deployments" ? { status: 200, body: { deployments: [], server_time: "", can_manage: true } }
-      : url === "/api/models" ? { status: 200, body: { ...catalog, recipes: [recipe] } } : undefined);
-    mount("/models?tab=engines");
-    const card = await screen.findByRole("article", { name: "Engine vllm" });
-    fireEvent.click(within(card).getByText("Details"));  // 1.4 (#92): the variants are behind Details
+      : url === "/api/models" ? { status: 200, body: { ...catalog, recipes: [recipe] } }
+        : url === "/api/recipes/vllm" ? { status: 200, body: { recipe: { ...recipe, yaml: "name: vllm\n" }, can_manage: true, machines: [], deployments: [], models: [] } }
+          : undefined);
+    // #686: the commands are on the engine's page (the Engines list no longer has Details); preview 2026-12-30: its Offline tab.
+    mount("/models/engines/vllm?tab=offline");
+    await screen.findByRole("heading", { level: 1, name: "vllm" });
+    const card = document.body;
     fireEvent.click(within(card).getByText("Machine without registry access: load the image"));
     const save = within(card).getByLabelText("Save command for cuda, pooling");
     expect(save.textContent).toBe(`sudo docker pull vllm/vllm-openai@${digest} && \\\n` +
@@ -261,7 +265,8 @@ describe("models", () => {
       "sudo docker save registry.example/team/vllm-rocm:7 | gzip > vllm-rocm-7.tar.gz");
     expect(within(card).getByText(/No ids are recorded for this image/)).toBeTruthy();
     expect(within(card).queryByText(/so this engine works offline as it is/)).toBeNull();
-    expect(within(card).getByRole("link", { name: "Offline machines" }).getAttribute("href")).toBe("/guide/en/how-to#offline-machines");
+    const offline = card.querySelector("details.recipe-offline") as HTMLElement;
+    expect(within(offline).getByRole("link", { name: "Offline machines" }).getAttribute("href")).toBe("/guide/en/how-to#offline-machines");
   });
 
   it("FY-WEB-226 the library's tabs are Catalog (the default), Engines and, for admins, Sources (1.4, #92)", async () => {
@@ -271,7 +276,7 @@ describe("models", () => {
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Catalog (1)", "Engines", "Sources"]);
     expect(screen.getByRole("heading", { name: "Catalog" })).toBeTruthy();
     // Download to… and Deploy stay on a catalog row; the engines and sources are on their own tabs.
-    const row = screen.getByText("Qwen3 4B").closest("tr")!;
+    const row = screen.getByText("Qwen3 4B").closest("article")!;
     // The short source (the repository); everything, revision included, in its tooltip.
     expect(within(row).getByText("Qwen/Qwen3-4B").getAttribute("title")).toBe("hf://Qwen/Qwen3-4B @ 1cfa9a72");
     // The row's actions are one group (stacked in one column at desktop widths, so none is clipped).
@@ -315,7 +320,7 @@ describe("models", () => {
       if (url === "/api/deployments/3") return { status: 200, body: { deployment: zero, events: [], server_time: "", can_manage: true } };
       return undefined;
     });
-    mount("/serving/3");
+    mount("/serving/3?tab=replicas");
     expect(await screen.findByRole("heading", { name: "topics" })).toBeTruthy();
     expect(screen.getByText(/your text and the labels to choose from/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Input"), { target: { value: "My invoice is wrong" } });
@@ -338,7 +343,7 @@ describe("models", () => {
       if (url === "/api/deployments/3") return { status: 200, body: { deployment: current, events: [], server_time: "", can_manage: true } };
       return undefined;
     });
-    mount("/serving/3");
+    mount("/serving/3?tab=replicas");
     expect(await screen.findByRole("heading", { name: "photos" })).toBeTruthy();
     expect(screen.getByText(/the small test image \(two coloured squares\), answered with its vector/)).toBeTruthy();
     expect(screen.queryByLabelText("Input")).toBeNull();
@@ -348,7 +353,7 @@ describe("models", () => {
     expect(JSON.parse(String(fetch.mock.calls.find(([u]) => u === "/api/deployments/3/try")?.[1]?.body))).toEqual({});
     cleanup();
     current = embedDep(["text", "image"]);
-    mount("/serving/3");
+    mount("/serving/3?tab=replicas");
     expect(await screen.findByRole("heading", { name: "photos" })).toBeTruthy();
     expect(screen.getByText(/your text and the small test image/)).toBeTruthy();
     expect(screen.getByLabelText("Input")).toBeTruthy();
