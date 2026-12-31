@@ -13,6 +13,8 @@
 **[使用指南](docs/guide/zh-TW/README.md)** · **[English](README.md)** · **[發展藍圖](ROADMAP.zh-TW.md)** ·
 **[變更紀錄](CHANGELOG.md)**（英文）
 
+專案網站的原始檔在 [`site/`](site/index.html)：一個英文與繁體中文的靜態網頁。
+
 ![Serving 頁面：一台 CPU 機器上的四個部署，依種類分組（對話、多模態對話、文字轉語音、圖片），都已就緒，可以在各自的 /v1 路徑呼叫](docs/images/console-serving.png)
 
 ## ✨ 主要功能

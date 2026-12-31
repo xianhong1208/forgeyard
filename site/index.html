@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="meta.title">Forgeyard: run AI models on your own machines</title>
+<meta name="description" data-i18n-content="meta.description" content="Forgeyard runs AI models on your own NVIDIA, AMD and CPU machines, behind one OpenAI-compatible API. Open source, Apache-2.0.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="img/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="site.css">
+<!-- Sets the mode, language and hero before the first paint (external: the console's CSP allows no inline script). -->
+<script src="mode.js"></script>
+<script src="i18n.js" defer></script>
+<script src="site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main" data-i18n="nav.skip">Skip to content</a>
+
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a class="brand" href="#top" aria-label="Forgeyard">
+      <svg class="mark" width="28" height="28" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="7" fill="var(--mark-plate)"/>
+        <path d="M8 9h16v3.5H12v3h9v3.5h-9V24H8z" fill="var(--mark-ink)"/>
+        <rect x="18" y="20" width="6" height="4" rx="1" fill="var(--heat)"/>
+      </svg>
+      <span>Forgeyard</span>
+    </a>
+    <nav class="topnav" aria-label="Sections">
+      <a href="#features" data-i18n="nav.features">Features</a>
+      <a href="#how" data-i18n="nav.how">How it works</a>
+      <a href="#screens" data-i18n="nav.screens">Screens</a>
+      <a href="#start" data-i18n="nav.start">Quick start</a>
+    </nav>
+    <div class="tools">
+      <div class="langs" role="group" data-i18n-aria="nav.lang" aria-label="Language">
+        <button type="button" data-lang="en" lang="en">EN</button>
+        <button type="button" data-lang="zh-TW" lang="zh-TW">中文</button>
+      </div>
+      <button type="button" class="mode-toggle" id="mode-toggle" aria-label="Switch to night mode">
+        <svg class="i-moon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+        <svg class="i-sun" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
+      <a class="btn btn-quiet btn-gh" href="https://github.com/xianhong1208/forgeyard">
+        <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+        <span data-i18n="nav.github">GitHub</span>
+      </a>
+      <a class="btn btn-primary" href="#start" data-i18n="nav.getStarted">Get started</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" id="top">
+    <div class="wrap hero-grid">
+      <div class="hero-copy">
+        <p class="eyebrow" data-i18n="hero.eyebrow">Open source · Apache-2.0 · self-hosted</p>
+        <h1 data-i18n="hero.title">Run AI models on your own machines, behind one OpenAI-compatible API.</h1>
+        <p class="lead" data-i18n="hero.lead">An agent on each NVIDIA, AMD or CPU machine reports its hardware. You deploy models from a catalog, Forgeyard places them where they fit, and every program calls them at `/v1` with an API key.</p>
+        <div class="install">
+          <p class="install-label" data-i18n="hero.installLabel">On one Linux host with Docker (CPU, NVIDIA or AMD):</p>
+          <div class="codeblock">
+            <pre id="install-cmd"><code>mkdir forgeyard &amp;&amp; cd forgeyard
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.8.1/compose/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.8.1/compose/install.sh
+sudo sh install.sh</code></pre>
+            <button type="button" class="copy" data-copy="install-cmd" data-i18n-aria="copy.label" aria-label="Copy the commands"><span data-i18n="copy.button">Copy</span></button>
+          </div>
+          <p class="install-note" data-i18n="hero.installNote">It prints the console's address and a one-time setup token.</p>
+        </div>
+        <div class="hero-actions">
+          <a class="btn btn-primary btn-big" href="#start" data-i18n="hero.cta">Get started</a>
+          <a class="btn btn-big" href="https://github.com/xianhong1208/forgeyard/blob/main/docs/guide/README.md" data-i18n-href="link.guide" data-i18n="hero.guide">Read the guide</a>
+        </div>
+      </div>
+
+      <!-- Hero option 1: a large console screenshot in a soft frame. -->
+      <figure class="hero-shot hero-opt1">
+        <div class="frame">
+          <div class="frame-bar" aria-hidden="true"><span></span><span></span><span></span></div>
+          <img class="shot-day" src="img/machines-day.webp" width="1440" height="780" data-i18n-alt="hero.shotAlt" alt="The Machines page of the Forgeyard console: three machines with their GPUs, memory in use and the models they serve">
+          <img class="shot-night" src="img/machines-night.webp" width="1440" height="780" loading="lazy" data-i18n-alt="hero.shotAlt" alt="The Machines page of the Forgeyard console: three machines with their GPUs, memory in use and the models they serve">
+        </div>
+      </figure>
+
+      <!-- Hero option 2: the console's sign-in picture, machine cards whose GPU bars breathe. Decorative. -->
+      <div class="hero-fleet hero-opt2" aria-hidden="true">
+        <div class="mini-fleet">
+          <div class="mini-machine mini-nv">
+            <div class="mini-head"><span class="mini-kind"></span><span class="mini-name">gpu-node-1</span><span class="mini-dot"></span></div>
+            <div class="mini-gpu"><span class="mini-label">GPU 0</span><span class="mini-bar"><span class="w72"></span></span><span class="mini-pct">72%</span></div>
+            <div class="mini-gpu"><span class="mini-label">GPU 1</span><span class="mini-bar"><span class="w64 d1"></span></span><span class="mini-pct">64%</span></div>
+            <div class="mini-deploy"><span class="mini-live"></span><span class="mini-model">qwen3-8b</span><span class="mini-state" data-i18n="hero.fleet.running">running</span></div>
+          </div>
+          <div class="mini-machine mini-amd">
+            <div class="mini-head"><span class="mini-kind"></span><span class="mini-name">amd-node-1</span><span class="mini-dot"></span></div>
+            <div class="mini-gpu"><span class="mini-label">GPU 0</span><span class="mini-bar"><span class="w38 d2"></span></span><span class="mini-pct">38%</span></div>
+            <div class="mini-deploy"><span class="mini-live"></span><span class="mini-model">qwen3-1.7b</span><span class="mini-state" data-i18n="hero.fleet.running">running</span></div>
+          </div>
+          <div class="mini-machine mini-cpu">
+            <div class="mini-head"><span class="mini-kind"></span><span class="mini-name">cpu-node-1</span><span class="mini-dot"></span></div>
+            <div class="mini-gpu"><span class="mini-label">CPU</span><span class="mini-bar"><span class="w21 d3"></span></span><span class="mini-pct">21%</span></div>
+          </div>
+        </div>
+        <div class="mini-call"><code>POST /v1/chat/completions</code><span>model: qwen3-8b</span><span class="mini-ok">200</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="features">
+    <div class="wrap">
+      <h2 data-i18n="features.title">What it does</h2>
+      <p class="section-lead" data-i18n="features.lead">Everything below ships in the community edition today.</p>
+      <div class="cards">
+        <article class="card"><span class="card-icon ic-machines" aria-hidden="true"></span><h3 data-i18n="f1.title">NVIDIA, AMD and CPU machines in one place</h3><p data-i18n="f1.body">Each machine runs models on the cards you allow. AMD runs ROCm or Vulkan builds. Machines without internet get models and engine images through the server.</p></article>
+        <article class="card"><span class="card-icon ic-deploy" aria-hidden="true"></span><h3 data-i18n="f2.title">Deploy models, with the memory worked out first</h3><p data-i18n="f2.body">Pick a model from the catalog and see what one copy needs and where it fits before you deploy. Engines include vLLM, llama.cpp, faster-whisper and stable-diffusion.cpp. Small models can share a GPU; idle ones sleep and give their memory back.</p></article>
+        <article class="card"><span class="card-icon ic-api" aria-hidden="true"></span><h3 data-i18n="f3.title">One OpenAI-compatible API</h3><p data-i18n="f3.body">Chat, tool calling, embeddings and rerank, speech, images, video and vision at `/v1`, plus Anthropic's Messages API and OpenAI's Responses and Batch APIs. The official SDKs work as they are.</p></article>
+        <article class="card"><span class="card-icon ic-keys" aria-hidden="true"></span><h3 data-i18n="f4.title">Keys, limits and usage</h3><p data-i18n="f4.body">API keys with per-key limits, usage and cost charts, GPU hours per deployment, team and machine, a request log kept 7 days, and Prometheus metrics.</p></article>
+        <article class="card"><span class="card-icon ic-cloud" aria-hidden="true"></span><h3 data-i18n="f5.title">Local first, cloud when needed</h3><p data-i18n="f5.body">A request moves to OpenAI, Anthropic, Gemini, Azure or OpenRouter only when local replicas are busy or down, only for keys allowed to, and within monthly cloud budgets.</p></article>
+        <article class="card"><span class="card-icon ic-tune" aria-hidden="true"></span><h3 data-i18n="f6.title">Fine-tuning on your machines</h3><p data-i18n="f6.body">LoRA and QLoRA jobs from a chat dataset on NVIDIA, AMD or CPU machines, with training curves as they run. The adapter lands in the catalog and a deployment of its base model serves it.</p></article>
+        <article class="card"><span class="card-icon ic-teams" aria-hidden="true"></span><h3 data-i18n="f7.title">Teams, sign-in and audit</h3><p data-i18n="f7.body">Teams share API keys, deployments and a cloud budget. Two-factor sign-in, single sign-on with OpenID Connect, roles, and an audit log of admin actions.</p></article>
+        <article class="card"><span class="card-icon ic-secure" aria-hidden="true"></span><h3 data-i18n="f8.title">Secure and easy to run</h3><p data-i18n="f8.body">HTTPS from the server's own certificate authority, encrypted secrets, machines that run only the images they allow. Automatic replicas, failover, alerts to Discord, Slack, e-mail and more, and daily encrypted backups.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="how">
+    <div class="wrap">
+      <h2 data-i18n="how.title">How it fits together</h2>
+      <p class="section-lead" data-i18n="how.lead">One server holds the console, the gateway and the scheduler. An agent on each machine connects out to it and runs the models it is given. Programs call the gateway; it sends each request to a ready copy of the model.</p>
+      <figure class="arch">
+        <!-- Wide picture (tablet and desktop). Colours come from the page's tokens, so it follows day and night. -->
+        <svg class="arch-wide" viewBox="0 0 1000 440" role="img" aria-labelledby="arch-cap">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="a-head"/></marker>
+          </defs>
+          <!-- programs -->
+          <rect x="20" y="160" width="182" height="110" rx="14" class="a-box"/>
+          <text x="111" y="205" class="a-title" text-anchor="middle" data-i18n="how.programs">Your programs</text>
+          <text x="111" y="232" class="a-sub" text-anchor="middle" data-i18n="how.programsSub">SDKs, Open WebUI, scripts</text>
+          <line x1="204" y1="215" x2="286" y2="215" class="a-line" marker-end="url(#arr)"/>
+          <text x="249" y="205" class="a-label" text-anchor="middle">/v1</text>
+          <text x="249" y="236" class="a-label-s" text-anchor="middle" data-i18n="how.apiKey">API key</text>
+          <!-- server -->
+          <rect x="290" y="60" width="280" height="320" rx="18" class="a-server"/>
+          <text x="430" y="95" class="a-title" text-anchor="middle" data-i18n="how.server">Forgeyard server</text>
+          <rect x="310" y="115" width="240" height="50" rx="10" class="a-part a-hot"/>
+          <text x="430" y="146" class="a-part-t" text-anchor="middle" data-i18n="how.gateway">Gateway /v1</text>
+          <rect x="310" y="177" width="240" height="50" rx="10" class="a-part"/>
+          <text x="430" y="208" class="a-part-t" text-anchor="middle" data-i18n="how.scheduler">Scheduler</text>
+          <rect x="310" y="239" width="240" height="50" rx="10" class="a-part"/>
+          <text x="430" y="270" class="a-part-t" text-anchor="middle" data-i18n="how.console">Console</text>
+          <rect x="310" y="301" width="240" height="50" rx="10" class="a-part"/>
+          <text x="430" y="332" class="a-part-t" text-anchor="middle" data-i18n="how.store">Keys, usage, audit</text>
+          <!-- cloud -->
+          <rect x="318" y="400" width="224" height="34" rx="17" class="a-cloud"/>
+          <text x="430" y="422" class="a-sub" text-anchor="middle"><tspan data-i18n="how.cloud">Cloud providers</tspan></text>
+          <!-- machines -->
+          <g class="a-machine">
+            <rect x="760" y="40" width="220" height="100" rx="14" class="a-box"/>
+            <circle cx="784" cy="66" r="6" class="a-nv"/>
+            <text x="798" y="71" class="a-title a-left" data-i18n="how.m1">NVIDIA machine</text>
+            <rect x="780" y="88" width="62" height="30" rx="8" class="a-chip"/><text x="811" y="108" class="a-chip-t" text-anchor="middle" data-i18n="how.agent">agent</text>
+            <rect x="850" y="88" width="110" height="30" rx="8" class="a-chip a-chip-hot"/><text x="905" y="108" class="a-chip-t" text-anchor="middle">vLLM</text>
+          </g>
+          <g class="a-machine">
+            <rect x="760" y="170" width="220" height="100" rx="14" class="a-box"/>
+            <circle cx="784" cy="196" r="6" class="a-amd"/>
+            <text x="798" y="201" class="a-title a-left" data-i18n="how.m2">AMD machine</text>
+            <rect x="780" y="218" width="62" height="30" rx="8" class="a-chip"/><text x="811" y="238" class="a-chip-t" text-anchor="middle" data-i18n="how.agent">agent</text>
+            <rect x="850" y="218" width="110" height="30" rx="8" class="a-chip a-chip-hot"/><text x="905" y="238" class="a-chip-t" text-anchor="middle">llama.cpp</text>
+          </g>
+          <g class="a-machine">
+            <rect x="760" y="300" width="220" height="100" rx="14" class="a-box"/>
+            <circle cx="784" cy="326" r="6" class="a-cpu"/>
+            <text x="798" y="331" class="a-title a-left" data-i18n="how.m3">CPU machine</text>
+            <rect x="780" y="348" width="62" height="30" rx="8" class="a-chip"/><text x="811" y="368" class="a-chip-t" text-anchor="middle" data-i18n="how.agent">agent</text>
+            <rect x="850" y="348" width="110" height="30" rx="8" class="a-chip a-chip-hot"/><text x="905" y="368" class="a-chip-t" text-anchor="middle">faster-whisper</text>
+          </g>
+          <line x1="756" y1="90" x2="574" y2="160" class="a-line a-dash" marker-end="url(#arr)"/>
+          <line x1="756" y1="220" x2="574" y2="215" class="a-line a-dash" marker-end="url(#arr)"/>
+          <line x1="756" y1="350" x2="574" y2="270" class="a-line a-dash" marker-end="url(#arr)"/>
+          <text x="665" y="205" class="a-label-s" text-anchor="middle" data-i18n="how.agentLink">agent connects out (HTTPS)</text>
+          <line x1="430" y1="380" x2="430" y2="398" class="a-line a-dash"/>
+        </svg>
+        <!-- Tall picture (phones): the same parts, top to bottom. -->
+        <svg class="arch-tall" viewBox="0 0 360 650" role="img" aria-labelledby="arch-cap">
+          <defs><marker id="arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="a-head"/></marker></defs>
+          <rect x="40" y="10" width="280" height="76" rx="14" class="a-box"/>
+          <text x="180" y="42" class="a-title" text-anchor="middle" data-i18n="how.programs">Your programs</text>
+          <text x="180" y="66" class="a-sub" text-anchor="middle" data-i18n="how.programsSub">SDKs, Open WebUI, scripts</text>
+          <line x1="180" y1="88" x2="180" y2="136" class="a-line" marker-end="url(#arr2)"/>
+          <text x="192" y="118" class="a-label"><tspan>/v1 + </tspan><tspan data-i18n="how.apiKey">API key</tspan></text>
+          <rect x="20" y="140" width="320" height="250" rx="18" class="a-server"/>
+          <text x="180" y="172" class="a-title" text-anchor="middle" data-i18n="how.server">Forgeyard server</text>
+          <rect x="40" y="188" width="280" height="40" rx="10" class="a-part a-hot"/>
+          <text x="180" y="214" class="a-part-t" text-anchor="middle" data-i18n="how.gateway">Gateway /v1</text>
+          <rect x="40" y="236" width="280" height="40" rx="10" class="a-part"/>
+          <text x="180" y="262" class="a-part-t" text-anchor="middle" data-i18n="how.scheduler">Scheduler</text>
+          <rect x="40" y="284" width="280" height="40" rx="10" class="a-part"/>
+          <text x="180" y="310" class="a-part-t" text-anchor="middle" data-i18n="how.console">Console</text>
+          <rect x="40" y="332" width="280" height="40" rx="10" class="a-part"/>
+          <text x="180" y="358" class="a-part-t" text-anchor="middle" data-i18n="how.store">Keys, usage, audit</text>
+          <line x1="180" y1="444" x2="180" y2="394" class="a-line a-dash" marker-end="url(#arr2)"/>
+          <text x="190" y="424" class="a-label-s" data-i18n="how.agentLink">agent connects out (HTTPS)</text>
+          <rect x="20" y="450" width="100" height="120" rx="12" class="a-box"/>
+          <circle cx="70" cy="476" r="6" class="a-nv"/>
+          <text x="70" y="504" class="a-sub" text-anchor="middle">NVIDIA</text>
+          <rect x="32" y="520" width="76" height="34" rx="8" class="a-chip a-chip-hot"/><text x="70" y="542" class="a-chip-t" text-anchor="middle">vLLM</text>
+          <rect x="130" y="450" width="100" height="120" rx="12" class="a-box"/>
+          <circle cx="180" cy="476" r="6" class="a-amd"/>
+          <text x="180" y="504" class="a-sub" text-anchor="middle">AMD</text>
+          <rect x="142" y="520" width="76" height="34" rx="8" class="a-chip a-chip-hot"/><text x="180" y="542" class="a-chip-t" text-anchor="middle">llama.cpp</text>
+          <rect x="240" y="450" width="100" height="120" rx="12" class="a-box"/>
+          <circle cx="290" cy="476" r="6" class="a-cpu"/>
+          <text x="290" y="504" class="a-sub" text-anchor="middle">CPU</text>
+          <rect x="252" y="520" width="76" height="34" rx="8" class="a-chip a-chip-hot"/><text x="290" y="542" class="a-chip-t a-small" text-anchor="middle">whisper</text>
+          <rect x="40" y="600" width="280" height="40" rx="20" class="a-cloud"/>
+          <text x="180" y="625" class="a-sub" text-anchor="middle" data-i18n="how.cloud">Cloud providers</text>
+        </svg>
+        <figcaption id="arch-cap" data-i18n="how.figcaption">The server needs no GPU. A machine behind NAT works without a VPN: when the gateway cannot connect to a replica, it sends the request over the connection the machine's agent opened.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="band" id="screens">
+    <div class="wrap">
+      <h2 data-i18n="screens.title">The console</h2>
+      <p class="section-lead" data-i18n="screens.lead">Made from demo data. The console has day and night modes and English and Traditional Chinese, like this page.</p>
+      <div class="shots">
+        <figure class="shot">
+          <div class="frame">
+            <img class="shot-day" src="img/serving-day.webp" width="1440" height="900" loading="lazy" data-i18n-alt="screens.s2Alt" alt="The Serving page: deployments grouped by kind, each ready">
+            <img class="shot-night" src="img/serving-night.webp" width="1440" height="900" loading="lazy" data-i18n-alt="screens.s2Alt" alt="The Serving page: deployments grouped by kind, each ready">
+          </div>
+          <figcaption data-i18n="screens.s2">Serving: every deployment, grouped by kind, with its state and its name at /v1.</figcaption>
+        </figure>
+        <figure class="shot">
+          <div class="frame">
+            <img class="shot-day" src="img/usage-day.webp" width="1440" height="900" loading="lazy" data-i18n-alt="screens.s3Alt" alt="The Usage page: requests and tokens per key and model">
+            <img class="shot-night" src="img/usage-night.webp" width="1440" height="900" loading="lazy" data-i18n-alt="screens.s3Alt" alt="The Usage page: requests and tokens per key and model">
+          </div>
+          <figcaption data-i18n="screens.s3">Usage: requests, tokens and cost per key, model and team.</figcaption>
+        </figure>
+        <figure class="shot shot-opt2">
+          <div class="frame">
+            <img class="shot-day" src="img/machines-day.webp" width="1440" height="780" loading="lazy" data-i18n-alt="screens.s1Alt" alt="The Machines page: three machines with their GPUs and memory">
+            <img class="shot-night" src="img/machines-night.webp" width="1440" height="780" loading="lazy" data-i18n-alt="screens.s1Alt" alt="The Machines page: three machines with their GPUs and memory">
+          </div>
+          <figcaption data-i18n="screens.s1">Machines: each machine's cards, memory in use and what runs where.</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="start">
+    <div class="wrap narrow">
+      <h2 data-i18n="start.title">Quick start</h2>
+      <p class="section-lead" data-i18n="start.lead">From nothing to your first `/v1` call. For a server with separate machines, read the guide's quick start.</p>
+      <ol class="steps">
+        <li>
+          <h3 data-i18n="start.s1.title">Install the server and an agent on one host</h3>
+          <p data-i18n="start.s1.body">On a Linux host with Docker. The agent joins the server by itself.</p>
+          <div class="codeblock">
+            <pre id="step-install"><code>mkdir forgeyard &amp;&amp; cd forgeyard
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.8.1/compose/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.8.1/compose/install.sh
+sudo sh install.sh</code></pre>
+            <button type="button" class="copy" data-copy="step-install" data-i18n-aria="copy.label" aria-label="Copy the commands"><span data-i18n="copy.button">Copy</span></button>
+          </div>
+        </li>
+        <li>
+          <h3 data-i18n="start.s2.title">Create the owner</h3>
+          <p data-i18n="start.s2.body">Open the address it printed, enter the setup token and create the owner. Then open Trust this server and install the CA on your device.</p>
+        </li>
+        <li>
+          <h3 data-i18n="start.s3.title">Add more machines (optional)</h3>
+          <p data-i18n="start.s3.body">Machines → Add a machine writes a one-line command. It checks the server's CA against its fingerprint and installs the agent as a systemd service, or runs it in Docker.</p>
+        </li>
+        <li>
+          <h3 data-i18n="start.s4.title">Deploy a model</h3>
+          <p data-i18n="start.s4.body">Models → Add a model, pick a recommended one (on a CPU: Qwen3 1.7B GGUF), then Deploy it with the name `qwen`.</p>
+        </li>
+        <li>
+          <h3 data-i18n="start.s5.title">Call it with the OpenAI SDK</h3>
+          <p data-i18n="start.s5.body">API keys → New key. Then, on the computer that calls the model:</p>
+          <div class="codeblock">
+            <pre id="step-sdk"><code>export FORGEYARD_API_KEY=fyk_…
+curl -fsSk https://192.168.1.20:7860/api/tls/ca.pem -o forgeyard-ca.pem
+pip install openai
+python3 - &lt;&lt;'EOF'
+import os, ssl
+from openai import DefaultHttpxClient, OpenAI
+
+ca = ssl.create_default_context(cafile="forgeyard-ca.pem")
+client = OpenAI(base_url="https://192.168.1.20:7860/v1",
+                api_key=os.environ["FORGEYARD_API_KEY"],
+                http_client=DefaultHttpxClient(verify=ca))
+reply = client.chat.completions.create(
+    model="qwen",
+    messages=[{"role": "user", "content": "Say hello in five words. /no_think"}],
+    max_tokens=100,
+)
+print(reply.choices[0].message.content)
+EOF</code></pre>
+            <button type="button" class="copy" data-copy="step-sdk" data-i18n-aria="copy.label" aria-label="Copy the commands"><span data-i18n="copy.button">Copy</span></button>
+          </div>
+        </li>
+      </ol>
+      <p class="more"><a href="https://github.com/xianhong1208/forgeyard/blob/main/docs/guide/quick-start.md" data-i18n-href="link.quickstart" data-i18n="start.more">The full quick start, with what each step prints</a></p>
+    </div>
+  </section>
+
+  <section class="band band-quiet" id="editions">
+    <div class="wrap narrow">
+      <h2 data-i18n="editions.title">Community and enterprise</h2>
+      <ul class="editions">
+        <li data-i18n="editions.community">Community edition: this open-source repository under Apache-2.0, with everything on this page. Nothing in it moves to the enterprise edition.</li>
+        <li data-i18n="editions.enterprise">Enterprise edition: a separate package with the controls larger organisations need, such as SAML and SCIM, team quotas, more than one server for high availability, and longer support.</li>
+      </ul>
+      <p class="more"><a href="https://github.com/xianhong1208/forgeyard/blob/main/ROADMAP.md#community-and-enterprise-editions" data-i18n-href="link.roadmap" data-i18n="editions.more">What is in each edition</a></p>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap footer-inner">
+    <div class="footer-brand">
+      <svg class="mark" width="24" height="24" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="7" fill="var(--mark-plate)"/>
+        <path d="M8 9h16v3.5H12v3h9v3.5h-9V24H8z" fill="var(--mark-ink)"/>
+        <rect x="18" y="20" width="6" height="4" rx="1" fill="var(--heat)"/>
+      </svg>
+      <span>Forgeyard</span>
+      <span class="muted" data-i18n="footer.tagline">Run AI models on your own machines.</span>
+    </div>
+    <nav class="footer-links" aria-label="Links">
+      <a href="https://github.com/xianhong1208/forgeyard/blob/main/docs/guide/README.md" data-i18n-href="link.guide" data-i18n="footer.guide">Guide</a>
+      <a href="https://github.com/xianhong1208/forgeyard" data-i18n="footer.github">GitHub</a>
+      <a href="https://github.com/xianhong1208/forgeyard/blob/main/CHANGELOG.md" data-i18n="footer.changelog">Changelog</a>
+      <a href="https://github.com/xianhong1208/forgeyard/blob/main/ROADMAP.md" data-i18n="footer.roadmap">Roadmap</a>
+      <a href="https://github.com/xianhong1208/forgeyard/blob/main/LICENSE" data-i18n="footer.licence">Licence: Apache-2.0</a>
+    </nav>
+  </div>
+</footer>
+
+<!-- Preview only (#700): picks the hero option; remove before the page is published. -->
+<div class="hero-chip" role="group" data-i18n-aria="hero.chip" aria-label="Hero (preview)">
+  <span data-i18n="hero.chip">Hero (preview)</span>
+  <button type="button" data-hero="1">1</button>
+  <button type="button" data-hero="2">2</button>
+</div>
+</body>
+</html>
