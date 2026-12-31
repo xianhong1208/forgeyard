@@ -1,4 +1,4 @@
-// Forgeyard's project website: language, day/night, copy buttons and (preview only) the hero option.
+// Forgeyard's project website: language, day/night and copy buttons (anim.js plays the two animations).
 // No libraries, no requests: everything the page needs is in this folder.
 (function () {
   "use strict";
@@ -92,17 +92,6 @@
     sel.addRange(range);
   }
 
-  // Preview only (#700): the hero option chip.
-  function applyHero() {
-    var h = root.getAttribute("data-hero");
-    document.querySelectorAll("[data-hero]").forEach(function (b) {
-      if (b === root) return;
-      var on = b.getAttribute("data-hero") === h;
-      b.classList.toggle("on", on);
-      b.setAttribute("aria-pressed", on ? "true" : "false");
-    });
-  }
-
   document.querySelectorAll("[data-lang]").forEach(function (b) {
     b.addEventListener("click", function () {
       root.setAttribute("lang", b.getAttribute("data-lang"));
@@ -115,16 +104,5 @@
   document.querySelectorAll("button[data-copy]").forEach(function (b) {
     b.addEventListener("click", function () { copy(b); });
   });
-  document.querySelectorAll("button[data-hero]").forEach(function (b) {
-    b.addEventListener("click", function () {
-      root.setAttribute("data-hero", b.getAttribute("data-hero"));
-      store("forgeyard.site.hero", b.getAttribute("data-hero"));
-      var url = new URL(location.href);
-      url.searchParams.set("hero", b.getAttribute("data-hero"));
-      history.replaceState(null, "", url);
-      applyHero();
-    });
-  });
   applyLang();
-  applyHero();
 })();

@@ -12,6 +12,7 @@
 <script src="mode.js"></script>
 <script src="i18n.js" defer></script>
 <script src="site.js" defer></script>
+<script src="anim.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main" data-i18n="nav.skip">Skip to content</a>
@@ -56,53 +57,45 @@
       <div class="hero-copy">
         <p class="eyebrow" data-i18n="hero.eyebrow">Open source · Apache-2.0 · self-hosted</p>
         <h1 data-i18n="hero.title">Run AI models on your own machines, behind one OpenAI-compatible API.</h1>
-        <p class="lead" data-i18n="hero.lead">An agent on each NVIDIA, AMD or CPU machine reports its hardware. You deploy models from a catalog, Forgeyard places them where they fit, and every program calls them at `/v1` with an API key.</p>
-        <div class="install">
-          <p class="install-label" data-i18n="hero.installLabel">On one Linux host with Docker (CPU, NVIDIA or AMD):</p>
-          <div class="codeblock">
-            <pre id="install-cmd"><code>mkdir forgeyard &amp;&amp; cd forgeyard
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.8.1/compose/compose.yaml
-curl -fsSLO https://raw.githubusercontent.com/xianhong1208/forgeyard/v1.8.1/compose/install.sh
-sudo sh install.sh</code></pre>
-            <button type="button" class="copy" data-copy="install-cmd" data-i18n-aria="copy.label" aria-label="Copy the commands"><span data-i18n="copy.button">Copy</span></button>
-          </div>
-          <p class="install-note" data-i18n="hero.installNote">It prints the console's address and a one-time setup token.</p>
-        </div>
+        <p class="lead" data-i18n="hero.lead">An agent on each machine reports its hardware, Forgeyard places models where they fit, and programs call them at `/v1`.</p>
         <div class="hero-actions">
           <a class="btn btn-primary btn-big" href="#start" data-i18n="hero.cta">Get started</a>
           <a class="btn btn-big" href="https://github.com/xianhong1208/forgeyard/blob/main/docs/guide/README.md" data-i18n-href="link.guide" data-i18n="hero.guide">Read the guide</a>
         </div>
+        <p class="hero-hint"><a href="#start" data-i18n="hero.hint">One host with Docker: install with four commands</a></p>
       </div>
 
-      <!-- Hero option 1: a large console screenshot in a soft frame. -->
-      <figure class="hero-shot hero-opt1">
-        <div class="frame">
-          <div class="frame-bar" aria-hidden="true"><span></span><span></span><span></span></div>
-          <img class="shot-day" src="img/machines-day.webp" width="1440" height="780" data-i18n-alt="hero.shotAlt" alt="The Machines page of the Forgeyard console: three machines with their GPUs, memory in use and the models they serve">
-          <img class="shot-night" src="img/machines-night.webp" width="1440" height="780" loading="lazy" data-i18n-alt="hero.shotAlt" alt="The Machines page of the Forgeyard console: three machines with their GPUs, memory in use and the models they serve">
+      <!-- One API, many machines: a request leaves the app, goes through the /v1 gateway to a machine and comes back.
+           site.js plays it on a loop; without JavaScript, or with reduced motion, this markup is the still picture. -->
+      <div class="stage" id="hero-stage" aria-hidden="true">
+        <svg class="stage-wires" focusable="false"><g class="wires"></g><circle class="st-dot st-req" r="5"/><circle class="st-dot st-res" r="5"/></svg>
+        <div class="st-app">
+          <div class="st-app-bar"><span></span><span></span><span></span><b>app.py</b></div>
+          <pre class="st-code"><code><span class="st-typed">client.chat.completions.create(model="qwen3-8b", …)</span><span class="st-caret"></span></code></pre>
         </div>
-      </figure>
-
-      <!-- Hero option 2: the console's sign-in picture, machine cards whose GPU bars breathe. Decorative. -->
-      <div class="hero-fleet hero-opt2" aria-hidden="true">
-        <div class="mini-fleet">
-          <div class="mini-machine mini-nv">
+        <div class="st-gw"><span class="st-gw-path">/v1</span><span class="st-gw-name" data-i18n="hero.st.gateway">gateway</span></div>
+        <div class="st-machines">
+          <div class="mini-machine mini-nv" data-m="0">
             <div class="mini-head"><span class="mini-kind"></span><span class="mini-name">gpu-node-1</span><span class="mini-dot"></span></div>
-            <div class="mini-gpu"><span class="mini-label">GPU 0</span><span class="mini-bar"><span class="w72"></span></span><span class="mini-pct">72%</span></div>
-            <div class="mini-gpu"><span class="mini-label">GPU 1</span><span class="mini-bar"><span class="w64 d1"></span></span><span class="mini-pct">64%</span></div>
-            <div class="mini-deploy"><span class="mini-live"></span><span class="mini-model">qwen3-8b</span><span class="mini-state" data-i18n="hero.fleet.running">running</span></div>
+            <div class="mini-gpu"><span class="mini-label">GPU</span><span class="mini-bar"><span></span></span></div>
+            <div class="mini-deploy"><span class="mini-live"></span><span class="mini-model">qwen3-8b</span></div>
           </div>
-          <div class="mini-machine mini-amd">
+          <div class="mini-machine mini-amd" data-m="1">
             <div class="mini-head"><span class="mini-kind"></span><span class="mini-name">amd-node-1</span><span class="mini-dot"></span></div>
-            <div class="mini-gpu"><span class="mini-label">GPU 0</span><span class="mini-bar"><span class="w38 d2"></span></span><span class="mini-pct">38%</span></div>
-            <div class="mini-deploy"><span class="mini-live"></span><span class="mini-model">qwen3-1.7b</span><span class="mini-state" data-i18n="hero.fleet.running">running</span></div>
+            <div class="mini-gpu"><span class="mini-label">GPU</span><span class="mini-bar"><span></span></span></div>
+            <div class="mini-deploy"><span class="mini-live"></span><span class="mini-model">bge-m3</span></div>
           </div>
-          <div class="mini-machine mini-cpu">
+          <div class="mini-machine mini-cpu" data-m="2">
             <div class="mini-head"><span class="mini-kind"></span><span class="mini-name">cpu-node-1</span><span class="mini-dot"></span></div>
-            <div class="mini-gpu"><span class="mini-label">CPU</span><span class="mini-bar"><span class="w21 d3"></span></span><span class="mini-pct">21%</span></div>
+            <div class="mini-gpu"><span class="mini-label">CPU</span><span class="mini-bar"><span></span></span></div>
+            <div class="mini-deploy"><span class="mini-live"></span><span class="mini-model">whisper-small</span></div>
           </div>
         </div>
-        <div class="mini-call"><code>POST /v1/chat/completions</code><span>model: qwen3-8b</span><span class="mini-ok">200</span></div>
+        <ul class="st-results">
+          <li data-r="0"><code>chat</code><span class="st-ok">200</span><span data-i18n="hero.st.r0">0.4 s · 42 tokens</span></li>
+          <li data-r="1"><code>embeddings</code><span class="st-ok">200</span><span data-i18n="hero.st.r1">0.05 s · 1024-dim</span></li>
+          <li data-r="2"><code>audio</code><span class="st-ok">200</span><span data-i18n="hero.st.r2">1.1 s · 6 s audio</span></li>
+        </ul>
       </div>
     </div>
   </section>
@@ -135,7 +128,7 @@ sudo sh install.sh</code></pre>
             <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="a-head"/></marker>
           </defs>
           <!-- programs -->
-          <rect x="20" y="160" width="182" height="110" rx="14" class="a-box"/>
+          <rect x="20" y="160" width="182" height="110" rx="14" class="a-box" data-k="programs"/>
           <text x="111" y="205" class="a-title" text-anchor="middle" data-i18n="how.programs">Your programs</text>
           <text x="111" y="232" class="a-sub" text-anchor="middle" data-i18n="how.programsSub">SDKs, Open WebUI, scripts</text>
           <line x1="204" y1="215" x2="286" y2="215" class="a-line" marker-end="url(#arr)"/>
@@ -144,37 +137,37 @@ sudo sh install.sh</code></pre>
           <!-- server -->
           <rect x="290" y="60" width="280" height="320" rx="18" class="a-server"/>
           <text x="430" y="95" class="a-title" text-anchor="middle" data-i18n="how.server">Forgeyard server</text>
-          <rect x="310" y="115" width="240" height="50" rx="10" class="a-part a-hot"/>
+          <rect x="310" y="115" width="240" height="50" rx="10" class="a-part a-hot" data-k="gateway"/>
           <text x="430" y="146" class="a-part-t" text-anchor="middle" data-i18n="how.gateway">Gateway /v1</text>
-          <rect x="310" y="177" width="240" height="50" rx="10" class="a-part"/>
+          <rect x="310" y="177" width="240" height="50" rx="10" class="a-part" data-k="sched"/>
           <text x="430" y="208" class="a-part-t" text-anchor="middle" data-i18n="how.scheduler">Scheduler</text>
           <rect x="310" y="239" width="240" height="50" rx="10" class="a-part"/>
           <text x="430" y="270" class="a-part-t" text-anchor="middle" data-i18n="how.console">Console</text>
           <rect x="310" y="301" width="240" height="50" rx="10" class="a-part"/>
           <text x="430" y="332" class="a-part-t" text-anchor="middle" data-i18n="how.store">Keys, usage, audit</text>
           <!-- cloud -->
-          <rect x="318" y="400" width="224" height="34" rx="17" class="a-cloud"/>
+          <rect x="318" y="400" width="224" height="34" rx="17" class="a-cloud" data-k="cloud"/>
           <text x="430" y="422" class="a-sub" text-anchor="middle"><tspan data-i18n="how.cloud">Cloud providers</tspan></text>
           <!-- machines -->
           <g class="a-machine">
-            <rect x="760" y="40" width="220" height="100" rx="14" class="a-box"/>
+            <rect x="760" y="40" width="220" height="100" rx="14" class="a-box" data-k="m0"/>
             <circle cx="784" cy="66" r="6" class="a-nv"/>
             <text x="798" y="71" class="a-title a-left" data-i18n="how.m1">NVIDIA machine</text>
-            <rect x="780" y="88" width="62" height="30" rx="8" class="a-chip"/><text x="811" y="108" class="a-chip-t" text-anchor="middle" data-i18n="how.agent">agent</text>
+            <rect x="780" y="88" width="62" height="30" rx="8" class="a-chip" data-k="b0"/><text x="811" y="108" class="a-chip-t" text-anchor="middle" data-i18n="how.agent">agent</text>
             <rect x="850" y="88" width="110" height="30" rx="8" class="a-chip a-chip-hot"/><text x="905" y="108" class="a-chip-t" text-anchor="middle">vLLM</text>
           </g>
           <g class="a-machine">
-            <rect x="760" y="170" width="220" height="100" rx="14" class="a-box"/>
+            <rect x="760" y="170" width="220" height="100" rx="14" class="a-box" data-k="m1"/>
             <circle cx="784" cy="196" r="6" class="a-amd"/>
             <text x="798" y="201" class="a-title a-left" data-i18n="how.m2">AMD machine</text>
-            <rect x="780" y="218" width="62" height="30" rx="8" class="a-chip"/><text x="811" y="238" class="a-chip-t" text-anchor="middle" data-i18n="how.agent">agent</text>
+            <rect x="780" y="218" width="62" height="30" rx="8" class="a-chip" data-k="b1"/><text x="811" y="238" class="a-chip-t" text-anchor="middle" data-i18n="how.agent">agent</text>
             <rect x="850" y="218" width="110" height="30" rx="8" class="a-chip a-chip-hot"/><text x="905" y="238" class="a-chip-t" text-anchor="middle">llama.cpp</text>
           </g>
           <g class="a-machine">
-            <rect x="760" y="300" width="220" height="100" rx="14" class="a-box"/>
+            <rect x="760" y="300" width="220" height="100" rx="14" class="a-box" data-k="m2"/>
             <circle cx="784" cy="326" r="6" class="a-cpu"/>
             <text x="798" y="331" class="a-title a-left" data-i18n="how.m3">CPU machine</text>
-            <rect x="780" y="348" width="62" height="30" rx="8" class="a-chip"/><text x="811" y="368" class="a-chip-t" text-anchor="middle" data-i18n="how.agent">agent</text>
+            <rect x="780" y="348" width="62" height="30" rx="8" class="a-chip" data-k="b2"/><text x="811" y="368" class="a-chip-t" text-anchor="middle" data-i18n="how.agent">agent</text>
             <rect x="850" y="348" width="110" height="30" rx="8" class="a-chip a-chip-hot"/><text x="905" y="368" class="a-chip-t" text-anchor="middle">faster-whisper</text>
           </g>
           <line x1="756" y1="90" x2="574" y2="160" class="a-line a-dash" marker-end="url(#arr)"/>
@@ -182,20 +175,22 @@ sudo sh install.sh</code></pre>
           <line x1="756" y1="350" x2="574" y2="270" class="a-line a-dash" marker-end="url(#arr)"/>
           <text x="665" y="205" class="a-label-s" text-anchor="middle" data-i18n="how.agentLink">agent connects out (HTTPS)</text>
           <line x1="430" y1="380" x2="430" y2="398" class="a-line a-dash"/>
+          <circle class="a-beat" data-beat="0" r="4"/><circle class="a-beat" data-beat="1" r="4"/><circle class="a-beat" data-beat="2" r="4"/>
+          <circle class="a-dot a-dot-req" r="7"/><circle class="a-dot a-dot-res" r="7"/>
         </svg>
         <!-- Tall picture (phones): the same parts, top to bottom. -->
         <svg class="arch-tall" viewBox="0 0 360 650" role="img" aria-labelledby="arch-cap">
           <defs><marker id="arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="a-head"/></marker></defs>
-          <rect x="40" y="10" width="280" height="76" rx="14" class="a-box"/>
+          <rect x="40" y="10" width="280" height="76" rx="14" class="a-box" data-k="programs"/>
           <text x="180" y="42" class="a-title" text-anchor="middle" data-i18n="how.programs">Your programs</text>
           <text x="180" y="66" class="a-sub" text-anchor="middle" data-i18n="how.programsSub">SDKs, Open WebUI, scripts</text>
           <line x1="180" y1="88" x2="180" y2="136" class="a-line" marker-end="url(#arr2)"/>
           <text x="192" y="118" class="a-label"><tspan>/v1 + </tspan><tspan data-i18n="how.apiKey">API key</tspan></text>
           <rect x="20" y="140" width="320" height="250" rx="18" class="a-server"/>
           <text x="180" y="172" class="a-title" text-anchor="middle" data-i18n="how.server">Forgeyard server</text>
-          <rect x="40" y="188" width="280" height="40" rx="10" class="a-part a-hot"/>
+          <rect x="40" y="188" width="280" height="40" rx="10" class="a-part a-hot" data-k="gateway"/>
           <text x="180" y="214" class="a-part-t" text-anchor="middle" data-i18n="how.gateway">Gateway /v1</text>
-          <rect x="40" y="236" width="280" height="40" rx="10" class="a-part"/>
+          <rect x="40" y="236" width="280" height="40" rx="10" class="a-part" data-k="sched"/>
           <text x="180" y="262" class="a-part-t" text-anchor="middle" data-i18n="how.scheduler">Scheduler</text>
           <rect x="40" y="284" width="280" height="40" rx="10" class="a-part"/>
           <text x="180" y="310" class="a-part-t" text-anchor="middle" data-i18n="how.console">Console</text>
@@ -203,21 +198,35 @@ sudo sh install.sh</code></pre>
           <text x="180" y="358" class="a-part-t" text-anchor="middle" data-i18n="how.store">Keys, usage, audit</text>
           <line x1="180" y1="444" x2="180" y2="394" class="a-line a-dash" marker-end="url(#arr2)"/>
           <text x="190" y="424" class="a-label-s" data-i18n="how.agentLink">agent connects out (HTTPS)</text>
-          <rect x="20" y="450" width="100" height="120" rx="12" class="a-box"/>
-          <circle cx="70" cy="476" r="6" class="a-nv"/>
+          <rect x="20" y="450" width="100" height="120" rx="12" class="a-box" data-k="m0"/>
+          <circle cx="70" cy="476" r="6" class="a-nv" data-k="b0"/>
           <text x="70" y="504" class="a-sub" text-anchor="middle">NVIDIA</text>
           <rect x="32" y="520" width="76" height="34" rx="8" class="a-chip a-chip-hot"/><text x="70" y="542" class="a-chip-t" text-anchor="middle">vLLM</text>
-          <rect x="130" y="450" width="100" height="120" rx="12" class="a-box"/>
-          <circle cx="180" cy="476" r="6" class="a-amd"/>
+          <rect x="130" y="450" width="100" height="120" rx="12" class="a-box" data-k="m1"/>
+          <circle cx="180" cy="476" r="6" class="a-amd" data-k="b1"/>
           <text x="180" y="504" class="a-sub" text-anchor="middle">AMD</text>
           <rect x="142" y="520" width="76" height="34" rx="8" class="a-chip a-chip-hot"/><text x="180" y="542" class="a-chip-t" text-anchor="middle">llama.cpp</text>
-          <rect x="240" y="450" width="100" height="120" rx="12" class="a-box"/>
-          <circle cx="290" cy="476" r="6" class="a-cpu"/>
+          <rect x="240" y="450" width="100" height="120" rx="12" class="a-box" data-k="m2"/>
+          <circle cx="290" cy="476" r="6" class="a-cpu" data-k="b2"/>
           <text x="290" y="504" class="a-sub" text-anchor="middle">CPU</text>
           <rect x="252" y="520" width="76" height="34" rx="8" class="a-chip a-chip-hot"/><text x="290" y="542" class="a-chip-t a-small" text-anchor="middle">whisper</text>
-          <rect x="40" y="600" width="280" height="40" rx="20" class="a-cloud"/>
+          <rect x="40" y="600" width="280" height="40" rx="20" class="a-cloud" data-k="cloud"/>
           <text x="180" y="625" class="a-sub" text-anchor="middle" data-i18n="how.cloud">Cloud providers</text>
+          <circle class="a-beat" data-beat="0" r="4"/><circle class="a-beat" data-beat="1" r="4"/><circle class="a-beat" data-beat="2" r="4"/>
+          <circle class="a-dot a-dot-req" r="7"/><circle class="a-dot a-dot-res" r="7"/>
         </svg>
+        <div class="arch-play" id="arch-play">
+          <ol class="arch-steps">
+            <li><button type="button" data-step="0"><span class="arch-n">1</span><span data-i18n="how.step1">A program sends a request to `/v1`</span></button></li>
+            <li><button type="button" data-step="1"><span class="arch-n">2</span><span data-i18n="how.step2">The gateway picks a replica by model and load</span></button></li>
+            <li><button type="button" data-step="2"><span class="arch-n">3</span><span data-i18n="how.step3">The replica on a machine answers</span></button></li>
+            <li><button type="button" data-step="3"><span class="arch-n">4</span><span data-i18n="how.step4">When every local replica is busy, it can go to a cloud provider (optional)</span></button></li>
+          </ol>
+          <button type="button" class="arch-toggle" id="arch-toggle" data-i18n-aria="how.pause" aria-label="Pause">
+            <svg class="i-pause" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2" width="3.5" height="12" rx="1" fill="currentColor"/><rect x="9.5" y="2" width="3.5" height="12" rx="1" fill="currentColor"/></svg>
+            <svg class="i-play" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>
+          </button>
+        </div>
         <figcaption id="arch-cap" data-i18n="how.figcaption">The server needs no GPU. A machine behind NAT works without a VPN: when the gateway cannot connect to a replica, it sends the request over the connection the machine's agent opened.</figcaption>
       </figure>
     </div>
@@ -242,7 +251,7 @@ sudo sh install.sh</code></pre>
           </div>
           <figcaption data-i18n="screens.s3">Usage: requests, tokens and cost per key, model and team.</figcaption>
         </figure>
-        <figure class="shot shot-opt2">
+        <figure class="shot shot-wide">
           <div class="frame">
             <img class="shot-day" src="img/machines-day.webp" width="1440" height="780" loading="lazy" data-i18n-alt="screens.s1Alt" alt="The Machines page: three machines with their GPUs and memory">
             <img class="shot-night" src="img/machines-night.webp" width="1440" height="780" loading="lazy" data-i18n-alt="screens.s1Alt" alt="The Machines page: three machines with their GPUs and memory">
@@ -344,11 +353,5 @@ EOF</code></pre>
   </div>
 </footer>
 
-<!-- Preview only (#700): picks the hero option; remove before the page is published. -->
-<div class="hero-chip" role="group" data-i18n-aria="hero.chip" aria-label="Hero (preview)">
-  <span data-i18n="hero.chip">Hero (preview)</span>
-  <button type="button" data-hero="1">1</button>
-  <button type="button" data-hero="2">2</button>
-</div>
 </body>
 </html>

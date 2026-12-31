@@ -1,4 +1,4 @@
-// Runs before the first paint: the mode (day/night), the language and the hero option, so nothing flashes.
+// Runs before the first paint: the mode (day/night) and the language, so nothing flashes.
 // The choices are kept in this browser; until one is made the page follows the system and the browser language.
 (function () {
   var root = document.documentElement;
@@ -14,7 +14,4 @@
     lang = /^zh/i.test(langs[0] || "") ? "zh-TW" : "en";
   }
   root.setAttribute("lang", lang);
-  // Preview only (#700): ?hero=1|2 picks the hero option.
-  var hero = (location.search.match(/[?&]hero=([12])\b/) || [])[1] || stored("forgeyard.site.hero") || "1";
-  root.setAttribute("data-hero", hero === "2" ? "2" : "1");
 })();

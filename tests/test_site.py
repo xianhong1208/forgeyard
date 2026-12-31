@@ -2,10 +2,11 @@
 
 It must work wherever it is served (GitHub Pages, or any static folder under the console's CSP), so: every link inside
 it resolves, every picture is there, both languages carry the same copy keys, nothing is loaded from another site, and
-no inline script or style. The site needs no database: these run in the SQLite task only."""
+no inline script or style. Its animations stop for people who ask for less motion. The site needs no database: these
+run in the SQLite task only. (The scan for private terms runs in the release tools outside this repository: a list
+here, even hashed, would publish it.)"""
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from html.parser import HTMLParser
@@ -18,21 +19,7 @@ pytestmark = pytest.mark.sqlite
 
 SITE = Path(__file__).resolve().parent.parent / "site"
 ALLOWED_HOSTS = {"github.com"}
-# Terms that must never appear in the public repository (lab host names, LAN details, local paths), kept here only as
-# SHA-256 of the lowercased term, so this list does not publish them; FY-SITE-005 hashes every window of each file.
-PRIVATE_SHA256 = {
-    5: {"34695f8ddf009662c4e1fd645532132777962bcbe2c460faf0e90cc32bc06e97",
-        "8562297bb340013a3cc14abe0628d7fbd3cc8daae1e934b05883ec5f2288dcd9"},
-    7: {"adab59f8884abe07748c53f9714db1f6af303578d14cc7324b97dbc2f08ca3f9",
-        "c1f5297c76365dd045ba2b2d418bb5e49715102c6ab944d6c072f82857d47022",
-        "ecd71870d1963316a97e3ac3408c9835ad8cf0f3c1bc703527c30265534f75ae"},
-    9: {"149eee210043d8c531fde71aa4c33ab85caf0a761cefe2e5ba9137cc04f84c48"},
-    11: {"bc28c14352bc0f6738b74eeea7e9b2cf5b7bf104fc56cd675c6d4ae6bc7844e3",
-         "214938215500f379c27a4029e64c47100dd8d106b9554cfcbe6fa0714a8d6ddd"},
-    12: {"5a0806e69932efdf1df2e779bccfd2653ad1ec09da265c1fc7d00d198d039025"},
-}
-
-
+SVG_NS = "http://www.w3.org/2000/svg"   # a name, not a request: createElementNS and data: SVG icons use it
 class _Page(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -137,7 +124,8 @@ def test_fy_site_004_nothing_is_loaded_or_linked_outside_github():
     p = page()
     urls = [v for _, _, v in p.refs] + css_urls()
     urls += [v for lang in copy().values() for k, v in lang.items() if k.startswith("link.")]
-    urls += re.findall(r"https?://[^\s'\"`)]+", (SITE / "site.js").read_text(encoding="utf-8"))
+    for js in SITE.glob("*.js"):
+        urls += [u for u in re.findall(r"https?://[^\s'\"`)]+", js.read_text(encoding="utf-8")) if u != SVG_NS]
     for url in urls:
         if external(url):
             assert urlparse(url).hostname in ALLOWED_HOSTS, f"{url}: only {ALLOWED_HOSTS} may be linked"
@@ -148,13 +136,53 @@ def test_fy_site_004_nothing_is_loaded_or_linked_outside_github():
         (p.inline_scripts, p.style_tags, p.style_attrs)
 
 
-def test_fy_site_005_no_private_term_in_any_file():
-    """FY-SITE-005: no file in site/ (text or picture bytes) contains a private term (hashed list above)."""
-    files = [f for f in SITE.rglob("*") if f.is_file()]
-    assert len(files) > 5
-    for f in files:
-        data = f.read_bytes().lower()
-        for n, digests in PRIVATE_SHA256.items():
-            for i in range(len(data) - n + 1):
-                if hashlib.sha256(data[i:i + n]).hexdigest() in digests:
-                    pytest.fail(f"{f.relative_to(SITE)}: a private term at byte {i}")
+def test_fy_site_005_no_preview_switches_left():
+    """FY-SITE-005: the preview's hero picker (?hero=, its chip and the second hero) is gone from every file."""
+    for f in SITE.rglob("*"):
+        if f.suffix in (".html", ".css", ".js"):
+            text = f.read_text(encoding="utf-8")
+            for left in ("?hero", "hero=", "data-hero", "hero-chip", "hero-opt", "forgeyard.site.hero"):
+                assert left not in text, f"{f.name}: {left!r} is still there"
+
+
+def css_rules(text: str, media: str = "") -> list[tuple[str, str, str]]:
+    """(media query, selector, declarations) for every rule; one level of @media, comments removed."""
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    out, i, start, depth = [], 0, 0, 0
+    while i < len(text):
+        if text[i] == "{":
+            if depth == 0:
+                prelude, body_start = text[start:i].strip(), i + 1
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                body = text[body_start:i]
+                if prelude.startswith("@media"):
+                    out += css_rules(body, prelude)
+                elif not prelude.startswith("@keyframes"):
+                    out.append((media, prelude, body))
+                start = i + 1
+        i += 1
+    return out
+
+
+def test_fy_site_006_every_animation_stops_with_reduced_motion():
+    """FY-SITE-006: each CSS rule that starts an animation has its selector under `prefers-reduced-motion: reduce` with
+    `animation: none` (or a global `*` rule does it), and the script that moves the pictures reads the same setting."""
+    rules = css_rules((SITE / "site.css").read_text(encoding="utf-8"))
+    animated = [sel for media, sel, body in rules
+                if "reduce" not in media and re.search(r"(^|;)\s*animation\s*:(?!\s*none)", body)]
+    assert animated, "no animated rule found: the check would pass for nothing"
+    stopped = set()
+    for media, sel, body in rules:
+        if "prefers-reduced-motion: reduce" in media and re.search(r"animation\s*:\s*none", body):
+            stopped |= {s.strip() for s in sel.split(",")}
+    if "*" not in stopped:
+        for sel in animated:
+            for one in sel.split(","):
+                assert one.strip() in stopped, f"{one.strip()!r} animates with reduced motion"
+    # the clock that moves both pictures runs only without that setting (the browser check emulates it, out of repo)
+    script = (SITE / "anim.js").read_text(encoding="utf-8")
+    assert 'matchMedia("(prefers-reduced-motion: reduce)")' in script
+    assert re.search(r"function running\(\) \{[^}]*!reduce\.matches", script), "the clock ignores reduced motion"

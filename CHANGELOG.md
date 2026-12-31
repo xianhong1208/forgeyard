@@ -27,12 +27,16 @@ shared-machines checkbox). The stored values and the values in the API do not ch
   accent, text at 4.5:1 or more, and night colours for charts, code and log blocks, chips, tables, inputs, menus, the
   drawer and the memory bars. The edge and text colours of notices and chips are colour tokens now.
 - **A project website** (#700) in `site/`, for people who have not installed Forgeyard: one static page (HTML, CSS and
-  a little JavaScript, no build step, system fonts, nothing loaded from other sites) with what Forgeyard does, a picture
-  of how the server, gateway and agents fit together, console screenshots made from demo data, the one-host install
-  command with a copy button, the quick start, and one line each on the community and enterprise editions. English and
-  Traditional Chinese (the first visit follows the browser), day and night (the first visit follows the system), in the
-  console's colours. It is not published yet. `tests/test_site.py` checks its links, pictures, both languages' keys,
-  that nothing is loaded from outside github.com, and that it holds no private terms (FY-SITE-001 to 005).
+  a little JavaScript, no build step, system fonts, nothing loaded from other sites). The hero plays a short loop: an
+  app sends a chat, an embeddings and a speech-to-text request through the `/v1` gateway to three machines and gets
+  the answers back. The architecture picture plays the four steps of a request (to `/v1`, a replica picked, the
+  answer, the optional cloud spill) with captions that follow and can be clicked, and each agent's heartbeat to the
+  server. Both animations stop off screen and in a hidden tab, and are still pictures for people who ask for less
+  motion. Also: what Forgeyard does, console screenshots made from demo data, the quick start with the install
+  commands, and one line each on the community and enterprise editions. English and Traditional Chinese (the first
+  visit follows the browser), day and night (the first visit follows the system), in the console's colours. It is not
+  published yet. `tests/test_site.py` checks its links, pictures, both languages' keys, that nothing is loaded from
+  outside github.com, and that every animation has a reduced-motion rule (FY-SITE-001 to 006).
 - **Add a machine** is a side panel in four steps (#685): where the agent runs (Linux service, Docker, Windows (WSL2),
   from source) and on what hardware (NVIDIA, AMD, CPU only), with what that choice needs; an optional check command
   for that choice; the join command for exactly that choice, with the time left on its token; and a live wait that
