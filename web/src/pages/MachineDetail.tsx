@@ -1,5 +1,5 @@
 // A machine's own page (1.4): its kind, a memory map of each card split by what holds it, what runs
-// there, its GPU access, and the agent's details. Admins revoke or remove it here. Preview 2026-12-30: a header card
+// there, its GPU access, and the agent's details. Admins revoke or remove it here. #698: a header card
 // with the key figures above tabs (Overview, Memory, Running, Model cache, Settings, Details).
 import { IconArrowLeft, IconLock, IconPlus } from "@tabler/icons-react";
 import { useEffect, useState } from "react";

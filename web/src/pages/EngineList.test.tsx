@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // #686: the Engines tab grouped by model type, with the update state on each engine and a summary line above it;
-// preview 2026-12-30: cards like the Machines page, the counts as filter chips. FY-WEB-1560 to 1564.
+// #698: cards like the Machines page, the counts as filter chips. FY-WEB-1560 to 1564.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router";

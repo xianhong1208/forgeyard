@@ -99,7 +99,7 @@ function ModelView({ p, machines, deployments, reload }: {
     } catch (e) { setNote({ tone: "error", text: errorText(e) }); }
   };
 
-  // Preview 2026-12-30: the header card (name, status, the memory one copy needs, Deploy and "⋯", key figures), then
+  // #698: the header card (name, status, the memory one copy needs, Deploy and "⋯", key figures), then
   // tabs; the Overview gives a verdict and four cards (fit, cache, deployments, engines).
   const fit = recipe ? p.fits[recipe] : undefined;
   const fitsOn = p.machines.filter((x) => x.status === "online" && machineFit(fit, x.machine_id)?.verdict.fits).length;

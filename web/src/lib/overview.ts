@@ -1,4 +1,4 @@
-// The Overview tab of a machine's and a deployment's page (preview 2026-12-30): which verdict the page gives and the
+// The Overview tab of a machine's and a deployment's page (#698): which verdict the page gives and the
 // status of each of its four cards, from data the page already has. Pure, so each state is tested on its own; the
 // sentences are written by the pages.
 import type { Tone, VerdictTone } from "../components/DetailPage";

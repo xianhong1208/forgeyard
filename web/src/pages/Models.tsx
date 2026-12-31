@@ -97,7 +97,7 @@ function Library({ tab }: { tab: LibraryTab }) {
   );
 }
 
-// Preview 2026-12-30 (Tony: "like the Machines pages"): the catalog as cards. Chips on top count the models of each
+// #698 (Tony: "like the Machines pages"): the catalog as cards. Chips on top count the models of each
 // type and filter by it (?type=); each card says the model's type, name and source, whether it is deployed, in cache
 // or not downloaded yet, one line of facts, one dot per machine (in its cache or not), the engines that run it, and
 // Deploy with the rest in "⋯". The downloads ahead of a deployment ("Download to…", 1.4) show on the model's card while
@@ -287,9 +287,8 @@ function ModelCard({ m, machines, caches, canManage, canDeploy, reload, download
 // Admins add one (from scratch or from a copy of a built-in engine), and change or delete their own.
 type EngineFormFor = { mode: "add" } | { mode: "edit"; name: string };
 
-// Preview 2026-12-30: the engines as cards under the kind of model they serve (#686's groups). Chips on top count the
-// engines, those with a newer version and those for each kind of hardware, and filter by it (?filter=). #686's
-// temporary `?layout=cards` flag is gone: cards are the only layout.
+// #698: the engines as cards under the kind of model they serve (#686's groups). Chips on top count the
+// engines, those with a newer version and those for each kind of hardware, and filter by it (?filter=).
 function Engines({ data, reload }: { data: CatalogResponse; reload: () => void }) {
   const t = useT();
   const [form, setForm] = useState<EngineFormFor | null>(null);

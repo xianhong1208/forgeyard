@@ -1,7 +1,6 @@
 // Day and night mode of the console. The choice is kept in this browser; until one is made the console follows the
 // system's light/dark setting. `data-mode="dark"` on <html> is what the stylesheet keys on; public/mode.js sets it
 // before the first paint (the page's CSP allows no inline script), this module keeps it up to date afterwards.
-// Independent of the preview's ?theme= (lib/theme.ts): every theme has a night version.
 import { useSyncExternalStore } from "react";
 
 export type Mode = "light" | "dark";

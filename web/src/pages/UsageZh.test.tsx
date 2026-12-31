@@ -197,14 +197,16 @@ describe("Usage in Traditional Chinese", () => {
     expect(within(form).getByRole("button", { name: "取消" })).toBeTruthy();
   });
 
-  it("FY-WEB-806 nothing yet: the empty page in Chinese with its two links", async () => {
+  it("FY-WEB-806 nothing yet: the empty page in Chinese with its example and its one link", async () => {
     screenWidth(false);
     routes({ rows: [] }, []);
     mount();
-    const empty = (await screen.findByText("/v1", { selector: ".usage-empty code" })).closest("p")!;
-    expect(empty.textContent).toBe("這段期間沒有請求。這個頁面會計算你的 API 金鑰經由 /v1 的每一次呼叫，以及試用區中的每一則訊息；新的請求幾秒內就會出現。");
-    expect(screen.getByRole("link", { name: "新增金鑰" }).getAttribute("href")).toBe("/keys?new");
-    expect(screen.getByRole("link", { name: "開啟試用區" }).getAttribute("href")).toBe("/playground");
+    // #698: an example row and one action instead of a paragraph and two links.
+    const empty = await screen.findByRole("region", { name: "還沒有請求" });
+    expect(empty.textContent).toContain("你的金鑰呼叫 /v1 之後，每個模型會像範例這樣，連同請求數和 token 數出現在這裡。");
+    expect(within(empty).getByText("1,240 次請求 · 輸入 390,741 token · 輸出 193,550")).toBeTruthy();
+    expect(within(empty).getByRole("link", { name: "新增金鑰" }).getAttribute("href")).toBe("/keys?new");
+    expect(screen.queryByRole("link", { name: "開啟試用區" })).toBeNull();
     expect(await screen.findByText(/^最近 7 天你的金鑰和試用區沒有請求。 請求經過閘道後，圖表就會填上。$/)).toBeTruthy();
   });
 });

@@ -244,7 +244,7 @@ describe("models", () => {
       : url === "/api/models" ? { status: 200, body: { ...catalog, recipes: [recipe] } }
         : url === "/api/recipes/vllm" ? { status: 200, body: { recipe: { ...recipe, yaml: "name: vllm\n" }, can_manage: true, machines: [], deployments: [], models: [] } }
           : undefined);
-    // #686: the commands are on the engine's page (the Engines list no longer has Details); preview 2026-12-30: its Offline tab.
+    // #686: the commands are on the engine's page (the Engines list no longer has Details); #698: its Offline tab.
     mount("/models/engines/vllm?tab=offline");
     await screen.findByRole("heading", { level: 1, name: "vllm" });
     const card = document.body;

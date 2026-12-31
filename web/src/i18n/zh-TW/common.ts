@@ -34,7 +34,7 @@ export default {
   "common.detail.settings": "設定",
   "common.detail.showAll": "顯示全部 {count} 項",
   "common.detail.showFewer": "收合",
-  // Preview 2026-12-30: the tabbed detail page and its Overview.
+  // #698: the tabbed detail page and its Overview.
   "common.detail.tabs": "這一頁的分頁",
   "common.detail.overview": "重點",
   "common.detail.details": "詳細資料",

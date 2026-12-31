@@ -251,7 +251,7 @@ describe("add a machine, step by step", () => {
     expect(posts(again)).toBe(1);
   });
 
-  it("FY-WEB-1547 the drawer by default, Escape closes it; ?add=classic keeps the inline card", async () => {
+  it("FY-WEB-1547 the drawer is the only way to add a machine: Escape closes it; the preview's ?add=classic opens it too", async () => {
     server();
     const d = await openDrawer();
     expect(d.getAttribute("aria-modal")).toBe("true");
@@ -260,11 +260,12 @@ describe("add a machine, step by step", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     cleanup();
 
+    server();
     mount("/machines?add=classic");
     await screen.findByRole("article", { name: "Machine a100-box" });
     fireEvent.click(screen.getByRole("button", { name: "Add a machine" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByRole("button", { name: "Create join command" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Add a machine" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Create join command" })).toBeNull();
   });
 
   it("FY-WEB-1548 zh-TW: the steps, choices and wait read in Chinese", async () => {

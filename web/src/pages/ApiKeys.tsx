@@ -21,7 +21,6 @@ import { CLOUD_HELP, CLOUD_LABEL, CLOUD_LEVELS, CLOUD_SHORT, cloudAbove } from "
 import type { ApiKey, CloudLevel, CloudSettings, KeyLimits, KeysResponse, NewKeyResponse, RoutesResponse } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { ExampleEmpty } from "../components/ExampleEmpty";
-import { useTheme } from "../lib/theme";
 
 const EXPIRY: { value: string; label: Key }[] = [
   { value: "", label: "keys.expiry.never" },
@@ -84,7 +83,6 @@ export function ApiKeysPage() {
   const forTeam = search.get("team");
   // #683: ?new (the Usage page's "New key") opens the form too.
   const [creating, setCreating] = useState(forTeam !== null || search.has("new"));
-  const theme = useTheme();
   const [issued, setIssued] = useState<NewKeyResponse | null>(null);
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -176,29 +174,13 @@ export function ApiKeysPage() {
               </div>
             )}
           </div>
-          {data.keys.length === 0 && theme === "c" ? (
+          {data.keys.length === 0 ? (
             <ExampleEmpty title={t("keys.example.title")}
               body={everyone ? t("keys.example.bodyAll") : t("keys.example.body")}
               rows={[{ name: "my-app", detail: t("keys.example.detail"), status: t("keys.example.active") }]}
               action={!everyone && !creating
                 ? <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}><IconPlus size={16} aria-hidden="true" /> {t("keys.new")}</button>
                 : undefined} />
-          ) : data.keys.length === 0 ? (
-            <div className="panel empty-keys">
-              <IconKey size={22} aria-hidden="true" />
-              {everyone ? (
-                <p className="muted">{t("keys.empty.nobody")}</p>
-              ) : (
-                <>
-                  <p className="muted">{t("keys.empty.you")}</p>
-                  {!creating && (
-                    <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
-                      <IconPlus size={16} aria-hidden="true" /> {t("keys.new")}
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
           ) : (
             <KeysList keys={data.keys} everyone={everyone} showOld={showOld} onToggle={() => setShowOld(!showOld)} empty={(
               <div className="panel empty-keys">

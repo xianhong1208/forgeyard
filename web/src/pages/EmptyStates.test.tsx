@@ -1,16 +1,14 @@
 // @vitest-environment jsdom
-// Preview only: the theme switch (?theme=a|b|c, kept in this browser, the shipped look by default) and theme C's
-// empty states, which show an example of what goes in the list and the one action that fills it (FY-WEB-1600..1609).
+// #698: an empty list shows an example of what goes in it and the one action that fills it (FY-WEB-1604..1609), and
+// the console has one look: the preview's ?theme= flag and its theme chip are gone (FY-WEB-1837).
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useLocation } from "react-router";
 
 import App from "../App";
 import { AuthProvider } from "../auth";
-import { ThemeSwitch } from "../components/ThemeSwitch";
 import fixture from "../test/machines.json";
 import { setLang } from "../i18n/lang";
-import { initTheme, setTheme, THEME_KEY } from "../lib/theme";
 import type { KeysResponse } from "../lib/types";
 
 const OWNER = { id: 1, username: "owner", email: null, role: "admin", status: "active", is_owner: true, has_password: true, created_at: "2026-11-09T00:00:00Z", last_login_at: null };
@@ -38,54 +36,12 @@ function mount(path: string) {
 }
 
 const root = () => document.documentElement;
-const example = () => document.querySelector(".xempty");
 
 afterEach(() => {
   cleanup();
-  act(() => setTheme("current"));
   act(() => setLang("en"));
   localStorage.clear();
   vi.unstubAllGlobals();
-});
-
-describe("the theme switch (preview)", () => {
-  it("FY-WEB-1600 without a flag nothing changes: no data-theme on <html>, nothing stored", () => {
-    localStorage.clear();
-    expect(initTheme("")).toBe("current");
-    expect(root().hasAttribute("data-theme")).toBe(false);
-    expect(localStorage.getItem(THEME_KEY)).toBeNull();
-  });
-
-  it("FY-WEB-1601 ?theme=b sets data-theme=b and is remembered: the next page without a flag keeps b", () => {
-    expect(initTheme("?theme=b")).toBe("b");
-    expect(root().getAttribute("data-theme")).toBe("b");
-    root().removeAttribute("data-theme"); // a fresh page load
-    expect(initTheme("")).toBe("b");
-    expect(root().getAttribute("data-theme")).toBe("b");
-  });
-
-  it("FY-WEB-1602 ?theme=current goes back to the shipped look; an unknown value is ignored", () => {
-    initTheme("?theme=c");
-    expect(initTheme("?theme=z")).toBe("c");
-    expect(root().getAttribute("data-theme")).toBe("c");
-    expect(initTheme("?theme=current")).toBe("current");
-    expect(root().hasAttribute("data-theme")).toBe(false);
-    expect(initTheme("")).toBe("current");
-  });
-
-  it("FY-WEB-1603 the chip names current, A, B and C, marks the one in use and switches on a click", () => {
-    initTheme("");
-    render(<ThemeSwitch />);
-    const chip = screen.getByRole("group", { name: "Theme" });
-    expect(within(chip).getAllByRole("button").map((b) => b.textContent)).toEqual(["current", "A", "B", "C"]);
-    expect(within(chip).getByRole("button", { name: "current" }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(within(chip).getByRole("button", { name: "C" }));
-    expect(root().getAttribute("data-theme")).toBe("c");
-    expect(localStorage.getItem(THEME_KEY)).toBe("c");
-    expect(within(chip).getByRole("button", { name: "C" }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(within(chip).getByRole("button", { name: "current" }));
-    expect(root().hasAttribute("data-theme")).toBe(false);
-  });
 });
 
 const keys = (over: Partial<KeysResponse> = {}): KeysResponse => ({
@@ -94,15 +50,21 @@ const keys = (over: Partial<KeysResponse> = {}): KeysResponse => ({
 });
 const keysRoute = (url: string) => (url.startsWith("/api/keys") ? { status: 200, body: keys() } : url === "/api/routes" ? { status: 200, body: { routes: [], cloud: "off", is_admin: true } } : undefined);
 
-describe("theme C: an empty list shows an example and one action", () => {
-  it("FY-WEB-1604 API keys: an example key and New key, which opens the form; the current look keeps its old empty line", async () => {
+describe("one look", () => {
+  it("FY-WEB-1837 ?theme= does nothing: no data-theme on <html>, nothing stored, no theme chip", async () => {
     server(keysRoute);
-    const view = mount("/keys");
-    expect(await screen.findByText("You have no API keys yet.", { exact: false })).toBeTruthy();
-    expect(example()).toBeNull();
-    view.unmount();
+    mount("/keys?theme=b");
+    expect(await screen.findByRole("region", { name: "No API keys yet" })).toBeTruthy();
+    expect(root().hasAttribute("data-theme")).toBe(false);
+    expect(Object.keys(localStorage).filter((k) => k.includes("theme"))).toEqual([]);
+    expect(screen.queryByRole("group", { name: "Theme" })).toBeNull();
+    expect(document.querySelector(".theme-switch")).toBeNull();
+  });
+});
 
-    act(() => setTheme("c"));
+describe("an empty list shows an example and one action", () => {
+  it("FY-WEB-1604 API keys: an example key and New key, which opens the form", async () => {
+    server(keysRoute);
     mount("/keys");
     const box = await screen.findByRole("region", { name: "No API keys yet" });
     expect(within(box).getByText("my-app")).toBeTruthy();
@@ -114,7 +76,6 @@ describe("theme C: an empty list shows an example and one action", () => {
   });
 
   it("FY-WEB-1605 Machines: example machines and Add a machine for an admin; a user gets the example and no action", async () => {
-    act(() => setTheme("c"));
     const route = (url: string) => (url === "/api/machines" ? { status: 200, body: { ...fixture, machines: [], can_manage: true } }
       : url === "/api/machines/join-tokens" ? { status: 200, body: { tokens: [] } } : undefined);
     server(route);
@@ -136,7 +97,6 @@ describe("theme C: an empty list shows an example and one action", () => {
   });
 
   it("FY-WEB-1606 Serving: Deploy a model when the catalog has models, Add a model when it is empty", async () => {
-    act(() => setTheme("c"));
     const serving = (models: unknown[]) => (url: string) => (url === "/api/models" ? { status: 200, body: { can_manage: true, can_deploy: true, models, recipes: [] } }
       : url === "/api/deployments" ? { status: 200, body: { deployments: [], server_time: "", can_manage: true } }
         : url === "/api/routes" ? { status: 200, body: { routes: [], cloud: "off", is_admin: true } } : undefined);
@@ -157,7 +117,6 @@ describe("theme C: an empty list shows an example and one action", () => {
   });
 
   it("FY-WEB-1607 Fine-tuning: Upload a dataset when there is none, New job once there is one", async () => {
-    act(() => setTheme("c"));
     const training = (datasets: unknown[]) => (url: string) => (url === "/api/training/jobs" ? { status: 200, body: { object: "list", data: [], has_more: false } }
       : url === "/api/training/datasets" ? { status: 200, body: { datasets } }
         : url === "/api/training/settings" ? { status: 200, body: { run_window: null, open: true, opens_at: null } }
@@ -177,7 +136,6 @@ describe("theme C: an empty list shows an example and one action", () => {
   });
 
   it("FY-WEB-1608 Usage: an example model row and one action, New key, to the keys form", async () => {
-    act(() => setTheme("c"));
     const zero = { id: "total", name: "Total", requests: 0, errors: 0, limited: 0, prompt_tokens: 0, completion_tokens: 0, tokens: 0, latency_avg_ms: null,
       latency_p50_ms: null, latency_p95_ms: null, unpriced: 0, cached_tokens: 0, spilled: 0, cost_micros: 0 };
     server((url) => (url.startsWith("/api/usage/series") ? { status: 200, body: { step: "day", split: "none", metric: "requests", from: "2026-12-01", to: "2026-12-30", periods: [], series: [], total: [], totals: {}, omitted: 0, everyone: false, is_admin: true } }
@@ -194,7 +152,6 @@ describe("theme C: an empty list shows an example and one action", () => {
 
   it("FY-WEB-1609 in Traditional Chinese: the example, its caption and the action in Chinese", async () => {
     act(() => setLang("zh-TW"));
-    act(() => setTheme("c"));
     server(keysRoute);
     mount("/keys");
     const box = await screen.findByRole("region", { name: "還沒有 API 金鑰" });

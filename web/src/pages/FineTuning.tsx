@@ -25,7 +25,6 @@ import {
 import type { CatalogResponse, TeamsResponse, User } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { ExampleEmpty } from "../components/ExampleEmpty";
-import { useTheme } from "../lib/theme";
 
 const POLL_MS = 5000;
 const SYSTEM_POLL_MS = 15000;   // the server writes a system sample every 15 s at most (#603)
@@ -257,8 +256,7 @@ function JobsTab({ may }: { may: boolean }) {
   const rows = [...first, ...older.filter((j) => !seen.has(j.id))];
   const hasMore = more ?? data?.has_more ?? false;
   const names = new Map((sets.data?.datasets ?? []).map((d) => [d.id, d.name]));
-  const theme = useTheme();
-  const example = theme === "c" && rows.length === 0;
+  const example = rows.length === 0;
   const noData = sets.data !== null && sets.data.datasets.length === 0;
 
   const loadMore = async () => {
@@ -361,7 +359,6 @@ function JobsTab({ may }: { may: boolean }) {
                   </td>
                 </tr>
               ))}
-              {rows.length === 0 && <tr><td colSpan={8} className="muted">{may ? t("training.jobs.none") : t("training.jobs.noneViewer")}</td></tr>}
             </tbody>
           </table>
         </div>

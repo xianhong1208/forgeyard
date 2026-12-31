@@ -325,7 +325,7 @@ describe("empty pages say what to do", () => {
     expect(screen.queryByRole("link", { name: "Deploy a model" })).toBeNull();
     cleanup();
     mount("/usage");
-    expect(await screen.findByText(/No requests in this period/)).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "No requests yet" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "New key" }).getAttribute("href")).toBe("/keys?new");
     await waitFor(() => expect(fetch.mock.calls.some(([u, i]) => u === "/api/onboarding/seen" && i?.method === "POST")).toBe(true));
     cleanup();

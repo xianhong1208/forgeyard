@@ -385,7 +385,7 @@ export default {
   "machine.set.agentDetails": "Agent 詳細資料",
   "machine.set.upToDate": "與伺服器版本相同",
   "machine.help.teams": "把機器分給團隊",
-  // Preview 2026-12-30: the tabbed detail page and its Overview.
+  // #698: the tabbed detail page and its Overview.
   "machine.tab.memory": "記憶體",
   "machine.tab.running": "執行中",
   "machine.tab.cache": "模型快取",

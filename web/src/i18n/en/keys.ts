@@ -26,9 +26,6 @@ export default {
   "keys.list.whose": "Whose keys",
   "keys.list.mine": "Mine",
   "keys.list.all": "Everyone's",
-  "keys.empty.nobody": "Nobody has an API key yet.",
-  "keys.empty.you":
-    "You have no API keys yet. A program needs one to call the models at the address above. Create one per program or computer, so you can revoke one without the others.",
   "keys.empty.noActiveAll": "No active keys: every key is revoked or expired.",
   "keys.empty.noActiveMine": "No active keys: every key of yours is revoked or expired.",
 

@@ -1,4 +1,4 @@
-// One layout for a thing's own page (machine, deployment; preview 2026-12-30): a header card with the name, a coloured
+// One layout for a thing's own page (machine, deployment; #698): a header card with the name, a coloured
 // status pill, the one big number, one primary action and the rest in a "⋯" menu, and a row of key figures; then tabs,
 // each with one kind of content, the first an Overview (a verdict and four cards); settings fold to one line that says
 // their current value.

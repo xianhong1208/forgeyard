@@ -163,7 +163,7 @@ export default {
   "modelpage.files.roleDownloaded": "{role} · downloaded",
   "modelpage.files.downloadedChip": "downloaded",
   "modelpage.files.roleNot": "{role}, not downloaded",
-  // Preview 2026-12-30: the header card, the tabs and the Overview.
+  // #698: the header card, the tabs and the Overview.
   "modelpage.fig.gpuPerCopy": "GPU memory per copy",
   "modelpage.fig.ramPerCopy": "Memory per copy (CPU)",
   "modelpage.fig.with": "with {recipe}'s defaults",

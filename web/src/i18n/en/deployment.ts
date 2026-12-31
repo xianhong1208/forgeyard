@@ -208,7 +208,7 @@ export default {
   "deployment.set.tiers.one": "{count} tier",
   "deployment.set.tiers.other": "{count} tiers",
   "deployment.set.routing": "{kind}, {tiers}",
-  // Preview 2026-12-30: the tabbed detail page and its Overview.
+  // #698: the tabbed detail page and its Overview.
   "deployment.tab.routing": "Routing",
   "deployment.fig.endpoint": "Model name",
   "deployment.ov.label.serving": "Serving",

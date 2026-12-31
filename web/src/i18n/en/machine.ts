@@ -402,7 +402,7 @@ export default {
   "machine.set.agentDetails": "Agent details",
   "machine.set.upToDate": "Matches the server",
   "machine.help.teams": "Give a team machines",
-  // Preview 2026-12-30: the tabbed detail page and its Overview.
+  // #698: the tabbed detail page and its Overview.
   "machine.tab.memory": "Memory",
   "machine.tab.running": "Running",
   "machine.tab.cache": "Model cache",

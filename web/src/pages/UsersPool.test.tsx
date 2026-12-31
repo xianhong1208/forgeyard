@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Preview (Tony 2026-12-30): the Users page's shared-machines checkbox says what it allows, with the reason in its
+// #698 (Tony 2026-12-30): the Users page's shared-machines checkbox says what it allows, with the reason in its
 // title and as the checkbox's description for screen readers.
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -33,7 +33,7 @@ async function pool(name: string) {
   return { title: box.closest("label")!.getAttribute("title"), help };
 }
 
-describe("Users: may deploy on shared machines (preview)", () => {
+describe("Users: may deploy on shared machines", () => {
   it("FY-WEB-1799 en and zh-TW: the new label, and the help in its title and description", async () => {
     server();
     const HELP_EN = "When ticked, this person can see and deploy on machines that belong to no team (shared machines). A team's own machines follow their role in that team; admins always can.";

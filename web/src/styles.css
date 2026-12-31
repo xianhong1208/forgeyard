@@ -3,14 +3,14 @@
    the current place, the primary action, and anything running. */
 
 :root {
-  --bg: #eceff2;
-  --surface: #ffffff;
-  --surface-2: #f5f7f9;
-  --line: #d6dce2;
-  --line-strong: #b8c1ca;
-  --ink: #121a22;
-  --ink-2: #3a4754;
-  --muted: #64717e;
+  --bg: #f6f3ec;
+  --surface: #fffdf9;
+  --surface-2: #f2ede3;
+  --line: #e8e1d4;
+  --line-strong: #cfc6b5;
+  --ink: #1a2a40;
+  --ink-2: #3a4759;
+  --muted: #625c52;
   --steel: #121a22;
   --steel-2: #1c2731;
   --steel-3: #2a3742;
@@ -49,17 +49,24 @@
   --ok-ink: #14512f;
   --heat-wash: #fffdf8;
   --heat-wash-2: #fffbf3;
-  --row-line: var(--line);
+  --row-line: #f0eadf;
   --fill: var(--steel);
   --fill-hover: var(--steel-3);
   --on-fill: #fff;
-  --link: var(--info);
-  --radius: 6px;
+  --link: #22517a;
+  --radius: 12px;
   /* Schibsted Grotesk and Martian Mono have no CJK glyphs: Chinese text (1.5.1) falls through to a Traditional
      Chinese face of the system (macOS, then Linux, then Windows), before the generic family. */
   --cjk: "PingFang TC", "Noto Sans TC", "Noto Sans CJK TC", "Source Han Sans TC", "Microsoft JhengHei", "Heiti TC";
   --font: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", var(--cjk), sans-serif;
   --mono: "Martian Mono", ui-monospace, "SFMono-Regular", Menlo, var(--cjk), monospace;
+  /* Traditional Chinese pages read in a CJK system face first (no web font); see :lang(zh-TW) below. */
+  --cjk-first: "Noto Sans TC", "Noto Sans CJK TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  /* Groups are set apart by soft tints and light shadows; cards and panels have a thin visible edge. */
+  --shadow-soft: 0 1px 2px rgb(60 44 20 / 0.04), 0 4px 14px rgb(60 44 20 / 0.05);
+  --line-card: #d6cab4;
+  --line-card-hover: #bfb19a;
+  --shadow-card: 0 1px 2px rgb(60 44 20 / 0.06), 0 6px 18px rgb(60 44 20 / 0.07);
   color-scheme: light;
 }
 
@@ -70,7 +77,7 @@ body {
   color: var(--ink);
   font-family: var(--font);
   font-size: 15px;
-  line-height: 1.5;
+  line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
 }
@@ -263,7 +270,6 @@ select:disabled { color: var(--muted); background-color: var(--surface-2); }
 .add-user .muted { margin: 12px 0; }
 
 /* ---------------------------------------------------------------- machines */
-.add-machine p { margin: 0 0 12px; color: var(--ink-2); }
 .steps { margin: 0 0 16px; padding-left: 20px; display: grid; gap: 6px; color: var(--ink-2); max-width: 80ch; }
 .waiting { display: flex; align-items: center; gap: 8px; color: var(--muted); margin: 4px 0 10px !important; }
 .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--heat); box-shadow: 0 0 0 0 rgb(240 160 32 / 0.6); animation: pulse 1.6s ease-out infinite; }
@@ -476,7 +482,7 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
 .engine-with-image { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; min-width: 0; }
 .engine-with-image .engine-image { max-width: min(42ch, 60vw); }
 .engine-form textarea { width: 100%; }
-/* Preview 2026-12-30: the Engines tab as cards under the kind of model they serve; the summary line keeps Check again. */
+/* The Engines tab (#686) as cards under the kind of model they serve; the summary line keeps Check again. */
 .engine-summary .eu-bar { margin: 0 0 14px; }
 .engine-summary .eu-last { color: var(--ink-2); }
 .engine-group { margin: 0 0 18px; }
@@ -1048,24 +1054,9 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
 @media (prefers-reduced-motion: reduce) { .cursor { animation: none; } }
 
 /* ---------------------------------------------------------------- empty shells */
-.empty { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 36px; align-items: center;
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 36px; }
-.empty-copy h2 { font-size: 22px; margin-bottom: 8px; }
-.empty-copy p { margin: 0 0 20px; color: var(--ink-2); max-width: 60ch; }
-.empty-art { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 18px; border-radius: var(--radius);
-  background: var(--steel); }
 .slot { aspect-ratio: 1.6; border: 1px dashed #3d4c59; border-radius: 3px; }
-.slot-hot { border: 1px solid var(--heat); box-shadow: 0 0 14px rgb(240 160 32 / 0.45) inset; animation: glow 2.4s ease-in-out infinite; }
-.empty-art-lanes { grid-template-columns: 1fr; gap: 10px; }
-.lane { height: 26px; border: 1px dashed #3d4c59; border-radius: 3px; }
-.lane-hot { border: 1px solid var(--heat); background: linear-gradient(90deg, rgb(240 160 32 / 0.35) 0 38%, transparent 38%); }
-.kinds { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.kinds li { display: grid; grid-template-columns: auto 1fr; gap: 0 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); }
-.kinds svg { grid-row: span 2; color: var(--ink-2); }
-.kind-name { font-weight: 600; font-size: 14px; }
-.kind-detail { font-size: 12.5px; color: var(--muted); }
 @keyframes glow { 50% { box-shadow: 0 0 4px rgb(240 160 32 / 0.2) inset; } }
-@media (prefers-reduced-motion: reduce) { .slot-hot, .plate-hot, .pulse { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .plate-hot, .pulse { animation: none; } }
 
 /* ---------------------------------------------------------------- sign-in screens */
 .auth { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 560px); }
@@ -1095,8 +1086,6 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
   .fleet > div:nth-child(4) { border-left: 0; }
   .fleet > div:nth-child(n+4) { border-top: 1px solid var(--line); }
   .accel { grid-template-columns: 96px minmax(0, 1fr) minmax(170px, 0.9fr) 80px; gap: 10px; }
-  .empty { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 24px; }
-  .empty-art { max-width: 320px; }
 }
 
 @media (max-width: 860px) {
@@ -1113,7 +1102,6 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
   .page-actions { justify-content: flex-start; flex-wrap: wrap; }
   .panel { padding: 16px; }
   .add-user-grid { grid-template-columns: minmax(0, 1fr); }
-  .kinds { grid-template-columns: minmax(0, 1fr); }
   .fleet { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .fleet > div:nth-child(n) { border-left: 0; border-top: 1px solid var(--line); }
   .fleet > div:nth-child(-n+2) { border-top: 0; }
@@ -1195,7 +1183,6 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
 .onb-foot p { margin: 0; }
 
 /* ---------------------------------------------------------------- empty pages: the next action */
-.empty-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 20px !important; }
 .usage-empty p:first-child { margin: 0 0 12px; max-width: 75ch; }
 .usage-empty .row-gap { margin: 0; }
 .play-empty p { max-width: 75ch; margin: 6px 0 14px; }
@@ -1335,16 +1322,7 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
 .copyblock pre { margin: 0; padding: 12px 92px 12px 14px; font-family: var(--mono); font-size: 12px; line-height: 1.65;
   white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
 .copyblock .btn { position: absolute; top: 5px; right: 5px; }
-.add-machine .tabs { margin: 0 0 16px; flex-wrap: wrap; overflow: visible; }
 .tabs button:hover, .tabs a:hover { color: var(--ink); }
-.tab-badge { margin-left: 6px; font-family: var(--mono); font-size: 10px; color: var(--heat-ink); text-transform: uppercase; letter-spacing: 0.06em; }
-.choice-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
-.choice-row button { padding: 6px 12px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface);
-  font: inherit; font-size: 13px; cursor: pointer; color: var(--ink-2); }
-.choice-row button[aria-pressed="true"] { background: var(--fill); border-color: var(--fill); color: var(--on-fill); }
-.add-machine .steps > li > p { margin: 6px 0 10px; }
-.add-machine .steps { max-width: none; }
-.add-machine .steps .copyblock, .add-machine .steps .copybox { margin-top: 8px; }
 .what-it-does { margin: 4px 0 14px; padding-left: 18px; color: var(--ink-2); font-size: 13.5px; display: grid; gap: 3px; }
 
 /* ---------------------------------------------------------------- the guide */
@@ -2596,13 +2574,13 @@ a.chip-update:hover { border-color: var(--heat-ink); }
   .dp-setting-body { padding: 12px 14px 14px; }
 }
 
-/* ---- the header card, tabs and the Overview (preview 2026-12-30): one card with the name, the big number and a row of
+/* ---- the header card, tabs and the Overview (#698): one card with the name, the big number and a row of
    key figures that stays above every tab; pill tabs below it; the Overview's verdict and 2 × 2 cards. */
 .page-header.dp-card { display: block; padding: 20px 24px 0; margin-bottom: 16px; background: var(--surface); border: 1px solid var(--line);
   border-radius: var(--radius); }
 .dp-card-top { display: flex; align-items: center; gap: 16px 28px; flex-wrap: wrap; padding-bottom: 16px; }
 .dp-card-top .dp-head-main { flex: 1 1 320px; }
-.dp-card .dp-title-row h1, :root[data-theme] .dp-card .dp-title-row h1 { font-size: 28px; line-height: 1.2; }
+:root .dp-card .dp-title-row h1 { font-size: 28px; line-height: 1.2; }
 .dp-card .eyebrow { margin-bottom: 4px; }
 .dp-card .dp-lead { margin-top: 4px; font-size: 14px; }
 .dp-big { flex: 0 1 auto; min-width: 0; padding-left: 24px; border-left: 1px solid var(--line); }
@@ -2647,7 +2625,7 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .dp-ovgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 20px; }
 .dp-ovcard.panel { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 18px 20px; }
 .dp-ovcard-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.dp-ovcard-head h2, :root[data-theme] .dp-ovcard-head h2 { margin: 0; font-size: 16px; }
+:root .dp-ovcard-head h2 { margin: 0; font-size: 16px; }
 .dp-ovcard-text p { margin: 0; font-size: 14px; color: var(--ink); overflow-wrap: anywhere; }
 .dp-ovcard-text p + p { margin-top: 4px; }
 .dp-ovcard-text p.muted { color: var(--muted); }
@@ -2700,13 +2678,13 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .dp-lat-mark > span { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); font-size: 11px; font-weight: 700; color: var(--ink-2); white-space: nowrap; }
 .dp-lat-ticks { position: relative; display: block; height: 16px; margin-top: 4px; }
 .dp-lat-ticks span { position: absolute; transform: translateX(-50%); font-size: 11px; color: var(--muted); white-space: nowrap; }
-:root[data-theme="c"] .page-header.dp-card { border: 1px solid var(--line-card); box-shadow: var(--shadow-card); }
-:root[data-theme="c"] .dp-tab { border-color: var(--line-card); }
-:root[data-theme="c"] .dp-tab[aria-selected="true"] { border-color: var(--info-line); }
+:root .page-header.dp-card { border: 1px solid var(--line-card); box-shadow: var(--shadow-card); }
+:root .dp-tab { border-color: var(--line-card); }
+:root .dp-tab[aria-selected="true"] { border-color: var(--info-line); }
 @media (max-width: 760px) {
   .page-header.dp-card { padding: 16px 16px 0; }
   .dp-card-top { gap: 12px; }
-  .dp-card .dp-title-row h1, :root[data-theme] .dp-card .dp-title-row h1 { font-size: 24px; }
+  :root .dp-card .dp-title-row h1 { font-size: 24px; }
   .dp-big { padding-left: 0; border-left: 0; flex-basis: 100%; }
   .dp-big .dp-tile-v { font-size: 28px; }
   .dp-card .dp-actions { margin-left: 0; }
@@ -2718,73 +2696,50 @@ a.chip-update:hover { border-color: var(--heat-ink); }
   .dp-ovcard.panel { padding: 16px; }
 }
 
-/* ================================================================ preview themes (temporary, lib/theme.ts)
-   ?theme=a|b|c sets data-theme on <html>; without it nothing here applies. Each variant builds on the one before:
-   A typography, B surfaces and the accent, C example empty states and one numbered step style. */
+/* ================================================================ the look (#698)
+   Larger titles and a looser line height for Chinese, a warm off-white page, groups set apart by soft tints and thin
+   card edges, rounder cards with light shadows, and the orange kept for the primary action, the current place and key
+   marks. The tokens are at the top of this file. */
+:root:lang(zh-TW) { --font: var(--cjk-first); }
+:root:lang(zh-TW) body { line-height: 1.7; }
+:root .page-header h1 { font-size: 38px; font-weight: 800; line-height: 1.2; letter-spacing: -0.025em; }
+:root:lang(zh-TW) .page-header h1 { font-weight: 700; letter-spacing: 0.01em; }
+:root h2 { font-size: 18px; font-weight: 700; }
+:root .lead { font-size: 16px; line-height: 1.7; }
+:root:lang(zh-TW) .lead, :root:lang(zh-TW) .muted { letter-spacing: 0.01em; }
+:root .table td { line-height: 1.5; }
 
-/* ---- A: typography. Traditional Chinese reads in a CJK face first (system fonts only), larger and bolder titles,
-   a looser line height, body text in a deep blue-black instead of near-black. */
-:root[data-theme] {
-  --ink: #1a2a40;
-  --ink-2: #3a4759;
-  --muted: #5a6672;
-  --cjk-first: "Noto Sans TC", "Noto Sans CJK TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
-}
-:root[data-theme]:lang(zh-TW) { --font: var(--cjk-first); }
-:root[data-theme] body { line-height: 1.6; }
-:root[data-theme]:lang(zh-TW) body { line-height: 1.7; }
-:root[data-theme] .page-header h1 { font-size: 38px; font-weight: 800; line-height: 1.2; letter-spacing: -0.025em; }
-:root[data-theme]:lang(zh-TW) .page-header h1 { font-weight: 700; letter-spacing: 0.01em; }
-:root[data-theme] h2 { font-size: 18px; font-weight: 700; }
-:root[data-theme] .lead { font-size: 16px; line-height: 1.7; }
-:root[data-theme]:lang(zh-TW) .lead, :root[data-theme]:lang(zh-TW) .muted { letter-spacing: 0.01em; }
-:root[data-theme] .table td { line-height: 1.5; }
-
-/* ---- B: a warm off-white page, groups set apart by soft tints rather than heavy borders, rounder and lighter cards,
-   and the orange kept for the primary action, the current place and key marks. */
-:root[data-theme="b"], :root[data-theme="c"] {
-  --bg: #f6f3ec;
-  --surface: #fffdf9;
-  --surface-2: #f2ede3;
-  --line: #e8e1d4;
-  --line-strong: #cfc6b5;
-  --muted: #625c52;
-  --radius: 12px;
-  --row-line: #f0eadf;
-  --link: #22517a;
-  --shadow-soft: 0 1px 2px rgb(60 44 20 / 0.04), 0 4px 14px rgb(60 44 20 / 0.05);
-}
-:root:is([data-theme="b"], [data-theme="c"]) .panel,
-:root:is([data-theme="b"], [data-theme="c"]) .table-wrap,
-:root:is([data-theme="b"], [data-theme="c"]) .tile,
-:root:is([data-theme="b"], [data-theme="c"]) .kindsec,
-:root:is([data-theme="b"], [data-theme="c"]) .empty { border-color: var(--line); box-shadow: var(--shadow-soft); }
-:root:is([data-theme="b"], [data-theme="c"]) .page-header { border-bottom: 0; padding-bottom: 6px; }
-:root:is([data-theme="b"], [data-theme="c"]) .table th { border-bottom: 0; }
-:root:is([data-theme="b"], [data-theme="c"]) .table td { border-bottom-color: var(--row-line); }
-:root:is([data-theme="b"], [data-theme="c"]) .kindsec-head { border-bottom: 0; }
-:root:is([data-theme="b"], [data-theme="c"]) .kinds li { border-color: transparent; }
-:root:is([data-theme="b"], [data-theme="c"]) code { border-color: transparent; background: var(--surface-2); }
-:root:is([data-theme="b"], [data-theme="c"]) .chip { border-radius: 999px; border-color: transparent; }
-:root:is([data-theme="b"], [data-theme="c"]) .notice { border-radius: var(--radius); }
+:root .panel,
+:root .table-wrap,
+:root .tile,
+:root .kindsec,
+:root .empty { border-color: var(--line); box-shadow: var(--shadow-soft); }
+:root .page-header { border-bottom: 0; padding-bottom: 6px; }
+:root .table th { border-bottom: 0; }
+:root .table td { border-bottom-color: var(--row-line); }
+:root .kindsec-head { border-bottom: 0; }
+:root .kinds li { border-color: transparent; }
+:root code { border-color: transparent; background: var(--surface-2); }
+:root .chip { border-radius: 999px; border-color: transparent; }
+:root .notice { border-radius: var(--radius); }
 /* The one accent: the primary action is orange with dark text; everything else steps back to ink and tints. */
-:root:is([data-theme="b"], [data-theme="c"]) .btn-primary { background: var(--heat); border-color: var(--heat); color: var(--steel); box-shadow: none; font-weight: 650; }
-:root:is([data-theme="b"], [data-theme="c"]) .btn-primary:hover { background: #e39412; border-color: #e39412; }
-:root:is([data-theme="b"], [data-theme="c"]) .btn { border-radius: 999px; }
-:root:is([data-theme="b"], [data-theme="c"]) .segmented { border-radius: 999px; border-color: var(--line-strong); }
-:root:is([data-theme="b"], [data-theme="c"]) .segmented button.on { background: var(--steel); box-shadow: none; }
-:root:is([data-theme="b"], [data-theme="c"]) .tabs { border-bottom-color: var(--line); }
-:root:is([data-theme="b"], [data-theme="c"]) .tabs button.on, :root:is([data-theme="b"], [data-theme="c"]) .tabs a.on { border-bottom-color: var(--ink); }
-:root:is([data-theme="b"], [data-theme="c"]) .eyebrow { color: var(--muted); }
-:root:is([data-theme="b"], [data-theme="c"]) .panel-link { border-color: var(--line); box-shadow: var(--shadow-soft); background: var(--surface-2); }
-:root:is([data-theme="b"], [data-theme="c"]) .chip-owner,
-:root:is([data-theme="b"], [data-theme="c"]) .chip-here,
-:root:is([data-theme="b"], [data-theme="c"]) .chip-status-pending { background: var(--surface-2); color: var(--ink-2); }
-:root:is([data-theme="b"], [data-theme="c"]) .chip-role-operator { background: var(--surface-2); color: var(--ink-2); }
-:root:is([data-theme="b"], [data-theme="c"]) .content a:not(.btn) { color: var(--link); }
-:root:is([data-theme="b"], [data-theme="c"]) .row-pending td { background: #fbf6ea; }
+:root .btn-primary { background: var(--heat); border-color: var(--heat); color: var(--steel); box-shadow: none; font-weight: 650; }
+:root .btn-primary:hover { background: #e39412; border-color: #e39412; }
+:root .btn { border-radius: 999px; }
+:root .segmented { border-radius: 999px; border-color: var(--line-strong); }
+:root .segmented button.on { background: var(--steel); box-shadow: none; }
+:root .tabs { border-bottom-color: var(--line); }
+:root .tabs button.on, :root .tabs a.on { border-bottom-color: var(--ink); }
+:root .eyebrow { color: var(--muted); }
+:root .panel-link { border-color: var(--line); box-shadow: var(--shadow-soft); background: var(--surface-2); }
+:root .chip-owner,
+:root .chip-here,
+:root .chip-status-pending { background: var(--surface-2); color: var(--ink-2); }
+:root .chip-role-operator { background: var(--surface-2); color: var(--ink-2); }
+:root .content a:not(.btn) { color: var(--link); }
+:root .row-pending td { background: #fbf6ea; }
 
-/* ---- C: example empty states (components/ExampleEmpty.tsx). */
+/* ---- example empty states (components/ExampleEmpty.tsx) */
 .xempty { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; align-items: center; padding: 28px;
   margin-bottom: 20px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-soft, none); }
 .xempty-copy h2 { font-size: 22px; margin-bottom: 8px; }
@@ -2802,45 +2757,36 @@ a.chip-update:hover { border-color: var(--heat-ink); }
   .xempty { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 20px; }
 }
 
-/* ---- C: one numbered step style, the add-machine drawer's (.addm-num): a 28 px circle, the current step in orange. */
-:root[data-theme="c"] .steps { list-style: none; padding-left: 0; counter-reset: fy-step; gap: 12px; }
-:root[data-theme="c"] .steps > li { position: relative; padding-left: 40px; min-height: 28px; counter-increment: fy-step; }
-:root[data-theme="c"] .steps > li::before { content: counter(fy-step); position: absolute; left: 0; top: 0; width: 28px; height: 28px; border-radius: 50%;
+/* ---- one numbered step style, the add-machine drawer's (.addm-num): a 28 px circle, the current step in orange. */
+:root .steps { list-style: none; padding-left: 0; counter-reset: fy-step; gap: 12px; }
+:root .steps > li { position: relative; padding-left: 40px; min-height: 28px; counter-increment: fy-step; }
+:root .steps > li::before { content: counter(fy-step); position: absolute; left: 0; top: 0; width: 28px; height: 28px; border-radius: 50%;
   display: grid; place-items: center; font-family: var(--mono); font-size: 12px; font-weight: 600; line-height: 1;
   border: 2px solid var(--line-strong); background: var(--surface); color: var(--ink-2); }
-:root[data-theme="c"] .steps > li ul, :root[data-theme="c"] .steps > li ol { list-style: disc; padding-left: 18px; }
-:root[data-theme="c"] .onb-mark { width: 28px; height: 28px; border-width: 2px; font-family: var(--mono); font-size: 12px; font-weight: 600; }
-:root[data-theme="c"] .onb-current .onb-mark { background: var(--heat); border-color: var(--heat); color: var(--steel); box-shadow: none; }
-:root[data-theme="c"] .onb-current { background: var(--surface); }
-:root[data-theme="c"] .deploy-layout { counter-reset: fy-deploy; }
-:root[data-theme="c"] .deploy-layout .panel > h2 { display: flex; align-items: center; gap: 12px; counter-increment: fy-deploy; }
-:root[data-theme="c"] .deploy-layout .panel > h2::before { content: counter(fy-deploy); flex: none; width: 28px; height: 28px; border-radius: 50%;
+:root .steps > li ul, :root .steps > li ol { list-style: disc; padding-left: 18px; }
+:root .onb-mark { width: 28px; height: 28px; border-width: 2px; font-family: var(--mono); font-size: 12px; font-weight: 600; }
+:root .onb-current .onb-mark { background: var(--heat); border-color: var(--heat); color: var(--steel); box-shadow: none; }
+:root .onb-current { background: var(--surface); }
+:root .deploy-layout { counter-reset: fy-deploy; }
+:root .deploy-layout .panel > h2 { display: flex; align-items: center; gap: 12px; counter-increment: fy-deploy; }
+:root .deploy-layout .panel > h2::before { content: counter(fy-deploy); flex: none; width: 28px; height: 28px; border-radius: 50%;
   display: grid; place-items: center; font-family: var(--mono); font-size: 12px; font-weight: 600; line-height: 1;
   border: 2px solid var(--line-strong); background: var(--surface); color: var(--ink-2); }
 
-/* ---- the preview's theme chip (temporary) */
-.theme-switch { position: fixed; right: 12px; bottom: 12px; z-index: 50; display: flex; align-items: center; gap: 2px; padding: 4px;
-  background: var(--steel); color: var(--steel-ink); border-radius: 999px; box-shadow: 0 6px 20px rgb(18 26 34 / 0.25); font-size: 12px; }
-.theme-switch-label { padding: 0 6px 0 8px; }
-.theme-switch button { min-width: 28px; height: 26px; padding: 0 8px; border: 0; border-radius: 999px; background: none; color: var(--steel-ink);
-  font: inherit; font-weight: 600; cursor: pointer; }
-.theme-switch button.on { background: var(--heat); color: var(--steel); }
-
-/* Preview, theme C (Tony 2026-12-30: card edges too faint on the warm background): a visible thin edge and a
-   slightly firmer shadow, still lighter than the current look's borders. */
-:root[data-theme="c"] { --line-card: #d6cab4; --line-card-hover: #bfb19a; --shadow-card: 0 1px 2px rgb(60 44 20 / 0.06), 0 6px 18px rgb(60 44 20 / 0.07); }
-:root[data-theme="c"] .panel,
-:root[data-theme="c"] .panel-link,
-:root[data-theme="c"] .table-wrap,
-:root[data-theme="c"] .tile,
-:root[data-theme="c"] .kindsec,
-:root[data-theme="c"] .empty { border: 1px solid var(--line-card); box-shadow: var(--shadow-card); }
-:root[data-theme="c"] .panel-link { background: var(--surface); }
-:root[data-theme="c"] .panel-link:hover { border-color: var(--line-card-hover); }
+/* Cards and panels: a visible thin edge and a slightly firmer shadow (Tony 2026-12-30: edges too faint on the warm
+   background). */
+:root .panel,
+:root .panel-link,
+:root .table-wrap,
+:root .tile,
+:root .kindsec,
+:root .empty { border: 1px solid var(--line-card); box-shadow: var(--shadow-card); }
+:root .panel-link { background: var(--surface); }
+:root .panel-link:hover { border-color: var(--line-card-hover); }
 
 /* ================================================================ day and night (lib/mode.ts, components/ModeToggle.tsx)
    data-mode="dark" on <html> (set before the first paint by public/mode.js). Deep, slightly warm surfaces, raised ones
-   lighter than the page, the same orange accent; text at least 4.5:1 on every surface. Works with every ?theme=. */
+   lighter than the page, the same orange accent; text at least 4.5:1 on every surface. */
 
 /* The button in the top bar, beside the account menu (and on phones beside the menu button). */
 .mode-toggle { display: inline-grid; place-items: center; align-self: center; flex: none; width: 36px; height: 36px; padding: 0;
@@ -2863,26 +2809,27 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 ::view-transition-new(root) { z-index: 2; }
 ::view-transition-old(root) { z-index: 1; }
 
-/* ---- night: the shipped look (and the base of A, B and C) */
+/* ---- night: warm charcoal, cards a step lighter than the page, soft deep shadows */
 :root[data-mode="dark"] {
-  --bg: #141619;
-  --surface: #1d2024;
-  --surface-2: #262a30;
-  --line: #363c44;
-  --line-strong: #4f5761;
-  --ink: #e9ecef;
-  --ink-2: #c4cbd2;
-  --muted: #9ba5af;
-  --steel: #0c0e11;
-  --steel-2: #1b1f24;
-  --steel-3: #2c333a;
-  --steel-ink: #c9d2db;
+  --bg: #1a1714;
+  --surface: #26221d;
+  --surface-2: #2e2923;
+  --line: #3c362e;
+  --line-strong: #5a5145;
+  --row-line: #332e27;
+  --ink: #f3ede4;
+  --ink-2: #d8cfc2;
+  --muted: #ada395;
+  --steel: #110f0c;
+  --steel-2: #211d18;
+  --steel-3: #3b342b;
+  --steel-ink: #dad1c4;
   --heat: #f0a020;
   --heat-ink: #f6b955;
-  --heat-soft: #33260f;
-  --heat-line: #6b4d18;
-  --heat-wash: #211d16;
-  --heat-wash-2: #262016;
+  --heat-soft: #3a2b12;
+  --heat-line: #725320;
+  --heat-wash: #2a241b;
+  --heat-wash-2: #2e271b;
   --ok: #52c78e;
   --ok-soft: #13291e;
   --ok-line: #26553c;
@@ -2895,10 +2842,10 @@ a.chip-update:hover { border-color: var(--heat-ink); }
   --info-soft: #14263a;
   --info-line: #2d4c6c;
   --info-ink: #b6d4f3;
-  --link: #86b8eb;
-  --fill: #e6e9ec;
+  --link: #93c0ea;
+  --fill: #f3ede4;
   --fill-hover: #ffffff;
-  --on-fill: #121519;
+  --on-fill: #1a1714;
   --night: #b1a6f7;
   --night-soft: #221e3f;
   --night-line: #423a7c;
@@ -2915,6 +2862,10 @@ a.chip-update:hover { border-color: var(--heat-ink); }
   --mark-plate: #f2f5f8;
   --mark-ink: #121a22;
   --shadow-menu: 0 12px 32px rgb(0 0 0 / 0.55);
+  --shadow-soft: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 14px rgb(0 0 0 / 0.25);
+  --line-card: #4a4237;
+  --line-card-hover: #6d6151;
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35), 0 8px 24px rgb(0 0 0 / 0.3);
   color-scheme: dark;
 }
 :root[data-mode="dark"] .topbar { box-shadow: 0 1px 0 var(--line); }
@@ -2941,52 +2892,15 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 /* the QR code stays black on white (scanners need it); a plate around it */
 :root[data-mode="dark"] .qr { border-color: var(--line-strong); }
 
-/* ---- night: A (typography) — text in a cool near-white like A's blue-black by day */
-:root[data-mode="dark"][data-theme] {
-  --ink: #e7edf5;
-  --ink-2: #c3ccd8;
-  --muted: #9ca8b5;
-}
+:root[data-mode="dark"] .segmented button.on { background: var(--fill); color: var(--on-fill); }
+:root[data-mode="dark"] .row-pending td { background: var(--heat-wash-2); }
+:root[data-mode="dark"] .btn-primary:hover { background: #f5b23f; border-color: #f5b23f; }
+/* the example rows read on the raised surface */
+:root[data-mode="dark"] .xempty-example li { background: var(--surface-2); }
+:root .panel-link:hover { border-color: #bfb19a; }
 
-/* ---- night: B and C — warm charcoal, cards a step lighter than the page, soft deep shadows */
-:root[data-mode="dark"]:is([data-theme="b"], [data-theme="c"]) {
-  --bg: #1a1714;
-  --surface: #24201b;
-  --surface-2: #2e2923;
-  --line: #3c362e;
-  --line-strong: #5a5145;
-  --row-line: #332e27;
-  --ink: #f3ede4;
-  --ink-2: #d8cfc2;
-  --muted: #ada395;
-  --steel: #110f0c;
-  --steel-2: #211d18;
-  --steel-3: #3b342b;
-  --steel-ink: #dad1c4;
-  --heat-soft: #3a2b12;
-  --heat-line: #725320;
-  --heat-wash: #2a241b;
-  --heat-wash-2: #2e271b;
-  --fill: #f3ede4;
-  --on-fill: #1a1714;
-  --link: #93c0ea;
-  --shadow-soft: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 14px rgb(0 0 0 / 0.25);
-}
-:root[data-mode="dark"]:is([data-theme="b"], [data-theme="c"]) .segmented button.on { background: var(--fill); color: var(--on-fill); }
-:root[data-mode="dark"]:is([data-theme="b"], [data-theme="c"]) .row-pending td { background: var(--heat-wash-2); }
-:root[data-mode="dark"]:is([data-theme="b"], [data-theme="c"]) .btn-primary:hover { background: #f5b23f; border-color: #f5b23f; }
-:root[data-mode="dark"][data-theme="c"] {
-  --surface: #26221d;
-  --line-card: #4a4237;
-  --line-card-hover: #6d6151;
-  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35), 0 8px 24px rgb(0 0 0 / 0.3);
-}
-/* C's numbered circles and the example rows read on the raised surface */
-:root[data-mode="dark"][data-theme="c"] .xempty-example li { background: var(--surface-2); }
-:root[data-theme="c"] .panel-link:hover { border-color: #bfb19a; }
-
-/* Preview, the detail-page template in the warm themes: tiles and folded settings as cards of the same edge. */
-:root[data-theme="c"] .dp-setting.panel { box-shadow: none; }
+/* The detail pages: folded settings sit inside their card without a second shadow. */
+:root .dp-setting.panel { box-shadow: none; }
 /* A link in a "⋯" menu (Edit, Recent requests) reads like the menu's other items, not like body text links. */
 :root .content .rowmenu-panel a[role="menuitem"] { color: var(--ink); text-decoration: none; }
 
@@ -3006,7 +2920,7 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 @media (min-width: 1171px) { .dp-figures { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); } }
 @media (min-width: 761px) and (max-width: 1170px) { .dp-figures { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 
-/* ================================================================ Models catalog and Engines as cards (preview 2026-12-30)
+/* ================================================================ Models catalog and Engines as cards (#686)
    Filter chips with counts on top (one pressed at a time), then cards like a machine's tile: a type plate, the name
    (its link covers the card; chips, buttons and links inside stay above it), a state chip with one dot per machine, one
    line of facts, the engines it runs on, and Deploy with "⋯" in the footer. */
@@ -3020,8 +2934,8 @@ a.chip-update:hover { border-color: var(--heat-ink); }
 .fchip:focus-visible { outline: 2px solid var(--heat); outline-offset: 2px; }
 .fchip-heat:not([aria-pressed="true"]) { border-color: var(--heat-line); color: var(--heat-ink); }
 .fchip .vendor { display: inline-flex; align-items: center; gap: 3px; }
-:root[data-theme="c"] .fchip { border-color: var(--line-card); }
-:root[data-theme="c"] .fchip[aria-pressed="true"] { border-color: var(--info-line); }
+:root .fchip { border-color: var(--line-card); }
+:root .fchip[aria-pressed="true"] { border-color: var(--info-line); }
 
 .typemark { display: inline-grid; place-items: center; flex: none; border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2); }
 .typemark-chat { background: #eef3fb; border-color: #c9d7ee; color: #2b4f86; }
@@ -3075,7 +2989,7 @@ a.lib-tag:hover { border-color: var(--ink-2); color: var(--ink); }
 
 /* ================================================================ a key's cloud setting, drawn (components/CloudFlow.tsx)
    Beside the three choices (below them on phones). One 4 s loop: two requests fill the replica slots, the third waits
-   (Never) or crosses to the cloud provider, the fourth (Allowed) goes to the cloud-only model. Theme tokens only; with
+   (Local only) or crosses to the cloud provider, the fourth (Local first, plus cloud models) goes to the cloud-only model. Colour tokens only; with
    reduced motion the dots stand at rest and the open paths are drawn. */
 .cloud-pick-row { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 8px 20px; align-items: center; }
 .cloud-flow { margin: 0; width: 100%; max-width: 260px; }

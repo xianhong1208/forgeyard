@@ -76,7 +76,7 @@ describe("API keys: one action to make a key (#683)", () => {
     act(() => setLang("zh-TW"));
     server(keys({ keys: [] }));
     mount("/keys");
-    const empty = (await screen.findByText(/還沒有/, { selector: ".empty-keys p" })).closest(".panel") as HTMLElement;
+    const empty = await screen.findByRole("region", { name: "還沒有 API 金鑰" });
     expect(within(empty).getByRole("button", { name: "新增金鑰" })).toBeTruthy();
     expect(within(header() as HTMLElement).getByRole("button", { name: "新增金鑰" })).toBeTruthy();
     fireEvent.click(within(empty).getByRole("button", { name: "新增金鑰" }));

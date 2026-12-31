@@ -14,8 +14,6 @@ export default {
   "training.ofTeam": "for {name}",
 
   "training.jobs.lead": "Jobs run one after another on machines whose agent trains, oldest first.",
-  "training.jobs.none": "No training jobs yet. Upload a dataset on the Datasets tab, then start a job from it.",
-  "training.jobs.noneViewer": "No training jobs you can see. Admins and operators train models.",
   "training.col.job": "Job",
   "training.col.status": "Status",
   "training.col.dataset": "Dataset",

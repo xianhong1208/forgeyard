@@ -227,7 +227,7 @@ describe("Download to… for an engine alone (1.5.2)", () => {
       if (url === "/api/models") return { status: 200, body: catalog };
       return { status: 200, body: { machines: [], deployments: [] } };
     });
-    // Preview 2026-12-30: Download to… is in the header's "⋯" menu; the downloads are on the Variants tab, under Machines.
+    // #698: Download to… is in the header's "⋯" menu; the downloads are on the Variants tab, under Machines.
     mount("/models/engines/vllm-0-34-0?tab=variants");
     await screen.findByRole("heading", { level: 1 });
     fireEvent.click(within(await openMore()).getByRole("menuitem", { name: "Download to…" }));

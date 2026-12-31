@@ -1,4 +1,4 @@
-// Theme C (preview): an empty list shows what goes there — one or two example rows, clearly marked as an example —
+// #698: an empty list shows what goes there — one or two example rows, clearly marked as an example —
 // and the one action that fills it.
 import type { ReactNode } from "react";
 

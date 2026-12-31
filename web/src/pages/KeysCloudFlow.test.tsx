@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Preview (2026-12-30): a key's cloud setting has plain help per choice, without /v1/models, and a small diagram
+// #698: a key's cloud setting has plain help per choice, without /v1/models, and a small diagram
 // beside the choices that shows what the chosen (or hovered/focused) one does, with the same in words for screen
 // readers; with reduced motion the diagram stands still.
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -59,7 +59,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("API keys: the cloud setting, explained (preview)", () => {
+describe("API keys: the cloud setting, explained", () => {
   it("FY-WEB-1770 en: each choice keeps its label and has the approved help, with no /v1/models", async () => {
     reducedMotion(false);
     server();
@@ -146,7 +146,7 @@ describe("API keys: the cloud setting, explained (preview)", () => {
   });
 });
 
-describe("API keys: how the cloud settings combine (preview)", () => {
+describe("API keys: how the cloud settings combine", () => {
   async function note(title: string) {
     render(<MemoryRouter initialEntries={["/keys"]}><AuthProvider><App /></AuthProvider></MemoryRouter>);
     const panel = (await screen.findByRole("heading", { name: title === "How these settings combine" ? "Cloud policy" : "雲端政策" })).closest("section") as HTMLElement;
@@ -186,9 +186,9 @@ describe("API keys: how the cloud settings combine (preview)", () => {
   });
 });
 
-// Preview (Tony 2026-12-30): the three levels renamed so the names say the only difference between them; short forms
+// #698 (Tony 2026-12-30): the three levels renamed so the names say the only difference between them; short forms
 // for the chips in the keys table, the full name in their title; the diagram lights the cloud-only model for the last.
-describe("API keys: the cloud levels' new names (preview)", () => {
+describe("API keys: the cloud levels' new names", () => {
   const EN = ["Local only", "Local first, cloud when busy", "Local first, plus cloud models"];
   const ZH = ["只用本機", "本機優先，忙時改送雲端", "本機優先，也能直接用雲端模型"];
   const HELP_EN = [
@@ -331,7 +331,7 @@ describe("API keys: the cloud levels' new names (preview)", () => {
   });
 });
 
-describe("API keys: the cloud policy speaks in the key levels' terms (preview)", () => {
+describe("API keys: the cloud policy speaks in the key levels' terms", () => {
   async function options() {
     render(<MemoryRouter initialEntries={["/keys"]}><AuthProvider><App /></AuthProvider></MemoryRouter>);
     const select = await screen.findByRole("combobox", { name: /^(Policy|政策)$/ }) as HTMLSelectElement;

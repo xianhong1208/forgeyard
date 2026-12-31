@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The Models catalog and Engines as cards, and a model's and an engine's page as a header card with tabs and an
-// Overview (preview, Tony 2026-12-30: "like the Machines pages"). FY-WEB-1720 to 1731.
+// Overview (#698, Tony 2026-12-30: "like the Machines pages"). FY-WEB-1720 to 1731.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useLocation } from "react-router";

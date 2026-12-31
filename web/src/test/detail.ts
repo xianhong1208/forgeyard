@@ -1,4 +1,4 @@
-// Detail pages (machine, deployment; preview 2026-12-30): secondary actions sit in the header's "⋯" menu.
+// Detail pages (machine, deployment; #698): secondary actions sit in the header's "⋯" menu.
 import { fireEvent, screen } from "@testing-library/react";
 
 // Opens the header's "⋯" menu and returns it.

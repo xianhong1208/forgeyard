@@ -121,7 +121,9 @@ describe("the fine-tuning page", () => {
   it("FY-WEB-1402 a user who cannot train sees no New job and an empty list that says who trains", async () => {
     server(UWE, (url) => (url === "/api/training/jobs" ? { status: 200, body: list([]) } : url === "/api/training/datasets" ? { status: 200, body: { datasets: [] } } : undefined));
     mount("/fine-tuning");
-    expect(await screen.findByText("No training jobs you can see. Admins and operators train models.")).toBeTruthy();
+    const empty = await screen.findByRole("region", { name: "No training jobs yet" });
+    expect(within(empty).getByText("Admins and operators train models. Jobs you can see show up here, like the example.")).toBeTruthy();
+    expect(empty.querySelector(".xempty-action")).toBeNull();
     expect(screen.queryByRole("link", { name: "New job" })).toBeNull();
   });
 
@@ -934,7 +936,7 @@ describe("the training window", () => {
       vi.unstubAllGlobals();
       page(OPA, settings);
       mount("/fine-tuning");
-      expect(await screen.findByText("No training jobs yet. Upload a dataset on the Datasets tab, then start a job from it.")).toBeTruthy();
+      expect(await screen.findByRole("region", { name: "No training jobs yet" })).toBeTruthy();
       expect(screen.queryByText(/^Training runs between/)).toBeNull();
     }
   });

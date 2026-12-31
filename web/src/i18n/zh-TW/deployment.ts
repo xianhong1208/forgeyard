@@ -202,7 +202,7 @@ export default {
   "deployment.set.tiers.one": "{count} 層",
   "deployment.set.tiers.other": "{count} 層",
   "deployment.set.routing": "{kind}，共 {tiers}",
-  // Preview 2026-12-30: the tabbed detail page and its Overview.
+  // #698: the tabbed detail page and its Overview.
   "deployment.tab.routing": "路由",
   "deployment.fig.endpoint": "模型名稱",
   "deployment.ov.label.serving": "服務中",

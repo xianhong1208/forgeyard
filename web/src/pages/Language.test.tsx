@@ -156,13 +156,15 @@ describe("the console's language", () => {
     expect(screen.getByText(/下一步：加入模型/)).toBeTruthy();
   });
 
-  it("FY-WEB-676 Serving in zh-TW with nothing deployed: the empty page names every kind in Chinese", async () => {
+  it("FY-WEB-676 Serving in zh-TW with nothing deployed: the empty page and its example in Chinese", async () => {
     localStorage.setItem(LANG_KEY, "zh-TW");
     server(fleet);
     mount("/serving");
     expect(await screen.findByRole("heading", { level: 1, name: "服務中" })).toBeTruthy();
     expect(await screen.findByRole("heading", { level: 2, name: "還沒有部署" })).toBeTruthy();
-    for (const kind of ["對話", "嵌入", "重排序", "語音轉文字", "文字轉語音", "圖片", "影片", "視覺"]) expect(screen.getByText(kind)).toBeTruthy();
+    // #698: an example of what shows up here, in Chinese.
+    expect(screen.getByText("對話 · gpu-01 上的 vLLM · 1 個副本")).toBeTruthy();
+    expect(screen.getByText("嵌入 · gpu-01 上的 vLLM")).toBeTruthy();
     // The link waits for the catalog (can_deploy), which may answer after the deployments.
     expect((await screen.findAllByRole("link", { name: "部署模型" }))[0].getAttribute("href")).toBe("/serving/deploy");
   });

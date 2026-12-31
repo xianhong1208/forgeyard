@@ -1,10 +1,9 @@
-import { IconCpu, IconPlus, IconServer2 } from "@tabler/icons-react";
+import { IconPlus } from "@tabler/icons-react";
 import { useCallback, useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link } from "react-router";
 
 import { BehindChip } from "../components/AgentUpdate";
 import { AdvisorBanner } from "../components/Advisor";
-import { AddMachineWays } from "../components/AddMachine";
 import { AddMachineDrawer } from "../components/AddMachineDrawer";
 import { HelpLink, HelpLinks } from "../components/HelpLink";
 import { HolderChips, KindMark, MemLegend, StatusDot, usePlacement } from "../components/Fleet";
@@ -17,30 +16,14 @@ import {
   MACHINE_KIND, MACHINE_KIND_ORDER, byKind, machineCount, cardLine, cardMemory, cards, machineKind, machineMemory, memoryLabel, memoryRows,
   share, uniqueHolders, type Placement,
 } from "../lib/fleet";
-import { ageSeconds, ago, bytes, toMs } from "../lib/machines";
-import type { JoinToken, Machine, MachinesResponse, NewJoinToken, TlsInfo } from "../lib/types";
+import { ageSeconds, ago, bytes } from "../lib/machines";
+import type { JoinToken, Machine, MachinesResponse, TlsInfo } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { AsleepHereLine } from "../components/Sleep";
 import { ExampleEmpty } from "../components/ExampleEmpty";
-import { useTheme } from "../lib/theme";
 
 // Machines change state on their own (heartbeats, a dropped network): poll so the page follows.
 export const POLL_MS = 5000;
-
-const KINDS = [
-  { icon: IconServer2, name: "NVIDIA", kind: "nvidia" },
-  { icon: IconServer2, name: "AMD", kind: "amd" },
-  { icon: IconCpu, name: "", kind: "cpu" },
-] as const;
-
-function isLoopback(url: string): boolean {
-  try {
-    const host = new URL(url).hostname;
-    return host === "localhost" || host === "[::1]" || host.startsWith("127.");
-  } catch {
-    return false;
-  }
-}
 
 export function MachinesPage() {
   const t = useT();
@@ -57,13 +40,8 @@ export function MachinesPage() {
     );
   }, [canManage]);
   const [adding, setAdding] = useState(false);
-  // #685: Add a machine is a step-by-step drawer. `?add=classic` keeps the inline card reachable for comparison on the
-  // preview (temporary).
-  const [params] = useSearchParams();
-  const classic = params.get("add") === "classic";
+  // #685: Add a machine is a step-by-step drawer.
   const [drawerToken, setDrawerToken] = useState<string | null>(null);
-  const [issued, setIssued] = useState<NewJoinToken | null>(null);
-  const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
 
   useEffect(() => {
@@ -75,19 +53,6 @@ export function MachinesPage() {
     }, POLL_MS);
     return () => window.clearInterval(id);
   }, [reload, reloadTokens]);
-
-  const createToken = async () => {
-    setBusy(true);
-    setMessage(null);
-    try {
-      setIssued(await api<NewJoinToken>("/machines/join-tokens", { method: "POST" }));
-      reloadTokens();
-    } catch (e) {
-      setMessage({ tone: "error", text: errorText(e) });
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     setMessage(null);
@@ -103,14 +68,12 @@ export function MachinesPage() {
 
   const closeAdd = useCallback(() => {
     setAdding(false);
-    setIssued(null);
     setDrawerToken(null);
   }, []);
 
   const machines = data?.machines ?? null;
   const p = usePlacement(POLL_MS);
-  const joinedSince = issued && machines ? machines.filter((m) => toMs(m.joined_at) >= toMs(issued.created_at)) : [];
-  const waiting = canManage ? tokens.filter((t) => t.id !== issued?.id && t.id !== drawerToken) : [];
+  const waiting = canManage ? tokens.filter((t) => t.id !== drawerToken) : [];
 
   return (
     <>
@@ -135,60 +98,8 @@ export function MachinesPage() {
       {loadError && <Notice tone="error">{loadError}</Notice>}
       {message && <Notice tone={message.tone}>{message.text}</Notice>}
 
-      {adding && !classic && (
+      {adding && (
         <AddMachineDrawer tls={tlsInfo} machines={machines} onClose={closeAdd} onIssued={setDrawerToken} />
-      )}
-      {adding && classic && (
-        <section className="panel panel-link add-machine" aria-labelledby="add-machine-title">
-          <h2 id="add-machine-title">{issued ? t("machines.runThis") : t("machines.add")}</h2>
-          {!issued ? (
-            <>
-              <ol className="steps">
-                <li>{t("machines.step1")}</li>
-                <li>{t.rich("machines.step2", { strong: (text) => <strong>{text}</strong> })}</li>
-                <li>{t("machines.step3")}</li>
-              </ol>
-              <div className="row-gap">
-                <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void createToken()}>
-                  {busy ? t("machines.creating") : t("machines.create")}
-                </button>
-                <button type="button" className="btn btn-quiet" onClick={closeAdd}>{t("common.cancel")}</button>
-              </div>
-            </>
-          ) : (
-            <>
-              <p>{t.rich("machines.expires", { time: <strong>{t.time(issued.expires_at)}</strong>, minutes: issued.valid_minutes })}</p>
-              <AddMachineWays issued={issued} tls={tlsInfo} />
-              {isLoopback(issued.server_url) && (
-                <Notice>
-                  {t.rich("machines.loopback", { url: <strong>{issued.server_url}</strong>, host: <code>HOST=0.0.0.0</code>, public: <code>PUBLIC_URL</code> })}
-                </Notice>
-              )}
-              {issued.ca_fingerprint ? (
-                <p className="muted small">
-                  {t.rich("machines.pinned", { wss: <code>wss://</code>, fingerprint: <code className="fingerprint">{issued.ca_fingerprint.slice(0, 23)}…</code> })}
-                </p>
-              ) : issued.server_url.startsWith("http://") ? (
-                <p className="muted small">{t.rich("machines.plain", { off: <code>TLS=off</code>, public: <code>PUBLIC_URL</code> })}</p>
-              ) : null}
-              {issued.trust_command && (
-                <details className="trust-upgrade">
-                  <summary className="small">{t("machines.joinedBefore")}</summary>
-                  <p className="small">{t("machines.joinedBeforeDetail")}</p>
-                  <CopyBox value={issued.trust_command} label={t("machines.trustCommand")} />
-                </details>
-              )}
-              {joinedSince.length > 0 ? (
-                <Notice tone="ok">{t("machines.joined", { names: joinedSince.map((m) => m.name).join(", ") })}</Notice>
-              ) : (
-                <p className="waiting small" role="status">
-                  <span className="pulse" aria-hidden="true" /> {t("machines.waiting")}
-                </p>
-              )}
-              <button type="button" className="btn btn-quiet" onClick={closeAdd}>{t("common.done")}</button>
-            </>
-          )}
-        </section>
       )}
 
       {canManage && waiting.length > 0 && (
@@ -230,49 +141,16 @@ export function MachinesPage() {
 
 function EmptyMachines({ canManage, adding, onAdd }: { canManage: boolean; adding: boolean; onAdd: () => void }) {
   const t = useT();
-  const theme = useTheme();
-  if (theme === "c") {
-    return (
-      <ExampleEmpty title={t("machines.empty.title")}
-        body={canManage ? t("machines.example.bodyAdmin") : t("machines.example.bodyUser")}
-        rows={[
-          { name: "gpu-01", detail: t("machines.example.gpu"), status: t("machines.example.online") },
-          { name: "cpu-box", detail: t("machines.example.cpu"), status: t("machines.example.online") },
-        ]}
-        action={canManage && !adding
-          ? <button type="button" className="btn btn-primary" onClick={onAdd}><IconPlus size={16} aria-hidden="true" /> {t("machines.add")}</button>
-          : undefined} />
-    );
-  }
   return (
-    <section className="empty">
-      <div className="empty-art" aria-hidden="true">
-        {Array.from({ length: 12 }, (_, i) => (
-          <span key={i} className={`slot${i === 5 ? " slot-hot" : ""}`} />
-        ))}
-      </div>
-      <div className="empty-copy">
-        <h2>{t("machines.empty.title")}</h2>
-        <p>
-          {t("machines.empty.body")}{" "}
-          {canManage ? t("machines.empty.admin") : t("machines.empty.user")}
-        </p>
-        {canManage && !adding && (
-          <p className="empty-actions">
-            <button type="button" className="btn btn-primary" onClick={onAdd}><IconPlus size={16} aria-hidden="true" /> {t("machines.add")}</button>
-          </p>
-        )}
-        <ul className="kinds">
-          {KINDS.map(({ icon: Icon, name, kind }) => (
-            <li key={kind}>
-              <Icon size={18} stroke={1.6} aria-hidden="true" />
-              <span className="kind-name">{name || t("machines.docker.cpuOnly")}</span>
-              <span className="kind-detail">{t(`machines.kind.${kind}`)}</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </section>
+    <ExampleEmpty title={t("machines.empty.title")}
+      body={canManage ? t("machines.example.bodyAdmin") : t("machines.example.bodyUser")}
+      rows={[
+        { name: "gpu-01", detail: t("machines.example.gpu"), status: t("machines.example.online") },
+        { name: "cpu-box", detail: t("machines.example.cpu"), status: t("machines.example.online") },
+      ]}
+      action={canManage && !adding
+        ? <button type="button" className="btn btn-primary" onClick={onAdd}><IconPlus size={16} aria-hidden="true" /> {t("machines.add")}</button>
+        : undefined} />
   );
 }
 

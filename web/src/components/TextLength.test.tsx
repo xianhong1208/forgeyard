@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Text cut to fit keeps its full wording on hover (preview layout audit, Tony 2026-12-30: "check whether text length
+// Text cut to fit keeps its full wording on hover (layout audit, Tony 2026-12-30: "check whether text length
 // squeezes the layout"): a header figure, a catalog card's model name and a machine card's hardware line are cut
 // with "…" when long, so each carries the whole text in its title. FY-WEB-1800 to 1802.
 import { cleanup, render, screen, waitFor } from "@testing-library/react";

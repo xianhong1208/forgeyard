@@ -14,8 +14,6 @@ export default {
   "training.ofTeam": "屬於 {name}",
 
   "training.jobs.lead": "工作會依建立先後，一個接一個在 agent 支援訓練的機器上執行。",
-  "training.jobs.none": "還沒有訓練工作。先在「資料集」分頁上傳資料集，再從資料集建立工作。",
-  "training.jobs.noneViewer": "沒有你看得到的訓練工作。管理員和操作員可以訓練模型。",
   "training.col.job": "工作",
   "training.col.status": "狀態",
   "training.col.dataset": "資料集",

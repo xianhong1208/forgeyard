@@ -1,4 +1,4 @@
-import { IconBrain, IconCloud, IconMicrophone, IconMovie, IconPhoto, IconPhotoAi, IconPlus, IconScan, IconSortDescending, IconSpeakerphone, IconVectorBezier2 } from "@tabler/icons-react";
+import { IconCloud, IconPhoto, IconPlus } from "@tabler/icons-react";
 import { Link, Navigate, useLocation, useParams } from "react-router";
 
 import { ServingTrials } from "../components/EngineTrials";
@@ -21,19 +21,6 @@ import { SleepBadge } from "../components/Sleep";
 import { when } from "../lib/format";
 import { usePoll, WORKLOADS_POLL_MS } from "../lib/poll";
 import { ExampleEmpty } from "../components/ExampleEmpty";
-import { useTheme } from "../lib/theme";
-
-// What each kind runs on, for the empty page: the kind's name (fleet.modelKind.*) and its engines (serving.kind.*).
-const KINDS = [
-  { icon: IconBrain, kind: "chat" },
-  { icon: IconVectorBezier2, kind: "embed" },
-  { icon: IconSortDescending, kind: "rerank" },
-  { icon: IconMicrophone, kind: "asr" },
-  { icon: IconSpeakerphone, kind: "tts" },
-  { icon: IconPhotoAi, kind: "image" },
-  { icon: IconMovie, kind: "video" },
-  { icon: IconScan, kind: "vision" },
-] as const;
 
 // 1.3's addresses under Models (/models/deploy, /models/deployments/<id>[/edit]) open the same page
 // under Serving, keeping the query (?model=, ?machine=) and the anchor (#cloud-fallback).
@@ -60,7 +47,6 @@ export function ServingPage() {
   const routes = useApi<RoutesResponse>("/routes");
   usePoll(deps.reload, WORKLOADS_POLL_MS);
   const canDeploy = cat.data?.can_deploy ?? false;
-  const theme = useTheme();
 
   return (
     <>
@@ -82,7 +68,7 @@ export function ServingPage() {
       {deps.error && <Notice tone="error">{deps.error}</Notice>}
       {/* 1.5.2 (#95, PR 4): engine trials that run now hold a card or RAM, but are not served. */}
       <ServingTrials list={deps.data?.trials} />
-      {deps.data && deps.data.deployments.length === 0 && theme === "c" && (
+      {deps.data && deps.data.deployments.length === 0 && (
         <ExampleEmpty title={t("serving.empty.title")}
           body={!canDeploy ? t("serving.example.bodyCannot")
             : cat.data && cat.data.models.length === 0 ? t("serving.example.bodyNoCatalog")
@@ -95,36 +81,6 @@ export function ServingPage() {
             : cat.data && cat.data.models.length === 0
               ? (cat.data.can_manage ? <Link to="/models" className="btn btn-primary"><IconPlus size={16} aria-hidden="true" /> {t("serving.empty.addModel")}</Link> : undefined)
               : <Link to="/serving/deploy" className="btn btn-primary"><IconPlus size={16} aria-hidden="true" /> {t("serving.deploy")}</Link>} />
-      )}
-      {deps.data && deps.data.deployments.length === 0 && theme !== "c" && (
-        <section className="empty">
-          <div className="empty-art empty-art-lanes" aria-hidden="true">
-            <span className="lane" /><span className="lane lane-hot" /><span className="lane" />
-          </div>
-          <div className="empty-copy">
-            <h2>{t("serving.empty.title")}</h2>
-            <p>
-              {t.rich("serving.empty.body", { v1: <code>/v1</code> })}{" "}
-              {!canDeploy ? t("serving.empty.cannot")
-                : cat.data && cat.data.models.length === 0 ? t("serving.empty.noCatalog")
-                  : t("serving.empty.choose")}
-            </p>
-            {canDeploy && (
-              <p className="empty-actions">
-                {cat.data && cat.data.models.length === 0
-                  ? (cat.data.can_manage
-                    ? <Link to="/models" className="btn btn-primary"><IconPlus size={16} aria-hidden="true" /> {t("serving.empty.addModel")}</Link>
-                    : <span className="muted">{t("serving.empty.catalogEmpty")}</span>)
-                  : <Link to="/serving/deploy" className="btn btn-primary"><IconPlus size={16} aria-hidden="true" /> {t("serving.deploy")}</Link>}
-              </p>
-            )}
-            <ul className="kinds">
-              {KINDS.map(({ icon: Icon, kind }) => (
-                <li key={kind}><Icon size={18} stroke={1.6} aria-hidden="true" /><span className="kind-name">{t(`fleet.modelKind.${kind}`)}</span><span className="kind-detail">{t(`serving.kind.${kind}`)}</span></li>
-              ))}
-            </ul>
-          </div>
-        </section>
       )}
       {deps.data && deps.data.deployments.length > 0 && (
         <ByKind list={deps.data.deployments} machines={machines?.machines ?? []} canDeploy={canDeploy} routes={routes.data?.routes ?? []} />

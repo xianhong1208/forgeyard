@@ -111,7 +111,7 @@ export default {
   "enginepage.dl.under": "downloading",
   "enginepage.caughtUp.same": "The built-in {builtin} now runs {version}, the same version as this copy: deployments on this copy can switch back to it in Edit, and then this copy can be deleted.",
   "enginepage.caughtUp.newer": "The built-in {builtin} now runs {version}, newer than this copy: deployments on this copy can switch back to it in Edit.",
-  // Preview 2026-12-30: the header card, the tabs and the Overview.
+  // #698: the header card, the tabs and the Overview.
   "enginepage.tab.models": "Models it runs",
   "enginepage.tab.updates": "Updates",
   "enginepage.tab.offline": "Offline",

@@ -22,7 +22,6 @@ import { useApi } from "../lib/useApi";
 import { usePoll } from "../lib/poll";
 import { UsageGpu } from "./UsageGpu";
 import { ExampleEmpty } from "../components/ExampleEmpty";
-import { useTheme } from "../lib/theme";
 
 const DAYS = [1, 7, 30];
 // The words are read when shown, so they follow the language (#189).
@@ -47,7 +46,6 @@ function named<R extends { id: string; name: string }>(rows: R[]): R[] {
 
 export function UsagePage() {
   const t = useT();
-  const theme = useTheme();
   // #407: the tab is in the address (`?tab=cost`, `gpu` or an extension's id; none: Overview), as the tabs are links.
   const [search] = useSearchParams();
   const tab = search.get("tab") ?? "overview";
@@ -174,21 +172,11 @@ export function UsagePage() {
       )}
       {tab !== "cost" && data && chart}
       {tab !== "cost" && data && (
-        data.rows.length === 0 && theme === "c" ? (
+        data.rows.length === 0 ? (
           <ExampleEmpty title={t("usage.example.title")}
             body={t.rich("usage.example.body", { v1: <code>/v1</code>, whose: data.everyone ? t("usage.empty.anyone") : t("usage.empty.your") })}
             rows={[{ name: "qwen3-8b", detail: t("usage.example.detail") }]}
             action={<Link to="/keys?new" className="btn btn-primary">{t("usage.createKey")}</Link>} />
-        ) : data.rows.length === 0 ? (
-          <div className="panel usage-empty">
-            <p className="muted">
-              {t.rich("usage.empty", { v1: <code>/v1</code>, whose: data.everyone ? t("usage.empty.anyone") : t("usage.empty.your") })}
-            </p>
-            <p className="row-gap">
-              <Link to="/keys?new" className="btn">{t("usage.createKey")}</Link>
-              <Link to="/playground" className="btn btn-quiet">{t("usage.openPlayground")}</Link>
-            </p>
-          </div>
         ) : (
           <BreakdownTable key={`requests-${data.group_by}`} label={t("usage.byName", { name: nameLabel.toLowerCase() })} nameLabel={nameLabel} rows={named(data.rows)}
             columns={requestColumns(t, { media, speech, length, lengthLabel, images, traffic, busy })} metric="requests"

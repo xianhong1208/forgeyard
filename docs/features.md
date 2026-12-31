@@ -62,8 +62,8 @@ explains how to use them; [CHANGELOG.md](../CHANGELOG.md) has every change.
   window, when the window opens; only the person whose key made
   a batch downloads its results ([how](guide/how-to.md#send-a-batch)).
 - **Local first, cloud when needed.** A request spills to OpenAI, Anthropic, Gemini, Azure or
-  OpenRouter only when local replicas are busy or down, only for keys allowed to, within monthly
-  budgets.
+  OpenRouter only when local replicas are busy or down, only for keys whose cloud setting allows it,
+  within monthly cloud budgets.
 - **GPUs used only while needed (1.5.0).** A deployment can sleep when nobody calls it and give its
   memory back; the next request wakes it and waits for the answer (or goes to the cloud meanwhile, when
   the key may), and a model that cannot wake says why at once.
@@ -132,6 +132,10 @@ explains how to use them; [CHANGELOG.md](../CHANGELOG.md) has every change.
   rows follows Usage, and requests never wait for the log. **Usage → Request log** finds one request by its id, filters by key,
   model, deployment, machine or error, and downloads the rows as CSV or JSON lines
   ([what it records](guide/concepts.md#the-request-log), [find a request](guide/how-to.md#find-a-request)).
+- **A console for day and night (1.8.2).** A night mode beside the day look (the first visit follows the system),
+  pages for a machine, a deployment, a model and an engine as a header card with tabs and an Overview that says how
+  it is doing, empty lists that show an example and the one action that fills them, and **Add a machine** as a side
+  panel in four steps that waits for the machine to join.
 - **Notifications (1.6.4).** Admins add channels on **Notifications** (account menu): Discord, Slack, Microsoft
   Teams, Telegram, LINE, e-mail over SMTP, a signed webhook, ntfy and PagerDuty, as many as needed, each in English
   or Traditional Chinese. Their webhook URLs, tokens and passwords are stored encrypted and never shown again, logged

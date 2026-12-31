@@ -1,5 +1,5 @@
-// The Models catalog and Engines lists as cards, and the Overview of a model's and an engine's page (preview
-// 2026-12-30): the type a catalog model is filed under, the filters in the address, where a model is in cache, the
+// The Models catalog and Engines lists as cards, and the Overview of a model's and an engine's page
+// (#686, #698): the type a catalog model is filed under, the filters in the address, where a model is in cache, the
 // state a card shows and the verdict a page gives. Pure, so each state is tested on its own; the words are the pages'.
 import type { VerdictTone } from "../components/DetailPage";
 import { engineHardware, type Hardware } from "./engines";

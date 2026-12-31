@@ -160,7 +160,7 @@ export default {
   "modelpage.files.roleDownloaded": "{role} · 已下載",
   "modelpage.files.downloadedChip": "已下載",
   "modelpage.files.roleNot": "{role}，沒有下載",
-  // Preview 2026-12-30: the header card, the tabs and the Overview.
+  // #698: the header card, the tabs and the Overview.
   "modelpage.fig.gpuPerCopy": "每份需要的 GPU 記憶體",
   "modelpage.fig.ramPerCopy": "每份需要的記憶體（CPU）",
   "modelpage.fig.with": "{recipe} 預設值",

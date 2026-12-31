@@ -121,7 +121,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// Preview 2026-12-30: the pages are a header card and tabs (in the address); a section sits in its tab's panel.
+// #698: the pages are a header card and tabs (in the address); a section sits in its tab's panel.
 const tabNames = () => screen.getAllByRole("tab").map((x) => x.textContent);
 const panelOf = (id: string) => document.getElementById(id)!.closest("[role=tabpanel]")!.getAttribute("data-panel");
 const openTab = (name: string) => fireEvent.click(screen.getByRole("tab", { name }));

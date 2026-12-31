@@ -6,165 +6,129 @@ version until 1.0.
 
 ## [Unreleased]
 
-### Preview only (not for a release)
+A console refresh for 1.8.2 (#698): one new look with a night mode, tabbed pages for machines, deployments, models and
+engines, a step-by-step **Add a machine**, clearer cloud settings and budget names, and fixes to Usage, API keys, Add a
+model and the Engines tab (#681–#686, #688).
 
-- The four budgets are always called a **cloud budget** with whose in front: **Personal cloud budget**, **Key cloud
-  budget**, **Team cloud budget** and **{provider}'s cloud budget** (zh-TW 個人雲端預算 / 金鑰雲端預算 / 團隊雲端預算 /
-  {provider} 的雲端預算; were Monthly budget, Your monthly budget, Budget, Cloud budget this month and more). Where a
-  name is shown: "ursula's personal cloud budget", "Key laptop's cloud budget", "Team ml's cloud budget", "openai's
-  cloud budget". Every amount field reads **Monthly cloud budget (USD)**, and each budget carries one note: counts
-  cloud spend only, local runs are free, resets on the 1st of each month at 00:00 (UTC) (the date where the page
-  already showed it). The **Personal cloud budget** panel on API keys says where it is set: "Set by an admin in
-  Usage → Cost", a link to Usage → Cost for admins. The request log's `budget` reason reads **Moved on: cloud budget
-  used up** (zh-TW 改走下一層：雲端預算已用完; was Spilled: budget): a budget kept the request from a tier's provider
-  and a later tier, local or another provider, took it. The same words in the audit actions, notification events,
-  Setup health titles, the `budget_exhausted` and `budget_unpriced` messages, the key-lock error and the
-  notification texts ("used 82% of its cloud budget"), and in the guide (the guide's `#budgets` anchors stay).
-  Console change; server messages only (no API shape change).
-- Long text no longer squeezes the layout (an audit of every page at 1440, 1024, 768 and 390 px in both languages):
-  column headings stay on one line (narrow tables scroll inside their box instead of stacking 上/下/文 one character
-  per line); on phones a segmented control that does not fit wraps whole buttons onto a second row instead of
-  stacking "Search Hugging Face" three high; a provider's add-model row puts its buttons on their own row below
-  1171 px; GPU time's figure explanations wrap under the figure instead of running out of the box (768 px scrolled
-  sideways); an engine card's update and trial chips wrap instead of being cut; a model card's facts line wraps
-  instead of losing the licence; an engine card's description on a model's Engines tab is shown whole; in Add a
-  model a long "In the catalog as …" chip moves to its own line instead of squeezing the source to a few letters.
-  Text still cut to fit carries the whole text in its title: header figures whose value is text, the deployment's
-  endpoint name and a model's licence figure, a catalog card's model name, a machine card's hardware line and a
-  recommended model's source. Console change.
-- A key's cloud setting, explained: the three choices have plainer
-  help without `/v1/models`, and a small diagram beside them (below them on phones) shows what the chosen one does:
-  requests leave the key for your machines (two replica slots); when both are busy the next one waits in a queue
-  (Local only) or crosses the company network to a cloud provider (the other two); with Local first, plus cloud
-  models some go straight to a model that exists only at the provider. It follows the chosen level,
-  loops every 4 seconds, uses the theme's colours in every look and in night mode, has the same in words for screen
-  readers, and stands still when the system asks for less motion. Also in a key's Limits editor. Console change.
+**Upgrade notes.** No migration. No agent change: agents of 1.8.1 keep working as they are. The API adds one optional
+field and one read endpoint: `fits_on` on each entry of `GET /api/models/recommended`, and
+`GET /api/machines/join-tokens/{id}`; an older console ignores the field. Some labels are renamed in the console, the
+guide and server messages (the key cloud levels, the cloud policy presets, the cloud budgets, Provider models, the
+shared-machines checkbox). The stored values and the values in the API do not change: a key's cloud setting is still
+`off`, `fallback` or `on`, and error codes, event codes and field names are the same.
+
+### Added
+
+- **Night mode** (#698). A sun/moon button in the top bar (on phones next to the menu button) switches between day and
+  night. The new look spreads out as a circle from the button in about half a second; it switches at once in browsers
+  without view transitions, or when the system asks for less motion. The choice is kept in this browser. Until one is
+  made, the console follows the system's light or dark setting, set before the first paint, so a dark system never
+  sees a light flash. The night palette has warm dark surfaces, raised panels lighter than the page, the same orange
+  accent, text at 4.5:1 or more, and night colours for charts, code and log blocks, chips, tables, inputs, menus, the
+  drawer and the memory bars. The edge and text colours of notices and chips are colour tokens now.
+- **Add a machine** is a side panel in four steps (#685): where the agent runs (Linux service, Docker, Windows (WSL2),
+  from source) and on what hardware (NVIDIA, AMD, CPU only), with what that choice needs; an optional check command
+  for that choice; the join command for exactly that choice, with the time left on its token; and a live wait that
+  turns into the new machine when it joins, with **Add another machine**. The join token is made only when the command
+  step is reached, so its 15 minutes no longer run while the choice is made. After 3 minutes without the machine the
+  panel lists the likely causes for the chosen platform; a token that ran out or was cancelled offers a new command in
+  place. The inline card with three tabs is gone. API: `GET /api/machines/join-tokens/{id}` says whether a token is
+  `unused`, `used` (and by which machine), `cancelled` or `expired`; admins only, like the other join-token routes.
+- A key's cloud setting has a small diagram beside the three choices (below them on phones) that shows what the chosen
+  one does (#683): requests go from the key to your machines (two replica slots); when both are busy the next one waits
+  in a queue (Local only) or crosses the company network to a cloud provider (the other two); with **Local first, plus
+  cloud models** some go straight to a model that exists only at the provider. It loops every 4 seconds, says the same
+  in words for screen readers, and stands still when the system asks for less motion. Also in a key's Limits editor.
 - Under the admins' **Cloud policy** on API keys, a folded note **How these settings combine**: the strictest of the
-  policy, the key's own setting, a model's Local only and budgets wins; lowering the cap applies at once but keeps
-  people's own setting; admins' settings and own keys are not capped; a policy change rewrites no key; the
-  Playground uses no key; a model's Local only beats any key setting and a key set to Local only skips cloud tiers; the default never goes above the cap.
-  Console change.
-- The three cloud levels of a key are renamed so the names say the only difference between them: **Local only**,
-  **Local first, cloud when busy** and **Local first, plus cloud models** (zh-TW 只用本機 / 本機優先，忙時改送雲端 /
-  本機優先，也能直接用雲端模型; were Never / When local is busy / Allowed). The keys table shows short chips (Local
-  only, Cloud when busy, Plus cloud models) with the full name and help in their title. In the diagram the
-  cloud-only model is lit and marked "direct" for the last level only. The admins' **Cloud policy** presets speak
-  in the same terms and drop "spill": Local only for everyone; Local only by default, people may choose cloud when
-  busy; Cloud when busy by default; Cloud when busy by default, people may add cloud models. The same names in the
-  advisor's findings and the guide. Stored values (`off`, `fallback`, `on`) and the API do not change.
-- On **Users**, the checkbox "Operator of the shared pool" is now **May deploy on shared machines**, with what it
-  allows in its title (and read out as its description): machines that belong to no team; a team's own machines
-  follow the person's role there; admins always can. The Machines page's empty text and the guide say the same.
-- Three switchable looks for the console, to choose from on a preview: `?theme=a|b|c` in the address (kept in this
-  browser; `?theme=current` goes back), and a temporary **Theme** chip at the bottom right. Without the flag the
-  console looks as before. **A**: Traditional Chinese text in a CJK system font first (no web font), larger and
-  bolder page titles, line height 1.7 for Chinese and 1.6 for English, body text in a deep blue-black. **B**: A plus
-  a warm off-white page, groups set apart by soft tints instead of borders, rounder cards with light shadows, and
-  the orange kept to the primary button, the current menu entry and key marks. **C**: B plus empty lists that show
-  an example row and the one action that fills them (Machines, Serving, Fine-tuning, API keys, Usage), and one
-  numbered step style (the add-machine drawer's) for numbered steps and the deploy form's sections. The chip,
-  `web/src/lib/theme.ts` and the variants not chosen are removed once one is picked. Console change.
-- Day and night for the console: a sun/moon button in the top bar (on phones next to the menu button) switches
-  between the day look and a night look, and the new look spreads out as a circle from the button (about half a
-  second; at once in browsers without view transitions or when the system asks for less motion). The choice is kept
-  in this browser; until one is made the console follows the system's light/dark setting, set before the first
-  paint so a dark system never sees a light flash. Every look of the preview (the current one, A, B and C) has a
-  night version: deep, slightly warm surfaces, raised panels lighter than the page, the same orange accent, text at
-  least 4.5:1, and night colours for charts, code and log blocks, chips, tables, inputs, menus, the drawer and the
-  memory bars. The hard-coded edge and text colours of notices and chips became colour tokens. Console change.
-- One layout for a machine's and a deployment's own page. The header has the name (in the normal font), a larger
-  coloured status pill and one main action for the state (a deployment: **Start** when stopped, **Stop** when
-  running, **Wake now** when asleep; a machine: **Deploy here** when online, **Update the agent** when its agent is
-  behind); the other actions (Edit, Revoke, Remove, Delete, Recent requests, Stop while asleep) are in a **⋯** menu,
-  and Remove and Delete still ask first. Then a row of summary tiles (a machine: GPUs Forgeyard may use, free memory,
-  what runs there, the agent; a deployment: ready replicas, requests in 7 days, p50 / p95, GPU hours this month), a
-  row of links to the sections, the sections, and **Settings** at the bottom, each folded to one line with its
-  current value (a machine: Internet access for downloads, Engine images, Teams, GPU access and runtimes, Agent
-  details, Update the agent, How the gateway reaches replicas; a deployment: When not in use, Routing and fallback).
-  A link to `#update`, `#engine-images`, `#gpu-access` or `#routing` opens its setting. Models in cache and Events
-  show the first 5 with **Show all**. The intros of Engine images, Teams, Routing and fallback and the gateway panel
-  are one sentence; the rest is in the guide. Console change.
-- A machine's and a deployment's own page are tabbed. A header card stays above every tab: the name, kind and
-  status pill, one big number (a machine: free GPU memory; a deployment: ready replicas), the main action and the **⋯**
-  menu, and one row of key figures (a machine: GPUs Forgeyard may use, free RAM, what runs there, models in cache,
-  agent version, last heartbeat, platform; a deployment: requests and errors in 7 days, p50 / p95, GPU hours this
-  month, the model name and its endpoint). Below it, pill tabs, each with one kind of content: a machine has
-  **Overview**, **Memory**, **Running**, **Model cache** (the whole list), **Settings** and **Details** (the agent's
-  facts, the heartbeat, how the gateway reaches replicas); a deployment has **Overview**, **Replicas** (with Try it),
-  **Memory**, **Routing** (the gateway and Routing and fallback), **Output**, **Events** and **Settings** (When not in
-  use). **Overview** opens first: one line that says how the thing is doing and why ("Healthy: 3 usable GPUs with
-  132 GiB free", "Needs attention: offline for 3 h, last heartbeat 10:42", "Stopped by tony 3 h ago", "Failing:
-  replica #0 (failed): …"), then four cards, each with a Good / Neutral / Attention chip, a small chart and one or two
-  sentences (a machine: GPU use, Running, Model cache, Agent; a deployment: Traffic, Latency, Replicas, Memory) and a
-  link to its tab. The tab is in the address (`?tab=memory`), so Back and Forward move between tabs, and a link to a
-  section (`#update`, `#engine-images`, `#gpu-access`, `#routing`, `#cloud-fallback`) opens the tab that holds it and
-  scrolls to it. The tabs follow the keyboard pattern for tabs (arrow keys, Home, End); on phones the tab row scrolls
-  sideways and the key figures take two columns. The section links and the summary tiles are gone. Console change.
+  policy, the key's own setting, a model's Local only and the budgets wins; lowering the cap applies at once but keeps
+  people's own setting; admins' settings and own keys are not capped; a policy change rewrites no key; the Playground
+  uses no key; a model's Local only beats any key setting, and a key set to Local only skips cloud tiers; the default
+  never goes above the cap.
 
 ### Changed
 
+- **A new look** (#698). Traditional Chinese text reads in a CJK system font first (no web font); page titles are
+  larger; line height is 1.7 for Chinese and 1.6 for English. The page is a warm off-white, groups are set apart by
+  soft tints, cards and panels have a thin visible edge and a light shadow, and Forgeyard's orange is kept for the
+  primary action, the current place and key marks. Empty lists on Machines, Serving, Fine-tuning, API keys and Usage
+  show an example row and the one action that fills them. Numbered steps (Add a machine, the setup steps, the deploy
+  form's sections) share one style.
+- A machine's and a deployment's own page are tabbed (#698). A header card stays above every tab: the name, kind and
+  status pill, one big number (a machine: free GPU memory; a deployment: ready replicas), one main action for the state
+  (a deployment: **Start**, **Stop** or **Wake now**; a machine: **Deploy here** or **Update the agent**), the other
+  actions in a **⋯** menu (Remove and Delete still ask first), and one row of key figures that never wraps (a value
+  that does not fit is cut, with the whole text in its title). Tabs: a machine has **Overview**, **Memory**,
+  **Running**, **Model cache**, **Settings** and **Details**; a deployment has **Overview**, **Replicas** (with Try
+  it), **Memory**, **Routing**, **Output**, **Events** and **Settings**. **Overview** opens first: one line that says
+  how the thing is doing and why ("Healthy: 3 usable GPUs with 132 GiB free", "Needs attention: offline for 3 h, last
+  heartbeat 10:42", "Failing: replica #0 (failed): …"), then four cards with a Good / Neutral / Attention chip, a small
+  chart, a sentence or two and a link to the tab. The tab is in the address (`?tab=memory`), so Back and Forward move
+  between tabs; a link to a section (`#update`, `#engine-images`, `#gpu-access`, `#routing`, `#cloud-fallback`) opens
+  the tab that holds it. The tabs follow the keyboard pattern for tabs (arrow keys, Home, End); on phones the tab row
+  scrolls sideways and the key figures take two columns.
+- **Models → Catalog** and **Engines** are cards with filter chips, and a model's and an engine's page have the same
+  header card and tabs (#686). Catalog chips count the models of each type and filter by it (`?type=`); a card shows
+  the type, name and source, whether the model is deployed, cached or not downloaded, one dot per machine, one line of
+  facts (format, size, parameters, licence), the engines it runs on, and Deploy with **⋯**. Engines chips count the
+  engines, those with a newer version and each kind of hardware (`?filter=newer|nvidia|amd|cpu`); the cards stay
+  grouped by the kind of model each engine serves, with the last check for newer versions and **Check again** above
+  them. A model's page: the GPU memory one copy needs, **Deploy**, tabs Overview, Machines, Deployments, Engines,
+  Files, Details. An engine's page: its version and last check, **Review update** when newer, tabs Overview, Variants,
+  Models it runs, Updates, Offline, Details. Old `#section` links open the tab that holds the section.
 - Usage → Overview and Cost: one range and one grouping for the whole tab (#681). The **Over time** chart drew the
   last 30 days whatever the top bar said, and had its own **Split by** and **Daily / Weekly / Monthly**, so Cost
   showed two sets of filters. The chart now draws one point per day over the range at the top (**Today** is one
-  point: usage is counted per UTC day, not per hour, and the caption says so) and one line per group of the
-  grouping at the top; Overview keeps **Show**. The 13-week and 12-month views are gone with the chart's own
-  controls. The top bar stays in view while the page scrolls, and on Cost this month's budgets come after the
-  totals, chart and table, which the bar changes. Console change.
-- Usage tiles (#682): requests, errors, tokens, latency p50 and p95 on the first row; media, speech, video, images
-  and app traffic on a second row, each only with data. A tile's value no longer wraps; its detail ("390,741 in ·
-  193,550 out") is a small line of its own. Console change.
-- **Models → Add a model → Recommended** is filtered by type first (#684): a row of chips (All, Chat, Vision,
-  Embeddings & rerank, Speech to text, Text to speech, Images, Video, Detect & classify), each with its count and
-  shown only when the list has entries of that type; All is chosen when the panel opens. A chat model that takes
-  images is under Chat and Vision. Inside a type the list keeps its groups (Qwen3, other chat models …). **Fits my
-  machines** keeps the entries that fit on a machine now, and each entry says "Fits now on <machine> (GPU #n)" or
-  "Needs N GiB of GPU memory; no machine has that free now". The API adds `fits_on` to each entry of
-  `GET /api/models/recommended`: the machines one replica would fit on now, `[{name, gpus}]`, checked by the same
-  per-machine placement as the suggestion of an inspection, with the entry's `memory_gib` as the amount. No
-  migration; an older console ignores the field.
-- **API keys** has one name for making a key (#683): **New key** opens the form and is hidden while the form or the
-  new key is shown; the form's button is now **Create** (zh-TW 建立), and the empty states and the Usage page's empty
-  state say **New key** too (the Usage page's button opens the form).
-- Models → Engines is a list grouped by the kind of model each engine serves (chat and text; embeddings, rerank and
-  classification; speech; images and video; vision), one row per engine: its name with *Built-in* or *Custom*, what
-  it serves, the hardware it runs on, its version, and the last check for newer versions in its own column, with
-  **Review** when there is a newer version or build (#686). A line above the list counts the engines and those with
-  a newer version, with the last check and **Check again**. The image, the description, the variants and the
-  offline commands are on the engine's page (the row's name opens it); a custom engine's **Edit** and **Delete**
-  are in the row's **⋯** menu. On a phone each row stacks. Later on the preview (2026-12-30) the rows became cards;
-  see the next entry.
-- Models → Catalog and Engines as cards, and a model's and an engine's page as a header card with tabs, like the
-  Machines pages (preview, Tony 2026-12-30). **Catalog**: chips count the models of each type (Chat, Embeddings &
-  rerank, Text classification, Speech, Images, Video, Vision, LoRA adapters) and filter by it (`?type=`, **All**
-  first); one card per model with its type mark, name and source, whether it is deployed, in cache on N machines or
-  not downloaded, one dot per machine (in its cache or not; one request per machine to the existing cache API), one
-  line of facts (format, size, parameters, licence), the engines it runs on (an adapter: its base), and Deploy with
-  **⋯**. **Engines**: chips count the engines, those with a newer version and each kind of hardware, and filter
-  (`?filter=newer|nvidia|amd|cpu`); one card per engine, still grouped by the kind of model it serves. The
-  temporary `?layout=cards` flag is gone. **A model's page**: the big number is the GPU memory one copy needs (else
-  its size), figures for task, format, size, parameters, context, licence, deployments and caches; **Deploy** as the
-  main action, Download to…, Display name and Remove in **⋯**; tabs Overview (a verdict: ready, not downloaded,
-  machines offline, does not fit, no engine, adapter; four cards), Machines, Deployments, Engines, Files, Details.
-  **An engine's page**: the big number is its version with the last check under it; figures for what it serves,
-  hardware, image, variants and the last check; **Review update** as the main action when newer, Try it out,
-  Download to…, Copy / Edit / Delete in **⋯**; tabs Overview, Variants (with Machines), Models it runs, Updates (newer
-  versions, a copy's source, trials), Offline, Details (with Parameters). Old `#section` links open the tab that
-  holds the section. No API change. Console change.
-### Added
+  point: usage is counted per UTC day, and the caption says so) and one line per group of the grouping at the top;
+  Overview keeps **Show**. The 13-week and 12-month views are gone with the chart's own controls. The top bar stays in
+  view while the page scrolls, and on Cost this month's budgets come after the totals, chart and table.
+- Usage tiles (#682): requests, errors, tokens, latency p50 and p95 on the first row; media, speech, video, images and
+  app traffic on a second row, each only with data. A tile's value no longer wraps; its detail ("390,741 in · 193,550
+  out") is a small line of its own.
+- **API keys** has one name for making a key (#683): **New key** opens the form and is hidden while the form or the new
+  key is shown; the form's button is **Create** (zh-TW 建立); the empty states and the Usage page's empty state say
+  **New key** too (the Usage page's button opens the form).
+- The three cloud levels of a key are renamed so the names say the only difference between them (#683): **Local
+  only**, **Local first, cloud when busy** and **Local first, plus cloud models** (zh-TW 只用本機 / 本機優先，忙時改送雲端
+  / 本機優先，也能直接用雲端模型; were Never / When local is busy / Allowed). The keys table shows short chips (Local
+  only, Cloud when busy, Plus cloud models) with the full name and help in their title. The help under each choice is
+  plainer and no longer mentions `/v1/models`. The admins' **Cloud policy** presets use the same terms: Local only for
+  everyone; Local only by default, people may choose cloud when busy; Cloud when busy by default; Cloud when busy by
+  default, people may add cloud models. The same names in the Setup health findings and the guide. Stored values
+  (`off`, `fallback`, `on`) and the API do not change.
+- **Models → Add a model → Recommended** is filtered by type first (#684): chips for All, Chat, Vision, Embeddings &
+  rerank, Speech to text, Text to speech, Images, Video and Detect & classify, each with its count and shown only when
+  the list has entries of that type. A chat model that takes images is under Chat and Vision. **Fits my machines**
+  keeps the entries that fit on a machine now, and each entry says "Fits now on <machine> (GPU #n)" or "Needs N GiB of
+  GPU memory; no machine has that free now". The API adds `fits_on` to each entry of `GET /api/models/recommended`:
+  the machines one replica would fit on now, `[{name, gpus}]`, checked by the same per-machine placement as the
+  suggestion of an inspection, with the entry's `memory_gib` as the amount.
+- Cloud page: the **Cloud models** tab is now **Provider models** (zh-TW 供應商模型), and the same name is used wherever
+  the console, the guide and error messages named such a model (#688). The tab says that these models run at the
+  provider, not on your machines, and that requests to them leave your network. The page stays **Cloud**; a key's
+  cloud setting and the usage filter "Local or cloud" are unchanged.
+- The four budgets are called a **cloud budget**, with whose in front: **Personal cloud budget**, **Key cloud budget**,
+  **Team cloud budget** and **{provider}'s cloud budget** (zh-TW 個人雲端預算 / 金鑰雲端預算 / 團隊雲端預算 / {provider}
+  的雲端預算; were Monthly budget, Your monthly budget, Budget, Cloud budget this month and more). Every amount field
+  reads **Monthly cloud budget (USD)**, and each budget carries one note: it counts cloud spend only, local runs are
+  free, and it resets on the 1st of each month at 00:00 (UTC). The **Personal cloud budget** panel on API keys says
+  where it is set ("Set by an admin in Usage → Cost", a link for admins). The request log's `budget` reason reads
+  **Moved on: cloud budget used up** (zh-TW 改走下一層：雲端預算已用完; was Spilled: budget). The same words in the
+  audit actions, notification events and texts, Setup health titles, the `budget_exhausted` and `budget_unpriced`
+  messages, the key-lock error and the guide (its `#budgets` anchors stay). Messages only: codes and fields are
+  unchanged.
+- On **Users**, the checkbox "Operator of the shared pool" is now **May deploy on shared machines** (zh-TW
+  可部署到共用機器), with what it allows in its title and as its description: machines that belong to no team; a
+  team's own machines follow the person's role there; admins always can. The Machines page and the guide say the same.
 
-- **Add a machine** is a side panel in four steps (#685, preview): where the agent runs (Linux service, Docker, Windows
-  (WSL2), from source) and on what hardware (NVIDIA, AMD, CPU only), with what that choice needs; an optional check
-  command for that choice; the join command for exactly that choice, with the time left on its token; and a live wait
-  that turns into the new machine when it joins, with **Add another machine**. The join token is made only when the
-  command step is reached, so its 15 minutes no longer run while the choice is made. After 3 minutes without the
-  machine the panel lists the likely causes for the chosen platform; a token that ran out or was cancelled offers a
-  new command in place. API: `GET /api/machines/join-tokens/{id}` says whether a token is `unused`, `used` (and by
-  which machine), `cancelled` or `expired`; admins only, like the other join-token routes. No migration. For the
-  preview only, `?add=classic` on the Machines page still opens the previous inline card.
-- Cloud page: the **Cloud models** tab is now **Provider models** (zh-TW 供應商模型), and the same name is used
-  wherever the console, the guide and error messages named such a model (#688). The tab says that these models run at
-  the provider, not on your machines, and that requests to them leave your network. The page stays **Cloud**; a
-  key's cloud setting and the usage filter "Local or cloud" are unchanged. Console change only; no API change.
+### Fixed
+
+- Long text no longer squeezes the layout, checked on every page at 1440, 1024, 768 and 390 px in both languages
+  (#698): column headings stay on one line (narrow tables scroll inside their box instead of stacking 上/下/文 one
+  character per line); on phones a segmented control that does not fit wraps whole buttons onto a second row; a
+  provider's add-model row puts its buttons on their own row below 1171 px; GPU time's figure explanations wrap under
+  the figure instead of running out of the box at 768 px; an engine card's update and trial chips wrap instead of being
+  cut; a model card's facts line wraps instead of losing the licence; in Add a model a long "In the catalog as …" chip
+  moves to its own line. Text still cut to fit carries the whole text in its title.
 
 ## [1.8.1] — 2026-12-30
 

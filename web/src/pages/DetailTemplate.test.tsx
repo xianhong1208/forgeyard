@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The detail-page template on a machine's and a deployment's page (preview, Tony 2026-12-30): a status pill and one
+// The detail-page template on a machine's and a deployment's page (#698, Tony 2026-12-30): a status pill and one
 // primary action per state, the rest in a "⋯" menu, summary tiles, section links, long lists cut to 5 with
 // "Show all", and settings folded at the bottom with their current value on the summary line (FY-WEB-1620 to 1631).
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -413,7 +413,7 @@ describe("a deployment's page", () => {
   });
 });
 
-// ---------------------------------------------------------------- the tabbed layout (preview, Tony 2026-12-30)
+// ---------------------------------------------------------------- the tabbed layout (#698, Tony 2026-12-30)
 // A header card that stays, tabs with one kind of content each (in the address, back and forward, deep links open the
 // right tab, keyboard), and an Overview: a verdict with its reasons and four cards with a status chip and a link to
 // their tab (FY-WEB-1680 to 1699).

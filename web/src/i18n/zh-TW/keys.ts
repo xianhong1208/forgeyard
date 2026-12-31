@@ -25,9 +25,6 @@ export default {
   "keys.list.whose": "誰的金鑰",
   "keys.list.mine": "我的",
   "keys.list.all": "所有人的",
-  "keys.empty.nobody": "還沒有人建立 API 金鑰。",
-  "keys.empty.you":
-    "你還沒有 API 金鑰。程式需要金鑰才能呼叫上面位址的模型。每個程式或每台電腦各建一把，就能只撤銷其中一把而不影響其他的。",
   "keys.empty.noActiveAll": "沒有可用的金鑰：每一把都已撤銷或過期。",
   "keys.empty.noActiveMine": "沒有可用的金鑰：你的每一把金鑰都已撤銷或過期。",
 

@@ -471,7 +471,7 @@ describe("API keys: revoked keys folded away, shorter rows", () => {
     cleanup();
     server((url) => (url.startsWith("/api/keys") ? { status: 200, body: keys({ keys: [] }) } : undefined), USER);
     mount("/keys");
-    expect(await screen.findByText(/You have no API keys yet/)).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "No API keys yet" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /revoked/ })).toBeNull();
     expect(screen.queryByText(/No active keys/)).toBeNull();
   });

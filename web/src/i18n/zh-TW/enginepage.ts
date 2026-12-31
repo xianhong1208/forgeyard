@@ -106,7 +106,7 @@ export default {
   "enginepage.dl.under": "下載中",
   "enginepage.caughtUp.same": "內建的 {builtin} 現在已經是 {version}，和這個複本同一版：用這個複本的部署可以在「編輯」裡改回內建版本，之後就能刪除這個複本。",
   "enginepage.caughtUp.newer": "內建的 {builtin} 現在已經是 {version}，比這個複本還新：用這個複本的部署可以在「編輯」裡改回內建版本。",
-  // Preview 2026-12-30: the header card, the tabs and the Overview.
+  // #698: the header card, the tabs and the Overview.
   "enginepage.tab.models": "能跑的模型",
   "enginepage.tab.updates": "更新",
   "enginepage.tab.offline": "離線",

@@ -178,7 +178,7 @@ export default {
     "Embedding, reranker and text classification models on vLLM's pooling runner. Small enough to share one GPU: each replica reserves its estimate and vLLM is held to it.",
   "library.engineDesc.vllm":
     "Chat and completion models from Hugging Face safetensors checkpoints on NVIDIA or AMD GPUs, with an OpenAI-compatible API. Memory is reserved from the estimate and enforced through --gpu-memory-utilization.",
-  // Preview 2026-12-30: the catalog and the engines as cards.
+  // #698: the catalog and the engines as cards.
   "library.cat.types": "Model types",
   "library.cat.all": "All",
   "library.cat.type.chat": "Chat",

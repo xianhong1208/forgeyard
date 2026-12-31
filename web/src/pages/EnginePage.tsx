@@ -114,7 +114,7 @@ function EngineView({ p, recipes, catalog, machines, deployments, listing, relis
     } catch (e) { setNote({ tone: "error", text: errorText(e) }); }
   };
 
-  // Preview 2026-12-30: the header card (name, update state, version, Review when newer, "⋯", key figures), then tabs;
+  // #698: the header card (name, update state, version, Review when newer, "⋯", key figures), then tabs;
   // the Overview gives a verdict and four cards (variants, machines, models, updates).
   const u = r.builtin ? upd?.result?.engines[r.name] : undefined;
   const newer = hasNewer(r, upd?.result);

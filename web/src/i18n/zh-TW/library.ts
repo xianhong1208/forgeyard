@@ -163,7 +163,7 @@ export default {
     "在 vLLM 的 pooling runner 上執行嵌入、重排序和文字分類模型。小到可以共用一張 GPU：每個副本保留它的估算量，vLLM 也被限制在這個量內。",
   "library.engineDesc.vllm":
     "在 NVIDIA 或 AMD GPU 上執行 Hugging Face safetensors 檢查點的對話與補全模型，提供 OpenAI 相容 API。記憶體依估算保留，並透過 --gpu-memory-utilization 強制限制。",
-  // Preview 2026-12-30: the catalog and the engines as cards.
+  // #698: the catalog and the engines as cards.
   "library.cat.types": "模型類型",
   "library.cat.all": "全部",
   "library.cat.type.chat": "對話",

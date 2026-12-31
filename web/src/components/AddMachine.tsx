@@ -25,78 +25,8 @@ import type { NewJoinToken, TlsInfo } from "../lib/types";
 import { HelpLink } from "./HelpLink";
 import { CopyBlock, CopyBox, Field, Notice } from "./ui";
 
-// "Add a machine", once a join token exists: the three ways to put the agent on the machine, all
-// pinning the same CA fingerprint.
-
-type Way = "install" | "docker" | "manual";
-
-const KINDS: { id: DockerKind; label: string }[] = [
-  { id: "nvidia", label: "NVIDIA" },
-  { id: "amd", label: "AMD" },
-  { id: "cpu", label: "" },   // "CPU only", in the reader's language
-  { id: "wsl", label: "" },   // "Windows (WSL2)"
-];
-
-export function AddMachineWays({ issued, tls }: { issued: NewJoinToken; tls?: TlsInfo | null }) {
-  const t = useT();
-  const canInstall = Boolean(issued.install_command);
-  const [way, setWay] = useState<Way>(canInstall ? "install" : "manual");
-  const [kind, setKind] = useState<DockerKind>("nvidia");
-  // One form for the three GPU kinds, kept here so it survives switching tabs.
-  const [docker, changeDocker] = useDockerForm(issued.server_url);
-  const tabs: { id: Way; label: string; badge?: string }[] = [
-    { id: "install", label: t("machines.way.install"), badge: canInstall ? t("machines.way.recommended") : undefined },
-    { id: "docker", label: t("machines.way.docker") },
-    { id: "manual", label: t("machines.way.manual") },
-  ];
-  return (
-    <>
-      <ProxyNotice issued={issued} />
-      <div className="tabs" role="tablist" aria-label={t("machines.way.tabs")}>
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            id={`way-${tab.id}`}
-            aria-selected={way === tab.id}
-            className={way === tab.id ? "on" : ""}
-            aria-controls={`way-panel-${tab.id}`}
-            onClick={() => setWay(tab.id)}
-          >
-            {tab.label}
-            {tab.badge && <span className="tab-badge">{tab.badge}</span>}
-          </button>
-        ))}
-      </div>
-
-      {way === "install" && (
-        <div role="tabpanel" id="way-panel-install" aria-labelledby="way-install">
-          <InstallWay issued={issued} />
-        </div>
-      )}
-
-      {way === "docker" && (
-        <div role="tabpanel" id="way-panel-docker" aria-labelledby="way-docker">
-          <div className="choice-row" role="group" aria-label={t("machines.docker.gpus")}>
-            {KINDS.map((k) => (
-              <button key={k.id} type="button" aria-pressed={kind === k.id} onClick={() => setKind(k.id)}>
-                {k.label || (k.id === "wsl" ? t("machines.docker.wsl") : t("machines.docker.cpuOnly"))}
-              </button>
-            ))}
-          </div>
-          <DockerWay issued={issued} tls={tls} kind={kind} form={docker} onChange={changeDocker} />
-        </div>
-      )}
-
-      {way === "manual" && (
-        <div role="tabpanel" id="way-panel-manual" aria-labelledby="way-manual">
-          <ManualWay issued={issued} />
-        </div>
-      )}
-    </>
-  );
-}
+// The pieces of "Add a machine" (components/AddMachineDrawer.tsx) once a join token exists: the one-line install,
+// the Docker command and the manual way, all pinning the same CA fingerprint.
 
 // The Docker form's values, remembered in this browser for the next machine.
 export function useDockerForm(serverUrl: string): [DockerForm, (next: DockerForm) => void] {
