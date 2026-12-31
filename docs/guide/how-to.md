@@ -2285,7 +2285,8 @@ the secret) and `idp.deleted`.
 The console speaks English and Traditional Chinese (1.5.1). The first time a browser opens it, it follows the
 browser's language: any Chinese setting gives Traditional Chinese, anything else English. To change it, open the
 account menu (your name, top right) and choose **English** or **繁體中文** under **Language**; on a phone the
-same switch is at the end of the menu. The page changes at once, without reloading.
+same switch is at the end of the menu. Before you sign in, the sign-in screens have the same switch at the top right.
+The page changes at once, without reloading.
 
 - The choice is kept **in this browser**, not in your account: another browser or computer starts from its own
   language again. Nothing is stored on the server, and nothing changes for API clients or scripts.

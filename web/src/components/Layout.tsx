@@ -1,16 +1,16 @@
-import { IconArchive, IconBell, IconBook2, IconCheck, IconChecklist, IconChevronDown, IconLanguage, IconLock, IconLogout, IconMenu2, IconRefresh, IconUserCircle, IconX } from "@tabler/icons-react";
+import { IconArchive, IconBell, IconBook2, IconChecklist, IconChevronDown, IconLock, IconLogout, IconMenu2, IconRefresh, IconUserCircle, IconX } from "@tabler/icons-react";
 import { useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 
 import { useAuth } from "../auth";
 import { navItems as extNav, userMenuItems as extMenu } from "../ext";
-import { LANG_NAME, LANGS, setLang } from "../i18n/lang";
 import { useT } from "../i18n/react";
 import { shown, useInfo } from "../lib/info";
 import { useUpdated } from "../lib/update";
 import type { TeamsResponse } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { AdvisorProvider, HealthBadge } from "./Advisor";
+import { LangSwitch } from "./LangSwitch";
 import { Mark } from "./Mark";
 import { ModeToggle } from "./ModeToggle";
 import { useDismiss } from "./Menu";
@@ -212,24 +212,4 @@ export function Layout() {
 // The page at `path` or under it, as NavLink matches (`/batches` and `/batches/batch_1`, not `/batchesx`).
 function under(pathname: string, path: string): boolean {
   return pathname === path || pathname.startsWith(`${path}/`);
-}
-
-// English / 繁體中文, each named in itself: in the account menu, and in the narrow screens' menu. The choice is
-// kept in this browser and is the guide's too.
-function LangSwitch({ className, onPick, inMenu }: { className: string; onPick?: () => void; inMenu?: boolean }) {
-  const t = useT();
-  return (
-    <div className={`langswitch ${className}`} role="group" aria-label={t("shell.menu.language")}>
-      <span className="langswitch-label"><IconLanguage size={16} aria-hidden="true" /> {t("shell.menu.language")}</span>
-      <span className="langswitch-options">
-        {LANGS.map((l) => (
-          <button key={l} type="button" lang={l} className={t.lang === l ? "on" : ""}
-            {...(inMenu ? { role: "menuitemradio", "aria-checked": t.lang === l } : { "aria-pressed": t.lang === l })}
-            onClick={() => { setLang(l); onPick?.(); }}>
-            {t.lang === l && <IconCheck size={13} aria-hidden="true" />}{LANG_NAME[l]}
-          </button>
-        ))}
-      </span>
-    </div>
-  );
 }

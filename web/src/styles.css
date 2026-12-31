@@ -1056,27 +1056,64 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
 /* ---------------------------------------------------------------- empty shells */
 .slot { aspect-ratio: 1.6; border: 1px dashed #3d4c59; border-radius: 3px; }
 @keyframes glow { 50% { box-shadow: 0 0 4px rgb(240 160 32 / 0.2) inset; } }
-@media (prefers-reduced-motion: reduce) { .plate-hot, .pulse { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
 
 /* ---------------------------------------------------------------- sign-in screens */
-.auth { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 560px); }
-.auth-yard { background: var(--steel); color: var(--steel-ink); padding: 40px; display: flex; flex-direction: column; justify-content: space-between; gap: 32px; overflow: hidden; }
-.auth-brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 20px; letter-spacing: -0.02em; color: #fff; }
-.auth-yard .mark { --mark-plate: #f2f5f8; --mark-ink: #121a22; }
-.yard { display: grid; grid-template-columns: repeat(8, 1fr); gap: 10px; max-width: 520px; }
-.plate { aspect-ratio: 1.5; border: 1px dashed #34424e; border-radius: 3px; }
-.plate-nv, .plate-amd, .plate-cpu { border-style: solid; border-color: #3d4c59; background: var(--steel-2); }
-.plate-amd { background: #22303b; }
-.plate-cpu { background: transparent; }
-.plate-hot { border-color: var(--heat); box-shadow: 0 0 16px rgb(240 160 32 / 0.5) inset; animation: glow 2.8s ease-in-out infinite; }
-.auth-tagline { margin: 0; font-size: 22px; line-height: 1.3; color: #fff; max-width: 22ch; letter-spacing: -0.01em; }
-.auth-main { display: flex; align-items: center; justify-content: center; padding: 48px 40px; background: var(--surface); }
+/* Sign-in screens (components/AuthFrame.tsx): the picture panel on the left, the form on the surface colour on the
+   right. Day and night through the tokens. */
+.auth { position: relative; min-height: 100vh; background: var(--bg); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 560px); }
+.auth-brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 20px; letter-spacing: -0.02em; color: var(--ink); }
+.auth-main { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 48px 40px;
+  background: var(--surface); border-left: 1px solid var(--line); }
 .auth-card { width: 100%; max-width: 400px; }
 .auth-card h1 { font-size: 28px; font-weight: 700; margin-bottom: 6px; }
 .auth-card .lead { margin: 0 0 22px; }
 .auth-card > .notice:first-of-type { margin-top: 4px; }
-.auth-brand-small { display: none; color: var(--ink); font-size: 17px; margin-bottom: 28px; }
 .auth-foot { margin: 22px 0 0; font-size: 14px; color: var(--muted); }
+/* Language and day/night, top right of the form side. */
+.auth-tools { position: absolute; top: 20px; right: 24px; z-index: 2; display: flex; align-items: center; gap: 10px; }
+.auth-tools .mode-toggle { order: 0; margin: 0; width: 36px; height: 36px; background: var(--surface); border-color: var(--line-card); color: var(--ink-2); }
+.auth-tools .mode-toggle:hover { color: var(--ink); border-color: var(--line-card-hover); }
+.auth-langs .langswitch-label { display: none; }
+.auth-langs .langswitch-options { gap: 0; padding: 3px; border: 1px solid var(--line-card); border-radius: var(--radius); background: var(--surface); }
+.auth-langs .langswitch-options button { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border: 0; border-radius: 9px;
+  background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+.auth-langs .langswitch-options button.on { background: var(--heat-soft); color: var(--heat-ink); font-weight: 600; }
+.auth-langs .langswitch-options button:focus-visible { outline: 2px solid var(--heat); outline-offset: 1px; }
+@media (max-width: 520px) { .auth-tools { top: 14px; right: 16px; } }
+
+/* The panel: light and warm (night: the night page colour, a warm glow behind the picture). */
+.auth-panel { display: flex; flex-direction: column; justify-content: space-between; gap: 36px; padding: 40px 48px 48px; overflow: hidden;
+  background: radial-gradient(ellipse 80% 60% at 30% 45%, var(--heat-soft), transparent 70%), var(--surface-2); }
+.auth-pitch { max-width: 460px; }
+.auth-tagline { margin: 0; font-size: 26px; font-weight: 650; line-height: 1.3; max-width: 22ch; letter-spacing: -0.015em; color: var(--ink); }
+.auth-values { list-style: none; margin: 20px 0 0; padding: 0; display: grid; gap: 10px; color: var(--ink-2); }
+.auth-values li { position: relative; padding-left: 22px; }
+.auth-values li::before { content: ""; position: absolute; left: 2px; top: 0.6em; width: 8px; height: 8px; border-radius: 2px; background: var(--heat); }
+
+/* The picture: machine cards with GPU bars and one model served. */
+.mini-fleet { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; max-width: 640px; align-items: start; }
+.mini-machine { padding: 14px 14px 12px; background: var(--surface); border: 1px solid var(--line-card); border-radius: var(--radius); box-shadow: var(--shadow-soft); }
+.mini-machine:nth-child(2) { margin-top: 36px; }
+.mini-machine:nth-child(3) { margin-top: 14px; }
+.mini-head { display: flex; align-items: center; gap: 7px; margin-bottom: 10px; }
+.mini-kind { width: 12px; height: 12px; border-radius: 3px; background: #7da22a; }
+.mini-amd .mini-kind { background: #c8553f; }
+.mini-cpu .mini-kind { background: var(--line-strong); }
+.mini-name { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mini-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.mini-gpu { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; margin-top: 8px;
+  font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.mini-bar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.mini-bar > span { display: block; height: 100%; border-radius: 3px; background: var(--heat); transform-origin: left; animation: mini-breathe 5.5s ease-in-out infinite; }
+.mini-deploy { display: flex; align-items: center; gap: 6px; margin-top: 14px; padding: 5px 10px; border-radius: 999px; background: var(--heat-soft);
+  font-size: 12px; color: var(--heat-ink); }
+.mini-live { width: 6px; height: 6px; border-radius: 50%; background: var(--heat); flex: none; }
+.mini-model { font-family: var(--mono); font-size: 11px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mini-state { font-weight: 600; white-space: nowrap; }
+@keyframes mini-breathe { 50% { transform: scaleX(0.86); } }
+@media (prefers-reduced-motion: reduce) { .mini-bar > span { animation: none; } }
+
 .splash { min-height: 100vh; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; padding: 16px; }
 
 /* ---------------------------------------------------------------- narrow screens */
@@ -1089,10 +1126,15 @@ h3.sub { margin: 18px 0 8px; font-size: 13px; font-weight: 650; color: var(--ink
 }
 
 @media (max-width: 860px) {
-  .auth { grid-template-columns: minmax(0, 1fr); }
-  .auth-yard { display: none; }
-  .auth-main { align-items: flex-start; padding: 40px 16px; border-top: 4px solid var(--steel); box-shadow: inset 0 4px 0 -0px var(--heat); }
-  .auth-brand-small { display: flex; }
+  /* Sign-in screens: the panel shrinks to a thin band with the mark; the form follows below it. */
+  .auth { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .auth-main { position: static; justify-content: flex-start; padding: 28px 16px 72px; border-left: 0; }
+  .auth-panel { flex-direction: row; align-items: center; padding: 14px 16px; gap: 12px; border-bottom: 1px solid var(--line); }
+  .auth-panel .auth-brand { font-size: 17px; }
+  .auth-panel .mini-fleet, .auth-panel .auth-pitch { display: none; }
+  .auth-tools { top: 9px; right: 16px; }
+  .auth-langs .langswitch-options button { padding: 3px 8px; }
+  .auth-tools .mode-toggle { width: 34px; height: 34px; }
 }
 
 @media (max-width: 760px) {
