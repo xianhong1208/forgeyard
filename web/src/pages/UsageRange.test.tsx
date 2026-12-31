@@ -109,7 +109,7 @@ describe("Usage: one range and one grouping for the page (#681)", () => {
     expect(screen.getAllByRole("group", { name: "Period" })).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: "7 days" })).toHaveLength(1);
     const table = await screen.findByRole("table", { name: /Cost by day/ });
-    const budgets = await screen.findByRole("heading", { name: "Budgets this month" });
+    const budgets = await screen.findByRole("heading", { name: "Cloud budgets" });
     expect(table.compareDocumentPosition(budgets) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(chart.compareDocumentPosition(budgets) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });

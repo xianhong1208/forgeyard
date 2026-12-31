@@ -124,7 +124,7 @@ def key_status(k: ApiKey) -> str:
 
 
 LIMIT_NAMES = {"rpm": "requests-per-minute", "tpm": "tokens-per-minute", "cloud": "cloud",
-               "budget_micros": "monthly budget"}
+               "budget_micros": "monthly cloud budget"}
 # A value an admin may lock on someone else's key -> the column that says who locked it.
 LOCKS = {"rpm": "rpm_locked_by", "tpm": "tpm_locked_by", "cloud": "cloud_locked_by", "budget_micros": "budget_locked_by"}
 
@@ -302,7 +302,7 @@ def change_key(key_id: str, body: KeyPatchIn, caller: Caller = Depends(current),
         for name in new:
             by = getattr(k, LOCKS[name])
             if by:
-                what = {"cloud": "cloud setting", "budget_micros": "monthly budget"}.get(name, f"{LIMIT_NAMES[name]} limit")
+                what = {"cloud": "cloud setting", "budget_micros": "monthly cloud budget"}.get(name, f"{LIMIT_NAMES[name]} limit")
                 raise fail(403, "limit_locked", f"An admin ({by}) set this key's {what}; only an admin can change "
                                                 "it. You can still revoke the key.")
     _check_own(caller, k.user_id, limits, new.get("rpm"), new.get("tpm"), new.get("cloud"), cloud_settings["max"])

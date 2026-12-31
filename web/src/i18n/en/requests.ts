@@ -75,7 +75,7 @@ export default {
   "requests.spilled.waking": "Spilled: waking",
   "requests.spilled.refused": "Spilled: 429 or 503",
   "requests.spilled.too_long": "Spilled: too long",
-  "requests.spilled.budget": "Spilled: budget",
+  "requests.spilled.budget": "Moved on: cloud budget used up",
 
   // One request
   "requests.field.requestId": "Request id (X-Request-Id)",

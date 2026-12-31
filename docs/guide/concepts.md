@@ -635,16 +635,17 @@ the batch downloads them. See [Send a batch](how-to.md#send-a-batch) and [Batche
   or refreshes from OpenRouter's public list. A cloud request whose model has no price is counted as
   *without a price*, not as 0. **Usage** → **Cost** shows the cost per day, key, person, model or
   provider. It is Forgeyard's estimate of what the providers charge, not their invoice.
-- **Budgets.** A budget is what cloud requests may cost per calendar month (UTC), in US dollars, set
-  on an API key (by its owner, or by an admin, which locks it), on a person (by an admin) or on a
-  provider (by an admin). Before a request goes to a cloud provider, its largest possible cost is
+- **Cloud budgets.** A cloud budget is what cloud requests may cost per calendar month (UTC), in US dollars:
+  a key cloud budget (set by the key's owner, or by an admin, which locks it), a personal cloud budget
+  (by an admin), a team cloud budget (by an admin) or a provider's cloud budget (by an admin). They count
+  cloud spend only and reset on the 1st of each month at 00:00 (UTC). Before a request goes to a cloud provider, its largest possible cost is
   **reserved** against every budget that applies; a budget that cannot cover it keeps the request
   from that provider. The request then stays local if it can, and fails with **402** only when
   nothing else can serve it.
-- **Alerts.** At 80% and at 100% of a budget, Forgeyard writes one event to the **Audit log** and
+- **Alerts.** At 80% and at 100% of a cloud budget, Forgeyard writes one event to the **Audit log** and
   shows a warning on **API keys**, **Usage** → **Cost** and the provider's page.
 
-[Cost and prices](cloud-providers.md#cost-and-prices) and [Budgets](cloud-providers.md#budgets)
+[Cost and prices](cloud-providers.md#cost-and-prices) and [Cloud budgets](cloud-providers.md#budgets)
 have the details.
 
 ## Roles

@@ -127,7 +127,7 @@ describe("API keys in zh-TW", () => {
     expect(screen.getByText("base_url")).toBeTruthy();
     const table = screen.getByRole("table");
     expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(
-      ["金鑰", "模型", "限制", "雲端", "預算", "上次使用", "到期", "狀態", "操作"]);
+      ["金鑰", "模型", "限制", "雲端", "雲端預算", "上次使用", "到期", "狀態", "操作"]);
     const row = within(table).getByText("laptop").closest("tr") as HTMLElement;
     expect(within(row).getByText("所有部署")).toBeTruthy();
     expect(within(row).getByText("每分鐘 60 次請求")).toBeTruthy();
@@ -169,12 +169,12 @@ describe("API keys in zh-TW", () => {
     const picks = screen.getByRole("radiogroup", { name: "這把金鑰可以使用雲端供應商嗎？" });
     expect(within(picks).getByText("本機優先，也能直接用雲端模型").closest("label")?.getAttribute("title")).toBe("管理員尚未允許個人金鑰這樣設定");
     fireEvent.click(within(picks).getByText("本機優先，忙時改送雲端"));
-    expect(screen.getByLabelText("每月預算（美元）")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("每月預算（美元）"), { target: { value: "-1" } });
+    expect(screen.getByLabelText("每月雲端預算（美元）")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("每月雲端預算（美元）"), { target: { value: "-1" } });
     fireEvent.change(screen.getByLabelText("名稱"), { target: { value: "ci" } });
     fireEvent.click(screen.getByRole("button", { name: "建立" }));
-    expect(await screen.findByText("每月預算：以美元填寫，例如 25 或 2.50（留空：沒有預算）。")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("每月預算（美元）"), { target: { value: "5" } });
+    expect(await screen.findByText("每月雲端預算：以美元填寫，例如 25 或 2.50（留空：沒有預算）。")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("每月雲端預算（美元）"), { target: { value: "5" } });
     fireEvent.click(screen.getByRole("button", { name: "建立" }));
     expect(await screen.findByRole("heading", { name: "現在就複製你的金鑰" })).toBeTruthy();
     expect(screen.getByText(/只會顯示這一次；Forgeyard 只保存它的雜湊值和前綴/)).toBeTruthy();
@@ -191,11 +191,11 @@ describe("API keys in zh-TW", () => {
       keys: [key({ budget: budget(10_000_000, 9_000_000, "warning") }), locked],
       resets_at: "2026-12-01T00:00:00Z", person_budget: budget(20_000_000, 1_250_000) }) } : undefined));
     mount("/keys");
-    expect(await screen.findByRole("heading", { name: "你的每月預算" })).toBeTruthy();
-    expect(screen.getByText("本月你所有金鑰和試用區合計的雲端花費。它會在 UTC 時間 12月1日 00:00 重新計算。")).toBeTruthy();
-    expect(screen.getByRole("meter", { name: "你的每月預算：US$1.25，預算 US$20.00" })).toBeTruthy();
-    expect(screen.getByText("owner 的 laptop（fyk_AbCdEfGh…）：預算超過 80%。")).toBeTruthy();
-    expect(screen.getByText("ursula 的 ci（fyk_AbCdEfGh…）：預算已用完；在 UTC 時間 12月1日 00:00 之前，它的請求只走本機。")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "個人雲端預算" })).toBeTruthy();
+    expect(screen.getByText("你所有金鑰和試用區合計。只算送到雲端的花費，本機執行不計入；在 UTC 時間 12月1日 00:00 重新計算。", { exact: false })).toBeTruthy();
+    expect(screen.getByRole("meter", { name: "個人雲端預算：US$1.25，預算 US$20.00" })).toBeTruthy();
+    expect(screen.getByText("owner 的 laptop（fyk_AbCdEfGh…）：金鑰雲端預算超過 80%。")).toBeTruthy();
+    expect(screen.getByText("ursula 的 ci（fyk_AbCdEfGh…）：金鑰雲端預算已用完；在 UTC 時間 12月1日 00:00 之前，它的請求只走本機。")).toBeTruthy();
     const row = screen.getByText("ci", { selector: ".strong" }).closest("tr") as HTMLElement;
     expect(within(row).getAllByText("由 owner 設定").length).toBe(2);
     expect(within(row).getByText("已用完")).toBeTruthy();
@@ -203,7 +203,7 @@ describe("API keys in zh-TW", () => {
     const form = screen.getByRole("form", { name: "ci 的限制" });
     expect(within(form).getByText("已對 ursula 鎖定（由 owner 設定）。清空即可解除鎖定。", { selector: "#f-rpm-k4-hint" })).toBeTruthy();
     expect(within(form).getByRole("button", { name: "解除請求數鎖定" })).toBeTruthy();
-    expect(within(form).getByRole("button", { name: "解除預算鎖定" })).toBeTruthy();
+    expect(within(form).getByRole("button", { name: "解除雲端預算鎖定" })).toBeTruthy();
   });
 
   it("FY-WEB-823 the key lines of lib/gateway in each language: limits, models, the fold", () => {
@@ -269,7 +269,7 @@ describe("Cloud in zh-TW", () => {
     expect(within(tabs).getAllByRole("tab").map((x) => x.textContent)).toEqual(["供應商", "供應商模型"]);
     const row = (await screen.findByRole("link", { name: "openai" })).closest("tr") as HTMLElement;
     expect(within(row).getByText("雲端")).toBeTruthy();
-    expect(within(row).getByText("預算超過 80%")).toBeTruthy();
+    expect(within(row).getByText("雲端預算超過 80%")).toBeTruthy();
     expect(within(row).getByText("冷卻中 12 秒").getAttribute("title")).toBe("它最近失敗過，會被排在最後嘗試");
     expect(within(row).getByText(/US\$0.15 \/ US\$0.60/)).toBeTruthy();
     expect(screen.getByRole("heading", { name: "哪些連線會離開這台伺服器" })).toBeTruthy();
@@ -300,9 +300,9 @@ describe("Cloud in zh-TW", () => {
     expect(screen.getByRole("link", { name: /雲端供應商/ })).toBeTruthy();
     expect(screen.getByText(/https:\/\/api.openai.com\/v1 · 由 owner 新增於/)).toBeTruthy();
     expect(screen.getByText("金鑰 …9f2c")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "每月預算" })).toBeTruthy();
-    expect(screen.getByText("本月預算已花掉超過 80%。")).toBeTruthy();
-    expect(screen.getByRole("meter", { name: "openai 的預算：US$45.00，預算 US$50.00" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "openai 的雲端預算" })).toBeTruthy();
+    expect(screen.getByText("本月雲端預算已花掉超過 80%。")).toBeTruthy();
+    expect(screen.getByRole("meter", { name: "openai 的雲端預算：US$45.00，預算 US$50.00" })).toBeTruthy();
     const models = screen.getByRole("heading", { name: "模型" }).closest("section") as HTMLElement;
     expect(within(models).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(
       ["模型", "提供", "每 100 萬個 token 的價格", "上下文", "使用它的路由", "伺服器啟動以來", "操作"]);

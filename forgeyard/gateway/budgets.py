@@ -183,12 +183,12 @@ class Blocked:
         if self.unpriced:
             code = "budget_unpriced"
             message = (f"{self.model or 'This model'} has no price, so its cost cannot be reserved against the monthly "
-                       f"budget of {lim.what()}. An admin needs to set its prices (Providers). Models served "
+                       f"cloud budget of {lim.what()}. An admin needs to set its prices (Providers). Models served "
                        "locally still work.")
         else:
             code = "budget_exhausted"
             need = pricing.micros_of(self.need_picos or 0)
-            message = (f"The monthly budget of {lim.what()} is used up: {usd(spent)} spent"
+            message = (f"The monthly cloud budget of {lim.what()} is used up: {usd(spent)} spent"
                        f"{f' and {usd(held)} reserved' if held else ''} of {usd(lim.micros)}, and this request may "
                        f"cost up to {usd(need)}. It resets on {when}. Models served locally still work.")
         extra = {"budget": {"scope": lim.scope, "name": lim.name, "budget_micros": lim.micros, "spent_micros": spent,

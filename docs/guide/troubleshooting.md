@@ -668,14 +668,14 @@ Local replicas are never limited by a budget: when one could serve the request, 
 
 **Do:**
 
-- `budget_exhausted`: wait for `resets_at`, or have the budget raised (a key's on **API keys** →
-  **Limits**, a person's on **Usage** → **Cost** → **Budgets this month**, a provider's on its page).
+- `budget_exhausted`: wait for `resets_at`, or have the cloud budget raised (a key cloud budget on **API keys** →
+  **Limits**, a personal cloud budget on **Usage** → **Cost** → **Cloud budgets**, a provider's on its page).
   Starting a local deployment of the model also helps. A request with a lower `max_tokens` reserves
   less, so it may still fit. OpenAI's SDKs do not retry 402, and retrying does not help.
 - `budget_unpriced`: an admin sets the model's prices on its provider's page (**Prices**, or
   **Refresh prices from OpenRouter**).
 
-More in [Budgets](cloud-providers.md#budgets).
+More in [Cloud budgets](cloud-providers.md#budgets).
 
 ### 403
 

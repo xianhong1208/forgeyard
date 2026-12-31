@@ -348,16 +348,18 @@ by hand* or *from OpenRouter*) and when. Admins set them:
 
 ## Budgets
 
-A **budget** is what cloud requests may cost in a **calendar month (UTC)**, in US dollars. Budgets
-apply only to providers outside your network: local replicas and providers inside your network
-cost nothing and are never limited. Without a budget, nothing changes.
+A **cloud budget** is what cloud requests may cost in a **calendar month (UTC)**, in US dollars. There are
+four, named by whose they are: the **personal cloud budget**, the **key cloud budget**, the **team cloud
+budget** and a provider's cloud budget. They count cloud spend only: local replicas and providers inside
+your network cost nothing and are never limited. Each resets on the 1st of each month at 00:00 (UTC).
+Without a cloud budget, nothing changes.
 
-| Budget on | Who sets it | When it is used up |
+| Cloud budget | Who sets it | When it is used up |
 |---|---|---|
-| **An API key** | its owner, on **API keys** (**Limits**, *Monthly budget (USD)*); an admin on any key, which locks it for the owner | that key's requests no longer spill or go to the cloud |
-| **A person** | admins, on **Usage → Cost** (*Budgets this month*) | none of that person's keys, nor their Playground, can |
-| **A provider** | admins, on the provider's page | that provider is skipped; other providers in the tier, or local replicas, still serve |
-| **A team** (1.6.1) | admins, on the team's page (**Change team**) | none of the team's keys can; a team key counts to its team, never to a person |
+| **Key cloud budget** | its owner, on **API keys** (**Limits**, *Monthly cloud budget (USD)*); an admin on any key, which locks it for the owner | that key's requests no longer spill or go to the cloud |
+| **Personal cloud budget** | admins, on **Usage → Cost** (*Cloud budgets*); the person sees it on **API keys** | none of that person's keys, nor their Playground, can |
+| **{provider}'s cloud budget** | admins, on the provider's page | that provider is skipped; other providers in the tier, or local replicas, still serve |
+| **Team cloud budget** (1.6.1) | admins, on the team's page (**Change team**) | none of the team's keys can; a team key counts to its team, never to a person |
 
 ### Reserved before sending
 
@@ -391,7 +393,7 @@ Only when **nothing else can serve** the request (the local replicas are down, o
 cloud-only) does it fail, with **402**:
 
 ```json
-{"error": {"message": "The monthly budget of this API key (laptop) is used up: $4.98 spent of $5.00, and this request may cost up to $0.04. It resets on 2026-12-01 00:00 UTC. Models served locally still work.",
+{"error": {"message": "The monthly cloud budget of this API key (laptop) is used up: $4.98 spent of $5.00, and this request may cost up to $0.04. It resets on 2026-12-01 00:00 UTC. Models served locally still work.",
            "type": "insufficient_quota", "param": null, "code": "budget_exhausted",
            "budget": {"scope": "key", "name": "laptop", "budget_micros": 5000000, "spent_micros": 4980000,
                       "reserved_micros": 0, "request_micros": 41330, "month": "2026-11",
@@ -417,10 +419,10 @@ counts as reaching 100% (a single oversized request refused below that does not 
 show it too:
 
 - **API keys**: a meter per key (spent of budget, and what is reserved by requests in flight), your
-  own budget, and a warning past 80%;
-- **Usage → Cost**: *Budgets this month*, with every budget that applies to you (admins: everyone's,
-  and the providers');
-- a provider's page: its budget, and the list on **Cloud → Providers** flags one past 80%.
+  *Personal cloud budget* with where it is set, and a warning past 80%;
+- **Usage → Cost**: *Cloud budgets*, with every cloud budget that applies to you (admins: everyone's,
+  the teams' and the providers');
+- a provider's page: *{provider}'s cloud budget*, and the list on **Cloud → Providers** flags one past 80%.
 
 A **revoked key** leaves these lists and warnings, and gets no alert after it was revoked; what it
 spent this month still counts in its person's and its provider's budgets. `GET /api/budgets` leaves it

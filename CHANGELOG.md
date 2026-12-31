@@ -8,6 +8,19 @@ version until 1.0.
 
 ### Preview only (not for a release)
 
+- The four budgets are always called a **cloud budget** with whose in front: **Personal cloud budget**, **Key cloud
+  budget**, **Team cloud budget** and **{provider}'s cloud budget** (zh-TW 個人雲端預算 / 金鑰雲端預算 / 團隊雲端預算 /
+  {provider} 的雲端預算; were Monthly budget, Your monthly budget, Budget, Cloud budget this month and more). Where a
+  name is shown: "ursula's personal cloud budget", "Key laptop's cloud budget", "Team ml's cloud budget", "openai's
+  cloud budget". Every amount field reads **Monthly cloud budget (USD)**, and each budget carries one note: counts
+  cloud spend only, local runs are free, resets on the 1st of each month at 00:00 (UTC) (the date where the page
+  already showed it). The **Personal cloud budget** panel on API keys says where it is set: "Set by an admin in
+  Usage → Cost", a link to Usage → Cost for admins. The request log's `budget` reason reads **Moved on: cloud budget
+  used up** (zh-TW 改走下一層：雲端預算已用完; was Spilled: budget): a budget kept the request from a tier's provider
+  and a later tier, local or another provider, took it. The same words in the audit actions, notification events,
+  Setup health titles, the `budget_exhausted` and `budget_unpriced` messages, the key-lock error and the
+  notification texts ("used 82% of its cloud budget"), and in the guide (the guide's `#budgets` anchors stay).
+  Console change; server messages only (no API shape change).
 - Long text no longer squeezes the layout (an audit of every page at 1440, 1024, 768 and 390 px in both languages):
   column headings stay on one line (narrow tables scroll inside their box instead of stacking 上/下/文 one character
   per line); on phones a segmented control that does not fit wraps whole buttons onto a second row instead of

@@ -478,8 +478,8 @@ def test_fy_nte_011_a_channel_in_traditional_chinese(owner, slack):
     send(T0 + timedelta(minutes=3))
     joined = "\n".join(texts(slack))
     assert "*[Forgeyard] 警示：機器 gpu-01 已離線*\n已經 3 分鐘沒有收到它的心跳。" in joined
-    assert "[Forgeyard] 警示：團隊 #99 已用掉 2026-11 預算的 82%" in joined
-    assert "已花費 US$41.00，預算為 US$50.00。" in joined
+    assert "[Forgeyard] 警示：團隊 #99 已用掉 2026-11 雲端預算的 82%" in joined
+    assert "已花費 US$41.00，雲端預算為 US$50.00。" in joined
 
 
 # ------------------------------------------------------------------ the other sources
@@ -510,7 +510,7 @@ def test_fy_nte_012_budgets_fire_once_and_end_with_the_month(owner, slack):
     ev(T0)
     assert set(alerts()) == {f"budget.80@key:{key_id}"}
     send(T0 + timedelta(seconds=31))
-    assert texts(slack)[0].startswith("*[Forgeyard] FIRING: the key ci-bot used 82% of its budget for 2026-11*\n"
+    assert texts(slack)[0].startswith("*[Forgeyard] FIRING: the key ci-bot used 82% of its cloud budget for 2026-11*\n"
                                       "US$41.00 spent of US$50.00.")
     ev(T0 + timedelta(days=2))
     ev(datetime(2026, 12, 1, 0, 1, tzinfo=timezone.utc))

@@ -388,7 +388,7 @@ function ProviderBudget({ p, budget, admin, onSaved }: { p: Provider; budget: Bu
   };
   return (
     <section className="panel budget-panel" aria-labelledby="budget-title">
-      <h2 id="budget-title">{t("cloud.budget.title")}</h2>
+      <h2 id="budget-title">{t("cloud.budget.title", { name: p.name })}</h2>
       <p className="muted small">{t("cloud.budget.lead", { name: p.name })}</p>
       {budget.level === "exhausted" && <Notice tone="error">{t("cloud.budget.exhausted", { name: p.name })}</Notice>}
       {budget.level === "warning" && <Notice tone="info">{t("cloud.budget.warning")}</Notice>}

@@ -620,7 +620,8 @@ function BudgetWarnings({ data }: { data: KeysResponse }) {
       {mine && mine.budget_micros !== null && (
         <section className="panel budget-panel" aria-labelledby="my-budget-title">
           <h2 id="my-budget-title">{t("keys.budget.mine")}</h2>
-          <p className="muted small">{t("keys.budget.mineNote", { reset })}</p>
+          <p className="muted small">{t("keys.budget.mineNote", { reset })}{t.lang === "en" ? " " : ""}{data.is_admin
+            ? t.rich("keys.budget.setByLink", { link: (text) => <Link to="/usage?tab=cost">{text}</Link> }) : t("keys.budget.setBy")}</p>
           <BudgetMeter b={mine} label={t("keys.budget.mine")} />
         </section>
       )}

@@ -496,7 +496,7 @@ function PersonBudget({ p, admin, onSaved }: { p: BudgetPerson; admin: boolean; 
       <BudgetMeter b={p} label={t("usage.budgets.of", { name: p.username })} />
       {editing && (
         <form onSubmit={save} aria-label={t("usage.budgets.of", { name: p.username })}>
-          <label className="sr-only" htmlFor={`pb-${p.id}`}>{t("usage.budgets.monthly", { name: p.username })}</label>
+          <label className="sr-only" htmlFor={`pb-${p.id}`}>{t("usage.budgets.monthly")}</label>
           <input id={`pb-${p.id}`} inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} placeholder={t("usage.budgets.noBudget")} />
           <button type="submit" className="btn btn-small">{t("usage.budgets.save")}</button>
           <button type="button" className="btn btn-quiet btn-small" onClick={() => { setEditing(false); setError(null); }}>{t("common.cancel")}</button>

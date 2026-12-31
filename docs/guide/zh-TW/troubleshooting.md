@@ -390,10 +390,10 @@ curl -sk -m 5 -o /dev/null -w '%{http_code}\n' https://192.168.1.21:30000/
 
 **做法：**
 
-- `budget_exhausted`：等到 `resets_at`，或請人提高預算（金鑰的預算在 **API 金鑰** → **限制**，個人的預算在 **用量** → **費用** → **本月預算**，供應商的預算在它的頁面）。啟動這個模型的本機部署也有幫助。`max_tokens` 較低的請求預留得比較少，可能還放得進預算。OpenAI 的 SDK 不會重試 402，重試也沒有用。
+- `budget_exhausted`：等到 `resets_at`，或請人提高雲端預算（金鑰雲端預算在 **API 金鑰** → **限制**，個人雲端預算在 **用量** → **費用** → **雲端預算**，供應商的雲端預算在它的頁面）。啟動這個模型的本機部署也有幫助。`max_tokens` 較低的請求預留得比較少，可能還放得進預算。OpenAI 的 SDK 不會重試 402，重試也沒有用。
 - `budget_unpriced`：由管理員在供應商的頁面設定模型的價格（**價格**，或 **從 OpenRouter 更新價格**）。
 
-更多內容請見[預算](cloud-providers.md#budgets)。
+更多內容請見[雲端預算](cloud-providers.md#budgets)。
 
 ### 403
 

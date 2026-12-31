@@ -1649,17 +1649,18 @@ Admins, once providers are in use:
    *without a price*, and is refused under any budget.
 2. **Watch the cost.** **Usage** → **Cost** shows the cost per day, key, person, model or provider,
    and how much was served locally.
-3. **Set budgets**, per calendar month (UTC), in US dollars:
-   - a key: **API keys** → the key's **Limits** → **Monthly budget (USD)** → **Save limits**. An
-     admin's value on someone else's key is locked for its owner; **Unlock budget** removes it;
-   - a person: **Usage** → **Cost** → **Budgets this month**, with **Everyone** selected → **Set
-     budget**;
-   - a provider: its page → **Monthly budget** → **Save budget**.
-4. **Watch the alerts.** At 80% and 100% of a budget, the **Audit log** gets one event
+3. **Set cloud budgets**, per calendar month (UTC), in US dollars. They count cloud spend only and reset on
+   the 1st of each month at 00:00 (UTC):
+   - key cloud budget: **API keys** → the key's **Limits** → **Monthly cloud budget (USD)** → **Save limits**. An
+     admin's value on someone else's key is locked for its owner; **Unlock cloud budget** removes it;
+   - personal cloud budget: **Usage** → **Cost** → **Cloud budgets**, with **Everyone** selected → **Set
+     cloud budget**;
+   - a provider's cloud budget: its page → **{provider}'s cloud budget** → **Save cloud budget**.
+4. **Watch the alerts.** At 80% and 100% of a cloud budget, the **Audit log** gets one event
    (`budget.warning`, `budget.exhausted`), and the pages show a warning. There is no e-mail.
 
 How cost is worked out, how a budget reserves money and what happens when it runs out:
-[Cost and prices](cloud-providers.md#cost-and-prices) and [Budgets](cloud-providers.md#budgets).
+[Cost and prices](cloud-providers.md#cost-and-prices) and [Cloud budgets](cloud-providers.md#budgets).
 
 ## Change a deployment
 
@@ -2005,8 +2006,8 @@ when the person who made it leaves. See [Teams](concepts.md#teams).
 5. **Give it deployments** (admins and the team's operators): choose the **Team** when deploying, or on a
    deployment's **Change** page. The team's operators and managers deploy, stop, start, change (the engine version
    and extra arguments too) and delete them.
-6. **Set a cloud budget** (admins): **Change team** → **Monthly cloud budget**. Requests with the team's keys are
-   reserved against it like a key's budget.
+6. **Set the team cloud budget** (admins): **Change team** → **Monthly cloud budget (USD)**. Requests with the team's keys are
+   reserved against it like a key cloud budget.
 7. **Watch its usage**: **Usage** → **Team** (the team's managers and admins). Admins with **Everyone** can split by
    **Team**.
 

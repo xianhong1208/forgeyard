@@ -77,7 +77,7 @@ export default {
   "requests.spilled.waking": "溢出：喚醒中",
   "requests.spilled.refused": "溢出：429 或 503",
   "requests.spilled.too_long": "溢出：內容太長",
-  "requests.spilled.budget": "溢出：受預算限制",
+  "requests.spilled.budget": "改走下一層：雲端預算已用完",
 
   // 單一請求
   "requests.field.requestId": "請求 ID（X-Request-Id）",

@@ -1472,7 +1472,7 @@ def cloud_models_unpriced(ctx: Context) -> Iterator[Finding]:
             continue
         p = pm.provider
         if ctx.any_budget:
-            yield Finding("cloud-model-unpriced", "error", f"{pm.upstream_model} has no price, and budgets are set",
+            yield Finding("cloud-model-unpriced", "error", f"{pm.upstream_model} has no price, and cloud budgets are set",
                           f"Requests to {pm.upstream_model} ({p.name}) are refused with 402 budget_unpriced whenever a "
                           "budget applies, because their cost cannot be reserved. Set its input and output prices, or "
                           "refresh them from OpenRouter.", f"/cloud/providers/{p.id}", "Set prices", scope=f"provider-model:{pm.id}",
@@ -1605,8 +1605,8 @@ def budgets_zero(ctx: Context) -> Iterator[Finding]:
             + [("provider", p.id, p.name, f"/cloud/providers/{p.id}", ("providers", f"provider:{p.id}"))
                for p in ctx.providers if p.budget_micros == 0])
     for scope, sid, name, url, pages in zero:
-        yield Finding("budget-zero", "info", f"The budget of {name} is $0",
-                      "A budget of $0 blocks every cloud request it applies to. Leave it empty for no budget.",
+        yield Finding("budget-zero", "info", f"The cloud budget of {name} is $0",
+                      "A cloud budget of $0 blocks every cloud request it applies to. Leave it empty for no budget.",
                       url, "Change it", scope=f"{scope}:{sid}", pages=pages)
 
 
