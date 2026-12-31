@@ -33,7 +33,7 @@ window keeps jobs to the hours you choose, such as nights. The console's
 - **Keys, limits and usage.** API keys with per-key limits, teams, usage and cost charts, GPU hours, a request log and
   Prometheus metrics.
 - **Local first, cloud when needed.** Requests spill to OpenAI, Anthropic, Gemini, Azure or OpenRouter only when local
-  replicas are busy or down, for keys allowed to, within budgets.
+  replicas are busy or down, for keys whose cloud setting allows it, within cloud budgets.
 - **Secure by default.** HTTPS from the server's own CA, encrypted secrets, two-factor sign-in, single sign-on
   (OpenID Connect) and machines that run only the images they allow.
 - **Operations built in.** Automatic replicas, failover, alerts to Discord, Slack, Microsoft Teams, e-mail and more,

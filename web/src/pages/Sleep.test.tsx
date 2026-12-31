@@ -316,7 +316,7 @@ describe("sleep when idle: Serving and the deployment page", () => {
       return undefined;
     });
     vi.stubGlobal("confirm", vi.fn(() => true));
-    const view = mount("/serving/3");
+    const view = mount("/serving/3?tab=settings");
     const card = async () => (await screen.findByRole("heading", { name: "When not in use" })).closest("section")!;
     const facts = async () => Object.fromEntries([...(await card()).querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]));
     expect(await facts()).toEqual({
@@ -326,34 +326,34 @@ describe("sleep when idle: Serving and the deployment page", () => {
     view.unmount();
 
     d = dep([rep()], { sleep: sleepOf({ held_by: "a request is in flight" }) });
-    mount("/serving/3");
+    mount("/serving/3?tab=settings");
     expect((await facts()).Now).toBe("Awake, kept awake: a request is in flight");
     cleanup();
 
     d = dep([rep()], { sleep: sleepOf({ on: false, sleeps_at: null, last_request_at: null }), last_start: null });
-    mount("/serving/3");
+    mount("/serving/3?tab=settings");
     const off = await facts();
     expect([off["Sleep when idle"], off.Now, off["Last request"], off["Last start"], off["Woken, last 24 h"]])
       .toEqual(["Off: it keeps its memory while nobody uses it", "Awake", "none since the server started", "not measured yet", undefined]);
     cleanup();
 
     d = dep([asleepRep()], { workload: workload([asleepRep()], { desired_state: "stopped", status: "stopped", ready: 0 }), sleep: sleepOf({ sleeps_at: null }) });
-    mount("/serving/3");
+    mount("/serving/3?tab=settings");
     expect((await facts()).Now).toBe("Stopped by a person: it does not wake by itself");
     cleanup();
 
     d = asleep();
-    mount("/serving/3");
+    mount("/serving/3?tab=settings");
     expect((await facts()).Now).toBe("Asleep since 5 min ago; it holds no memory");
     expect(screen.getByText(/^Asleep since 5 min ago: nobody used it for 30 min/).textContent).toContain("The next request wakes it, or Wake now; the last start took 74 s.");
-    expect(screen.getByText("Asleep", { selector: ".chip" }).className).toContain("chip-big");
+    expect(screen.getByTestId("dp-status").textContent).toBe(" Asleep");
     fireEvent.click(screen.getByRole("button", { name: "Wake now" }));
     await waitFor(() => expect(posts).toEqual(["/api/deployments/3/start"]));
     cleanup();
 
     d = waking();
     d.sleep!.wake_wait = 120;
-    mount("/serving/3");
+    mount("/serving/3?tab=settings");
     expect((await facts()).Now).toBe("Waking, for 0:42 (by a request (key laptop))");
     expect(screen.getByText(/^Waking: woken by a request \(key laptop\) 0:42 ago; it should be ready in about 74 s\./).textContent)
       .toMatch(/Requests to it wait until a replica is ready \(up to 120 s\): 2 waiting now\.$/);

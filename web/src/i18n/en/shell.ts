@@ -25,6 +25,9 @@ export default {
   "shell.menu.trust": "Trust this server (HTTPS)",
   "shell.menu.signOut": "Sign out",
   "shell.menu.language": "Language",
+  // Day and night (components/ModeToggle.tsx): the button says what it switches to.
+  "shell.mode.toDark": "Switch to night mode",
+  "shell.mode.toLight": "Switch to day mode",
   "shell.plainHttp":
     "<strong>Forgeyard is running without HTTPS.</strong> It was started with {off} and this page came over plain HTTP, so passwords, session cookies and API keys cross the network unencrypted. Remove {off} to use Forgeyard's own certificate authority, or put a proxy that terminates TLS in front of it. <link>What to do</link>",
   "shell.notFound.title": "Nothing here",

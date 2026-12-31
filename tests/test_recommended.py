@@ -192,3 +192,35 @@ def test_fy_rcm_007_adding_from_the_list_keeps_engine_args_and_pins(owner, hf):
     assert r.status_code == 422 and "gated" in r.json()["detail"]["message"]
     r = owner.post("/api/models/inspect", json={"source": "hf://google/gemma-3-4b-it", "token": FakeHF.TOKEN})
     assert r.status_code == 200 and r.json()["suggestion"]["recipe"] == "vllm"
+
+
+def test_fy_rcm_057_the_list_says_where_each_entry_fits_now(owner, hf):
+    """FY-RCM-057 (#684): each entry says the machines one replica would fit on now, with the cards, by the same
+    placement as the suggestion of an inspection: none before a machine joins; on an A100 80 GB with card 4 allowed
+    a 14.4 GiB model fits on card 4 and an 83.1 GiB one nowhere; a CPU entry fits on the machine's RAM."""
+    def fits() -> dict:
+        return {m["name"]: m["fits_on"] for m in owner.get("/api/models/recommended").json()["models"]}
+
+    assert set(map(len, fits().values())) == {0}
+    make_node("a100", allowlist=[4], features=MODELS)
+    now = fits()
+    assert now["qwen3-4b"] == [{"name": "a100", "gpus": [4]}]
+    assert now["gemma-4-31b-it"] == []
+    assert now["qwen3-1.7b-gguf"] == [{"name": "a100", "gpus": []}]
+    # The same answer as the suggestion once the model is inspected.
+    s = owner.post("/api/models/inspect", json={"source": "hf://Qwen/Qwen3-4B"}).json()["suggestion"]
+    assert [(m["name"], m["gpus"]) for m in s["machines"] if m["fits"]] == [("a100", [4])]
+
+
+def test_fy_rcm_058_a_machine_that_cannot_take_it_is_not_named(owner, hf):
+    """FY-RCM-058 (#684): a machine whose agent does not serve models, or with no card allowed for a GPU entry, is
+    not where an entry fits; the card picked is one with the memory free now (card 1 of the fixture has 6.2 GiB left);
+    two machines that can take a CPU entry are both named."""
+    make_node("plain", allowlist=[0])  # an agent without the model feature
+    make_node("locked", allowlist=[], features=MODELS)
+    now = {m["name"]: m["fits_on"] for m in owner.get("/api/models/recommended").json()["models"]}
+    assert now["qwen3-4b"] == []
+    make_node("b100", allowlist=[1, 4], features=MODELS)
+    now = {m["name"]: m["fits_on"] for m in owner.get("/api/models/recommended").json()["models"]}
+    assert now["qwen3-4b"] == [{"name": "b100", "gpus": [4]}]
+    assert {m["name"] for m in now["qwen3-1.7b-gguf"]} == {"b100", "locked"}

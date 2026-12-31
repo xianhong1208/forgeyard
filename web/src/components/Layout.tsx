@@ -12,6 +12,7 @@ import type { TeamsResponse } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { AdvisorProvider, HealthBadge } from "./Advisor";
 import { Mark } from "./Mark";
+import { ModeToggle } from "./ModeToggle";
 import { useDismiss } from "./Menu";
 import { EnrolmentRequiredPage, MfaBanner, setupOverdue } from "./MfaRequired";
 import { Notice } from "./ui";
@@ -125,6 +126,7 @@ export function Layout() {
             <LangSwitch className="only-narrow nav-langs" onPick={() => setNav(false)} />
           </nav>
           {!overdue && <HealthBadge onClick={() => setNav(false)} />}
+          <ModeToggle />
           <div className="usermenu" ref={menuRef}>
             <button type="button" className="usermenu-button" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
               <IconUserCircle size={20} stroke={1.6} aria-hidden="true" />

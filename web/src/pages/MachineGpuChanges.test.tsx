@@ -65,7 +65,7 @@ describe("GPU changes", () => {
 
   it("FY-WEB-941 the machine's GPU access section lists its GPU changes and says what the agent does not see", async () => {
     server(machines({ gpu_changes: [ADDED, REMOVED], gpu_census: CENSUS }));
-    mount("/machines/1");
+    mount("/machines/1?tab=settings");
     const section = await screen.findByRole("region", { name: "GPU access and runtimes" });
     expect(section.id).toBe("gpu-access");
     const list = within(section).getByRole("heading", { name: "GPU changes" }).parentElement as HTMLElement;
@@ -76,7 +76,7 @@ describe("GPU changes", () => {
     expect(warn.closest(".notice-warn")).not.toBeNull();
     cleanup();
     localStorage.setItem(LANG_KEY, "zh-TW");
-    mount("/machines/1");
+    mount("/machines/1?tab=settings");
     const zh = await screen.findByRole("region", { name: "GPU 存取和執行環境" });
     expect(within(zh).getByRole("heading", { name: "GPU 變更" })).toBeTruthy();
     expect(within(zh).getByText(/加裝 GPU #8/)).toBeTruthy();
@@ -85,7 +85,7 @@ describe("GPU changes", () => {
 
   it("FY-WEB-942 nothing extra for a machine without changes or whose agent sees every GPU", async () => {
     server(machines({ gpu_census: { ...CENSUS, visible_gpus: 9, vendors: { nvidia: { host: 9, visible: 9, missing: [] } } } }));
-    mount("/machines/1");
+    mount("/machines/1?tab=settings");
     const section = await screen.findByRole("region", { name: "GPU access and runtimes" });
     expect(within(section).queryByRole("heading", { name: "GPU changes" })).toBeNull();
     expect(within(section).queryByText(/its agent sees/)).toBeNull();
@@ -103,7 +103,7 @@ describe("GPU changes", () => {
     expect(censusLines({ ...CENSUS, vendors: { nvidia: some } })).toEqual([{ tone: "info",
       text: "This agent is limited to 2 of the host's 8 NVIDIA GPUs (--gpus device=0,2)." }]);
     server(machines({ gpu_census: { ...CENSUS, vendors: { nvidia: none } } }));
-    mount("/machines/1");
+    mount("/machines/1?tab=settings");
     const section = await screen.findByRole("region", { name: "GPU access and runtimes" });
     const line = within(section).getByText(/this agent uses none of them/);
     expect(line.closest(".notice")).toBeNull();
@@ -111,12 +111,12 @@ describe("GPU changes", () => {
     cleanup();
     localStorage.setItem(LANG_KEY, "zh-TW");
     server(machines({ gpu_census: { ...CENSUS, vendors: { nvidia: some } } }));
-    mount("/machines/1");
+    mount("/machines/1?tab=settings");
     const zh = await screen.findByRole("region", { name: "GPU 存取和執行環境" });
     expect(within(zh).getByText("這個 agent 只能使用主機 8 張 NVIDIA GPU 中的 2 張（--gpus device=0,2）。")).toBeTruthy();
     cleanup();
     server(machines({ gpu_census: { ...CENSUS, vendors: { nvidia: none } } }));
-    mount("/machines/1");
+    mount("/machines/1?tab=settings");
     const zh2 = await screen.findByRole("region", { name: "GPU 存取和執行環境" });
     expect(within(zh2).getByText(/這台主機有 8 張 NVIDIA GPU，這個 agent 一張都沒有使用。要使用它們，請帶著 GPU 重新建立 agent（加入機器 → Docker）/)).toBeTruthy();
   });

@@ -9,25 +9,8 @@ export default {
   "machines.help.add": "怎麼加入機器？",
   "machines.help.restrict": "限制共用機器上的 GPU",
   "machines.help.offline": "agent 顯示離線",
-  "machines.runThis": "在新機器上執行這個",
-  "machines.step1": "在這裡建立加入指令。它只能用一次、15 分鐘內有效，而且只顯示這一次。",
-  "machines.step2":
-    "在新機器上執行它：用<strong>一行安裝</strong>把 agent 設定成服務、用 <strong>Docker</strong> 容器執行，或從 Forgeyard 的原始碼搭配設定檔執行 agent。",
-  "machines.step3": "幾秒內機器就會出現在下面，重新開機或網路中斷之後也會自己重新連線。",
-  "machines.create": "建立加入指令",
   "machines.creating": "建立中…",
-  "machines.expires": "只能用一次，在 {time} 到期（{minutes} 分鐘）。它只顯示這一次；伺服器只保留它的雜湊值。",
-  "machines.loopback":
-    "{url} 只在這台電腦上有效。要給其他機器用，請以 {host} 啟動伺服器，並把 {public} 設成它們連得到的位址（區域網路 IP 或 Tailscale 名稱），或替換指令裡的位址（Docker 分頁有欄位可以填）。",
-  "machines.pinned":
-    "agent 透過 {wss} 連線，而且只信任指紋和指令裡一致的憑證授權單位（{fingerprint}）：如果中間有機器拿出別的憑證，連線會被拒絕。",
-  "machines.plain":
-    "這台伺服器使用一般 HTTP（{off}）：agent 的連線沒有加密。只適合放在 TLS 代理伺服器後面（它的位址設在 {public}），或在信任的網路上使用。",
-  "machines.joinedBefore": "有機器是在這台伺服器使用 HTTPS 之前加入的？",
-  "machines.joinedBeforeDetail": "在那台機器上執行一次這個指令並重新啟動 agent 之前，它會一直顯示離線。它會保留原本的憑據。",
   "machines.trustCommand": "信任指令",
-  "machines.joined": "{names} 已加入。",
-  "machines.waiting": "正在等機器加入…",
   "machines.unused.one": "{count} 個未使用的加入權杖：",
   "machines.unused.other": "{count} 個未使用的加入權杖：",
   "machines.tokenExpires": "{time} 到期",
@@ -37,13 +20,6 @@ export default {
     "經由一般 HTTP 加入的 agent 會一直嘗試 {http}，所以保持離線。在它的機器上、Forgeyard 資料夾裡執行一次這個指令，再重新啟動 agent。它會保留原本的憑據，不需要新的加入權杖。",
   "machines.legend": "每一格是一張卡（或 RAM），由下往上填。",
   "machines.empty.title": "還沒有機器",
-  "machines.empty.body":
-    "Forgeyard 在你加入的機器上執行模型：GPU 伺服器、工作站，或只有 CPU 的電腦。每台都執行 Forgeyard agent，它會回報硬體並和這台伺服器保持連線。",
-  "machines.empty.admin": "要加入一台，就在這裡建立加入指令，貼到那台機器上：一行就能把 agent 安裝成服務（或用 Docker 執行）。",
-  "machines.empty.user": "你看得到自己擔任操作員的團隊的機器；成為操作員後也看得到共用機器（不屬於任何團隊的機器）。請洽管理員。",
-  "machines.kind.nvidia": "CUDA 顯示卡，透過 NVML 讀取",
-  "machines.kind.amd": "ROCm 顯示卡和 APU，透過 AMD SMI 讀取",
-  "machines.kind.cpu": "沒有 GPU 的機器",
   "machines.kinds": "機器種類",
   "machines.offlineCount": "台離線",
   "machines.revokedCount": "台已撤銷",
@@ -61,11 +37,6 @@ export default {
   "machines.revokedAgo": "{ago}撤銷",
   "machines.offlineAgo": "離線 · 最後心跳 {ago}",
   "machines.heartbeatAgo": "心跳 {ago}",
-  "machines.way.tabs": "安裝 agent 的方式",
-  "machines.way.install": "一行安裝",
-  "machines.way.recommended": "推薦",
-  "machines.way.docker": "Docker",
-  "machines.way.manual": "手動（設定檔）",
   "machines.install.paste":
     "在新機器上（Linux、x86_64 或 aarch64，能連網際網路下載幾個 Python 套件）把這行貼到終端機。它會詢問你的 {sudo} 密碼；如果是 root，請拿掉 {sudo}。",
   "machines.install.command": "安裝指令",
@@ -86,8 +57,6 @@ export default {
     "{url} 回應的憑證是由 {issuer} 簽發，不是這台伺服器的 CA，系統內建的信任憑證也不接受。agent 會拒絕連線：請在指令加上 --ca-file 指定那個 CA，或讓 proxy 改用公開信任的憑證。",
   "machines.proxyCert.unknownIssuer": "其他 CA",
   "machines.proxyCert.help": "放在 proxy 後面",
-  "machines.docker.gpus": "這台機器的 GPU",
-  "machines.docker.cpuOnly": "僅 CPU",
   "machines.docker.sudo": "指令以 {sudo} 開頭；如果是 root，或你的帳號在 {group} 群組裡，可以拿掉它。",
   "machines.docker.build": "在那台機器上，從版本 {version} 的 Forgeyard 原始碼建置一次 agent 映像檔（這個映像檔還沒有發布）：",
   "machines.docker.buildCommand": "建置指令",
@@ -103,7 +72,6 @@ export default {
   "machines.docker.whyAmd": "使用主機的 ROCm 工具，以唯讀方式掛載。video 和 render 群組以它們在主機上的編號指定：映像檔裡沒有 render 群組。",
   "machines.where.add": "在你要加入的機器上，用 Linux shell（bash）執行。如果不是這台電腦，先用 SSH 連進去。",
   "machines.where.wsl": "在那台 Windows 機器上，於它的 WSL2 Linux 發行版 shell 裡執行（在 PowerShell 輸入 wsl 開啟），不要直接在 PowerShell 執行。",
-  "machines.docker.wsl": "Windows 機器（WSL2）",
   "machines.docker.whyWsl":
     "只用 --gpus all：WSL2 透過 /dev/dxg 提供 GPU，沒有 /dev/nvidia* 裝置可以列出。",
   "machines.wsl.needs":
@@ -162,4 +130,9 @@ export default {
   "machines.check.serverPort": "連接埠必須是 1 到 65535。",
   "machines.check.rangeShape": "格式是「下限-上限」，例如 33000-33002。",
   "machines.check.rangeBounds": "必須在 1024 到 65535 之間，下限在前。",
+  "machines.example.bodyAdmin": "加入一台機器，就能在上面跑模型。加入後會像範例這樣，列出它的 GPU 和剩餘記憶體。",
+  "machines.example.bodyUser": "機器由管理員加入。你成為團隊的操作員後，那個團隊的機器就會像範例這樣出現在這裡。",
+  "machines.example.gpu": "2 × NVIDIA A100 80GB · 160 GB 中剩 112 GB",
+  "machines.example.cpu": "只有 CPU · 64 GB 記憶體",
+  "machines.example.online": "在線",
 } satisfies Record<keyof typeof en, string>;

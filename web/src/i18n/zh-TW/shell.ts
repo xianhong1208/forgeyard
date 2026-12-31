@@ -26,6 +26,9 @@ export default {
   "shell.menu.trust": "信任這台伺服器（HTTPS）",
   "shell.menu.signOut": "登出",
   "shell.menu.language": "語言",
+  // Day and night (components/ModeToggle.tsx): the button says what it switches to.
+  "shell.mode.toDark": "切換到夜間模式",
+  "shell.mode.toLight": "切換到日間模式",
   "shell.plainHttp":
     "<strong>Forgeyard 目前沒有使用 HTTPS。</strong>它以 {off} 啟動，這個頁面也是經由一般 HTTP 傳來的，所以密碼、工作階段 cookie 和 API 金鑰都以未加密的方式在網路上傳送。拿掉 {off}，改用 Forgeyard 自己的憑證授權單位；或在它前面放一台負責 TLS 的代理伺服器。<link>該怎麼做</link>",
   "shell.notFound.title": "這裡沒有東西",

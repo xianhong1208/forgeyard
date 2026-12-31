@@ -51,10 +51,10 @@ describe("cloud policy (D3)", () => {
     const select = await screen.findByLabelText("Policy") as HTMLSelectElement;
     expect(select.value).toBe("none");
     expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(
-      ["No cloud", "People may opt in to spill", "Spill by default", "Cloud allowed", "Custom"]);
+      ["Local only for everyone", "Local only by default; people may choose cloud when busy", "Cloud when busy by default", "Cloud when busy by default; people may add cloud models", "Custom"]);
     expect(screen.queryByLabelText("New keys get")).toBeNull();  // presets hide the two selects
     fireEvent.change(select, { target: { value: "allowed" } });
-    expect(screen.getByText(/people may set their own keys to Allowed/)).toBeTruthy();
+    expect(screen.getByText(/people may set their own keys to Local first, plus cloud models/)).toBeTruthy();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save cloud policy" })));
     fireEvent.change(select, { target: { value: "opt-in" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save cloud policy" })));

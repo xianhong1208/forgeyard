@@ -76,7 +76,7 @@ sudo docker compose up -d
 | agent 的 volume 不見了 | agent 停止：`The server refused to join (HTTP 403)` | 見下方 |
 | 伺服器的 volume 不見了 | agent 顯示 `… is not the server this agent trusts` | 重新安裝：`sudo docker compose down -v`、`rm .env`、`sudo sh install.sh` |
 
-agent volume 不見的機器，要用機器頁面的加入權杖重新加入（**加入機器** → **建立加入指令**，只複製其中的 `fyj_…` 權杖）：
+agent volume 不見的機器，要用機器頁面的加入權杖重新加入（**加入機器** → **Linux 服務** → **下一步** → **取得加入指令**，只複製其中的 `fyj_…` 權杖）：
 
 ```bash
 sudo docker compose stop agent-nvidia
@@ -147,8 +147,10 @@ Forgeyard 接著會顯示 **開始使用**：一份接下來步驟的檢查清�
 
 用單機安裝的話，這台主機已經在列表上了：可以直接跳到第 4 步，或再加入另一台機器。
 
-1. 開啟 **機器** → **加入機器** → **建立加入指令**。
-2. 保持選取 **一行安裝**，然後複製指令。它長得像這樣：
+1. 開啟 **機器** → **加入機器**。側邊會打開一個分成四步的面板。
+2. **在哪裡執行、用什麼硬體**：保持 **Linux 服務**，再選機器的硬體（NVIDIA 顯示卡、AMD 顯示卡或 APU、僅 CPU）。面板會列出這個選擇在機器上需要什麼。按 **下一步**。
+3. **檢查機器**（可略過）：一個不會改動任何東西的指令，會列出 GPU，並確認機器連得到這台伺服器。在那台機器上執行，或略過。
+4. **執行加入指令**：加入權杖到這一步才產生，所以 15 分鐘從這裡開始算，畫面上會顯示剩下的時間。複製指令，它長得像這樣：
 
    ```bash
    curl -fsSk https://192.168.1.20:7860/api/tls/ca.pem -o forgeyard-ca.pem && \
@@ -158,8 +160,8 @@ Forgeyard 接著會顯示 **開始使用**：一份接下來步驟的檢查清�
      sudo sh -s -- --join fyj_… --ca-fingerprint sha256:3f9a…
    ```
 
-   裡面的權杖只能用**一次**，而且要在 **15 分鐘**內使用。
-3. 把它貼到那台機器的終端機裡執行。如果你是 root，請拿掉 `sudo`。
+   裡面的權杖只能用**一次**，而且要在 **15 分鐘**內使用。時間到了，面板會提供新的指令，你的選擇會保留。
+5. 把它貼到那台機器的終端機裡執行。如果你是 root，請拿掉 `sudo`。然後按 **我執行了**。
 
 會印出：
 
@@ -212,9 +214,9 @@ Next, on https://192.168.1.20:7860:
 6. 它用加入權杖（join token）換到這台機器自己的憑據，存放在 `/var/lib/forgeyard-agent`（權限 0600）。
 7. 它安裝並啟動了 `forgeyard-agent` 服務，這個服務會隨開機啟動，停止時也會自動重新啟動。
 
-回到 **機器** 頁面，幾秒內就會看到這台機器和它的 GPU。
+機器加入後幾秒內，**等待機器連上** 就會變成這台新機器，顯示它的種類和顯示卡。**再加入一台機器** 會用同樣的選擇產生新的指令。如果 3 分鐘後機器還沒加入，面板會依你選的執行方式列出可能的原因（位址、憑證、agent 的記錄）。
 
-其他方式：**Docker** 分頁會把 agent 當成容器執行，一個 `docker run` 就會拉取和你的伺服器同版本的 agent 映像檔（[用 Docker 執行 agent](how-to.md#run-the-agent-in-docker)）；**手動（設定檔）** 分頁則使用 Forgeyard 的原始碼和一個設定檔。AMD 和純 CPU 機器的做法相同（[AMD](how-to.md#add-an-amd-machine)、[純 CPU](how-to.md#add-a-cpu-only-machine)）。
+其他方式都在第一步：**Docker** 會把 agent 當成容器執行，一個 `docker run` 就會拉取和你的伺服器同版本的 agent 映像檔（[用 Docker 執行 agent](how-to.md#run-the-agent-in-docker)）；**Windows 機器（WSL2）** 在 WSL2 裡的 Docker 執行（[加入 Windows 機器](how-to.md#add-a-windows-machine-wsl2)）；**從原始碼** 則使用 Forgeyard 的原始碼和一個設定檔。AMD 和純 CPU 機器的做法相同（[AMD](how-to.md#add-an-amd-machine)、[純 CPU](how-to.md#add-a-cpu-only-machine)）。
 
 ## 4. 選擇 Forgeyard 可以使用的 GPU
 
@@ -228,7 +230,7 @@ Next, on https://192.168.1.20:7860:
 ## 5. 加入一個推薦的模型
 
 1. 開啟 **模型** →（**目錄** 分頁上的）**加入模型**。
-2. **推薦** 列出已知可以正常運作的模型。挑一個適合你機器的：
+2. **推薦** 列出已知可以正常運作的模型。上方的標籤可以先挑類型（**對話**、**嵌入與重排序**、**語音轉文字**…，各自標出有幾個），勾選 **只看我的機器放得下的** 就只留下目前有上線機器放得進的模型；每個模型都會寫出放得進哪台機器，或需要多少記憶體。挑一個適合你機器的：
    - GPU 至少有 8 GB 可用記憶體：**Qwen3 0.6B**（下載 1.4 GB）；
    - 只有 CPU：**Qwen3 1.7B (GGUF, for the CPU)**（下載 1.2 GB，約需 3 GB RAM）。
 3. Forgeyard 會從 Hugging Face 讀取模型的資訊，但不會下載它，然後顯示一份副本需要的記憶體，以及它**目前放得下**的機器。
@@ -246,7 +248,7 @@ Next, on https://192.168.1.20:7860:
 ## 7. 建立 API 金鑰
 
 1. 開啟 **API 金鑰** → **新增金鑰**。
-2. 取個名字，例如 `laptop`，然後選擇 **建立金鑰**。
+2. 取個名字，例如 `laptop`，然後選擇 **建立**。
 3. 現在就複製金鑰（`fyk_…`）：它只會顯示這一次。Forgeyard 只保留它的雜湊值。
 
 在要呼叫模型的電腦上，把金鑰存進環境變數，並取得 CA 檔案：

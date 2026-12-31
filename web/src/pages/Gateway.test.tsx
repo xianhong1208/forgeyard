@@ -78,7 +78,7 @@ describe("API keys", () => {
     fireEvent.click(within(screen.getByRole("group", { name: "Allowed models" })).getByLabelText("chat"));
     fireEvent.change(screen.getByLabelText("Requests per minute"), { target: { value: "30" } });
     fireEvent.change(screen.getByLabelText("Expires"), { target: { value: "30" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create key" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(await screen.findByText("Copy your key now")).toBeTruthy();
     expect(posted).toEqual([{ name: "ci", models: ["chat"], rpm: 30, tpm: null, expires_in_days: 30, cloud: "off", budget_micros: null }]);
     expect(screen.getByLabelText("The new API key").textContent).toBe("fyk_SECRETVALUE0123456789");
@@ -296,13 +296,13 @@ describe("cloud setting of keys (1.2)", () => {
     });
     mount("/keys");
     const first = (await screen.findByText("laptop")).closest("tr") as HTMLElement;
-    expect(within(first).getByText("Never")).toBeTruthy();
-    expect(within(screen.getByText("spiller").closest("tr") as HTMLElement).getByText("Only to spill")).toBeTruthy();
+    expect(within(first).getByText("Local only")).toBeTruthy();
+    expect(within(screen.getByText("spiller").closest("tr") as HTMLElement).getByText("Cloud when busy")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /New key/ }));
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "batch" } });
     const group = screen.getByRole("radiogroup", { name: "May this key use cloud providers?" });
-    fireEvent.click(within(group).getByLabelText(/Only to spill/));
-    fireEvent.click(screen.getByRole("button", { name: "Create key" }));
+    fireEvent.click(within(group).getByLabelText(/^Local first, cloud when busy/));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() => expect(posted[0]).toMatchObject({ name: "batch", cloud: "fallback" }));
     expect(screen.getByRole("heading", { name: "Cloud policy" })).toBeTruthy();
   });
@@ -317,8 +317,8 @@ describe("cloud setting of keys (1.2)", () => {
     expect((screen.getByLabelText("Cloud providers") as HTMLSelectElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: /New key/ }));
     const group = screen.getByRole("radiogroup", { name: "May this key use cloud providers?" });
-    expect((within(group).getByLabelText(/Allowed/) as HTMLInputElement).disabled).toBe(true);
-    expect((within(group).getByLabelText(/Only to spill/) as HTMLInputElement).disabled).toBe(false);
+    expect((within(group).getByLabelText(/^Local first, plus cloud models/) as HTMLInputElement).disabled).toBe(true);
+    expect((within(group).getByLabelText(/^Local first, cloud when busy/) as HTMLInputElement).disabled).toBe(false);
     expect(screen.queryByRole("heading", { name: "Cloud policy" })).toBeNull();
   });
 });
@@ -374,7 +374,7 @@ describe("gateway helpers", () => {
     const same = key({ id: "k2", name: "plain", cloud: "fallback", effective_cloud: "fallback" });
     server((url) => (url.startsWith("/api/keys") ? { status: 200, body: keys({ is_admin: false, keys: [capped, same] }) } : undefined), USER);
     mount("/keys");
-    const chip = await screen.findByText("now Never (server maximum)");
+    const chip = await screen.findByText("now Local only (server maximum)");
     expect(chip.getAttribute("title")).toMatch(/maximum for people's own keys is lower/);
     expect(screen.getAllByText(/server maximum/)).toHaveLength(1);
   });
@@ -463,7 +463,7 @@ describe("API keys: revoked keys folded away, shorter rows", () => {
     server((url) => (url.startsWith("/api/keys") ? { status: 200, body: keys({ keys: [old("k2", "a"), old("k3", "b")] }) } : undefined), USER);
     mount("/keys");
     expect(await screen.findByText(/No active keys/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Create a key/ })).toBeTruthy();
+    expect(within(screen.getByText(/No active keys/).closest(".panel") as HTMLElement).getByRole("button", { name: "New key" })).toBeTruthy();
     expect(table()).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Show 2 revoked keys" }));
     expect(table()!.querySelectorAll("tbody tr")).toHaveLength(2);
@@ -471,7 +471,7 @@ describe("API keys: revoked keys folded away, shorter rows", () => {
     cleanup();
     server((url) => (url.startsWith("/api/keys") ? { status: 200, body: keys({ keys: [] }) } : undefined), USER);
     mount("/keys");
-    expect(await screen.findByText(/You have no API keys yet/)).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "No API keys yet" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /revoked/ })).toBeNull();
     expect(screen.queryByText(/No active keys/)).toBeNull();
   });

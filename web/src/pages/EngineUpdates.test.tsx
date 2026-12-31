@@ -137,10 +137,10 @@ describe("Newer engine versions (1.5.2, #95)", () => {
 
   it("FY-WEB-844 an engine's page lists each newer version: variants included or left out and why, notes, flag mentions", async () => {
     server(routes({ result: RESULT, can_check: true }));
-    mount("/models/engines/vllm");
+    mount("/models/engines/vllm?tab=updates");
     const sec = (await screen.findByRole("heading", { name: /^Newer versions/ })).closest("section")!;
     await waitFor(() => expect(within(sec).getByRole("article", { name: "vLLM 0.34.0" })).toBeTruthy());
-    expect(screen.getByRole("navigation", { name: "On this page" }).textContent).toContain("Newer versions");
+    expect(sec.closest("[role=tabpanel]")!.getAttribute("data-panel")).toBe("updates");
     const v34 = within(sec).getByRole("article", { name: "vLLM 0.34.0" });
     expect(within(v34).getByText("1 of 2 variants included")).toBeTruthy();
     expect(within(v34).getByRole("link", { name: /Release notes/ }).getAttribute("href")).toBe("https://github.com/vllm-project/vllm/releases/tag/v0.34.0");
@@ -160,24 +160,24 @@ describe("Newer engine versions (1.5.2, #95)", () => {
 
   it("FY-WEB-845 up to date, a newer build without its process variant, not checked, and no section on a custom engine", async () => {
     server(routes({ result: RESULT, can_check: true }));
-    mount("/models/engines/llama-cpp");
+    mount("/models/engines/llama-cpp?tab=updates");
     expect(await screen.findByText("Up to date: 1.0.0 is the newest stable image.")).toBeTruthy();
     cleanup();
     server(routes({ result: RESULT, can_check: true }));
-    mount("/models/engines/sd-cpp");
+    mount("/models/engines/sd-cpp?tab=updates");
     const build = await screen.findByRole("article", { name: "stable-diffusion.cpp master-1117-0d71f96" });
     expect(within(build).getByText(/^built /)).toBeTruthy();
     expect(within(build).getByText(/has no sd-master-0d71f96-bin-Linux-Ubuntu-24.04-x86_64.zip.*Ubuntu-26.04.*another system/)).toBeTruthy();
     cleanup();
     server(routes({ result: RESULT, can_check: true }));
-    mount("/models/engines/vision");
+    mount("/models/engines/vision?tab=updates");
     expect(await screen.findByText("Forgeyard's own image: it moves with Forgeyard's releases.")).toBeTruthy();
     cleanup();
     server(routes({ result: RESULT, can_check: true }));
-    mount("/models/engines/vllm-custom");
+    mount("/models/engines/vllm-custom?tab=updates");
     await screen.findByRole("heading", { name: "vllm-custom" });
     expect(screen.queryByRole("heading", { name: /^Newer versions/ })).toBeNull();
-    expect(screen.getByRole("navigation", { name: "On this page" }).textContent).not.toContain("Newer versions");
+    expect(screen.getAllByRole("tab").map((x) => x.textContent)).not.toContain("Updates");
   });
 
   it("FY-WEB-846 in Traditional Chinese: 推論引擎 in the check, the reasons with their values, the server's text for an unknown code", async () => {

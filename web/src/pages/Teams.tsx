@@ -184,7 +184,7 @@ export function TeamPage() {
           <section className="panel" aria-labelledby="team-budget-title">
             <h2 id="team-budget-title">{t("teams.budget.title")}</h2>
             <BudgetMeter b={team.budget} label={t("teams.budgetOf", { name: team.title })} />
-            <p className="muted small">{t("teams.budget.lead", { reset: resetText(data?.resets_at) })}{" "}
+            <p className="muted small">{t("teams.budget.lead", { reset: resetText(data?.resets_at) })}{t.lang === "en" ? " " : ""}
               {admin ? t("teams.budget.admin") : t("teams.budget.others")}</p>
           </section>
           <Members team={team} admin={admin} run={run} />

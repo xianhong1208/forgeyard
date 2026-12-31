@@ -10,6 +10,7 @@ import { MemoryRouter, useLocation } from "react-router";
 import App from "../App";
 import { AuthProvider } from "../auth";
 import { catalogKind, digestOf, engineHref, filesLine, machineFit, modelHref, pinned, presenceText, stale, whereText } from "../lib/pages";
+import { openMore } from "../test/detail";
 import fixture from "../test/machines.json";
 import type { CatalogModel, CatalogResponse, EnginePage, MachineVerdict, ModelPage, Recipe } from "../lib/types";
 
@@ -120,8 +121,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const sectionOrder = () => Array.from(document.querySelectorAll("section.lp-sec")).map((s) => s.id);
-const jumpLinks = () => Array.from(screen.getByRole("navigation", { name: "On this page" }).querySelectorAll("a")).map((a) => a.textContent);
+// #698: the pages are a header card and tabs (in the address); a section sits in its tab's panel.
+const tabNames = () => screen.getAllByRole("tab").map((x) => x.textContent);
+const panelOf = (id: string) => document.getElementById(id)!.closest("[role=tabpanel]")!.getAttribute("data-panel");
+const openTab = (name: string) => fireEvent.click(screen.getByRole("tab", { name }));
 
 describe("model and engine pages (1.4.3, #140)", () => {
   it("FY-WEB-470 the helpers: addresses, kinds, pins, the verdict per machine, the files line, presence and a stale listing", () => {
@@ -182,17 +185,19 @@ describe("model and engine pages (1.4.3, #140)", () => {
     expect(await screen.findByText("No model 'gone' in the catalog.")).toBeTruthy();
   });
 
-  it("FY-WEB-472 a model's page: header, facts, jump links, Machines right after Overview, Files folded to one line with Show / Hide", async () => {
+  it("FY-WEB-472 a model's page: header card, tabs (Machines right after Overview), Files folded to one line with Show / Hide", async () => {
     server((url) => url === "/api/models/qwen3-1.7b-gguf" ? { status: 200, body: modelPage() } : undefined);
     mount("/models/qwen3-1.7b-gguf");
     await screen.findByRole("heading", { level: 1, name: "qwen3-1.7b-gguf" });
     // No display name: the name is the heading, and the line under it is the source only.
     expect(document.querySelector(".lp-sub")!.textContent).toBe("ggml-org/Qwen3-1.7B-GGUF · Q4_K_M");
-    expect(document.querySelector(".lp-header .eyebrow")!.textContent).toBe("Model · Chat");
-    expect(jumpLinks()).toEqual(["Overview", "Machines", "Deployments", "Engines", "Files"]);
-    expect(sectionOrder()).toEqual(["overview", "machines", "deployments", "engines", "files"]);
-    expect(document.querySelector(".mk-facts")!.textContent).toContain("needs 3.00 GiB per GPU with llama-cpp's defaults");
+    expect(document.querySelector(".dp-card .eyebrow")!.textContent).toBe("Model · Chat");
+    expect(tabNames()).toEqual(["Overview", "Machines", "Deployments", "Engines", "Files", "Details"]);
+    expect(["machines", "deployments", "engines", "files"].map(panelOf)).toEqual(["machines", "deployments", "engines", "files"]);
+    expect(document.querySelector('[data-tile="need"]')!.textContent).toBe("GPU memory per copy3.00 GiBwith llama-cpp's defaults");
+    openTab("Details");
     expect(screen.getByRole("link", { name: /Hugging Face/ }).getAttribute("href")).toBe("https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF");
+    openTab("Machines");
     // Machines: the cache, whether it fits (on a GPU, or on the CPU), the engine there.
     const machines = screen.getByRole("table");
     const a100 = within(machines).getByText("a100-box").closest("tr")!;
@@ -212,9 +217,11 @@ describe("model and engine pages (1.4.3, #140)", () => {
     await waitFor(() => expect(within(a100).getByText("does not fit")).toBeTruthy());
     expect(within(strix).getByText("image: not known yet")).toBeTruthy();
     // Engines link to their pages.
+    openTab("Engines");
     const engines = document.getElementById("engines")!;
     expect(within(engines).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/models/engines/llama-cpp", "/models/engines/llama-cpp-vulkan"]);
     // Files: one line, then the list.
+    openTab("Files");
     const files = document.getElementById("files")!;
     expect(files.textContent).toContain("1 file downloaded");
     expect(files.textContent).toContain("1 other file in the repository, not downloaded");
@@ -238,7 +245,7 @@ describe("model and engine pages (1.4.3, #140)", () => {
     ];
     const fetch = server((url) => url === "/api/models/qwen3-1.7b-gguf" ? { status: 200, body: modelPage() }
       : url === "/api/downloads?model_id=7" ? { status: 200, body: { downloads, can_download: true } } : undefined);
-    mount("/models/qwen3-1.7b-gguf");
+    mount("/models/qwen3-1.7b-gguf?tab=machines");
     const list = await screen.findByRole("list", { name: "Downloads" });
     const items = within(list).getAllByRole("listitem");
     expect(items.map((li) => li.querySelector("strong")!.textContent)).toEqual(["cpu-c", "a100-box", "strix"]);
@@ -258,7 +265,8 @@ describe("model and engine pages (1.4.3, #140)", () => {
       return url === "/api/models/qwen3-1.7b-gguf" ? { status: 200, body: modelPage({ model: { ...MODEL, title } }) } : undefined;
     });
     mount("/models/qwen3-1.7b-gguf");
-    fireEvent.click(await screen.findByRole("button", { name: "Display name" }));
+    await screen.findByRole("heading", { level: 1 });
+    fireEvent.click(within(await openMore()).getByRole("menuitem", { name: "Display name" }));
     const input = screen.getByRole("textbox", { name: "Display name" }) as HTMLInputElement;
     expect(input.placeholder).toBe("qwen3-1.7b-gguf");
     fireEvent.change(input, { target: { value: "  Qwen3 1.7B  " } });
@@ -272,6 +280,8 @@ describe("model and engine pages (1.4.3, #140)", () => {
     mount("/models/qwen3-1.7b-gguf");
     await screen.findByRole("heading", { level: 1, name: "qwen3-1.7b-gguf" });
     for (const name of ["Display name", "Remove", "Download to…"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    // Nothing for them in a "⋯" menu either: there is none.
+    expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Deploy" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Deploy here" })).toBeNull();
   });
@@ -282,21 +292,23 @@ describe("model and engine pages (1.4.3, #140)", () => {
       : url === "/api/models/qwen3-1.7b-gguf" ? { status: 200, body: modelPage() } : undefined);
     vi.spyOn(window, "confirm").mockReturnValue(true);
     mount("/models/qwen3-1.7b-gguf");
-    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    await screen.findByRole("heading", { level: 1 });
+    fireEvent.click(within(await openMore()).getByRole("menuitem", { name: "Remove" }));
     expect(await screen.findByText(/is deployed as chat/)).toBeTruthy();
     answer = { status: 200, body: { ok: true } };
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.click(within(await openMore()).getByRole("menuitem", { name: "Remove" }));
     await waitFor(() => expect(where()).toBe("/models"));
     expect(fetch.mock.calls.filter(([u, i]) => u === "/api/models/7" && i?.method === "DELETE")).toHaveLength(2);
   });
 
-  it("FY-WEB-475 an engine's page: jump links, Variants then Machines, Parameters folded, the image or program per machine", async () => {
+  it("FY-WEB-475 an engine's page: tabs, Variants with Machines, Parameters folded, the image or program per machine", async () => {
     server((url) => url === "/api/recipes/llama-cpp" ? { status: 200, body: enginePage(LLAMA) } : undefined);
     mount("/models/engines/llama-cpp");
     await screen.findByRole("heading", { level: 1, name: "llama-cpp" });
-    expect(document.querySelector(".lp-header .eyebrow")!.textContent).toBe("Engine · Built in");
-    expect(jumpLinks()).toEqual(["Overview", "Trials", "Variants", "Newer versions", "Machines", "Parameters", "Deployments and models"]);
-    expect(sectionOrder()).toEqual(["overview", "trials", "variants", "updates", "machines", "params", "deployments", "models"]);
+    expect(document.querySelector(".dp-card .eyebrow")!.textContent).toBe("Engine · Built in");
+    expect(tabNames()).toEqual(["Overview", "Variants", "Models it runs", "Updates", "Offline", "Details"]);
+    expect(["variants", "machines", "models", "deployments", "updates", "trials", "params"].map(panelOf))
+      .toEqual(["variants", "variants", "models", "models", "updates", "updates", "details"]);
     const variants = document.getElementById("variants")!;
     expect(within(variants).getByText("by digest")).toBeTruthy();
     expect(within(variants).getByText("sha256:a8cf841e…")).toBeTruthy();
@@ -308,18 +320,21 @@ describe("model and engine pages (1.4.3, #140)", () => {
     const strix = within(machines).getByText("strix").closest("tr")!;
     expect(within(strix).getByText("not here")).toBeTruthy();
     expect(within(strix).getByText("downloaded when a deployment starts there")).toBeTruthy();
+    openTab("Details");
     const params = document.getElementById("params")!;
     expect(params.textContent).toContain("2 parameters · 1 advanced");
     expect(within(params).queryByRole("table")).toBeNull();
     fireEvent.click(within(params).getByRole("button", { name: "Show parameters" }));
     expect(within(params).getByText("Context length")).toBeTruthy();
     expect(within(params).getByText("f16 · q8_0")).toBeTruthy();
+    openTab("Models it runs");
     const models = document.getElementById("models")!;
     await waitFor(() => expect(within(models).getByRole("link").getAttribute("href")).toBe("/models/qwen3-1.7b-gguf"));
-    // A built-in engine: Copy as a custom engine, no Edit or Delete.
-    expect(screen.getByRole("button", { name: "Copy as a custom engine" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    // A built-in engine: Copy as a custom engine, no Edit or Delete (in the header's "⋯" menu).
+    const menu = await openMore();
+    expect(within(menu).getByRole("menuitem", { name: "Copy as a custom engine" })).toBeTruthy();
+    expect(within(menu).queryByRole("menuitem", { name: "Edit" })).toBeNull();
+    expect(within(menu).queryByRole("menuitem", { name: "Delete" })).toBeNull();
   });
 
   it("FY-WEB-476 a listing missing or older than 10 minutes is asked again once (?refresh=true), and List again asks again", async () => {
@@ -327,7 +342,7 @@ describe("model and engine pages (1.4.3, #140)", () => {
     const fresh = enginePage(LLAMA);
     const fetch = server((url) => url === "/api/recipes/llama-cpp" ? { status: 200, body: old }
       : url === "/api/recipes/llama-cpp?refresh=true" ? { status: 200, body: fresh } : undefined);
-    mount("/models/engines/llama-cpp");
+    mount("/models/engines/llama-cpp?tab=variants");
     await screen.findByRole("heading", { level: 1, name: "llama-cpp" });
     const machines = document.getElementById("machines")!;
     await waitFor(() => expect(within(machines).getByText("here")).toBeTruthy());
@@ -357,7 +372,8 @@ describe("model and engine pages (1.4.3, #140)", () => {
           : url === "/api/recipes/llama-cpp-vulkan" ? { status: 200, body: enginePage(CUSTOM) } : undefined;
     });
     mount("/models/engines/llama-cpp");
-    fireEvent.click(await screen.findByRole("button", { name: "Copy as a custom engine" }));
+    await screen.findByRole("heading", { level: 1 });
+    fireEvent.click(within(await openMore()).getByRole("menuitem", { name: "Copy as a custom engine" }));
     const yaml = await screen.findByLabelText("Engine recipe (YAML)") as HTMLTextAreaElement;
     await waitFor(() => expect(yaml.value).toContain("name: llama-cpp-custom"));
     fireEvent.click(screen.getByRole("button", { name: "Add engine" }));
@@ -367,16 +383,17 @@ describe("model and engine pages (1.4.3, #140)", () => {
     cleanup();
     vi.spyOn(window, "confirm").mockReturnValue(true);
     mount("/models/engines/llama-cpp-vulkan");
-    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    await screen.findByRole("heading", { level: 1 });
+    fireEvent.click(within(await openMore()).getByRole("menuitem", { name: "Edit" }));
     expect(await screen.findByRole("heading", { name: "Change llama-cpp-vulkan" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(await openMore()).getByRole("menuitem", { name: "Delete" }));
     await waitFor(() => expect(where()).toBe("/models?tab=engines"));
   });
 
   it("FY-WEB-478 the catalog's names, its Engines column, the engine cards and a deployment's row link to the pages", async () => {
     server(() => undefined);
     mount("/models");
-    const row = (await screen.findByRole("link", { name: "qwen3-1.7b-gguf" })).closest("tr")!;
+    const row = (await screen.findByRole("link", { name: "qwen3-1.7b-gguf" })).closest("article")!;
     expect(within(row).getByRole("link", { name: "qwen3-1.7b-gguf" }).getAttribute("href")).toBe("/models/qwen3-1.7b-gguf");
     expect(within(row).getByRole("link", { name: "llama-cpp-vulkan" }).getAttribute("href")).toBe("/models/engines/llama-cpp-vulkan");
     cleanup();

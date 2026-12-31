@@ -31,8 +31,9 @@ export function whyText(t: Translator, why: EngineUpdateWhy | undefined | null):
 }
 
 // "Check for newer versions" with the last check's time and who ran it.
-export function CheckBar({ data, onChecked, compact = false }: {
-  data: EngineUpdatesResponse | null; onChecked: (r: EngineUpdatesResult) => void; compact?: boolean;
+// #686: `lead` comes first on the same line (the Engines tab's counts), parts parted by " · ".
+export function CheckBar({ data, onChecked, compact = false, lead }: {
+  data: EngineUpdatesResponse | null; onChecked: (r: EngineUpdatesResult) => void; compact?: boolean; lead?: ReactNode;
 }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
@@ -50,8 +51,9 @@ export function CheckBar({ data, onChecked, compact = false }: {
   return (
     <div className="eu-bar">
       <p className="small muted eu-last">
+        {lead}{lead && data ? " · " : null}
         {result ? <span title={exact(result.checked_at)}>{t("engineupdates.lastChecked", { when: t.relative(result.checked_at), name: result.checked_by })}</span>
-          : data ? (data.can_check ? t("engineupdates.never") : t("engineupdates.neverAsk")) : null}
+          : data ? <span>{data.can_check ? t("engineupdates.never") : t("engineupdates.neverAsk")}</span> : null}
       </p>
       {data?.can_check && (
         <button type="button" className={compact ? "btn btn-quiet btn-small" : "btn"} onClick={() => void check()} disabled={busy}

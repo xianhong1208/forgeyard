@@ -8,25 +8,8 @@ export default {
   "machines.help.add": "How do I add a machine?",
   "machines.help.restrict": "Restrict GPUs on a shared machine",
   "machines.help.offline": "An agent shows offline",
-  "machines.runThis": "Run this on the new machine",
-  "machines.step1": "Create a join command here. It works once, within 15 minutes, and is shown only once.",
-  "machines.step2":
-    "Run it on the new machine: a <strong>one-line install</strong> that sets the agent up as a service, a <strong>Docker</strong> container, or the agent from a Forgeyard checkout with a config file.",
-  "machines.step3": "The machine appears below within seconds, and reconnects by itself after a restart or a network drop.",
-  "machines.create": "Create join command",
   "machines.creating": "Creating…",
-  "machines.expires": "Works once and expires at {time} ({minutes} minutes). It is shown only now; the server keeps just a hash.",
-  "machines.loopback":
-    "{url} only works on this computer. For other machines, start the server with {host} and set {public} to an address they can reach (a LAN IP or a Tailscale name), or replace the address in the command (the Docker tab has a field for it).",
-  "machines.pinned":
-    "The agent connects over {wss} and trusts only the certificate authority with the fingerprint in the command ({fingerprint}): a machine in between with another certificate is refused.",
-  "machines.plain":
-    "This server speaks plain HTTP ({off}): the agent's connection is not encrypted. Use it only behind a TLS proxy whose address is in {public}, or on a trusted network.",
-  "machines.joinedBefore": "A machine joined before this server used HTTPS?",
-  "machines.joinedBeforeDetail": "Its agent stays offline until you run this once on it, then restart the agent. It keeps its credential.",
   "machines.trustCommand": "Trust command",
-  "machines.joined": "{names} joined.",
-  "machines.waiting": "Waiting for the machine to join…",
   "machines.unused.one": "{count} unused join token:",
   "machines.unused.other": "{count} unused join tokens:",
   "machines.tokenExpires": "expires {time}",
@@ -36,14 +19,6 @@ export default {
     "An agent that joined over plain HTTP keeps trying {http} and stays offline. Run this once on its machine, in the Forgeyard folder, then restart the agent. It keeps its credential: no new join token.",
   "machines.legend": "each slot is one card (or the RAM), filled from the bottom.",
   "machines.empty.title": "No machines yet",
-  "machines.empty.body":
-    "Forgeyard runs models on machines you add: GPU servers, workstations, or computers with only a CPU. Each one runs the Forgeyard agent, which reports its hardware and keeps a connection to this server.",
-  "machines.empty.admin":
-    "To add one, create a join command here and paste it on the machine: one line installs the agent as a service (or run it in Docker).",
-  "machines.empty.user": "You see the machines of the teams where you are an operator, and the shared pool (machines in no team) once you are an operator. Ask an admin.",
-  "machines.kind.nvidia": "CUDA cards, read through NVML",
-  "machines.kind.amd": "ROCm cards and APUs, read through AMD SMI",
-  "machines.kind.cpu": "Machines without a GPU",
   "machines.kinds": "Kinds of machine",
   "machines.offlineCount": "offline",
   "machines.revokedCount": "revoked",
@@ -61,11 +36,6 @@ export default {
   "machines.revokedAgo": "revoked {ago}",
   "machines.offlineAgo": "offline · last heartbeat {ago}",
   "machines.heartbeatAgo": "heartbeat {ago}",
-  "machines.way.tabs": "How to install the agent",
-  "machines.way.install": "One-line install",
-  "machines.way.recommended": "recommended",
-  "machines.way.docker": "Docker",
-  "machines.way.manual": "Manual (config file)",
   "machines.install.paste":
     "On the new machine (Linux, x86_64 or aarch64, with internet access for a few Python packages), paste this into a terminal. It asks for your {sudo} password; as root, leave out {sudo}.",
   "machines.install.command": "Install command",
@@ -88,8 +58,6 @@ export default {
     "{url} is served by a certificate issued by {issuer}, not by this server's CA, and a system's trust store does not accept it either. The agent will refuse the server: add --ca-file with that CA to the command, or let the proxy use a publicly trusted certificate.",
   "machines.proxyCert.unknownIssuer": "another CA",
   "machines.proxyCert.help": "Behind a proxy",
-  "machines.docker.gpus": "The machine's GPUs",
-  "machines.docker.cpuOnly": "CPU only",
   "machines.docker.sudo": "The commands start with {sudo}; as root, or if your account is in the {group} group, leave it out.",
   "machines.docker.build": "Build the agent image once on that machine, from a Forgeyard checkout of version {version} (the image is not published yet):",
   "machines.docker.buildCommand": "Build command",
@@ -109,7 +77,6 @@ export default {
   // 1.5.6 (#282): where each command runs, and the Windows (WSL2) variant of the Docker command.
   "machines.where.add": "Run it on the machine you are adding, in a Linux shell (bash). SSH in first if that is not this computer.",
   "machines.where.wsl": "Run it on the Windows machine, in the shell of its WSL2 Linux distribution (type wsl in PowerShell to open it), not in PowerShell itself.",
-  "machines.docker.wsl": "Windows (WSL2)",
   "machines.docker.whyWsl":
     " Only --gpus all: WSL2 passes the GPU through /dev/dxg and has no /dev/nvidia* devices to list.",
   "machines.wsl.needs":
@@ -172,4 +139,9 @@ export default {
   "machines.check.serverPort": "The port must be 1-65535.",
   "machines.check.rangeShape": "LOW-HIGH, e.g. 33000-33002.",
   "machines.check.rangeBounds": "Within 1024-65535, low before high.",
+  "machines.example.bodyAdmin": "Add a machine to run models on it. It shows up here with its GPUs and free memory, like the example.",
+  "machines.example.bodyUser": "An admin adds machines. Once you are an operator in a team, its machines show up here, like the example.",
+  "machines.example.gpu": "2 × NVIDIA A100 80GB · 112 of 160 GB free",
+  "machines.example.cpu": "CPU only · 64 GB RAM",
+  "machines.example.online": "online",
 } as const;

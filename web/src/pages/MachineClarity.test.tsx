@@ -139,7 +139,7 @@ describe("engine images as current state (1.5.6, #282)", () => {
 
   it("FY-WEB-987 the model page: fits on the CPU with the system memory it uses, Deploy here (CPU), and how a missing image comes", async () => {
     server((url) => url === "/api/models/faster-whisper-small" ? { status: 200, body: page() } : undefined);
-    mount("/models/faster-whisper-small");
+    mount("/models/faster-whisper-small?tab=machines");
     await screen.findByRole("heading", { level: 1, name: "faster-whisper-small" });
     const table = screen.getByRole("table");
     const strix = within(table).getByText("strix").closest("tr")!;
@@ -157,7 +157,7 @@ describe("engine images as current state (1.5.6, #282)", () => {
     expect(within(a100).getByText("image not here: pulled on deploy (3.2 GiB)")).toBeTruthy();
     cleanup();
     localStorage.setItem(LANG_KEY, "zh-TW");
-    mount("/models/faster-whisper-small");
+    mount("/models/faster-whisper-small?tab=machines");
     const zh = await screen.findByRole("table");
     const row = (await within(zh).findByText("strix")).closest("tr")!;
     await waitFor(() => expect(within(row).getByText("放得下（用 CPU）")).toBeTruthy());
@@ -224,13 +224,22 @@ describe("where the commands run, and Windows (WSL2) (1.5.6, #282)", () => {
         : url === "/api/tls" ? { status: 200, body: { mode: "forgeyard-ca", https: true } } : undefined);
     mount("/machines");
     await screen.findByRole("article", { name: "Machine a100-box" });
+    // #685: the add-machine drawer; step 1 picks the platform, step 3 has its commands.
     fireEvent.click(screen.getByRole("button", { name: "Add a machine" }));
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create join command" })));
+    const d = screen.getByRole("dialog", { name: "Add a machine" });
+    const choose = async (where: RegExp) => {
+      if (within(d).queryByRole("button", { name: "Change: Where it runs, and on what" }))
+        fireEvent.click(within(d).getByRole("button", { name: "Change: Where it runs, and on what" }));
+      fireEvent.click(within(within(d).getByRole("radiogroup", { name: "Where the agent runs" })).getByRole("radio", { name: where }));
+      fireEvent.click(within(d).getByRole("button", { name: "Next" }));
+      await act(async () => fireEvent.click(within(d).getByRole("button", { name: "Get the join command" })));
+    };
+    await choose(/^Linux service/);
     const here = "Run it on the machine you are adding, in a Linux shell (bash). SSH in first if that is not this computer.";
     expect(await screen.findByText(here)).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "Docker" }));
+    await choose(/^Docker/);
     expect(screen.getByText(here)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Windows (WSL2)" }));
+    await choose(/^Windows/);
     expect(screen.getByText(/^Run it on the Windows machine, in the shell of its WSL2 Linux distribution/)).toBeTruthy();
     expect(screen.getByText("Not verified on real hardware yet.")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Add a Windows machine (WSL2)" }).getAttribute("href")).toMatch(/how-to#add-a-windows-machine-wsl2$/);
@@ -241,10 +250,10 @@ describe("where the commands run, and Windows (WSL2) (1.5.6, #282)", () => {
     fireEvent.change(screen.getByLabelText("Model directory on that machine"), { target: { value: "/mnt/c/models" } });
     expect(screen.getByText(/is on a Windows drive: every file goes through WSL's file sharing/)).toBeTruthy();
     // The warning is for Windows only.
-    fireEvent.click(screen.getByRole("button", { name: "NVIDIA" }));
+    await choose(/^Docker/);
     expect(screen.queryByText(/is on a Windows drive/)).toBeNull();
     expect(screen.getByText(here)).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "Manual (config file)" }));
+    await choose(/^From source/);
     expect(screen.getByText(here)).toBeTruthy();
   });
 

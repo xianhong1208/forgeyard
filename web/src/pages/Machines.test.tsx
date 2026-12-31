@@ -9,6 +9,7 @@ import fixture from "../test/machines.json";
 import type { Deployment, Replica, Workload } from "../lib/types";
 import { POLL_MS } from "./Machines";
 import { NVIDIA_DEVICES } from "../lib/dockerAgent";
+import { openMore } from "../test/detail";
 
 const OWNER = { id: 1, username: "owner", email: null, role: "admin", status: "active", is_owner: true, has_password: true, created_at: "2026-11-09T00:00:00Z", last_login_at: null };
 type Reply = { status: number; body: unknown };
@@ -22,6 +23,30 @@ function server(route: (url: string, init?: RequestInit) => Reply | undefined, u
   });
   vi.stubGlobal("fetch", fetch);
   return fetch;
+}
+
+// #685: Add a machine is a drawer in steps. These reach its join command for one choice (step 1's defaults otherwise),
+// and change the choice later; the token made the first time is kept while it works.
+const pickIn = (d: HTMLElement, group: string, name: RegExp) =>
+  fireEvent.click(within(within(d).getByRole("radiogroup", { name: group })).getByRole("radio", { name }));
+
+async function toJoinCommand(d: HTMLElement, choice: { where?: RegExp; hardware?: RegExp }) {
+  if (choice.where) pickIn(d, "Where the agent runs", choice.where);
+  if (choice.hardware) pickIn(d, "The machine's hardware", choice.hardware);
+  fireEvent.click(within(d).getByRole("button", { name: "Next" }));
+  await act(async () => fireEvent.click(within(d).getByRole("button", { name: "Get the join command" })));
+}
+
+async function joinCommand(choice: { where?: RegExp; hardware?: RegExp } = {}, from?: HTMLElement) {
+  fireEvent.click(from ?? screen.getAllByRole("button", { name: "Add a machine" })[0]);
+  const d = screen.getByRole("dialog", { name: "Add a machine" });
+  await toJoinCommand(d, choice);
+  return d;
+}
+
+async function changeChoice(d: HTMLElement, choice: { where?: RegExp; hardware?: RegExp }) {
+  fireEvent.click(within(d).getByRole("button", { name: "Change: Where it runs, and on what" }));
+  await toJoinCommand(d, choice);
 }
 
 function mount(path = "/machines") {
@@ -70,7 +95,7 @@ describe("machines page", () => {
     expect(within(box).getByRole("link", { name: "a100-box" }).getAttribute("href")).toBe("/machines/1");
     view.unmount();
 
-    mount("/machines/1");
+    mount("/machines/1?tab=memory");
     expect(await screen.findByRole("heading", { level: 1, name: "a100-box" })).toBeTruthy();
     expect(screen.getByText("simulated inventory")).toBeTruthy();
     expect(screen.getByText("rack=r2")).toBeTruthy();
@@ -98,7 +123,7 @@ describe("machines page", () => {
     expect(summary.textContent).toContain("1 offline");
     view.unmount();
 
-    mount("/machines/2");
+    mount("/machines/2?tab=memory");
     const card = await screen.findByRole("group", { name: "GPU #0" });
     expect(card.textContent).toContain("gfx1151");
     expect(within(card).getByText("unified memory")).toBeTruthy();
@@ -118,21 +143,23 @@ describe("machines page", () => {
     });
     mount();
     expect(await screen.findByText("No machines yet")).toBeTruthy();
-    expect(screen.getByText(/one line installs the agent as a service/)).toBeTruthy();
     const [, inEmpty] = screen.getAllByRole("button", { name: "Add a machine" });
-    fireEvent.click(inEmpty); // the empty page's own button opens the same form
+    // The empty page's own button opens the same drawer, and the empty page's button goes while it is open.
+    const d = await joinCommand({ where: /^From source/ }, inEmpty);
     expect(screen.getAllByRole("button", { name: "Add a machine" })).toHaveLength(1);
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create join command" })));
-    // Plain HTTP: no install script (HTTPS only), so the manual way is open, with the flags command too.
-    expect((await screen.findByRole("tab", { name: "Manual (config file)" })).getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByLabelText("Join command with flags").textContent).toBe(created.command);
-    fireEvent.click(screen.getByRole("tab", { name: /One-line install/ }));
-    expect(screen.getByText(/served only over HTTPS/)).toBeTruthy();
-    expect(screen.getByText(/only works on this computer/)).toBeTruthy();
-    expect(screen.getByText(/Waiting for the machine to join/)).toBeTruthy();
-    const post = fetch.mock.calls.find(([u, i]) => u === "/api/machines/join-tokens" && i?.method === "POST");
-    expect((post?.[1]?.headers as Record<string, string>)["X-Forgeyard"]).toBe("1");
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    // From source: the manual way, with the flags command too.
+    expect((await within(d).findByLabelText("Join command with flags")).textContent).toBe(created.command);
+    // Plain HTTP: the token carries no install script (HTTPS only), and the page says so.
+    await changeChoice(d, { where: /^Linux service/ });
+    expect(within(d).getByText(/served only over HTTPS/)).toBeTruthy();
+    expect(within(d).getByText(/only works on this computer/)).toBeTruthy();
+    fireEvent.click(within(d).getByRole("button", { name: "I ran it" }));
+    expect(within(d).getByText("Waiting for the machine…")).toBeTruthy();
+    const post = fetch.mock.calls.filter(([u, i]) => u === "/api/machines/join-tokens" && i?.method === "POST");
+    expect(post).toHaveLength(1);
+    expect((post[0][1]?.headers as Record<string, string>)["X-Forgeyard"]).toBe("1");
+    fireEvent.click(within(d).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByText(/fyj_secret/)).toBeNull();
   });
 
@@ -152,9 +179,8 @@ describe("machines page", () => {
       });
       const view = mount();
       await screen.findByText("No machines yet");
-      fireEvent.click(screen.getAllByRole("button", { name: "Add a machine" })[0]);
-      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create join command" })));
-      await screen.findByRole("tab", { name: "Manual (config file)" });
+      await joinCommand({ where: /^Linux service/ });
+      await screen.findByLabelText("Install command");
       return view;
     };
     let view = await open({ ...base, proxy_certificate: { url: "https://forge.example.com", issuer: "Example Edge", publicly_trusted: true } });
@@ -164,7 +190,6 @@ describe("machines page", () => {
     expect(note.textContent).toContain("Example Edge");
     expect(within(note as HTMLElement).getByRole("link", { name: /Behind a proxy/ })).toBeTruthy();
     // No fingerprint in the command: the install step does not claim to check one.
-    fireEvent.click(screen.getByRole("tab", { name: /One-line install/ }));
     expect(screen.getByText(/checked against this machine's own trust store/)).toBeTruthy();
     expect(screen.queryByText(/checks it against the fingerprint/)).toBeNull();
     view.unmount();
@@ -224,12 +249,12 @@ describe("machines page", () => {
     view.unmount();
     mount("/machines/1");
     await screen.findByRole("heading", { level: 1, name: "a100-box" });
-    const box = document.body;
-    fireEvent.click(within(box).getByRole("button", { name: "Revoke" }));
+    fireEvent.click(within(await openMore()).getByRole("menuitem", { name: "Revoke" }));
     expect(confirm).toHaveBeenCalledOnce();
     expect(fetch.mock.calls.some(([u]) => u === "/api/machines/1/revoke")).toBe(false);
     confirm.mockReturnValue(true);
-    await act(async () => fireEvent.click(within(box).getByRole("button", { name: "Revoke" })));
+    const menu = await openMore();
+    await act(async () => fireEvent.click(within(menu).getByRole("menuitem", { name: "Revoke" })));
     expect(fetch.mock.calls.some(([u, i]) => u === "/api/machines/1/revoke" && i?.method === "POST")).toBe(true);
     expect(await screen.findByText("Revoked a100-box; its agent was disconnected.")).toBeTruthy();
   });
@@ -258,15 +283,13 @@ describe("machines page", () => {
     // The fixture has an offline machine: the one-time trust command is offered.
     expect((await screen.findByText("Machines offline since this server switched to HTTPS?")).tagName).toBe("SUMMARY");
     expect(screen.getByLabelText("Trust command").textContent).toBe(trustCmd);
-    fireEvent.click(screen.getByRole("button", { name: "Add a machine" }));
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create join command" })));
-    // Three ways; the one-line install first, and every one pins the fingerprint.
-    expect((await screen.findByRole("tab", { name: /One-line install/ })).getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByLabelText("Install command").textContent).toBe(created.install_command);
-    expect(screen.getByText(/trusts only the certificate authority with the fingerprint/)).toBeTruthy();
-    expect(screen.queryByText(/only works on this computer/)).toBeNull();
+    // Over HTTPS the Linux service is chosen first; every way pins the fingerprint.
+    const d = await joinCommand();
+    expect((await within(d).findByLabelText("Install command")).textContent).toBe(created.install_command);
+    expect(within(d).getByText(/checks it against the fingerprint/)).toBeTruthy();
+    expect(within(d).queryByText(/only works on this computer/)).toBeNull();
     // Docker: built in the page from the token, the server's address and version (FY-WEB-123..135).
-    fireEvent.click(screen.getByRole("tab", { name: "Docker" }));
+    await changeChoice(d, { where: /^Docker/, hardware: /^NVIDIA/ });
     expect(screen.getByLabelText("Build command").textContent).toBe("sudo docker build -f Dockerfile.agent -t forgeyard-agent:1.1.0 .");
     const docker = () => screen.getByLabelText("Docker command").textContent ?? "";
     expect(docker()).toMatch(/^sudo docker run -d --name forgeyard-agent .*\n {2}--gpus all \\\n/);
@@ -277,13 +300,13 @@ describe("machines page", () => {
       "-v /srv/forgeyard-models:/srv/forgeyard-models", "-e FORGEYARD_MODEL_CACHE=/srv/forgeyard-models"]) expect(docker()).toContain(part);
     expect(docker().endsWith("\n  forgeyard-agent:1.1.0")).toBe(true);
     expect(screen.queryByText(/^Advanced \/ offline/)).toBeNull(); // nothing published: the build is a step
-    fireEvent.click(screen.getByRole("button", { name: "AMD" }));
+    await changeChoice(d, { hardware: /^AMD/ });
     expect(docker()).toContain("--device /dev/kfd --device /dev/dri");
     expect(docker()).not.toContain("--gpus");
     expect(screen.getByText(/given by their number on the host: the image has no render group/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "CPU only" }));
+    await changeChoice(d, { hardware: /^CPU only/ });
     expect(docker()).not.toMatch(/--gpus|--device/);
-    fireEvent.click(screen.getByRole("tab", { name: "Manual (config file)" }));
+    await changeChoice(d, { where: /^From source/ });
     expect(screen.getByLabelText("Config file").textContent).toBe(created.config_file);
     expect(screen.getByLabelText("Join command").textContent).toBe(created.manual_commands[0]);
     expect(screen.getByLabelText("Start command").textContent).toBe(created.manual_commands[1]);
@@ -291,7 +314,7 @@ describe("machines page", () => {
     // "How do I…?" links go to the guide.
     expect(screen.getByRole("link", { name: "How do I add a machine?" }).getAttribute("href")).toMatch(/^\/guide\/(en|zh-TW)\/quick-start#3-add-a-machine$/);
   });
-  it("FY-WEB-135 the Docker tab is a form: the command follows it live, bad values give errors, values are remembered", async () => {
+  it("FY-WEB-135 the Docker command has a form: the command follows it live, bad values give errors, values are remembered", async () => {
     const fp = "sha256:" + "ab".repeat(32);
     const created = { id: "t3", created_at: "2026-11-09T10:00:00Z", expires_at: "2026-11-09T10:15:00Z", created_by: "owner",
       token: "fyj_secret", server_url: "https://forge.lan:7860", valid_minutes: 15, ca_fingerprint: fp, trust_command: null,
@@ -310,10 +333,8 @@ describe("machines page", () => {
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
     const view = mount();
     await screen.findByRole("article", { name: "Machine a100-box" });
-    fireEvent.click(screen.getByRole("button", { name: "Add a machine" }));
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create join command" })));
-    fireEvent.click(await screen.findByRole("tab", { name: "Docker" }));
-    fireEvent.click(screen.getByRole("button", { name: "AMD" }));
+    const d = await joinCommand({ where: /^Docker/, hardware: /^AMD/ });
+    await within(d).findByLabelText("Docker command");
     const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
     const docker = () => screen.getByLabelText("Docker command").textContent ?? "";
     expect((screen.getByLabelText("Server address, as that machine reaches it") as HTMLInputElement).value).toBe("https://forge.lan:7860");
@@ -328,7 +349,7 @@ describe("machines page", () => {
       "-e FORGEYARD_NAME=amd-01", "forgeyard-agent:1.1.1"]);
     expect(screen.queryByText(/is not in this server's certificate/)).toBeNull(); // 127.0.0.1 is in it
     // The same values on the other kinds.
-    fireEvent.click(screen.getByRole("button", { name: "CPU only" }));
+    await changeChoice(d, { hardware: /^CPU only/ });
     expect(docker()).toContain("-e FORGEYARD_NAME=amd-01");
 
     // Copy copies exactly what is shown.
@@ -357,9 +378,7 @@ describe("machines page", () => {
     view.unmount();
     mount();
     await screen.findByRole("article", { name: "Machine a100-box" });
-    fireEvent.click(screen.getByRole("button", { name: "Add a machine" }));
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create join command" })));
-    fireEvent.click(await screen.findByRole("tab", { name: "Docker" }));
+    await within(await joinCommand({ where: /^Docker/ })).findByLabelText("Docker command");
     expect((screen.getByLabelText("Model directory on that machine") as HTMLInputElement).value).toBe("/data/models");
     expect((screen.getByLabelText("Machine name") as HTMLInputElement).value).toBe("amd-01");
     expect((screen.getByLabelText("Port range") as HTMLInputElement).value).toBe("33000-33002");
@@ -382,10 +401,8 @@ describe("machines page", () => {
     });
     mount();
     await screen.findByRole("article", { name: "Machine a100-box" });
-    fireEvent.click(screen.getByRole("button", { name: "Add a machine" }));
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create join command" })));
-    fireEvent.click(await screen.findByRole("tab", { name: "Docker" }));
-    const panel = screen.getByRole("tabpanel");
+    const panel = await joinCommand({ where: /^Docker/ });
+    await within(panel).findByLabelText("Docker command");
     const docker = screen.getByLabelText("Docker command").textContent ?? "";
     expect(docker.endsWith(`\n  ${image}`)).toBe(true);
     expect(panel.textContent).toContain(`Docker pulls ${image} (linux/amd64 and linux/arm64) the first time`);
@@ -454,7 +471,7 @@ describe("what runs on a machine (1.4)", () => {
 
   it("FY-WEB-224 a machine's memory map splits each card by what holds it, named, with what it reserved", async () => {
     server(route(true));
-    mount("/machines/1");
+    mount("/machines/1?tab=memory");
     const four = await screen.findByRole("group", { name: "GPU #4" });
     // Each holder is named by its workload first, then by its deployment once /api/deployments has answered.
     await waitFor(() => expect(within(four).getAllByRole("link").map((a) => a.textContent)).toEqual(
@@ -468,6 +485,7 @@ describe("what runs on a machine (1.4)", () => {
     expect(two.querySelector(".holder-chip")?.textContent).toBe("notebook");
     expect(within(four).getAllByRole("link")[0].getAttribute("href")).toBe("/serving/30");
     expect(within(screen.getByRole("group", { name: "GPU #0" })).queryAllByRole("link")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("tab", { name: "Running" }));
     const running = screen.getByRole("region", { name: /Running here/ });
     expect(within(running).getAllByRole("listitem")).toHaveLength(7);
     expect(within(running).queryByRole("link", { name: "notebook" })).toBeNull();
@@ -480,7 +498,7 @@ describe("what runs on a machine (1.4)", () => {
 
   it("FY-WEB-225 users see a machine's page without Revoke, Remove, Deploy here or New app here", async () => {
     server(route(false), { ...OWNER, role: "user", is_owner: false });
-    mount("/machines/1");
+    mount("/machines/1?tab=memory");
     await screen.findByRole("heading", { level: 1, name: "a100-box" });
     await screen.findByRole("group", { name: "GPU #4" });
     for (const name of ["Revoke", "Remove", "Change GPU access"]) expect(screen.queryByRole("button", { name })).toBeNull();

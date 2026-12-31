@@ -52,7 +52,7 @@ function routes(cat: CatalogResponse, extra?: (url: string, init?: RequestInit) 
       : url === "/api/downloads" ? { status: 200, body: { downloads: [], can_download: true } } : undefined);
 }
 
-const row = async (name: string) => (await screen.findByRole("link", { name })).closest("tr") as HTMLElement;
+const row = async (name: string) => (await screen.findByRole("link", { name })).closest("article") as HTMLElement;
 const items = () => within(screen.getByRole("menu")).getAllByRole("menuitem").map((e) => e.firstElementChild!.firstElementChild!.textContent);
 
 afterEach(() => {

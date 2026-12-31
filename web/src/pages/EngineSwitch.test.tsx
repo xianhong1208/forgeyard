@@ -7,6 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router";
 
+import { openMore } from "../test/detail";
 import App from "../App";
 import { AuthProvider } from "../auth";
 import { DownloadList } from "../components/DownloadTo";
@@ -226,8 +227,10 @@ describe("Download to… for an engine alone (1.5.2)", () => {
       if (url === "/api/models") return { status: 200, body: catalog };
       return { status: 200, body: { machines: [], deployments: [] } };
     });
-    mount("/models/engines/vllm-0-34-0");
-    fireEvent.click(await screen.findByRole("button", { name: "Download to…" }));
+    // #698: Download to… is in the header's "⋯" menu; the downloads are on the Variants tab, under Machines.
+    mount("/models/engines/vllm-0-34-0?tab=variants");
+    await screen.findByRole("heading", { level: 1 });
+    fireEvent.click(within(await openMore()).getByRole("menuitem", { name: "Download to…" }));
     const dlg = await screen.findByRole("dialog");
     expect(within(dlg).getByText(/Only the engine is fetched: the image or program of the variant each machine would run/)).toBeTruthy();
     await within(dlg).findByText("gpu-01");
@@ -255,14 +258,15 @@ describe("Download to… for an engine alone (1.5.2)", () => {
     mount("/models/engines/vllm-0-34-0");
     const hint = await screen.findByText(/now runs 0\.34\.0, the same version as this copy/);
     expect(hint.textContent).toBe("The built-in vllm now runs 0.34.0, the same version as this copy: deployments on this copy can switch back to it in Edit, and then this copy can be deleted.");
-    expect(screen.getByRole("button", { name: "Download to…" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    const menu = await openMore();
+    expect(within(menu).getByRole("menuitem", { name: "Download to…" })).toBeTruthy();
+    expect(within(menu).queryByRole("menuitem", { name: "Edit" })).toBeNull();
     cleanup();
     localStorage.setItem(LANG_KEY, "zh-TW");
     mount("/models/engines/vllm-0-34-0");
     const zh = await screen.findByText(/現在已經是 0\.34\.0/);
     expect(zh.textContent).toBe("內建的 vllm 現在已經是 0.34.0，和這個複本同一版：用這個複本的部署可以在「編輯」裡改回內建版本，之後就能刪除這個複本。");
-    expect(screen.getByRole("button", { name: "下載到…" })).toBeTruthy();
+    expect(within(await openMore()).getByRole("menuitem", { name: "下載到…" })).toBeTruthy();
   });
 
   it("FY-WEB-886: on a machine's list an engine-only download names the engine, links to its page and cancels by its name", async () => {

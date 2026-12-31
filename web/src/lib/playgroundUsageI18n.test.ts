@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { setLang } from "../i18n/lang";
-import { METRICS, SPLITS, STEP_HEAD, STEP_WORD, VIEWS, formatTick, formatValue, periodLabel, periodTitle, rowName, textUnits } from "./charts";
+import { METRICS, SPLITS, STEP_HEAD, STEP_WORD, formatTick, formatValue, periodLabel, periodTitle, rowName, textUnits } from "./charts";
 import { answerError, elapsed } from "./gateway";
 import { clock, imageProblem, pickerDetail, playError } from "./playground";
 import { TASK_HELP, ZERO_SHOT_HELP, checkImage, parseLabels, targets } from "./vision";
@@ -139,17 +139,13 @@ describe("Usage's charts", () => {
     expect(rowName("7", "Other (3)", "zh-TW")).toBe("Other (3)");   // a key someone named so
   });
 
-  it("FY-WEB-788 the views, splits, metrics and steps follow the language when read; CJK text is measured wider", () => {
-    expect(VIEWS.map((v) => v.label)).toEqual(["Daily", "Weekly", "Monthly"]);
-    expect(VIEWS[1].range).toBe("the last 13 weeks");
+  it("FY-WEB-788 the splits, metrics and steps follow the language when read; CJK text is measured wider", () => {
     expect(SPLITS.map((s) => s.label)).toEqual(["Total", "Key", "Model", "Provider", "Person", "Team", "Source"]);
     expect(SPLITS.find((s) => s.id === "user")?.admin).toBe(true);
     expect(SPLITS.find((s) => s.id === "team")?.admin).toBe(true);
     expect(METRICS.find((m) => m.id === "tokens")?.label).toBe("Tokens (in + out)");
     expect([STEP_WORD.week, STEP_HEAD.week]).toEqual(["week", "Week"]);
     setLang("zh-TW");
-    expect(VIEWS.map((v) => v.label)).toEqual(["每日", "每週", "每月"]);
-    expect(VIEWS[1].range).toBe("最近 13 週");
     expect(SPLITS.map((s) => s.label)).toEqual(["總計", "金鑰", "模型", "供應商", "使用者", "團隊", "來源"]);
     expect(METRICS.find((m) => m.id === "busy_ms")?.label).toBe("忙碌時間");
     expect([STEP_WORD.month, STEP_HEAD.day]).toEqual(["個月", "日期"]);

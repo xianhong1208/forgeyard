@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// #189, page group 4: API keys, Cloud (providers, prices, budgets, cloud models, routes), Users, the audit log, my
+// #189, page group 4: API keys, Cloud (providers, prices, budgets, provider models, routes), Users, the audit log, my
 // account and Trust this server, in Traditional Chinese, and the English text they had before.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -127,12 +127,12 @@ describe("API keys in zh-TW", () => {
     expect(screen.getByText("base_url")).toBeTruthy();
     const table = screen.getByRole("table");
     expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(
-      ["金鑰", "模型", "限制", "雲端", "預算", "上次使用", "到期", "狀態", "操作"]);
+      ["金鑰", "模型", "限制", "雲端", "雲端預算", "上次使用", "到期", "狀態", "操作"]);
     const row = within(table).getByText("laptop").closest("tr") as HTMLElement;
     expect(within(row).getByText("所有部署")).toBeTruthy();
     expect(within(row).getByText("每分鐘 60 次請求")).toBeTruthy();
     expect(within(row).getByText("每分鐘 1.5 萬個 token")).toBeTruthy();
-    expect(within(row).getByText("永不").getAttribute("title")).toBe("請求永遠不會離開你的網路。對這把金鑰來說，只在雲端的模型不存在。");
+    expect(within(row).getByText("只用本機").getAttribute("title")).toBe("只用本機：只用你自己機器上的模型，資料不會離開公司網路。本機忙不過來時會排隊或回『太忙』，不會改送雲端；只在雲端供應商那邊的模型，這把金鑰用不了。");
     expect(within(row).getByText("啟用中")).toBeTruthy();
     expect(within(row).getAllByText("從未").length).toBe(2);
     expect(row.querySelector("td")?.getAttribute("data-label")).toBe("金鑰");
@@ -144,9 +144,9 @@ describe("API keys in zh-TW", () => {
     expect(screen.getByRole("heading", { name: "金鑰的限制" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "雲端政策" })).toBeTruthy();
     const policy = screen.getByLabelText("政策") as HTMLSelectElement;
-    expect([...policy.options].map((o) => o.textContent)).toEqual(["不使用雲端", "個人可自行選擇溢出", "預設溢出", "允許雲端", "自訂"]);
+    expect([...policy.options].map((o) => o.textContent)).toEqual(["全部只用本機", "預設只用本機，個人可改成忙時送雲端", "預設忙時送雲端", "預設忙時送雲端，個人可開放雲端模型", "自訂"]);
     expect(policy.value).toBe("opt-in");
-    expect(screen.getByText("新金鑰預設為「永不」；個人可以把自己的金鑰設為「僅溢出時」。")).toBeTruthy();
+    expect(screen.getByText("新金鑰為「只用本機」；個人最多可把自己的金鑰設為「本機優先，忙時改送雲端」。")).toBeTruthy();
     headingsInChinese();
   });
 
@@ -167,15 +167,15 @@ describe("API keys in zh-TW", () => {
     expect(screen.getByLabelText(/所有部署，包含之後新增的/)).toBeTruthy();
     expect(screen.getByText("留空：使用預設值；最多 120。")).toBeTruthy();
     const picks = screen.getByRole("radiogroup", { name: "這把金鑰可以使用雲端供應商嗎？" });
-    expect(within(picks).getByText("允許").closest("label")?.getAttribute("title")).toBe("管理員尚未允許個人金鑰這樣設定");
-    fireEvent.click(within(picks).getByText("僅溢出時"));
-    expect(screen.getByLabelText("每月預算（美元）")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("每月預算（美元）"), { target: { value: "-1" } });
+    expect(within(picks).getByText("本機優先，也能直接用雲端模型").closest("label")?.getAttribute("title")).toBe("管理員尚未允許個人金鑰這樣設定");
+    fireEvent.click(within(picks).getByText("本機優先，忙時改送雲端"));
+    expect(screen.getByLabelText("每月雲端預算（美元）")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("每月雲端預算（美元）"), { target: { value: "-1" } });
     fireEvent.change(screen.getByLabelText("名稱"), { target: { value: "ci" } });
-    fireEvent.click(screen.getByRole("button", { name: "建立金鑰" }));
-    expect(await screen.findByText("每月預算：以美元填寫，例如 25 或 2.50（留空：沒有預算）。")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("每月預算（美元）"), { target: { value: "5" } });
-    fireEvent.click(screen.getByRole("button", { name: "建立金鑰" }));
+    fireEvent.click(screen.getByRole("button", { name: "建立" }));
+    expect(await screen.findByText("每月雲端預算：以美元填寫，例如 25 或 2.50（留空：沒有預算）。")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("每月雲端預算（美元）"), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "建立" }));
     expect(await screen.findByRole("heading", { name: "現在就複製你的金鑰" })).toBeTruthy();
     expect(screen.getByText(/只會顯示這一次；Forgeyard 只保存它的雜湊值和前綴/)).toBeTruthy();
     expect(screen.getByText(/它將於.*到期。/)).toBeTruthy();
@@ -191,11 +191,11 @@ describe("API keys in zh-TW", () => {
       keys: [key({ budget: budget(10_000_000, 9_000_000, "warning") }), locked],
       resets_at: "2026-12-01T00:00:00Z", person_budget: budget(20_000_000, 1_250_000) }) } : undefined));
     mount("/keys");
-    expect(await screen.findByRole("heading", { name: "你的每月預算" })).toBeTruthy();
-    expect(screen.getByText("本月你所有金鑰和試用區合計的雲端花費。它會在 UTC 時間 12月1日 00:00 重新計算。")).toBeTruthy();
-    expect(screen.getByRole("meter", { name: "你的每月預算：US$1.25，預算 US$20.00" })).toBeTruthy();
-    expect(screen.getByText("owner 的 laptop（fyk_AbCdEfGh…）：預算超過 80%。")).toBeTruthy();
-    expect(screen.getByText("ursula 的 ci（fyk_AbCdEfGh…）：預算已用完；在 UTC 時間 12月1日 00:00 之前，它的請求只走本機。")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "個人雲端預算" })).toBeTruthy();
+    expect(screen.getByText("你所有金鑰和試用區合計。只算送到雲端的花費，本機執行不計入；在 UTC 時間 12月1日 00:00 重新計算。", { exact: false })).toBeTruthy();
+    expect(screen.getByRole("meter", { name: "個人雲端預算：US$1.25，預算 US$20.00" })).toBeTruthy();
+    expect(screen.getByText("owner 的 laptop（fyk_AbCdEfGh…）：金鑰雲端預算超過 80%。")).toBeTruthy();
+    expect(screen.getByText("ursula 的 ci（fyk_AbCdEfGh…）：金鑰雲端預算已用完；在 UTC 時間 12月1日 00:00 之前，它的請求只走本機。")).toBeTruthy();
     const row = screen.getByText("ci", { selector: ".strong" }).closest("tr") as HTMLElement;
     expect(within(row).getAllByText("由 owner 設定").length).toBe(2);
     expect(within(row).getByText("已用完")).toBeTruthy();
@@ -203,7 +203,7 @@ describe("API keys in zh-TW", () => {
     const form = screen.getByRole("form", { name: "ci 的限制" });
     expect(within(form).getByText("已對 ursula 鎖定（由 owner 設定）。清空即可解除鎖定。", { selector: "#f-rpm-k4-hint" })).toBeTruthy();
     expect(within(form).getByRole("button", { name: "解除請求數鎖定" })).toBeTruthy();
-    expect(within(form).getByRole("button", { name: "解除預算鎖定" })).toBeTruthy();
+    expect(within(form).getByRole("button", { name: "解除雲端預算鎖定" })).toBeTruthy();
   });
 
   it("FY-WEB-823 the key lines of lib/gateway in each language: limits, models, the fold", () => {
@@ -227,8 +227,8 @@ describe("API keys in zh-TW", () => {
     expect(keyModels(k)).toBe("chat, embed");
     expect(foldLabel(revoked, false)).toBe("顯示 2 把已撤銷或已過期的金鑰");
     expect(foldLabel([revoked[1]], true)).toBe("隱藏已過期的金鑰");
-    expect(CLOUD_LABEL.fallback).toBe("僅溢出時");
-    expect(CLOUD_POLICIES.map((p) => p.label)).toEqual(["不使用雲端", "個人可自行選擇溢出", "預設溢出", "允許雲端"]);
+    expect(CLOUD_LABEL.fallback).toBe("本機優先，忙時改送雲端");
+    expect(CLOUD_POLICIES.map((p) => p.label)).toEqual(["全部只用本機", "預設只用本機，個人可改成忙時送雲端", "預設忙時送雲端", "預設忙時送雲端，個人可開放雲端模型"]);
     expect(policyLabel("custom")).toBe("自訂");
   });
 });
@@ -266,10 +266,10 @@ describe("Cloud in zh-TW", () => {
     mount("/cloud");
     expect(await screen.findByRole("heading", { level: 1, name: "雲端" })).toBeTruthy();
     const tabs = screen.getByRole("tablist", { name: "雲端" });
-    expect(within(tabs).getAllByRole("tab").map((x) => x.textContent)).toEqual(["供應商", "雲端模型"]);
+    expect(within(tabs).getAllByRole("tab").map((x) => x.textContent)).toEqual(["供應商", "供應商模型"]);
     const row = (await screen.findByRole("link", { name: "openai" })).closest("tr") as HTMLElement;
     expect(within(row).getByText("雲端")).toBeTruthy();
-    expect(within(row).getByText("預算超過 80%")).toBeTruthy();
+    expect(within(row).getByText("雲端預算超過 80%")).toBeTruthy();
     expect(within(row).getByText("冷卻中 12 秒").getAttribute("title")).toBe("它最近失敗過，會被排在最後嘗試");
     expect(within(row).getByText(/US\$0.15 \/ US\$0.60/)).toBeTruthy();
     expect(screen.getByRole("heading", { name: "哪些連線會離開這台伺服器" })).toBeTruthy();
@@ -300,9 +300,9 @@ describe("Cloud in zh-TW", () => {
     expect(screen.getByRole("link", { name: /雲端供應商/ })).toBeTruthy();
     expect(screen.getByText(/https:\/\/api.openai.com\/v1 · 由 owner 新增於/)).toBeTruthy();
     expect(screen.getByText("金鑰 …9f2c")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "每月預算" })).toBeTruthy();
-    expect(screen.getByText("本月預算已花掉超過 80%。")).toBeTruthy();
-    expect(screen.getByRole("meter", { name: "openai 的預算：US$45.00，預算 US$50.00" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "openai 的雲端預算" })).toBeTruthy();
+    expect(screen.getByText("本月雲端預算已花掉超過 80%。")).toBeTruthy();
+    expect(screen.getByRole("meter", { name: "openai 的雲端預算：US$45.00，預算 US$50.00" })).toBeTruthy();
     const models = screen.getByRole("heading", { name: "模型" }).closest("section") as HTMLElement;
     expect(within(models).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(
       ["模型", "提供", "每 100 萬個 token 的價格", "上下文", "使用它的路由", "伺服器啟動以來", "操作"]);
@@ -350,7 +350,7 @@ describe("Cloud in zh-TW", () => {
     expect(await screen.findByText("已把 OpenRouter 的價格套用到 1 個模型。略過：o-mystery: OpenRouter 沒有列出它。")).toBeTruthy();
   });
 
-  it("FY-WEB-828 cloud models and a route's page in zh-TW: tiers, where each target is, and when a request moves on", async () => {
+  it("FY-WEB-828 provider models and a route's page in zh-TW: tiers, where each target is, and when a request moves on", async () => {
     zh();
     server((url) => {
       if (url === "/api/routes") return { status: 200, body: { routes: [SMART], cloud: "on", is_admin: true } };
@@ -359,6 +359,8 @@ describe("Cloud in zh-TW", () => {
     });
     mount("/cloud?tab=models");
     const card = await screen.findByRole("article", { name: "模型名稱 smart" });
+    // #688: the tab says where these models run, in Taiwan wording.
+    expect(screen.getByText(/這些模型在供應商那邊執行，不在你的機器上：送給它們的請求會離開你的網路/)).toBeTruthy();
     expect(within(card).getByText("先本機，再雲端")).toBeTruthy();
     expect(within(card).getByText("對話")).toBeTruthy();
     expect(within(card).getByText("首先")).toBeTruthy();
@@ -367,13 +369,13 @@ describe("Cloud in zh-TW", () => {
     expect(screen.getByText(/用戶端把這個名稱當作/)).toBeTruthy();
     fireEvent.click(within(card).getByRole("link", { name: "編輯" }));
     expect(await screen.findByRole("heading", { level: 1, name: "smart" })).toBeTruthy();
-    expect(screen.getByText("04 · 雲端 · 雲端模型")).toBeTruthy();
+    expect(screen.getByText("04 · 雲端 · 供應商模型")).toBeTruthy();
     expect(screen.getByText("對話 · 由 owner 建立")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "層" })).toBeTruthy();
     expect(screen.getByText("接著，第 2 層")).toBeTruthy();
     expect(screen.getByLabelText("Gemini/gemini-2.5-flash 的權重")).toBeTruthy();
     expect(screen.getByText(/沒有就緒的本機副本、每個副本都在忙、推論引擎回傳 429 或 503、或提示詞超過本機的上下文長度時，移到下一層（最多先等 250 毫秒/)).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "什麼時候往下移" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "什麼時候改送下一層" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "儲存" })).toBeTruthy();
     headingsInChinese(["smart"]);
   });
@@ -388,14 +390,14 @@ describe("Cloud in zh-TW", () => {
     expect(targetName(gone)).toBe("(removed)");
     expect(spillRules(SMART)).toBe("Moves to the next tier when no local replica is ready, every replica is busy, the engine answers 429 or 503, the prompt is longer than the local context (after waiting up to 250 ms for a slot). Never once the answer has started.");
     expect(spillRules({ ...SMART, wait_ms: 0, spill_on_long_prompt: false })).toBe("Moves to the next tier when no local replica is ready, every replica is busy, the engine answers 429 or 503. Never once the answer has started.");
-    expect(spillRules(one)).toBe("Only one tier has a target: a request has nowhere else to go. Put another local deployment or a cloud model in a later tier.");
+    expect(spillRules(one)).toBe("Only one tier has a target: a request has nowhere else to go. Put another local deployment or a provider model in a later tier.");
     expect(spillRules({ ...one, local_only: true })).toBe("Never leaves your network (local only).");
     expect(targetHeader("local:chat")).toBe("local chat");
     zh();
     expect(ROUTE_KIND_LABEL.cloud).toBe("僅雲端");
     expect(targetWhere(off)).toBe("雲端 · 供應商已停用");
     expect(targetName(gone)).toBe("（已移除）");
-    expect(spillRules(one)).toBe("只有一層有目標：請求沒有別的地方可去。把另一個本機部署或雲端模型放進後面的層。");
+    expect(spillRules(one)).toBe("只有一層有目標：請求沒有別的地方可去。把另一個本機部署或供應商模型放進後面的層。");
     expect(spillRules({ ...SMART, wait_ms: 0, spill_on_long_prompt: false })).toBe("沒有就緒的本機副本、每個副本都在忙、或推論引擎回傳 429 或 503 時，移到下一層。回答一旦開始就不會再移。");
     expect(targetHeader("local:chat")).toBe("本機 chat");
     expect(targetHeader("provider:Gemini/x")).toBe("Gemini/x");

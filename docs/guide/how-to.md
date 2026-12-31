@@ -12,7 +12,7 @@ agent was installed with the one-line install (service `forgeyard-agent`, settin
    amd-smi list
    ```
 
-2. Add it like any other machine: **Machines** → **Add a machine** → **One-line install**, and
+2. Add it like any other machine: **Machines** → **Add a machine** → **Linux service** → **AMD GPU or APU**, and
    run the command there.
 3. Check what the agent sees:
 
@@ -66,8 +66,8 @@ of the carve-out and GTT. The deployment's events say which variant it got (`…
 
 A deployment cannot choose the variant itself. To run a card with the other one, add a custom
 engine (**Models → Engines → Add a custom engine**, *Start from a built-in engine*: `llama-cpp`): the copy
-gets another name; keep only the variant you want under `variants` and save. A custom engine's card
-has **Edit** and **Delete** (refused while a deployment uses it).
+gets another name; keep only the variant you want under `variants` and save. A custom engine's row
+has **Edit** and **Delete** in its **⋯** menu (Delete is refused while a deployment uses it).
 
 **From a custom `llama-cpp-vulkan` recipe.** Before 1.3, Vulkan needed a custom recipe; the built-in
 one replaces it. A deployment keeps the recipe it was made with, so deploy the model again with
@@ -142,7 +142,7 @@ command here runs in that distribution's shell (type `wsl` in PowerShell to open
 
    Docker Desktop with its WSL2 backend works too. A Docker alternative without GPU support starts the
    agent, but cannot run models on the GPU.
-4. **Machines** → **Add a machine** → **Docker** → **Windows (WSL2)**, fill in the form, and run the
+4. **Machines** → **Add a machine** → **Windows (WSL2)**, go on to **Run the join command**, fill in the form, and run the
    command in the distribution:
 
    ```bash
@@ -182,8 +182,9 @@ on Docker Hub as `docker.io/tonyhuang1101/forgeyard-agent`, for linux/amd64 and 
 need amd64: ROCm is x86_64 only), tagged with the release's version. The command pulls the one that
 matches your server.
 
-**Machines** → **Add a machine** → **Docker** writes the command for you: pick the machine's GPUs
-(NVIDIA, AMD, CPU only, or [Windows (WSL2)](#add-a-windows-machine-wsl2)) and fill in the form above the command.
+**Machines** → **Add a machine** → **Docker** writes the command for you: pick the machine's hardware (NVIDIA, AMD or
+CPU only; for Windows pick [Windows (WSL2)](#add-a-windows-machine-wsl2) instead of Docker), go on to **Run the join
+command** and fill in the form above the command.
 Like every command on that page, it runs on the machine you add, in a Linux shell (bash): SSH in first
 when it is another computer. The command follows the form as
 you type, **Copy** copies exactly what is shown, and the values are remembered in this browser for
@@ -432,7 +433,7 @@ with nowhere else to go waits ([No free host port](troubleshooting.md#a-replica-
 
 ### Choose its internet access
 
-On the machine's page (admins), under **Models in cache**, set **Internet access for downloads**
+On the machine's page (admins), on the **Settings** tab, set **Internet access for downloads**
 ([details](#give-an-offline-machine-models-through-the-server)):
 
 - **Always through the server**: for a machine with no internet access at all, like `amd-01`. Every
@@ -635,7 +636,7 @@ and any image file can be **uploaded** from the machine's page
 ([Upload an engine image to a machine](#upload-an-engine-image-to-a-machine)). The steps below still
 work, for an older agent or without the server.
 
-1. **Find the image.** On **Models → Engines**, open **Machine without registry access:
+1. **Find the image.** On **Models → Engines**, open the engine's page and then **Machine without registry access:
    load the image** on the recipe: it lists the image of each container variant with the commands
    below filled in. A machine gets the first variant whose `when` matches its card
    ([Built-in recipes](reference.md#built-in-recipes)): llama.cpp runs an AMD APU (gfx1151, gfx1150,
@@ -949,7 +950,7 @@ What is different from Anthropic's own API:
 
 - **Providers: Anthropic only.** A route's Anthropic provider gets the request at Anthropic's own `/v1/messages`,
   with your `anthropic-version` and `anthropic-beta`, and keeps prompt caching and thinking; a key with cloud
-  **Fallback** reaches it only after a local tier, as for chat. Other providers are skipped: a model that only they
+  **Local first, cloud when busy** reaches it only after a local tier, as for chat. Other providers are skipped: a model that only they
   serve answers 400 `endpoint_local_only`; use `/v1/chat/completions` for those. A request with images stays on local
   deployments.
 - **Errors** have Anthropic's shape, with Forgeyard's own `error.code` (for example `model_not_found`,
@@ -1031,9 +1032,9 @@ What is different from OpenAI's own API:
 
 A model whose route has an OpenAI or Azure OpenAI provider (see [Cloud providers](cloud-providers.md)) takes the same
 requests: the gateway sends them to the provider's own `/v1/responses` with the provider's key, never yours. Which
-target answers follows the key's cloud setting, as for chat: with **Only to spill** (`fallback`) the provider answers only when the
-local tiers before it cannot (`X-Forgeyard-Target` names it), with **Allowed** (`on`) it may answer a model only the provider
-serves, and with **Never** (`off`) or `X-Forgeyard-Local-Only: 1` it never does. The code above does not change.
+target answers follows the key's cloud setting, as for chat: with **Local first, cloud when busy** (`fallback`) the provider answers only when the
+local tiers before it cannot (`X-Forgeyard-Target` names it), with **Local first, plus cloud models** (`on`) it may answer a model only the provider
+serves, and with **Local only** (`off`) or `X-Forgeyard-Local-Only: 1` it never does. The code above does not change.
 
 - Forgeyard still stores nothing, and the provider does not either: `store` is always sent as `false`. Send the whole
   conversation each time, as above; the response's `id` from OpenAI cannot be used with `previous_response_id`.
@@ -1460,7 +1461,7 @@ health says when a deployment of a gated model has no token to use (`gated-model
 ## Share requests between two local deployments
 
 A deployment's **Routing and fallback** section, on its page, takes other local deployments as well as
-cloud models. Use it to put two copies of a model behind one model name: a 4-bit and an 8-bit build of
+provider models. Use it to put two copies of a model behind one model name: a 4-bit and an 8-bit build of
 the same model, or the same model on two machines. Admins:
 
 1. Deploy the second copy as usual, under a model name of its own (say `qwen3-8b-q8` beside
@@ -1468,7 +1469,7 @@ the same model, or the same model on two machines. Admins:
 2. Open the first deployment from **Serving**. In **Routing and fallback**, add the second deployment:
    - **to the first tier**, beside the deployment itself, to **share** the requests: the ready replicas
      of both take them in turn, the one with the fewest requests in flight first. (Weights split
-     requests between cloud models only.)
+     requests between provider models only.)
    - **to a later tier** (**Add a tier**), to use it **only when the first tier cannot serve**: no
      replica is ready, every one is busy, or the engine answers 429 or 503. See
      [when a request spills](cloud-providers.md#when-a-request-spills).
@@ -1477,7 +1478,7 @@ the same model, or the same model on two machines. Admins:
 Clients keep sending the first deployment's model name; `X-Forgeyard-Target` on the answer says which
 deployment served it. The second deployment still answers under its own name too. A local tier needs no
 cloud setting on the key: every key may use it. To share two deployments under a new name instead, make
-one on **Cloud → Cloud models** with both in its first tier.
+one on **Cloud → Provider models** with both in its first tier.
 
 ## Serve LoRA adapters
 
@@ -1602,9 +1603,9 @@ instead.
 Admins: open **Cloud → Providers**, choose **Add a provider**, pick OpenAI, Anthropic, Google
 Gemini, Azure OpenAI, OpenRouter or *OpenAI-compatible server*, paste the key, and **Test
 connection**. Add the models you want, then use one: open a deployment, and in **Routing and
-fallback** choose **Add a tier**, put the cloud model in it and **Save routing**; or serve it under a
-name of its own with **Cloud → Cloud models → New cloud model**. Give the keys that may use it a cloud setting other than
-**Never** on **API keys**, or choose a [cloud policy](#choose-the-cloud-policy-for-keys).
+fallback** choose **Add a tier**, put the provider model in it and **Save routing**; or serve it under a
+name of its own with **Cloud → Provider models → New provider model**. Give the keys that may use it a cloud setting other than
+**Local only** on **API keys**, or choose a [cloud policy](#choose-the-cloud-policy-for-keys).
 [Cloud providers](cloud-providers.md#add-a-provider) has the steps for each provider, and what each
 one's endpoint cannot do.
 
@@ -1622,14 +1623,14 @@ keys to cloud providers. Pick one and choose **Save cloud policy**:
 
 | Policy | New keys get | People may set their own keys to |
 |---|---|---|
-| **No cloud** (the default) | Never | Never |
-| **People may opt in to spill** | Never | Only to spill |
-| **Spill by default** | Only to spill | Only to spill |
-| **Cloud allowed** | Only to spill | Allowed |
+| **Local only for everyone** (the default) | Local only | Local only |
+| **Local only by default; people may choose cloud when busy** | Local only | Local first, cloud when busy |
+| **Cloud when busy by default** | Local first, cloud when busy | Local first, cloud when busy |
+| **Cloud when busy by default; people may add cloud models** | Local first, cloud when busy | Local first, plus cloud models |
 | **Custom** | your choice | your choice |
 
-*Only to spill* sends a request to a cloud tier only when the local deployment is unavailable, busy or
-answers 429 or 503; *Allowed* also uses cloud tiers placed before local ones. Changing the policy
+*Local first, cloud when busy* sends a request to a cloud tier only when the local deployment is unavailable, busy or
+answers 429 or 503; *Local first, plus cloud models* also uses cloud tiers placed before local ones. Changing the policy
 changes no existing key's own setting, but a lower maximum applies at once to keys people set
 higher. Admins may give any key any setting, which locks it for its owner. Budgets still apply:
 [Track and limit cloud spend](#track-and-limit-cloud-spend).
@@ -1644,21 +1645,22 @@ Admins, once providers are in use:
 1. **Set prices.** On **Cloud → Providers**, choose **Refresh prices from OpenRouter**. Check the suggested
    matches, tick the rows to take, and choose **Apply ticked**. For a model OpenRouter does not list,
    open its provider, choose **Prices** on the model, type the prices from the provider's pricing
-   page (US dollars per million tokens), and **Save prices**. A cloud model without a price is counted
+   page (US dollars per million tokens), and **Save prices**. A provider model without a price is counted
    *without a price*, and is refused under any budget.
 2. **Watch the cost.** **Usage** → **Cost** shows the cost per day, key, person, model or provider,
    and how much was served locally.
-3. **Set budgets**, per calendar month (UTC), in US dollars:
-   - a key: **API keys** → the key's **Limits** → **Monthly budget (USD)** → **Save limits**. An
-     admin's value on someone else's key is locked for its owner; **Unlock budget** removes it;
-   - a person: **Usage** → **Cost** → **Budgets this month**, with **Everyone** selected → **Set
-     budget**;
-   - a provider: its page → **Monthly budget** → **Save budget**.
-4. **Watch the alerts.** At 80% and 100% of a budget, the **Audit log** gets one event
+3. **Set cloud budgets**, per calendar month (UTC), in US dollars. They count cloud spend only and reset on
+   the 1st of each month at 00:00 (UTC):
+   - key cloud budget: **API keys** → the key's **Limits** → **Monthly cloud budget (USD)** → **Save limits**. An
+     admin's value on someone else's key is locked for its owner; **Unlock cloud budget** removes it;
+   - personal cloud budget: **Usage** → **Cost** → **Cloud budgets**, with **Everyone** selected → **Set
+     cloud budget**;
+   - a provider's cloud budget: its page → **{provider}'s cloud budget** → **Save cloud budget**.
+4. **Watch the alerts.** At 80% and 100% of a cloud budget, the **Audit log** gets one event
    (`budget.warning`, `budget.exhausted`), and the pages show a warning. There is no e-mail.
 
 How cost is worked out, how a budget reserves money and what happens when it runs out:
-[Cost and prices](cloud-providers.md#cost-and-prices) and [Budgets](cloud-providers.md#budgets).
+[Cost and prices](cloud-providers.md#cost-and-prices) and [Cloud budgets](cloud-providers.md#budgets).
 
 ## Change a deployment
 
@@ -1999,12 +2001,13 @@ when the person who made it leaves. See [Teams](concepts.md#teams).
 4. **Give it machines** (admins, 1.7.1): on the team's page, **Machines** → **Add machine**, or on a machine's page,
    **Teams**. The team's operators and managers see those machines and deploy on them, and the team's deployments
    place only there. A machine may be in several teams; one in no team is in the shared pool, which every operator
-   sees and uses. People who are not operators see no machine.
+   sees and uses. People who are not operators see no machine. What already runs on a machine keeps running when its
+   teams change.
 5. **Give it deployments** (admins and the team's operators): choose the **Team** when deploying, or on a
    deployment's **Change** page. The team's operators and managers deploy, stop, start, change (the engine version
    and extra arguments too) and delete them.
-6. **Set a cloud budget** (admins): **Change team** → **Monthly cloud budget**. Requests with the team's keys are
-   reserved against it like a key's budget.
+6. **Set the team cloud budget** (admins): **Change team** → **Monthly cloud budget (USD)**. Requests with the team's keys are
+   reserved against it like a key cloud budget.
 7. **Watch its usage**: **Usage** → **Team** (the team's managers and admins). Admins with **Everyone** can split by
    **Team**.
 
@@ -2815,7 +2818,7 @@ pg_restore --clean --if-exists -d forgeyard forgeyard-before-1.6.5.dump
 
 ## Update an agent
 
-Every machine's page has an **Update the agent** section. For admins it shows the complete command that brings
+Every machine's page has an **Update the agent** setting on its **Settings** tab. For admins it shows the complete command that brings
 that machine's agent to the server's version, made from what the agent reported about how it runs (agents from
 1.4.2 on report it each time they connect):
 
@@ -2889,7 +2892,7 @@ local tier. Admins see the results in three places:
 - **Get started → Setup health** lists every finding, with what to do and a link to where it is
   fixed.
 - **A count in the top bar** shows errors and warnings. It disappears when there are none.
-- **A banner on the page concerned** (Machines, Serving, API keys, Cloud, a cloud model,
+- **A banner on the page concerned** (Machines, Serving, API keys, Cloud, a provider model,
   a deployment, Users) shows that page's findings.
 
 Users and operators see none of it.
@@ -2930,7 +2933,7 @@ saying so. The groups, in the order they run:
 | `machines` | each machine is online with its hardware; its GPU allowlist is enforced; join commands pin the CA |
 | `models` | deploys small models and waits for them: Qwen3-1.7B GGUF on each CPU machine; a chat, an embedding, a rerank and a speech model on the GPU machine (each skipped if its estimate does not fit); the estimate on the deployment page; **Try it** |
 | `gateway` | `/v1`: chat, streaming, embeddings, rerank, transcription; key allowlists, limits and revoking; the key guard on every replica port; balancing between the two CPU machines; the Playground; usage |
-| `cloud` | with `--cloud-provider`: spilling, keys set to **Never**, local only, the cloud maximum, cost, and budgets with their alerts |
+| `cloud` | with `--cloud-provider`: spilling, keys set to **Local only**, local only, the cloud maximum, cost, and budgets with their alerts |
 | `requests` | the [request log](concepts.md#the-request-log): the `X-Request-Id` of a chat, a streamed chat, an unknown model (404), a key over its limit (429), a key that does not exist (401), the Playground, a person's key, a team key and the `cloud` group's spill each leads to a row with what the client saw (status, error code, tokens, deployment, machine, target, tier, spill reason, stream, key, team, person); a random string sent in the prompts, the `user` field and a header appears in no row and neither download, nor in the files given with `--canary-files` (the SQLite database, its `-wal` file and the server's log, when you run the script on the server's computer); who sees which rows; the CSV and JSON-lines downloads agree field for field and are in the audit log; the log is turned off for about 10 seconds and on again (requests from anyone in those seconds have no row), and its settings are put back |
 | `teams` | [teams](concepts.md#teams) and [GPU hours](concepts.md#gpu-hours) (`scripts/accept_teams.py`): two teams, one with a manager and a member, the other with a manager of its own. Who adds people and who makes team keys (a member gets `403 not_team_manager`, another team's manager `404 team_not_found`); a deployment that belongs to the team (Qwen3-0.6B on vLLM, on a share of a card on the GPU machine; without one, the `models` group's CPU model on the CPU machine) answers the team key, and the request log row and the usage name the team; the team's GPU hours grow like a measured 90-second window times the replica's share of the card (within two 5-second usage writes) and stop growing when it is stopped, and only the team's manager sees them; the manager changes a setting, stops and starts it, but not its engine arguments or its team (`403 operators_only`), and a member or another team's manager gets `403 forbidden`; with `--cloud-provider`, one request to the provider counts to the team's budget and no person's, then a budget just above that spend refuses the next request (`402 budget_exhausted`, `X-Forgeyard-Budget-Exhausted: team`) and alerts at 80 % and 100 % once each; the **Teams** pages as an admin and as the manager at 1440, 1100, 900 and 390 px; the team key still works after its maker leaves the team and is deleted, and gets `401` once revoked; a team is not deleted while a key or a deployment is its (`409`) |
 | `batch` | the [Batch API](reference.md#batches) (`scripts/accept_batch.py`) on Qwen3-0.6B on vLLM on a share of a card of the GPU machine (without one, the `models` group's CPU model): an input file uploaded, listed and read back with the official SDK, and refused with its code for a line that is not JSON, a line for another endpoint and another purpose; a 20-line chat batch made with the SDK completes on the real replica with the right answers, one result line per `custom_id` and `request_counts` that match its files, while batches that name an unknown model or a second model end `failed` with the problem in `errors`; each line has a request log row with source `batch` and the batch id, Usage shows the batch source, and the key's rpm of 1 does not stop its 20 lines; while a batch of long lines runs, live requests to the same deployment are answered and the batch lines in flight never exceed `concurrency` less the reserve (read from `/metrics` and the replica's in-flight count; the live latency with and without the batch goes into the report's notes); that batch cancelled keeps what it finished and starts no new line; a closed run window runs no line and an open one does; another person's key gets `404` for the batch and its files; a team key's results are not downloadable in the console (`403 not_batch_owner`, also for its manager and admins), only with that key through `/v1/files`; `output_expires_after` within the retention; an embeddings batch on the CPU machine when an embedding model can be placed there; the **Batches** pages as an admin and as the owner at 1440, 1100, 900 and 390 px |
@@ -3260,20 +3263,38 @@ two-factor sign-in are removed too: those people sign in with their password alo
 
 ## Look at a model or an engine
 
-Open **Models** and click a model's name in the **Catalog**, or an engine's name on the **Engines** tab
-(names link to these pages everywhere: on **Serving**, on a deployment's page, in a machine's model
-cache, in **Download to…**). Everyone signed in may look.
+Open **Models**. The **Catalog** shows one card per model. The chips on top count the models of each type (*Chat*,
+*Embeddings & rerank*, *Text classification*, *Speech*, *Images*, *Video*, *Vision*, *LoRA adapters*); click one to
+show only that type (the address keeps it, `?type=speech`), **All** to show every model. A card says the model's type,
+its name and source, whether it is **deployed** (how many times), **in cache** on some machines or **not downloaded**,
+one dot per machine (green: that machine's model cache has it), one line of facts (format, size, parameters,
+licence) and the engines that run it; a LoRA adapter names its base model instead. **Deploy** is on the card;
+**Download to…** and **Remove** are in its **⋯** menu.
 
-A **model's page** (`/models/<name>`) has a line of facts (task, size, licence, what one copy needs with
-the first engine's defaults, how many deployments) and links to its sections:
+The **Engines** tab shows one card per engine, under the kind of model it serves. The chips on top count the engines,
+those with a newer version and those for each kind of hardware (NVIDIA, AMD, CPU), and filter the same way
+(`?filter=newer`, `?filter=amd`, …).
 
-- **Overview**: the source and revision (with a link to Hugging Face), the licence, the task and the path
-  under `/v1` it answers at, the architecture.
-- **Machines**: each machine, whether its model cache has the model (as its agent last reported, with
-  the size there and what uses it), whether a copy **fits** there now (on a GPU, else on the CPU; the
-  deploy page's estimate, with the engine's defaults), and the engine variant it would run with whether
-  that image or program is there now. Pick another engine above the table to see its verdicts.
-  **Deploy here** and **Download here** start from that machine.
+Click a name to open its page (names link to these pages everywhere: on **Serving**, on a deployment's page, in a
+machine's model cache, in **Download to…**). Everyone signed in may look. Both pages start with a card: the name, a
+status, one big number, the main action, a **⋯** menu with the other actions, and a row of key figures. Tabs follow;
+the tab is in the address (`?tab=machines`), and an old link to a section (`#updates`, `#trials`, `#params` …) opens
+the tab that holds it.
+
+A **model's page** (`/models/<name>`): the big number is the GPU memory one copy needs with the first engine's
+defaults (or the size, when nothing estimates it); the figures are the task, format, size, parameters, context,
+licence, deployments and how many machines have it in cache. **Deploy** (an adapter: **Deploy with** its base) is
+the main action; **Download to…**, **Display name** (admins: for example *Qwen3 4B* for `accept-qwen3-4b`; the name
+itself never changes) and **Remove** are in **⋯**. The tabs:
+
+- **Overview**: one line that says whether it is ready (*Ready to deploy: fits on 2 machines, in cache on 2*, *Not
+  downloaded yet*, *Does not fit any machine now*, the machines where it fits being offline, no engine, or an
+  adapter), then four cards: where it fits, which caches hold it, its deployments and its engines.
+- **Machines**: each machine, whether its model cache has the model (as its agent last reported, with the size
+  there and what uses it), whether a copy **fits** there now (on a GPU, else on the CPU; the deploy page's
+  estimate, with the engine's defaults), and the engine variant it would run with whether that image or program is
+  there now. Pick another engine above the table to see its verdicts. **Deploy here** and **Download here** start
+  from that machine.
   - A machine without a GPU the engine can use (an AMD APU for faster-whisper, whose CTranslate2 runs on
     CUDA only) is judged on its CPU: *fits on the CPU*, with the memory a copy uses out of the machine's
     system memory. On an APU that is the system memory, not the part set aside for the GPU (for example
@@ -3287,23 +3308,28 @@ the first engine's defaults, how many deployments) and links to its sections:
 - **Files**, folded to one line (how many files a machine downloads, their size, the model file);
   **Show files** lists them with their sizes, and the repository's other files (other quantisations
   and projectors) that are not downloaded.
+- **Details**: the source and revision (with a link to Hugging Face), the licence, the task and the path
+  under `/v1` it answers at, the architecture.
 
-**Deploy**, **Download to…** and **Remove** are at the top (on the catalog, the last two are in the row's **⋯**
-menu). An admin sets the
-**Display name** there, for example *Qwen3 4B* for `accept-qwen3-4b`; leave it empty to show the name.
-The name itself never changes.
+An **engine's page** (`/models/engines/<name>`): the big number is its version, with the last check's result under
+it; the figures are what it serves, the hardware it runs on, its image, its variants and the last check. When the
+last check found a newer version, **Review update** is the main action. **⋯** holds **Try it out**, **Download
+to…**, and for admins **Copy as a custom engine** (a built-in engine) or **Edit** and **Delete** (a custom one). The
+tabs:
 
-An **engine's page** (`/models/engines/<name>`) has **Overview** (what it serves and at which path, the
-formats it reads, how it shares a GPU), **Variants** (per kind of hardware: the image or program, whether
-the image is pinned by digest, what the machine needs, and the commands to carry an image to a machine
-without registry access), **Machines** (the variant each machine would run, and whether its image is in
-the machine's engine, as the machine last listed its images, or its program in the model cache; when it
-is not, how it comes and its size, as on a model's page),
-**Parameters** (folded: their defaults and ranges), and the **deployments** and **catalog models** that use
-it. A connected machine lists its images again when the page opens and its last listing is older than ten
-minutes; **List again** asks now. An offline machine shows its last listing. An admin **edits** or
-**deletes** a custom engine there, and **copies** a built-in one as a custom engine (for example to try a
-newer image).
+- **Overview**: one line (ready, a newer version, no machine has the hardware it needs, or not fetched to any
+  machine yet), then four cards: its variants, the machines that have it, the models it runs and the updates (a
+  custom engine: its trials).
+- **Variants**: per kind of hardware, the image or program, whether the image is pinned by digest and what the
+  machine needs; then **Machines**: the variant each machine would run, and whether its image is in the machine's
+  engine, as the machine last listed its images, or its program in the model cache; when it is not, how it comes
+  and its size, as on a model's page. A connected machine lists its images again when the page opens and its last
+  listing is older than ten minutes; **List again** asks now. An offline machine shows its last listing.
+- **Models it runs**: the catalog models and the deployments that use it.
+- **Updates**: the newer versions (a built-in engine), where a copy came from (a copy), and its trials.
+- **Offline**: the commands to carry an image to a machine without registry access.
+- **Details**: what it serves and at which path, the formats it reads, how it shares a GPU, and its
+  **Parameters** (folded: their defaults and ranges).
 
 ## See whether an engine has a newer version
 
@@ -3318,9 +3344,11 @@ on Docker Hub or GHCR for its tags, and GitHub for the release notes of what it 
 minute (at most a minute and a half). The result is kept until the next check, with when it ran and who ran
 it, and everyone signed in sees it; the check is in the audit log.
 
-- **The cards** get a badge: *0.36.0 available*, *Newer build*, *Up to date* or *Could not check* (when a
-  registry or GitHub could not be reached; the badge's tooltip says why, and the other engines are still
-  checked). The badge opens the engine's page.
+- **The Engines list** shows the result on each card: *0.36.0 available*, *Newer build*, *Up to date* or
+  *Could not check* (when a registry or GitHub could not be reached; the badge's tooltip says why, and the other
+  engines are still checked). An engine with a newer version or build also gets **Review**, which opens its
+  page's Updates tab. A chip on top counts them (*6 with a newer version*; click it to show only those), and the
+  line under the chips says *Last checked … · Check again*.
 - **An engine's page** has a **Newer versions** section, one block per newer version, newest first:
   - which variants have an image of that version, with its tag and the digest it has now, and why the others
     do not (for example *No v0.36.0-cu129 image in docker.io/vllm/vllm-openai; this variant's images stop at
@@ -3421,7 +3449,7 @@ removed. A trial is in the audit log as `engine_trial.started`, then `engine_tri
 The engine's page keeps every trial under **Trials**, newest first: the model, the machine, who ran it and the
 result. **Checks** opens a trial's table (measured, against what, a note) with how it compares with the built-in
 engine: a deployment of the same model there (its last start and what it reserves) and the built-in's own latest
-passed trial (its start, its memory and its latency). An engine's card in **Engines** shows its last result, and
+passed trial (its start, its memory and its latency). An engine's row in **Engines** shows its last result, and
 **Edit** on a deployment says how the chosen version's last trial went (*Last tried out on gpu-01 with qwen3-0.6b:
 Passed*) or that it was never tried. That is information only: you can move a deployment to a version that was never
 tried.
@@ -3535,7 +3563,7 @@ already carries the agent's connection (for example an `ssh -R 7860:…` tunnel)
 machine or in the tunnel changes. For the whole path, from joining such a machine to a deployed model,
 see [Run a machine without internet access](#run-a-machine-without-internet-access).
 
-1. Open the machine's page (admins). Under **Models in cache**, set **Internet access for downloads**:
+1. Open the machine's page (admins). On the **Settings** tab, set **Internet access for downloads**:
    - **Auto** (the default): downloads directly; once the source cannot be reached from that machine
      (the name does not resolve, the connection is refused, reset or times out, the network is
      unreachable), the rest of that download, and the next ones from that host for an hour, come

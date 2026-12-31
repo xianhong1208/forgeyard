@@ -47,7 +47,7 @@ function machinePage(features: string[], fetchVia: "auto" | "server" | "direct",
     return new Response(JSON.stringify(r.body), { status: r.status });
   });
   vi.stubGlobal("fetch", fetch);
-  render(<MemoryRouter initialEntries={["/machines/1"]}><AuthProvider><App /></AuthProvider></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/machines/1?tab=cache"]}><AuthProvider><App /></AuthProvider></MemoryRouter>);
   return fetch;
 }
 
@@ -98,8 +98,8 @@ describe("through the server", () => {
 
   it("FY-WEB-389 the Internet access setting says what each choice does; an agent that cannot relay is told to update", async () => {
     machinePage(["workloads", "models", "prefetch", "cache_admin", "relay", "relay_images"], "auto");
-    const section = (await screen.findByRole("heading", { name: /Models in cache/ })).closest("section") as HTMLElement;
-    const select = await within(section).findByLabelText("Internet access for downloads") as HTMLSelectElement;
+    const select = await screen.findByLabelText("Internet access for downloads") as HTMLSelectElement;
+    const section = select.closest("details") as HTMLElement;
     expect(select.value).toBe("auto");
     const hint = () => (select.closest(".field") as HTMLElement).querySelector(".field-hint")?.textContent ?? "";
     expect(hint()).toContain("directly, and through the server once the source cannot be reached from here");

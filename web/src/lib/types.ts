@@ -214,6 +214,13 @@ export type MachinesResponse = {
 
 export type JoinToken = { id: string; created_at: string; expires_at: string; created_by: string | null };
 
+// One token's state (#685), for Add a machine's live step: a used token names the machine it admitted.
+export type JoinTokenStatus = JoinToken & {
+  state: "unused" | "used" | "cancelled" | "expired";
+  used_at: string | null;
+  machine: { id: number; name: string } | null;
+};
+
 export type NewJoinToken = JoinToken & {
   token: string; command: string; server_url: string; valid_minutes: number;
   // The CA the join command pins (null: plain HTTP, or a publicly trusted certificate), and the

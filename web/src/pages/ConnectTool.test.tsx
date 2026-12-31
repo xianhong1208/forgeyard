@@ -182,7 +182,7 @@ describe("Connect a tool: the panel", () => {
     }
     fireEvent.click(screen.getByRole("button", { name: /New key/ }));
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "ci" } });
-    fireEvent.click(screen.getByRole("button", { name: /Create key/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() => expect(p.textContent).toContain(NEW_KEY));
     pick(p, "claude-code");
     expect(within(p).getByLabelText("In a terminal").textContent).toContain(`export ANTHROPIC_AUTH_TOKEN=${NEW_KEY}`);

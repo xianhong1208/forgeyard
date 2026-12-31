@@ -668,14 +668,14 @@ Local replicas are never limited by a budget: when one could serve the request, 
 
 **Do:**
 
-- `budget_exhausted`: wait for `resets_at`, or have the budget raised (a key's on **API keys** →
-  **Limits**, a person's on **Usage** → **Cost** → **Budgets this month**, a provider's on its page).
+- `budget_exhausted`: wait for `resets_at`, or have the cloud budget raised (a key cloud budget on **API keys** →
+  **Limits**, a personal cloud budget on **Usage** → **Cost** → **Cloud budgets**, a provider's on its page).
   Starting a local deployment of the model also helps. A request with a lower `max_tokens` reserves
   less, so it may still fit. OpenAI's SDKs do not retry 402, and retrying does not help.
 - `budget_unpriced`: an admin sets the model's prices on its provider's page (**Prices**, or
   **Refresh prices from OpenRouter**).
 
-More in [Budgets](cloud-providers.md#budgets).
+More in [Cloud budgets](cloud-providers.md#budgets).
 
 ### 403
 
@@ -715,8 +715,8 @@ the first answer*, 120 s by default: raise it under **Advanced**). Every code is
 A model that goes to a cloud provider adds these. The answer's `X-Forgeyard-Target` says whether a
 provider answered.
 
-- `404 model_not_found` for a model listed on **Cloud models**: it is cloud-only, and the key's cloud
-  setting is not **Allowed**.
+- `404 model_not_found` for a model listed on **Provider models**: it is cloud-only, and the key's cloud
+  setting is not **Local first, plus cloud models**.
 - `400 cloud_only_model`: the request had `X-Forgeyard-Local-Only: 1` (or the route is
   **Local only**), but the model is served only by a cloud provider.
 - `502 provider_auth_failed`: the provider refused Forgeyard's key for it; an admin fixes it on
@@ -795,7 +795,7 @@ when:
   stays in the list; a stopped one leaves it until it is started again;
 - the key is limited to **other models** (a call answers `404 model_not_found` too; the **Requests** page shows
   it as `model_not_allowed`);
-- only a **cloud provider** serves it, and the key's cloud setting is not **Allowed**: for that key the
+- only a **cloud provider** serves it, and the key's cloud setting is not **Local first, plus cloud models**: for that key the
   model does not exist;
 - the deployment or the route was **deleted**, or its name is not what you think: the name programs
   use is the deployment's name (or the route's), shown as *Model name* on its page.
@@ -816,18 +816,18 @@ offline. The message gives each replica's state, for example
 **Do:** open the deployment's page. Wait while it downloads or starts (the page shows the progress).
 If a replica keeps failing, its output on that page says why; a machine that is offline is in
 [An agent shows offline](#an-agent-shows-offline). To have such requests go to a cloud provider
-meanwhile, put a cloud model in a later tier of the deployment's **Routing and fallback**
-([Cloud providers](cloud-providers.md#let-a-deployment-spill-to-a-cloud-model)); another local deployment
+meanwhile, put a provider model in a later tier of the deployment's **Routing and fallback**
+([Cloud providers](cloud-providers.md#let-a-deployment-spill-to-a-provider-model)); another local deployment
 works too ([Share requests between two local deployments](how-to.md#share-requests-between-two-local-deployments)).
 
 ## A request does not spill to the cloud
 
-**You see:** a deployment has a cloud model in a later tier of its routing and fallback, but requests still fail (503, 429) or wait while the
+**You see:** a deployment has a provider model in a later tier of its routing and fallback, but requests still fail (503, 429) or wait while the
 local replicas are busy or down. The answers carry no `X-Forgeyard-Spilled`.
 
 **Why**, in the order to check:
 
-1. **The key's cloud setting is Never.** It is **Never** for every key unless someone changed it,
+1. **The key's cloud setting is Local only.** It is **Local only** for every key unless someone changed it,
    including every key made before 1.2. Such a key never reaches a cloud provider; it gets the local
    error instead.
 2. The route has **Local only**, or the request sends `X-Forgeyard-Local-Only: 1` (the Playground's
@@ -841,8 +841,8 @@ local replicas are busy or down. The answers carry no `X-Forgeyard-Spilled`.
 5. A **budget** is used up: the answer carries `X-Forgeyard-Budget-Exhausted`.
 6. The provider, or its target in the route, is **disabled**.
 
-**Do:** on **API keys**, open the key's **Limits** and set *Cloud providers* to **Only to spill**
-(or **Allowed**, for cloud-only models too), then **Save limits**. People can choose at most what an
+**Do:** on **API keys**, open the key's **Limits** and set *Cloud providers* to **Local first, cloud when busy**
+(or **Local first, plus cloud models**, for cloud-only models too), then **Save limits**. People can choose at most what an
 admin allows under **Cloud policy**. In the Playground, admins may use the cloud and everyone else
 gets that most. Details: [When a request spills](cloud-providers.md#when-a-request-spills).
 

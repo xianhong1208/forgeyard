@@ -88,8 +88,8 @@ describe("dictionaries", () => {
 
 describe("t()", () => {
   it("FY-WEB-660 fills {placeholders}, numbers in the reader's digits; an unknown name stays visible", () => {
-    expect(translate("en", "machines.joined", { names: "gpu-01, gpu-02" })).toBe("gpu-01, gpu-02 joined.");
-    expect(translate("zh-TW", "machines.joined", { names: "gpu-01" })).toBe("gpu-01 已加入。");
+    expect(translate("en", "addmachine.connected", { name: "gpu-01" })).toBe("gpu-01 connected.");
+    expect(translate("zh-TW", "addmachine.connected", { name: "gpu-01" })).toBe("gpu-01 已連上。");
     expect(translate("en", "machines.running", { count: 12345 })).toBe("12,345 running");
     expect(interpolate("{a} and {b}", { a: "x" }, "en")).toBe("x and {b}");
     expect(translate("zh-TW", "shell.nav.machines")).toBe("機器");

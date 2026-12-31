@@ -73,7 +73,7 @@ the kinds of event, each with its setting.
 | Deployment cannot be placed | replicas found no machine for 15 minutes | on |
 | Slow wake | a wake took more than twice the start before it | off |
 | Model cache nearly full | under 10 % of a machine's model cache disk is free | on |
-| Budget at 80 % / used up | a key, a person, a team or a provider passed 80 % / 100 % of this month's budget; once a month, no resolved message | on |
+| Cloud budget at 80 % / used up | a key, a person, a team or a provider passed 80 % / 100 % of this month's cloud budget; once a month, no resolved message | on |
 | Provider errors | 20 or more requests to a provider in 5 minutes and 20 % (the threshold) failed; resolves under 5 % for 10 minutes | on |
 | /v1 error rate | 50 or more `/v1` requests in 5 minutes and 10 % (the threshold) answered 5xx; resolves under 2 % for 10 minutes | on |
 | Setup health errors | any other Setup health error, one alert per finding | on |

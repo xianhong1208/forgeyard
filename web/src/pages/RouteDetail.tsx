@@ -76,7 +76,7 @@ export function RouteDetailPage() {
           : r ? t("cloud.route.lead", { api: API_KIND[r.api] ?? r.api, who: r.created_by ?? t("cloud.route.anAdmin") }) : undefined} />
       {r && <AdvisorBanner pages={[`route:${r.id}`]} />}
       <HelpLinks>
-        <HelpLink page="cloud-providers" anchor="serve-a-cloud-model-under-a-name-of-its-own">{t("cloud.help.ownName")}</HelpLink>
+        <HelpLink page="cloud-providers" anchor="serve-a-provider-model-under-a-name-of-its-own">{t("cloud.help.ownName")}</HelpLink>
         <HelpLink page="cloud-providers" anchor="when-a-request-spills">{t("cloud.help.nextTier")}</HelpLink>
         <HelpLink page="cloud-providers" anchor="who-may-use-the-cloud">{t("cloud.help.keys")}</HelpLink>
       </HelpLinks>
@@ -190,7 +190,7 @@ export function RoutingEditor({ r, admin, opts, reload, embedded = false }: {
                   <span className={`chip ${d.kind === "local" ? "chip-tone-ok" : d.cloud ? "chip-tone-wait" : "chip-tone-ok"}`}>
                     {d.kind === "local" ? t("cloud.route.chip.local") : d.cloud ? t("cloud.route.chip.cloud") : t("cloud.route.chip.own")}
                   </span>
-                  <span className="mono tier-name">{d.name}</span>
+                  <span className={d.kind === "local" ? "tier-name" : "mono tier-name"}>{d.name}</span>
                   <span className="muted small">{d.where}</span>
                   {admin && (
                     <span className="tier-edit">
@@ -273,7 +273,7 @@ export function RoutingEditor({ r, admin, opts, reload, embedded = false }: {
         <p className="route-summary-line">{summaryLine}</p>
         <HelpLinks>
           <HelpLink page="how-to" anchor="share-requests-between-two-local-deployments">{t("cloud.help.shareLocal")}</HelpLink>
-          <HelpLink page="cloud-providers" anchor="let-a-deployment-spill-to-a-cloud-model">{t("cloud.help.modelSpill")}</HelpLink>
+          <HelpLink page="cloud-providers" anchor="let-a-deployment-spill-to-a-provider-model">{t("cloud.help.modelSpill")}</HelpLink>
         </HelpLinks>
         {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
         <form onSubmit={save} className="fallback-form">

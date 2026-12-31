@@ -71,7 +71,7 @@ describe("apps left the console (1.4, #88) and were removed (1.5.3, #89)", () =>
     fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "ci" } });
     expect(screen.queryByText(/Apps at \/x\//)).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: /apps at \/x\// })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Create key" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() => expect(bodies(fetch, "POST")).toHaveLength(1));
     const sent = bodies(fetch, "POST")[0];
     expect("workloads" in sent || "workload_list" in sent).toBe(false);

@@ -24,6 +24,7 @@ import {
 } from "../lib/training";
 import type { CatalogResponse, TeamsResponse, User } from "../lib/types";
 import { useApi } from "../lib/useApi";
+import { ExampleEmpty } from "../components/ExampleEmpty";
 
 const POLL_MS = 5000;
 const SYSTEM_POLL_MS = 15000;   // the server writes a system sample every 15 s at most (#603)
@@ -255,6 +256,8 @@ function JobsTab({ may }: { may: boolean }) {
   const rows = [...first, ...older.filter((j) => !seen.has(j.id))];
   const hasMore = more ?? data?.has_more ?? false;
   const names = new Map((sets.data?.datasets ?? []).map((d) => [d.id, d.name]));
+  const example = rows.length === 0;
+  const noData = sets.data !== null && sets.data.datasets.length === 0;
 
   const loadMore = async () => {
     const last = rows[rows.length - 1];
@@ -313,7 +316,15 @@ function JobsTab({ may }: { may: boolean }) {
       </div>
       {error && <Notice tone="error">{error}</Notice>}
       {message && <Notice tone={message.tone}>{message.text}</Notice>}
-      {data && (
+      {data && example && (
+        <ExampleEmpty title={t("training.example.title")}
+          body={!may ? t("training.example.bodyViewer") : noData ? t("training.example.bodyNoData") : t("training.example.body")}
+          rows={[{ name: "support-bot", detail: t("training.example.detail"), status: t("training.example.done") }]}
+          action={!may ? undefined : noData
+            ? <Link className="btn btn-primary" to="/fine-tuning?tab=datasets"><IconUpload size={16} aria-hidden="true" /> {t("training.example.upload")}</Link>
+            : <Link className="btn btn-primary" to="/fine-tuning/new"><IconPlus size={16} aria-hidden="true" /> {t("training.newJob")}</Link>} />
+      )}
+      {data && !example && (
         <div className="table-wrap">
           <table className="table ft-table">
             <thead>
@@ -348,7 +359,6 @@ function JobsTab({ may }: { may: boolean }) {
                   </td>
                 </tr>
               ))}
-              {rows.length === 0 && <tr><td colSpan={8} className="muted">{may ? t("training.jobs.none") : t("training.jobs.noneViewer")}</td></tr>}
             </tbody>
           </table>
         </div>

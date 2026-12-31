@@ -7,6 +7,9 @@ the pieces fit together, and answers the questions that come up later.
 The guide is also inside Forgeyard itself: open **Guide** in the account menu, or `/guide` on your
 server. It works without internet access. [繁體中文版](zh-TW/README.md)
 
+The sun/moon button in the console's top bar switches between the day and the night look; until you choose, the
+console follows your system's light or dark setting.
+
 ## Where to start
 
 | If you want to… | Read |
