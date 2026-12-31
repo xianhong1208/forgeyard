@@ -394,7 +394,7 @@ function ProviderBudget({ p, budget, admin, onSaved }: { p: Provider; budget: Bu
       {budget.level === "warning" && <Notice tone="info">{t("cloud.budget.warning")}</Notice>}
       <BudgetMeter b={budget} label={t("cloud.budget.of", { name: p.name })} />
       {admin && (
-        <form onSubmit={(e) => void save(e)} className="row-gap" style={{ marginTop: 12, alignItems: "flex-end" }}>
+        <form onSubmit={(e) => void save(e)} className="inline-field-form" style={{ marginTop: 12 }}>
           <Field label={t("cloud.budget.field")} name="pb-budget" inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)}
             placeholder={t("cloud.budget.noBudget")} error={error} hint={t("cloud.budget.hint")} />
           <button type="submit" className="btn">{t("cloud.budget.save")}</button>
